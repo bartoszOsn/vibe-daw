@@ -153,7 +153,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Re-recording requires an explicit `VIBE_UPDATE_GOLDENS=1` (Catch2 / docs)
 
 ### T-014: Plan backlog for M1–M4
-- Status: todo
+- Status: in_progress
 - Depends: T-005
 - Attempts: 0/3
 - Milestone: M0
