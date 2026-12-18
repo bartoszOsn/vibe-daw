@@ -8,6 +8,7 @@ C++ and TypeScript types from these files; nothing generated is checked in.
 | Path | Contents |
 |---|---|
 | `commands/<name>.json` | One command per file; file name = command name (`track.create.json`) |
+| `notifications/<name>.json` | One engine -> client notification per file (`project.changed.json`) |
 | `types/<Name>.json` | Shared object/enum types, referenced with `{"$ref": "../types/<Name>.json"}` |
 | `codegen/generate.py` | Generator (Python 3.10+, standard library only) |
 | `codegen/test_generate.py` | Generator unit tests |
@@ -20,11 +21,30 @@ C++ and TypeScript types from these files; nothing generated is checked in.
   "name": "project.get",
   "description": "Shown to agents (MCP tool description) and used as doc comment.",
   "undoable": false,
+  "mutates": false,
   "mcp": true,
   "params": { "type": "object", "properties": {}, "additionalProperties": false },
   "result": { "$ref": "../types/Project.json" }
 }
 ```
+
+`undoable`: the command is one undo step. `mutates`: the command can change project state; after it
+succeeds the RPC server broadcasts `project.changed` (see below). Every undoable command must set
+`mutates: true`; non-undoable commands that change state (`project.new`, `edit.undo`, `edit.redo`) set it
+too. Queries (`project.get`) set `mutates: false`.
+
+## Notification file
+
+Notifications are JSON-RPC 2.0 notifications (no `id`) that the engine sends to every connected client.
+File: `{"name", "description", "params"}`; `params` follows the same rules as command params and
+generates `<Notification>Params` (`project.changed` → `ProjectChangedParams`). A notification may not
+share a name with a command.
+
+`project.changed` is sent after every successful command with `mutates: true`, whichever client sent it
+(and also for JSON-RPC notifications, which get no response). Params: `cause` (the command name),
+`version` (counter, +1 per change since engine start, so a client can detect gaps) and `project` (the
+`project.get` snapshot after the change; absent when no project is open). A finer-grained diff may be
+added later as an additional optional field.
 
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array), `properties`, `required`,
@@ -49,12 +69,13 @@ pure ASCII.
 - C++ (`build/<preset>/schema/generated/`, library `vibe::schema`, namespace `vibe::schema`): structs,
   enums with `toString`, nlohmann::json `to_json`/`from_json` (throws `vibe::schema::SchemaError` naming
   the JSON path), `commands::<Command>` traits (`name`, `undoable`, `mcp`, `Params`, `Result`),
-  `commands::All`, `commandRegistry` (sorted by command name, checked by a `static_assert`) and
+  `commands::All`, `notifications::<Notification>` traits (`name`, `Params`), `commandRegistry` (sorted by command name, checked by a `static_assert`) and
   `findCommand()`. `vibe/schema/Samples.h` provides deterministic
   sample values for round-trip tests.
 - TypeScript (`ts/generated/commands.ts`): interfaces, `CommandMap` (method → `{params, result}`),
   `CommandName`, `CommandParams<N>`, `CommandResult<N>`, `commandNames` and `commandRegistry` with the
-  `$ref`-resolved JSON Schemas of params and result (for MCP tool definitions).
+  `$ref`-resolved JSON Schemas of params and result (for MCP tool definitions); `NotificationMap`,
+  `NotificationName`, `NotificationParams<N>` and `notificationRegistry` for notifications.
 
 Adding a command: drop a new file into `commands/` and build — CMake re-globs and regenerates both
 outputs. Outputs are only rewritten (atomically) when their content changes, so a no-op regeneration

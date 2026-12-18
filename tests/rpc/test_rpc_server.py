@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""T-007 integration tests: JSON-RPC 2.0 over WebSocket against a real `vibe-engine --headless --port 0`.
+
+Usage: test_rpc_server.py <path-to-vibe-engine> [unittest args]
+(registered with CTest; settings go to a temporary HOME, never to the user's real config).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from wsclient import ConnectionClosed, HandshakeError, WebSocketClient  # noqa: E402
+
+ENGINE_EXE: str = ""
+STARTUP_TIMEOUT_S = 30.0
+QUIET_S = 0.5  # how long "no message arrives" is observed
+SHUTDOWN_TIMEOUT_S = 5.0
+MIB = 1024 * 1024
+MAX_INCOMING_MESSAGE_BYTES = 4 * MIB  # RpcServerOptions defaults
+MAX_OUTGOING_QUEUE_BYTES = 8 * MIB
+KERNEL_BUFFER_ALLOWANCE = 16 * MIB  # loopback send + receive buffers (Linux autotuning: up to ~10 MiB)
+
+
+class Engine:
+    """A running `vibe-engine --headless --port 0`; the port is read from its VIBE_RPC_PORT line."""
+
+    def __init__(self) -> None:
+        self._home = tempfile.TemporaryDirectory(prefix="vibe-rpc-")
+        env = dict(os.environ)
+        env["HOME"] = self._home.name
+        env["XDG_CONFIG_HOME"] = os.path.join(self._home.name, ".config")
+        env["APPDATA"] = os.path.join(self._home.name, "AppData")
+        env.pop("DISPLAY", None)
+        self.proc = subprocess.Popen(
+            [ENGINE_EXE, "--headless", "--port", "0"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            text=True,
+        )
+        self.output: list[str] = []
+        lines: queue.Queue[str | None] = queue.Queue()
+
+        def pump() -> None:
+            assert self.proc.stdout is not None
+            for line in self.proc.stdout:
+                self.output.append(line)
+                lines.put(line)
+            lines.put(None)
+
+        threading.Thread(target=pump, daemon=True).start()
+
+        self.port = 0
+        deadline = time.monotonic() + STARTUP_TIMEOUT_S
+        while not self.port:
+            try:
+                line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
+            except queue.Empty:
+                self.stop()
+                raise RuntimeError("engine did not print VIBE_RPC_PORT in time:\n" + "".join(self.output))
+            if line is None:
+                self.stop()
+                raise RuntimeError("engine exited before listening:\n" + "".join(self.output))
+            if line.startswith("VIBE_RPC_PORT="):
+                self.port = int(line.strip().split("=", 1)[1])
+
+    def connect(self, origin: str | None = None, **kwargs: object) -> WebSocketClient:
+        return WebSocketClient("127.0.0.1", self.port, origin=origin, **kwargs)  # type: ignore[arg-type]
+
+    def terminate(self) -> tuple[int | None, float]:
+        """Sends SIGTERM (Windows: TerminateProcess, there is no SIGTERM delivery to console apps) and waits
+        up to SHUTDOWN_TIMEOUT_S; returns (exit code or None, seconds taken)."""
+        start = time.monotonic()
+        self.proc.terminate()
+        try:
+            code: int | None = self.proc.wait(timeout=SHUTDOWN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            code = None
+        return code, time.monotonic() - start
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        if self.proc.stdout is not None:
+            self.proc.stdout.close()
+        self._home.cleanup()
+
+
+def non_loopback_ipv4_addresses() -> list[str]:
+    """IPv4 addresses of this machine that are not loopback (may be empty)."""
+    found: set[str] = set()
+    try:  # address of the default route; a UDP connect sends no packets
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            found.add(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(a for a in found if not a.startswith("127.") and a != "0.0.0.0")
+
+
+class RpcServerTests(unittest.TestCase):
+    engine: Engine
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine = Engine()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.engine.stop()
+
+    def connect(self, origin: str | None = None, **kwargs: object) -> WebSocketClient:
+        client = self.engine.connect(origin, **kwargs)
+        self.addCleanup(client.close)
+        return client
+
+    def setUp(self) -> None:
+        # Every test starts from a fresh default project (project.changed notifications it causes are
+        # drained by this temporary client only).
+        client = self.engine.connect()
+        try:
+            self.assertIn("result", client.call("project.new", {}))
+        finally:
+            client.close()
+
+    # -- AC1 ------------------------------------------------------------------------------------
+
+    def test_ac1_project_get_returns_valid_jsonrpc_result(self) -> None:
+        client = self.connect()
+        client.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.get"})
+        response = client.recv_json()
+        self.assertEqual(set(response), {"jsonrpc", "id", "result"}, response)
+        self.assertEqual(response["jsonrpc"], "2.0")
+        self.assertEqual(response["id"], 1)
+        project = response["result"]
+        self.assertEqual(project["tempoBpm"], 120)
+        self.assertEqual(project["timeSignature"], {"numerator": 4, "denominator": 4})
+        self.assertEqual(project["tracks"], [])
+
+        # String ids and explicit empty params work too.
+        client.send_json({"jsonrpc": "2.0", "id": "abc", "method": "project.get", "params": {}})
+        self.assertEqual(client.recv_json()["id"], "abc")
+
+    def test_ac1_jsonrpc_errors(self) -> None:
+        client = self.connect()
+        cases = [
+            ("{not json", -32700, None),
+            ('[{"jsonrpc": "2.0", "id": 1, "method": "project.get"}]', -32600, None),  # batch: rejected
+            ('{"jsonrpc": "1.0", "id": 2, "method": "project.get"}', -32600, 2),
+            ('{"jsonrpc": "2.0", "id": 3, "method": "no.such"}', -32601, 3),
+            ('{"jsonrpc": "2.0", "id": 4, "method": "project.new", "params": {"tempoBpm": 5}}', -32602, 4),
+            ('{"jsonrpc": "2.0", "id": 5, "method": "project.get", "params": [1]}', -32602, 5),
+        ]
+        for text, code, response_id in cases:
+            with self.subTest(text=text):
+                client.send_text(text)
+                response = client.recv_json()
+                self.assertEqual(response["jsonrpc"], "2.0")
+                self.assertEqual(response["id"], response_id)
+                self.assertEqual(response["error"]["code"], code, response)
+                self.assertIsInstance(response["error"]["message"], str)
+
+        client.send_text('{"jsonrpc": "2.0", "id": 6, "method": "no.such"}')
+        self.assertEqual(client.recv_json()["error"]["data"]["code"], "unknown_command")
+        client.send_text('{"jsonrpc": "2.0", "id": 7, "method": "project.new", "params": {"tempoBpm": 5}}')
+        data = client.recv_json()["error"]["data"]
+        self.assertEqual(data["code"], "invalid_params")
+        self.assertEqual(data["path"], "params.tempoBpm")
+
+    def test_ac1_notification_requests_get_no_response(self) -> None:
+        client = self.connect()
+        client.send_json({"jsonrpc": "2.0", "method": "project.get"})
+        client.send_json({"jsonrpc": "2.0", "method": "no.such"})
+        client.expect_nothing(QUIET_S)
+        self.assertIn("result", client.call("project.get"))
+
+    # -- AC2 ------------------------------------------------------------------------------------
+
+    def test_ac2_refuses_connections_from_non_loopback_addresses(self) -> None:
+        # The server answers on loopback...
+        self.assertIn("result", self.connect().call("project.get"))
+
+        addresses = non_loopback_ipv4_addresses()
+        if not addresses:
+            self.skipTest("this machine has no non-loopback IPv4 address to test with")
+
+        for address in addresses:
+            with self.subTest(address=address):
+                try:
+                    client = WebSocketClient(address, self.engine.port, timeout=5)
+                except (ConnectionRefusedError, HandshakeError, ConnectionClosed) as error:
+                    # refused: TCP connect fails because the socket is bound to 127.0.0.1 only
+                    print(f"\nOK: connection via {address}:{self.engine.port} refused ({error!r})", file=sys.stderr)
+                    continue
+                except OSError as error:
+                    # e.g. unreachable / reset: also not a successful connection
+                    print(f"connect via {address}: {error!r}", file=sys.stderr)
+                    continue
+                # Defence in depth: if a connection were accepted, the server must close it unanswered.
+                try:
+                    client.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.get"})
+                    with self.assertRaises(ConnectionClosed):
+                        client.recv_json(timeout=5)
+                finally:
+                    client.close()
+                self.fail(f"WebSocket handshake via non-loopback address {address} succeeded")
+
+    def test_ac2_origin_policy(self) -> None:
+        for origin in ("http://localhost:5173", "http://127.0.0.1:8080", "https://vibe.localhost", None):
+            with self.subTest(origin=origin):
+                self.assertIn("result", self.connect(origin).call("project.get"))
+
+        for origin in ("http://evil.example", "null", "http://localhost.evil.example", "file://"):
+            with self.subTest(origin=origin):
+                client = self.connect(origin)
+                client.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.get"})
+                with self.assertRaises(ConnectionClosed) as ctx:
+                    client.recv_json(timeout=5)
+                self.assertEqual(ctx.exception.code, 1008)
+
+    def test_ac2_host_header_policy(self) -> None:
+        port = self.engine.port
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", "localhost", f"[::1]:{port}", "LOCALHOST"):
+            with self.subTest(host=host):
+                self.assertIn("result", self.connect(host_header=host).call("project.get"))
+
+        for host in ("evil.example", f"evil.example:{port}", f"127.0.0.1.evil.example:{port}", "vibe.localhost", ""):
+            with self.subTest(host=host):
+                client = self.connect(host_header=host)
+                client.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.get"})
+                with self.assertRaises(ConnectionClosed) as ctx:
+                    client.recv_json(timeout=5)
+                self.assertEqual(ctx.exception.code, 1008)
+
+    # -- limits ---------------------------------------------------------------------------------
+
+    def test_limit_incoming_message_size(self) -> None:
+        # Exactly at the limit: processed (here: a JSON parse error).
+        client = self.connect()
+        client.send_text("x" * MAX_INCOMING_MESSAGE_BYTES)
+        self.assertEqual(client.recv_json()["error"]["code"], -32700)
+
+        # One byte more: the connection is closed with 1009, nothing is answered.
+        big = self.connect()
+        padding = "x" * MAX_INCOMING_MESSAGE_BYTES
+        big.send_text('{"jsonrpc": "2.0", "id": 1, "method": "project.get", "pad": "' + padding + '"}')
+        with self.assertRaises(ConnectionClosed) as ctx:
+            big.recv_json(timeout=10)
+        self.assertEqual(ctx.exception.code, 1009)
+
+        # Other clients are unaffected.
+        self.assertIn("result", client.call("project.get"))
+
+    # -- AC3 ------------------------------------------------------------------------------------
+
+    def test_ac3_mutating_command_notifies_all_clients(self) -> None:
+        sender = self.connect()
+        others = [self.connect(), self.connect()]
+
+        sender.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.new", "params": {"tempoBpm": 90}})
+
+        # The sender gets its response first, then the notification.
+        response = sender.recv_json()
+        self.assertEqual(response["id"], 1)
+        self.assertEqual(response["result"]["project"]["tempoBpm"], 90)
+
+        notifications = [sender.recv_json()] + [c.recv_json() for c in others]
+        for n in notifications:
+            self.assertEqual(set(n), {"jsonrpc", "method", "params"}, n)  # no id: a notification
+            self.assertEqual(n["jsonrpc"], "2.0")
+            self.assertEqual(n["method"], "project.changed")
+            self.assertEqual(n["params"]["cause"], "project.new")
+            self.assertEqual(n["params"]["project"]["tempoBpm"], 90)
+        versions = {n["params"]["version"] for n in notifications}
+        self.assertEqual(len(versions), 1, "all clients receive the same version")
+
+        # Another mutating command (edit.undo) bumps the version by one.
+        self.assertIn("result", sender.call("edit.undo"))
+        n = others[0].recv_json()
+        self.assertEqual(n["params"]["cause"], "edit.undo")
+        self.assertEqual(n["params"]["version"], versions.pop() + 1)
+
+    def test_ac3_reads_and_failures_do_not_notify(self) -> None:
+        sender = self.connect()
+        observer = self.connect()
+        self.assertIn("result", sender.call("project.get"))
+        self.assertIn("error", sender.call("project.new", {"tempoBpm": 5}))
+        observer.expect_nothing(QUIET_S)
+
+    def test_ac3_mutating_notification_request_also_notifies(self) -> None:
+        sender = self.connect()
+        observer = self.connect()
+        sender.send_json({"jsonrpc": "2.0", "method": "project.new", "params": {"tempoBpm": 100}})
+        n = observer.recv_json()
+        self.assertEqual(n["method"], "project.changed")
+        self.assertEqual(n["params"]["project"]["tempoBpm"], 100)
+
+
+class StalledClientTests(unittest.TestCase):
+    """A client that never reads must not block the engine (each test runs its own engine)."""
+
+    def setUp(self) -> None:
+        self.engine = Engine()
+        self.addCleanup(self.engine.stop)
+
+    def pump_notifications(self, worker: WebSocketClient, min_bytes: int) -> int:
+        """Worker sends pipelined mutating requests (each broadcasts project.changed to every client)
+        until at least `min_bytes` of notifications were broadcast; every response must arrive in time."""
+        broadcast = 0
+        next_id = 1
+        batch = 500
+        while broadcast < min_bytes:
+            for i in range(batch):
+                worker.send_json({"jsonrpc": "2.0", "id": next_id + i, "method": "edit.undo"})
+            pending = set(range(next_id, next_id + batch))
+            next_id += batch
+            while pending:
+                text = worker.recv_text(timeout=10)  # socket.timeout here = the engine stalled
+                message = json.loads(text)
+                if "id" in message:
+                    self.assertIn("result", message)
+                    pending.discard(message["id"])
+                else:
+                    broadcast += len(text.encode("utf-8"))
+        return broadcast
+
+    def assert_terminates_promptly(self) -> None:
+        code, seconds = self.engine.terminate()
+        self.assertIsNotNone(code, f"engine did not exit within {SHUTDOWN_TIMEOUT_S} s of SIGTERM")
+        if os.name != "nt":
+            # Windows: TerminateProcess sets its own exit code, so only the prompt exit is checked there
+            # (like tests/scripts/check_headless.py).
+            self.assertEqual(code, 0, "".join(self.engine.output))
+        self.assertLess(seconds, SHUTDOWN_TIMEOUT_S)
+
+    def test_stalled_client_does_not_block_others_and_sigterm_exits(self) -> None:
+        stalled = self.engine.connect(receive_buffer=4096)
+        self.addCleanup(stalled.close)
+        worker = self.engine.connect()
+        self.addCleanup(worker.close)
+
+        # More than the kernel socket buffers hold (the stalled client's sender is blocked), but less than
+        # its outbound queue limit (it stays connected).
+        self.pump_notifications(worker, 6 * MIB)
+
+        late = self.engine.connect()
+        self.addCleanup(late.close)
+        self.assertIn("result", late.call("project.get", timeout=10))
+
+        self.assert_terminates_promptly()
+
+    def test_stalled_client_is_closed_when_its_outbound_queue_overflows(self) -> None:
+        # Default receive buffer: a small one would also shrink the TCP window, and draining the
+        # in-flight data below would then take minutes.
+        stalled = self.engine.connect()
+        self.addCleanup(stalled.close)
+        worker = self.engine.connect()
+        self.addCleanup(worker.close)
+
+        # Queue limit plus a generous allowance for what the kernel socket buffers of both ends hold.
+        sent = self.pump_notifications(worker, MAX_OUTGOING_QUEUE_BYTES + KERNEL_BUFFER_ALLOWANCE)
+
+        # The stalled client now reads: it gets what was already in flight, then the connection ends
+        # (a truncated frame and EOF, a reset, or a close frame), long before everything was delivered.
+        received = 0
+        # (Windows may report the dropped connection as ConnectionAbortedError.)
+        with self.assertRaises((ConnectionClosed, ConnectionResetError, ConnectionAbortedError)):
+            while True:
+                received += len(stalled.recv_text(timeout=10).encode("utf-8"))
+        self.assertLess(received, sent - MAX_OUTGOING_QUEUE_BYTES)
+
+        self.assertIn("result", worker.call("project.get", timeout=10))
+        self.assert_terminates_promptly()
+
+
+def main() -> int:
+    global ENGINE_EXE
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    ENGINE_EXE = sys.argv.pop(1)
+    result = unittest.main(exit=False, verbosity=2).result
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

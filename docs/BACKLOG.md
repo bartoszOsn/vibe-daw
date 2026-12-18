@@ -79,15 +79,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Offline render of an empty 4-bar edit at 120 BPM produces a WAV of 8.000 s ± 1 sample, all samples zero (Catch2)
 
 ### T-007: WebSocket JSON-RPC server
-- Status: in_progress
+- Status: done
 - Depends: T-005, T-006
 - Attempts: 0/3
 - Milestone: M0
 - Description: Engine exposes the command layer as JSON-RPC 2.0 over WebSocket on 127.0.0.1 (configurable port); publishes `project.changed` notifications.
 - Acceptance:
-  - [ ] AC1: A script client sends `project.get` and receives a valid JSON-RPC result (integration test)
-  - [ ] AC2: Server refuses connections from non-loopback addresses (integration test)
-  - [ ] AC3: A mutating command triggers a `project.changed` notification to all connected clients (integration test)
+  - [x] AC1: A script client sends `project.get` and receives a valid JSON-RPC result (integration test)
+  - [x] AC2: Server refuses connections from non-loopback addresses (integration test)
+  - [x] AC3: A mutating command triggers a `project.changed` notification to all connected clients (integration test)
 
 ### T-008: Project save and open
 - Status: todo
@@ -194,3 +194,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 - Acceptance:
   - [ ] AC1: Rendering C4 for 1 bar through the default synth matches the golden file (golden test)
   - [ ] AC2: Rendering an empty MIDI clip produces silence (golden test)
+
+### T-018: Per-process isolation of test temp and settings files
+- Status: todo
+- Depends: T-007
+- Attempts: 0/3
+- Milestone: M0
+- Description: `tests/support/TestEngine.h` and other test helpers use shared temp/settings locations, so concurrent `vibe-tests` processes under `ctest -j` can collide (JUCE temp-file assertions seen in T-007 review). Give every test process its own directory (e.g. a unique temp root per process, used for Tracktion settings and temp files) and run the suite in parallel in CI.
+- Acceptance:
+  - [ ] AC1: `ctest --preset linux-debug -j8 --repeat until-fail:20` passes with no JUCE assertion (command output)
+  - [ ] AC2: No test writes outside the system temp directory (tester checks `$HOME` and the repo for new files after a full run)
+  - [ ] AC3: CI runs ctest with parallelism ≥ 2 (workflow file inspection + green run URL)

@@ -2,6 +2,7 @@
   "name": "project.get",
   "description": "Return the current project: tempo, time signature and tracks.",
   "undoable": false,
+  "mutates": false,
   "mcp": true,
   "params": {
     "type": "object",

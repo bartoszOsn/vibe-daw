@@ -4,10 +4,12 @@ include(Catch)
 
 add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
                           unit/OfflineRenderTests.cpp unit/CommandDispatcherTests.cpp
-                          unit/GoldenCompareTests.cpp support/GoldenCompare.cpp
+                          unit/GoldenCompareTests.cpp unit/JsonRpcTests.cpp
+                          unit/RpcServerTests.cpp support/GoldenCompare.cpp
                           support/JuceAssertionListener.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain
+# ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
+target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
                                          juce::juce_recommended_warning_flags)
 target_compile_definitions(vibe-tests PRIVATE VIBE_EXPECTED_VERSION="${PROJECT_VERSION}"
                                               VIBE_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/goldens")
@@ -35,3 +37,12 @@ add_test(NAME "T-006 AC1 vibe-engine --headless stays alive and exits cleanly"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_headless.py"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-006 AC1 vibe-engine --headless stays alive and exits cleanly" PROPERTIES TIMEOUT 60)
+
+# T-007: JSON-RPC over WebSocket against a real `vibe-engine --headless --port 0` (Python 3 standard
+# library client, tests/rpc/wsclient.py), including Host/Origin policy, message size and stalled-client
+# limits. Can also be run directly:
+#   python3 tests/rpc/test_rpc_server.py build/linux-debug/bin/vibe-engine
+add_test(NAME "T-007 RPC server integration (AC1 AC2 AC3)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_rpc_server.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-007 RPC server integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 120)

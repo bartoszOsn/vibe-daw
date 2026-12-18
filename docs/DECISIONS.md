@@ -88,3 +88,18 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 ## ADR-016: Golden render comparison (T-013)
 - Date: 2026-12-18 · PM approval: no (autonomous)
 - Decision: `tests/support/GoldenCompare` compares a render with `tests/goldens/<name>.wav`: equal only if sample rate, channels and length match, no NaN/Inf, max abs sample diff ≤ 1e-4 and RMS of the difference ≤ -85 dBFS (margin above 16-bit LSB). Missing/differing goldens are (re)written only with `VIBE_UPDATE_GOLDENS=1` exactly; a matching golden is never rewritten; non-finite renders are never recorded; unsafe names rejected. Goldens small (16-bit, short, mono where possible), `*.wav binary` in .gitattributes.
+
+## ADR-017: T-003 merged before final verification
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Context: T-003 AC2 can only be observed on runs of `develop` itself.
+- Decision: CI tasks are reviewed, then merged to develop with status still `in_progress`; the tester verifies the develop and `workflow_dispatch` runs afterwards and only then is the task marked done. A follow-up made dependency fetching robust: `vibe_fetch_git_commit()` fetches each dependency with `git fetch --depth 1 <repo> <sha>` (3 retries, HEAD verified, cached at `<CPM_SOURCE_CACHE>/<name>/git-<sha12>`); CI retries configure up to 3 times. Windows CI uses a Ninja + MSVC preset with /Z7 for ccache. Actions pinned to major tags. JUCE pin 19edd538 is 8.0.6+19 commits (not a tag).
+
+## ADR-018: WebSocket JSON-RPC server (T-007)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Decision: IXWebSocket v11.4.6 (BSD-3, commit 2efe037c, no TLS/zlib). Server binds 127.0.0.1, default port 7653, `--port 0` = ephemeral, prints `VIBE_RPC_PORT=<n>`. Peers must be loopback; Host must be localhost/127.0.0.1/[::1]; Origin absent or localhost-like (to be narrowed to the app's own origins in T-011/T-012). JSON-RPC 2.0: -32700/-32600 (batches rejected)/-32601/-32602/-32603, -32001 no_project, -32002 not_implemented, `error.data.code` = dispatcher code. Requests are queued and run one at a time on the message thread (re-entrancy guard for nested render loops). Each client has its own sender thread and bounded outbound queue (8 MiB → close 1008); inbound messages > 4 MiB → 1009; ≤ 1024 pending requests / 32 MiB per client. Every connection is closed at most once. Schema gains a required `mutates` flag and `schema/notifications/`; `project.changed` = `{cause, version, project?}` after every successful mutating command. Headless engine starts with an empty project.
+- Consequence: IXWebSocket buffers a whole frame before the size check. On Windows, tests check only that the engine exits after terminate().
+
+## ADR-019: Tests must not share temp/settings files across processes
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Context: review of T-007 saw rare JUCE temp-file assertions when several `vibe-tests` processes run in parallel (`ctest -j`), from tests/support/TestEngine.h.
+- Decision: follow-up task T-018 gives every test process its own temp/settings directory.

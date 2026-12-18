@@ -21,7 +21,8 @@ def run_once(exe: str, alive_seconds: float, sig: int, env: dict) -> bool:
     name = signal.Signals(sig).name
     print(f"--- {name}: starting {exe} --headless")
     proc = subprocess.Popen(
-        [exe, "--headless"],
+        # --port 0: an ephemeral RPC port, so parallel test runs never collide on the default port.
+        [exe, "--headless", "--port", "0"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         env=env,

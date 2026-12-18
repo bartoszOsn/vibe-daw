@@ -22,6 +22,7 @@ def command(name: str, params: dict | None = None, result: dict | None = None, *
         "name": name,
         "description": f"{name} command",
         "undoable": True,
+        "mutates": True,
         "mcp": False,
         "params": params or {"type": "object", "properties": {}, "additionalProperties": False},
         "result": result or {"type": "object", "properties": {}, "additionalProperties": False},
@@ -38,6 +39,7 @@ class Workspace:
         self.root = Path(self._tmp.name)
         (self.root / "commands").mkdir()
         (self.root / "types").mkdir()
+        (self.root / "notifications").mkdir()
 
     def add(self, rel: str, data: dict) -> Path:
         path = self.root / rel
@@ -45,7 +47,9 @@ class Workspace:
         return path
 
     def parse(self) -> gen.Model:
-        return gen.parse_commands(sorted((self.root / "commands").glob("*.json")))
+        return gen.parse_commands(
+            sorted((self.root / "commands").glob("*.json")), sorted((self.root / "notifications").glob("*.json"))
+        )
 
     def close(self) -> None:
         self._tmp.cleanup()
@@ -147,12 +151,13 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(model.commands[0].result_schema["properties"], {"x": {"type": "string"}})
 
     def test_registry_metadata(self) -> None:
-        self.ws.add("commands/b.two.json", command("b.two", undoable=False, mcp=True))
+        self.ws.add("commands/b.two.json", command("b.two", undoable=False, mutates=False, mcp=True))
         self.ws.add("commands/a.one.json", command("a.one"))
         model = self.ws.parse()
         header = gen.generate_cpp_header(model)
-        self.assertIn('CommandInfo{"a.one", "a.one command", true, false},', header)
-        self.assertIn('CommandInfo{"b.two", "b.two command", false, true},', header)
+        self.assertIn('CommandInfo{"a.one", "a.one command", true, true, false},', header)
+        self.assertIn('CommandInfo{"b.two", "b.two command", false, false, true},', header)
+        self.assertIn("static constexpr bool mutates = false;", header)
         self.assertIn("using All = std::tuple<AOne, BTwo>;", header)
         ts = gen.generate_ts(model)
         self.assertIn('export const commandNames = ["a.one", "b.two"] as const', ts)
@@ -276,6 +281,8 @@ int main()
             "invalid command name": ("commands/Bad.json", command("Bad")),
             "unknown key": ("commands/x.y.json", command("x.y", extra=1)),
             "'undoable' is required": ("commands/x.y.json", {k: v for k, v in command("x.y").items() if k != "undoable"}),
+            "'mutates' is required": ("commands/x.y.json", {k: v for k, v in command("x.y").items() if k != "mutates"}),
+            "undoable command must have 'mutates'": ("commands/x.y.json", command("x.y", mutates=False)),
             "unsupported keyword": (
                 "commands/x.y.json",
                 command("x.y", params={"type": "object", "properties": {"a": {"type": "string", "pattern": "x"}}}),
@@ -325,6 +332,77 @@ int main()
 
         self.ws.add("commands/bad.json", {"name": 1})
         self.assertEqual(gen.main(args), 1)
+
+
+def notification(name: str, params: dict | None = None, **extra: object) -> dict:
+    data = {
+        "name": name,
+        "description": f"{name} notification",
+        "params": params or {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]},
+    }
+    data.update(extra)
+    return data
+
+
+class NotificationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ws = Workspace()
+        self.ws.add("commands/a.b.json", command("a.b"))
+
+    def tearDown(self) -> None:
+        self.ws.close()
+
+    def test_notification_types_are_generated(self) -> None:
+        self.ws.add("types/Thing.json", {"title": "Thing", "type": "object", "properties": {"x": {"type": "string"}}})
+        self.ws.add(
+            "notifications/thing.changed.json",
+            notification(
+                "thing.changed",
+                {"type": "object", "properties": {"thing": {"$ref": "../types/Thing.json"}}, "required": ["thing"]},
+            ),
+        )
+        self.ws.add("notifications/other.ref.json", notification("other.ref", {"$ref": "../types/Thing.json"}))
+        model = self.ws.parse()
+        self.assertEqual([n.name for n in model.notifications], ["other.ref", "thing.changed"])
+        header = gen.generate_cpp_header(model)
+        self.assertIn("struct ThingChangedParams", header)
+        self.assertIn('static constexpr std::string_view name = "thing.changed";', header)
+        self.assertIn("using Params = ::vibe::schema::ThingChangedParams;", header)
+        self.assertIn("using OtherRefParams = Thing;", header)
+        ts = gen.generate_ts(model)
+        self.assertIn('"thing.changed": { params: ThingChangedParams };', ts)
+        self.assertIn("export type OtherRefParams = Thing;", ts)
+        self.assertIn("export const notificationRegistry", ts)
+        self.assertNotIn('"$ref"', ts)
+
+    def test_notification_errors(self) -> None:
+        cases = {
+            "same name as a command": ("notifications/a.b.json", notification("a.b")),
+            "unknown key": ("notifications/x.y.json", notification("x.y", mutates=True)),
+            "file name must be": ("notifications/x.y.json", notification("x.z")),
+            "'params' is required": ("notifications/x.y.json", {"name": "x.y", "description": "d"}),
+            "must be an object type": ("notifications/x.y.json", notification("x.y", {"type": "string"})),
+        }
+        for message, (rel, data) in cases.items():
+            with self.subTest(message=message):
+                ws = Workspace()
+                try:
+                    ws.add("commands/a.b.json", command("a.b"))
+                    ws.add(rel, data)
+                    with self.assertRaises(gen.SchemaError) as ctx:
+                        ws.parse()
+                    self.assertIn(message, str(ctx.exception))
+                finally:
+                    ws.close()
+
+    def test_main_reads_notifications_from_input_list(self) -> None:
+        cmd = self.ws.root / "commands" / "a.b.json"
+        note = self.ws.add("notifications/x.y.json", notification("x.y"))
+        listing = self.ws.root / "inputs.txt"
+        listing.write_text(f"{cmd}\n{note}\n", encoding="utf-8")
+        out = self.ws.root / "out"
+        self.assertEqual(gen.main(["--input-list", str(listing), "--ts-out", str(out)]), 0)
+        self.assertIn('"x.y": { params: XYParams };', (out / "commands.ts").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

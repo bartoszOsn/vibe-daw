@@ -5,6 +5,9 @@ import {
   type CommandName,
   type CommandParams,
   type CommandResult,
+  notificationRegistry,
+  type NotificationName,
+  type NotificationParams,
   type Project,
   type ProjectNewParams,
 } from "../index.js";
@@ -34,4 +37,15 @@ const empty: ProjectNewParams = {};
 assertType<Equal<CommandResult<"project.get">, Project>>();
 assertType<Equal<(typeof commandNames)[number], CommandName>>();
 export const registryCheck: boolean =
-  commandRegistry["project.get"].name === "project.get" && !commandRegistry["project.get"].undoable && !!empty;
+  commandRegistry["project.get"].name === "project.get" &&
+  !commandRegistry["project.get"].undoable &&
+  !commandRegistry["project.get"].mutates &&
+  commandRegistry["project.new"].mutates &&
+  !!empty;
+
+// Engine -> client notifications are typed from schema/notifications.
+assertType<Equal<NotificationName, "project.changed">>();
+export function onNotification(method: NotificationName, params: NotificationParams<"project.changed">): number {
+  const tracks = params.project?.tracks.length ?? 0;
+  return notificationRegistry[method].name.length + params.version + tracks + params.cause.length;
+}

@@ -14,7 +14,11 @@ target_sources(
           analysis/OfflineRender.cpp
           model/Project.cpp
           commands/CommandDispatcher.cpp
-          commands/CoreCommands.cpp)
+          commands/CoreCommands.cpp
+          rpc/ConnectionPolicy.cpp
+          rpc/JsonRpc.cpp
+          rpc/RpcServer.cpp
+          rpc/WebSocketTransport.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -36,6 +40,7 @@ target_link_libraries(
           juce::juce_audio_utils
           juce::juce_dsp
           juce::juce_osc
+          ixwebsocket::ixwebsocket
   PUBLIC juce::juce_recommended_config_flags vibe::schema)
 
 target_compile_definitions(

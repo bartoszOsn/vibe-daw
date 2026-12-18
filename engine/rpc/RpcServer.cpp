@@ -1,0 +1,143 @@
+#include "vibe/rpc/RpcServer.h"
+
+#include "WebSocketTransport.h"
+#include "vibe/rpc/JsonRpc.h"
+
+namespace vibe::rpc
+{
+namespace
+{
+constexpr const char* loopbackHost = "127.0.0.1";
+}
+
+RpcServer::RpcServer (commands::CommandDispatcher& dispatcherToUse, RpcServerOptions optionsToUse)
+    : dispatcher (dispatcherToUse)
+    , options (optionsToUse)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+}
+
+RpcServer::~RpcServer()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    stop();
+}
+
+std::optional<std::string> RpcServer::start()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    if (transport != nullptr)
+        return std::string ("RPC server already started");
+
+    auto newTransport = std::make_unique<WebSocketTransport> (
+        loopbackHost, options.port, TransportLimits{options.maxIncomingMessageBytes, options.maxOutgoingQueueBytes},
+        WebSocketTransport::Callbacks{[this] (ClientId client, std::string message)
+                                      { return enqueue (client, std::move (message)); }});
+
+    if (auto error = newTransport->start())
+        return "cannot listen on " + std::string (loopbackHost) + ":" + std::to_string (options.port) + ": " + *error;
+
+    transport = std::move (newTransport);
+    return std::nullopt;
+}
+
+void RpcServer::stop()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    // Joins the network threads first, so nothing is enqueued afterwards.
+    transport.reset();
+    cancelPendingUpdate();
+
+    const std::lock_guard lock (queueMutex);
+    queue.clear();
+    pendingTotals.clear();
+}
+
+int RpcServer::port() const noexcept
+{
+    return transport != nullptr ? transport->port() : 0;
+}
+
+std::size_t RpcServer::clientCount() const
+{
+    return transport != nullptr ? transport->clientCount() : 0;
+}
+
+bool RpcServer::enqueue (std::uint64_t client, std::string message)
+{
+    {
+        const std::lock_guard lock (queueMutex);
+        auto& totals = pendingTotals[client];
+        if (totals.count >= options.maxPendingRequestsPerClient ||
+            totals.bytes + message.size() > options.maxPendingRequestBytesPerClient)
+        {
+            if (totals.count == 0)
+                pendingTotals.erase (client);
+            return false;
+        }
+
+        ++totals.count;
+        totals.bytes += message.size();
+        queue.push_back (PendingRequest{client, std::move (message)});
+    }
+    triggerAsyncUpdate();
+    return true;
+}
+
+void RpcServer::handleAsyncUpdate()
+{
+    processQueue();
+}
+
+void RpcServer::processQueue()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    // Re-entered from a nested dispatch loop (a command such as an offline render is still running):
+    // leave the queue alone; the outer call continues with it once that command has finished.
+    if (processing)
+        return;
+
+    processing = true;
+
+    for (;;)
+    {
+        std::optional<PendingRequest> request;
+        {
+            const std::lock_guard lock (queueMutex);
+            if (queue.empty())
+                break;
+            request = std::move (queue.front());
+            queue.pop_front();
+
+            if (const auto totals = pendingTotals.find (request->client); totals != pendingTotals.end())
+            {
+                totals->second.bytes -= request->message.size();
+                if (--totals->second.count == 0)
+                    pendingTotals.erase (totals);
+            }
+        }
+
+        auto outcome = handleJsonRpcMessage (request->message, dispatcher);
+
+        // stop() may have been called by a command (e.g. a future shutdown command) or from a nested loop.
+        if (transport == nullptr)
+            break;
+
+        if (outcome.response.has_value())
+            transport->send (request->client, std::move (*outcome.response));
+
+        if (outcome.projectChanged)
+        {
+            ++version;
+            if (auto notification = makeProjectChangedNotification (dispatcher, outcome.method, version);
+                !notification.empty())
+                transport->broadcast (std::move (notification));
+        }
+    }
+
+    processing = false;
+}
+} // namespace vibe::rpc

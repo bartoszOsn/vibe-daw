@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-18
-- Phase: M0 in progress (6/14 M0 tasks done).
-- In progress: T-003, T-007
+- Phase: M0 in progress (7/15 M0 tasks done).
+- In progress: T-003 (merged; waiting for develop CI verification, ADR-017)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: T-003 (CI) and T-007 (RPC server), then T-008, T-009, T-014.
+- Next step: verify T-003 CI runs; then T-008 + T-009, then T-010, T-011, T-014, T-018.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -29,6 +29,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-18 — T-007 done: WebSocket JSON-RPC server with project.changed (ADR-018). T-003 merged, verification pending (ADR-017). New task T-018 (ADR-019). ~2 h pause from a usage limit.
 - 2026-12-18 — T-013 done: golden WAV comparison helper (ADR-016).
 - 2026-12-18 — T-005 done: command dispatcher, project.new/get, edit.undo/redo (ADR-015).
 - 2026-12-18 — T-004 done: command schema + Python codegen to C++/TS (ADR-013).

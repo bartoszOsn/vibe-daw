@@ -1,0 +1,112 @@
+#pragma once
+
+#include "vibe/commands/CommandDispatcher.h"
+
+#include <juce_events/juce_events.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+
+namespace vibe::rpc
+{
+class WebSocketTransport;
+
+/** Default TCP port of the engine's RPC server. */
+inline constexpr int defaultRpcPort = 7653;
+
+struct RpcServerOptions
+{
+    /** TCP port; 0 picks a free ephemeral port (read it back with RpcServer::port()). */
+    int port = defaultRpcPort;
+
+    /** Larger incoming messages close the connection with 1009. */
+    std::size_t maxIncomingMessageBytes = 4 * 1024 * 1024;
+
+    /** Unsent outgoing data per client; a client that stops reading is closed with 1008 beyond this. */
+    std::size_t maxOutgoingQueueBytes = 8 * 1024 * 1024;
+
+    /** Requests of one client waiting for the message thread; one more closes the client with 1008. */
+    std::size_t maxPendingRequestsPerClient = 1024;
+
+    /** Bytes of those waiting requests; exceeding it also closes the client with 1008. */
+    std::size_t maxPendingRequestBytesPerClient = 32 * 1024 * 1024;
+};
+
+/**
+    Exposes the command layer as JSON-RPC 2.0 over WebSocket on 127.0.0.1 (docs/ARCHITECTURE.md §1, §3).
+
+    - Binds to 127.0.0.1 only; connections from non-loopback peers or disallowed browser origins are
+      closed (vibe/rpc/ConnectionPolicy.h).
+    - Protocol and error codes: vibe/rpc/JsonRpc.h. One JSON-RPC request per WebSocket text message.
+    - Limits (RpcServerOptions): incoming message size, requests waiting per client, and unsent outgoing
+      data per client. Responses and notifications are queued per client and written by a sender thread,
+      so a client that stops reading never blocks the message thread; it is closed when its queue is full.
+    - After every successful command whose schema has `mutates: true`, a `project.changed` notification
+      (schema/notifications/project.changed.json) is sent to all connected clients, after the response to
+      the client that sent the command.
+
+    Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
+    strictly one at a time in arrival order: a command that spins a nested dispatch loop
+    (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
+    Construct, start, stop and destroy on the message thread.
+*/
+class RpcServer final : private juce::AsyncUpdater
+{
+public:
+    RpcServer (commands::CommandDispatcher& dispatcher, RpcServerOptions options = {});
+    ~RpcServer() override;
+
+    RpcServer (const RpcServer&) = delete;
+    RpcServer& operator= (const RpcServer&) = delete;
+
+    /** Starts listening. Returns an error message (e.g. port in use) on failure. */
+    [[nodiscard]] std::optional<std::string> start();
+
+    /** Closes all connections and stops listening; queued requests are dropped. */
+    void stop();
+
+    /** The listening port (the actual one if options.port was 0); 0 when not listening. */
+    [[nodiscard]] int port() const noexcept;
+
+    /** Number of accepted, connected clients. Thread-safe. */
+    [[nodiscard]] std::size_t clientCount() const;
+
+    /** Number of project.changed notifications broadcast so far (= the latest `version`). */
+    [[nodiscard]] std::uint64_t projectVersion() const noexcept { return version; }
+
+private:
+    struct PendingRequest
+    {
+        std::uint64_t client;
+        std::string message;
+    };
+
+    void handleAsyncUpdate() override;
+    /** Network thread: queues a request; false if the client exceeded its pending-request limits. */
+    bool enqueue (std::uint64_t client, std::string message);
+    void processQueue();
+
+    commands::CommandDispatcher& dispatcher;
+    RpcServerOptions options;
+    std::unique_ptr<WebSocketTransport> transport;
+
+    struct PendingTotals
+    {
+        std::size_t count = 0;
+        std::size_t bytes = 0;
+    };
+
+    std::mutex queueMutex;
+    std::deque<PendingRequest> queue;                     // guarded by queueMutex
+    std::map<std::uint64_t, PendingTotals> pendingTotals; // per client, guarded by queueMutex
+
+    bool processing = false;   // message thread only
+    std::uint64_t version = 0; // message thread only
+};
+} // namespace vibe::rpc

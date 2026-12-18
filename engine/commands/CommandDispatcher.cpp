@@ -88,7 +88,10 @@ CommandDispatcher::~CommandDispatcher()
 bool CommandDispatcher::addHandler (CommandSpec spec, Handler handler)
 {
     if (spec.undoable)
+    {
         spec.project = ProjectRequirement::required; // undo history lives in the project's Edit
+        spec.mutates = true;                         // an undo step is a change
+    }
 
     auto name = spec.name;
     const auto [it, inserted] = handlers.try_emplace (std::move (name), Entry{std::move (spec), std::move (handler)});
@@ -106,6 +109,12 @@ bool CommandDispatcher::registerCustomCommand (CommandSpec spec, Handler handler
 bool CommandDispatcher::hasHandler (std::string_view method) const
 {
     return handlers.find (method) != handlers.end();
+}
+
+bool CommandDispatcher::isMutating (std::string_view method) const
+{
+    const auto it = handlers.find (method);
+    return it != handlers.end() && it->second.spec.mutates;
 }
 
 std::vector<std::string> CommandDispatcher::registeredCommands() const

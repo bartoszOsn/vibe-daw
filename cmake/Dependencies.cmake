@@ -147,3 +147,27 @@ CPMAddPackage(
   SOURCE_DIR "${_vibe_nlohmann_json_dir}"
   EXCLUDE_FROM_ALL YES
   OPTIONS "JSON_BuildTests OFF" "JSON_Install OFF")
+
+# IXWebSocket (BSD-3-Clause, GPLv3-compatible) for the engine's localhost WebSocket JSON-RPC server
+# (engine/rpc). Pinned to tag v11.4.6 (commit below). Built without TLS and without zlib
+# (no permessage-deflate): the server only listens on 127.0.0.1, so neither is needed and the
+# build has no extra system dependencies on Windows/macOS/Linux.
+set(VIBE_IXWEBSOCKET_COMMIT "2efe037c9cc96fd536774f17bdb5215161ee5087") # v11.4.6
+vibe_fetch_git_commit(ixwebsocket https://github.com/machinezone/IXWebSocket.git ${VIBE_IXWEBSOCKET_COMMIT}
+                      _vibe_ixwebsocket_dir)
+CPMAddPackage(
+  NAME ixwebsocket
+  VERSION 11.4.6
+  SOURCE_DIR "${_vibe_ixwebsocket_dir}"
+  EXCLUDE_FROM_ALL YES
+  OPTIONS "USE_TLS OFF" "USE_ZLIB OFF" "USE_WS OFF" "USE_TEST OFF" "BUILD_DEMO OFF"
+          "IXWEBSOCKET_INSTALL OFF" "BUILD_SHARED_LIBS OFF")
+if(TARGET ixwebsocket)
+  set_target_properties(ixwebsocket PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  # Third-party code: its warnings (e.g. unused parameters in the zlib-less stubs) are not ours to fix.
+  if(MSVC)
+    target_compile_options(ixwebsocket PRIVATE /W0)
+  else()
+    target_compile_options(ixwebsocket PRIVATE -w)
+  endif()
+endif()

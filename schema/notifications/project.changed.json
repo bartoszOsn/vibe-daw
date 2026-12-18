@@ -1,0 +1,24 @@
+{
+  "name": "project.changed",
+  "description": "Sent by the engine to every connected client after a command that mutates project state succeeded (whoever sent it: UI, MCP or a script).",
+  "params": {
+    "type": "object",
+    "properties": {
+      "cause": {
+        "description": "Name of the command that changed the project, e.g. project.new or edit.undo.",
+        "type": "string"
+      },
+      "version": {
+        "description": "Project state version: starts at 0 when the engine starts and increases by 1 with every change, so clients can detect missed notifications.",
+        "type": "integer",
+        "minimum": 1
+      },
+      "project": {
+        "description": "Snapshot of the project after the change (same as the project.get result); absent if no project is open.",
+        "$ref": "../types/Project.json"
+      }
+    },
+    "required": ["cause", "version"],
+    "additionalProperties": false
+  }
+}

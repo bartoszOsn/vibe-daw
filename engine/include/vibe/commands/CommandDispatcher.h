@@ -51,6 +51,9 @@ struct CommandSpec
     std::string name;
     bool undoable = false;
     ProjectRequirement project = ProjectRequirement::required;
+    /** True if the command can change project state (schema flag `mutates`; implied by undoable). After a
+        successful mutating command the RPC server broadcasts `project.changed`. */
+    bool mutates = false;
 };
 
 /**
@@ -96,7 +99,7 @@ public:
                           ProjectRequirement requirement = ProjectRequirement::required)
     {
         [[maybe_unused]] const bool added =
-            addHandler (CommandSpec{std::string (Cmd::name), Cmd::undoable, requirement},
+            addHandler (CommandSpec{std::string (Cmd::name), Cmd::undoable, requirement, Cmd::mutates},
                         [fn = std::move (handler)] (CommandContext& context, const nlohmann::json& params)
                         {
                             const auto typedParams = params.template get<typename Cmd::Params>();
@@ -112,6 +115,9 @@ public:
 
     /** True if a handler is registered for `method`. */
     [[nodiscard]] bool hasHandler (std::string_view method) const;
+
+    /** True if `method` is a registered command that can change project state (CommandSpec::mutates). */
+    [[nodiscard]] bool isMutating (std::string_view method) const;
 
     /** Names of all registered commands, sorted. */
     [[nodiscard]] std::vector<std::string> registeredCommands() const;

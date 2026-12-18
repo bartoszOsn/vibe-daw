@@ -29,7 +29,8 @@ COMMAND_NAME_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$")
 PROPERTY_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 TYPE_NAME_RE = re.compile(r"^[A-Z][a-zA-Z0-9]*$")
 
-COMMAND_KEYS = {"$schema", "name", "description", "undoable", "mcp", "params", "result"}
+COMMAND_KEYS = {"$schema", "name", "description", "undoable", "mutates", "mcp", "params", "result"}
+NOTIFICATION_KEYS = {"$schema", "name", "description", "params"}
 SCHEMA_KEYS = {
     "$schema", "$id", "$comment", "$ref", "title", "description", "type", "properties", "required",
     "additionalProperties", "items", "enum", "minimum", "maximum", "default", "examples",
@@ -55,9 +56,10 @@ CPP_KEYWORDS = {
 # not take one of these names.
 RESERVED_TYPE_NAMES = {
     # C++
-    "SchemaError", "CommandInfo", "All",
+    "SchemaError", "CommandInfo", "All", "notificationRegistry",
     # TypeScript
-    "CommandMap", "CommandName", "CommandParams", "CommandResult", "JsonSchema", "Record", "ReadonlyArray",
+    "CommandMap", "CommandName", "CommandParams", "CommandResult", "JsonSchema", "NotificationMap",
+    "NotificationName", "NotificationParams", "NotificationInfo", "Record", "ReadonlyArray",
     "Readonly", "Array", "Object", "String", "Number", "Boolean", "Symbol", "Error", "JSON",
 }
 
@@ -122,6 +124,7 @@ class Command:
     name: str
     description: str
     undoable: bool
+    mutates: bool
     mcp: bool
     params: TopLevel
     result: TopLevel
@@ -134,8 +137,23 @@ class Command:
 
 
 @dataclass
+class Notification:
+    """An engine -> client notification (JSON-RPC notification without id), e.g. project.changed."""
+
+    name: str
+    description: str
+    params: TopLevel
+    params_schema: dict
+
+    @property
+    def pascal(self) -> str:
+        return pascal_case(self.name)
+
+
+@dataclass
 class Model:
     commands: list[Command] = field(default_factory=list)
+    notifications: list[Notification] = field(default_factory=list)
     # Named types (objects and enums) in dependency order: every type after the types it uses.
     named: list[EnumType | ObjectType] = field(default_factory=list)
 
@@ -346,9 +364,11 @@ class Parser:
         unknown = set(data) - COMMAND_KEYS
         if unknown:
             raise SchemaError(f"{where}: unknown key(s) {sorted(unknown)}")
-        for key, kind in (("name", str), ("description", str), ("undoable", bool), ("mcp", bool)):
+        for key, kind in (("name", str), ("description", str), ("undoable", bool), ("mutates", bool), ("mcp", bool)):
             if not isinstance(data.get(key), kind):
                 raise SchemaError(f"{where}: '{key}' is required and must be a {kind.__name__}")
+        if data["undoable"] and not data["mutates"]:
+            raise SchemaError(f"{where}: an undoable command must have 'mutates': true")
         for key in ("params", "result"):
             if key not in data:
                 raise SchemaError(f"{where}: '{key}' is required")
@@ -374,6 +394,7 @@ class Parser:
                 name=name,
                 description=data["description"],
                 undoable=data["undoable"],
+                mutates=data["mutates"],
                 mcp=data["mcp"],
                 params=params,
                 result=result,
@@ -383,12 +404,52 @@ class Parser:
         )
 
 
-def parse_commands(paths: list[Path]) -> Model:
+    def add_notification(self, path: Path) -> None:
+        data = load_json(path)
+        where = path.name
+        unknown = set(data) - NOTIFICATION_KEYS
+        if unknown:
+            raise SchemaError(f"{where}: unknown key(s) {sorted(unknown)}")
+        for key in ("name", "description"):
+            if not isinstance(data.get(key), str):
+                raise SchemaError(f"{where}: '{key}' is required and must be a str")
+        if "params" not in data:
+            raise SchemaError(f"{where}: 'params' is required")
+        name = data["name"]
+        if not COMMAND_NAME_RE.match(name):
+            raise SchemaError(f"{where}: invalid notification name '{name}' (expected e.g. 'project.changed')")
+        if path.name != f"{name}.json":
+            raise SchemaError(f"{where}: file name must be '{name}.json'")
+        if any(c.name == name for c in self.model.commands):
+            raise SchemaError(f"{where}: notification '{name}' has the same name as a command")
+        if any(n.name == name for n in self.model.notifications):
+            raise SchemaError(f"{where}: duplicate notification '{name}'")
+        pascal = pascal_case(name)
+        if pascal in RESERVED_TYPE_NAMES:
+            raise SchemaError(f"{where}: notification name '{name}' maps to '{pascal}', which is reserved by the generated code")
+        params = self._top_level(data["params"], pascal + "Params", path, f"{where}:params")
+        if params.alias:
+            if params.name in self._names:
+                raise SchemaError(f"{where}: type name '{params.name}' is defined more than once")
+            self._names[params.name] = params
+        self.model.notifications.append(
+            Notification(
+                name=name,
+                description=data["description"],
+                params=params,
+                params_schema=self.resolved_schema(data["params"], path),
+            )
+        )
+
+def parse_commands(paths: list[Path], notification_paths: list[Path] | None = None) -> Model:
     parser = Parser()
     for p in sorted(paths, key=lambda p: p.name):
         parser.add_command(p)
     if not parser.model.commands:
         raise SchemaError("no command files given")
+    for p in sorted(notification_paths or [], key=lambda p: p.name):
+        parser.add_notification(p)
+    parser.model.notifications.sort(key=lambda n: n.name.encode("utf-8"))
     # The registries are sorted by command name (bytewise, like std::string_view::operator<), which is
     # not the file name order when one name is a dotted prefix of another ('a.b.json' > 'a.b.c.json').
     parser.model.commands.sort(key=lambda c: c.name.encode("utf-8"))
@@ -502,6 +563,7 @@ def generate_cpp_header(model: Model) -> str:
         out.append("")
 
     aliases = [top for c in model.commands for top in (c.params, c.result) if top.alias]
+    aliases += [n.params for n in model.notifications if n.params.alias]
     if aliases:
         for top in aliases:
             out.append(f"using {top.name} = {top.target.name};")
@@ -515,6 +577,7 @@ def generate_cpp_header(model: Model) -> str:
             "{",
             f"    static constexpr std::string_view name = {cpp_string(c.name)};",
             f"    static constexpr bool undoable = {str(c.undoable).lower()};",
+            f"    static constexpr bool mutates = {str(c.mutates).lower()};",
             f"    static constexpr bool mcp = {str(c.mcp).lower()};",
             f"    using Params = ::vibe::schema::{c.params.name};",
             f"    using Result = ::vibe::schema::{c.result.name};",
@@ -525,6 +588,18 @@ def generate_cpp_header(model: Model) -> str:
     out.append(f"using All = std::tuple<{', '.join(c.pascal for c in model.commands)}>;")
     out += ["} // namespace commands", ""]
 
+    out += ["/** Engine -> client notifications (JSON-RPC notifications, no id). */", "namespace notifications", "{"]
+    for n in model.notifications:
+        out += doc_comment(n.description)
+        out += [
+            f"struct {n.pascal}",
+            "{",
+            f"    static constexpr std::string_view name = {cpp_string(n.name)};",
+            f"    using Params = ::vibe::schema::{n.params.name};",
+            "};",
+        ]
+    out += ["} // namespace notifications", ""]
+
     out += [
         "/** Runtime metadata of a command. */",
         "struct CommandInfo",
@@ -532,6 +607,8 @@ def generate_cpp_header(model: Model) -> str:
         "    std::string_view name;",
         "    std::string_view description;",
         "    bool undoable;",
+        "    /** True if the command can change project state (undoable commands always do). */",
+        "    bool mutates;",
         "    bool mcp;",
         "};",
         "",
@@ -541,7 +618,7 @@ def generate_cpp_header(model: Model) -> str:
     for c in model.commands:
         out.append(
             f"    CommandInfo{{{cpp_string(c.name)}, {cpp_string(c.description)}, "
-            f"{str(c.undoable).lower()}, {str(c.mcp).lower()}}},"
+            f"{str(c.undoable).lower()}, {str(c.mutates).lower()}, {str(c.mcp).lower()}}},"
         )
     out += [
         "}};",
@@ -868,6 +945,9 @@ def generate_ts(model: Model) -> str:
         for top in (c.params, c.result):
             if top.alias:
                 out.append(f"export type {top.name} = {top.target.name};")
+    for n in model.notifications:
+        if n.params.alias:
+            out.append(f"export type {n.params.name} = {n.params.target.name};")
     out.append("")
 
     out += ["/** Maps each command (JSON-RPC method) to its params and result types. */", "export interface CommandMap {"]
@@ -889,6 +969,7 @@ def generate_ts(model: Model) -> str:
         "  readonly name: N;",
         "  readonly description: string;",
         "  readonly undoable: boolean;",
+        "  readonly mutates: boolean;",
         "  readonly mcp: boolean;",
         "  readonly paramsSchema: JsonSchema;",
         "  readonly resultSchema: JsonSchema;",
@@ -905,10 +986,43 @@ def generate_ts(model: Model) -> str:
         out.append(f"    name: {json.dumps(c.name)},")
         out.append(f"    description: {json.dumps(c.description)},")
         out.append(f"    undoable: {str(c.undoable).lower()},")
+        out.append(f"    mutates: {str(c.mutates).lower()},")
         out.append(f"    mcp: {str(c.mcp).lower()},")
         for key, schema in (("paramsSchema", c.params_schema), ("resultSchema", c.result_schema)):
             text = json.dumps(schema, indent=2, ensure_ascii=False).replace("\n", "\n    ")
             out.append(f"    {key}: {text},")
+        out.append("  },")
+    out += ["};", ""]
+
+    out += [
+        "/** Maps each engine -> client notification (JSON-RPC notification method) to its params type. */",
+        "export interface NotificationMap {",
+    ]
+    for n in model.notifications:
+        out += ts_doc(n.description, "  ")
+        out.append(f"  {json.dumps(n.name)}: {{ params: {n.params.name} }};")
+    out += [
+        "}",
+        "",
+        "export type NotificationName = keyof NotificationMap;",
+        'export type NotificationParams<N extends NotificationName> = NotificationMap[N]["params"];',
+        "",
+        "/** Runtime metadata of a notification. */",
+        "export interface NotificationInfo<N extends NotificationName = NotificationName> {",
+        "  readonly name: N;",
+        "  readonly description: string;",
+        "  readonly paramsSchema: JsonSchema;",
+        "}",
+        "",
+        "/** Metadata of every notification, keyed by name. */",
+        "export const notificationRegistry: { readonly [N in NotificationName]: NotificationInfo<N> } = {",
+    ]
+    for n in model.notifications:
+        out.append(f"  {json.dumps(n.name)}: {{")
+        out.append(f"    name: {json.dumps(n.name)},")
+        out.append(f"    description: {json.dumps(n.description)},")
+        text = json.dumps(n.params_schema, indent=2, ensure_ascii=False).replace("\n", "\n    ")
+        out.append(f"    paramsSchema: {text},")
         out.append("  },")
     out += ["};", ""]
     return "\n".join(out)
@@ -957,7 +1071,12 @@ def main(argv: list[str] | None = None) -> int:
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--schema-dir", type=Path, default=here.parent, help="schema/ directory (default: %(default)s)")
-    ap.add_argument("--input-list", type=Path, help="file listing command JSON files, one per line (default: glob)")
+    ap.add_argument(
+        "--input-list",
+        type=Path,
+        help="file listing command and notification JSON files, one per line; files in a directory named "
+        "'notifications' are notifications (default: glob commands/ and notifications/)",
+    )
     ap.add_argument("--cpp-out", type=Path, help="output directory for C++ (include/ and src/)")
     ap.add_argument("--ts-out", type=Path, help="output directory for TypeScript")
     ap.add_argument("--stamp", type=Path, help="file to write after successful generation")
@@ -967,12 +1086,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.input_list:
         lines = args.input_list.read_text(encoding="utf-8").splitlines()
-        paths = [Path(line.strip()) for line in lines if line.strip()]
+        listed = [Path(line.strip()) for line in lines if line.strip()]
+        paths = [p for p in listed if p.parent.name != "notifications"]
+        notification_paths = [p for p in listed if p.parent.name == "notifications"]
     else:
         paths = sorted((args.schema_dir / "commands").glob("*.json"))
+        notification_paths = sorted((args.schema_dir / "notifications").glob("*.json"))
 
     try:
-        model = parse_commands(paths)
+        model = parse_commands(paths, notification_paths)
     except SchemaError as e:
         print(f"schema codegen: error: {e}", file=sys.stderr)
         return 1

@@ -1,0 +1,77 @@
+#pragma once
+
+#include "vibe/commands/CommandDispatcher.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace vibe::rpc
+{
+/**
+    JSON-RPC 2.0 layer over the command dispatcher (no sockets; used by RpcServer and unit tests).
+
+    - `method` is the command name, `params` an object (by-name) or absent. Positional (array) params
+      are rejected by the dispatcher as invalid params.
+    - A request without an `id` member is a notification: the command runs, nothing is returned (not even
+      an error).
+    - Batch requests (a top-level JSON array) are not supported and answered with a single
+      invalid-request error (id null). Clients send one request per WebSocket message.
+
+    Error codes:
+    | code   | when                                                                  |
+    |--------|-----------------------------------------------------------------------|
+    | -32700 | message is not valid JSON                                             |
+    | -32600 | not a JSON-RPC 2.0 request object, or a batch                         |
+    | -32601 | dispatcher `unknown_command`                                          |
+    | -32602 | dispatcher `invalid_params`                                           |
+    | -32603 | dispatcher `internal_error`                                           |
+    | -32001 | dispatcher `no_project`                                               |
+    | -32002 | dispatcher `not_implemented`                                          |
+    Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
+    plus the dispatcher's error data fields (e.g. `path`).
+*/
+namespace errorCodes
+{
+inline constexpr int parseError = -32700;
+inline constexpr int invalidRequest = -32600;
+inline constexpr int methodNotFound = -32601;
+inline constexpr int invalidParams = -32602;
+inline constexpr int internalError = -32603;
+inline constexpr int noProject = -32001;
+inline constexpr int notImplemented = -32002;
+} // namespace errorCodes
+
+/** JSON-RPC error code of a dispatcher error code (see table above). */
+[[nodiscard]] int toJsonRpcErrorCode (commands::ErrorCode code) noexcept;
+
+/** Result of handling one incoming WebSocket text message. */
+struct JsonRpcOutcome
+{
+    /** Serialized response; empty for notifications (requests without id). */
+    std::optional<std::string> response;
+    /** The command that ran, if the message was a valid request. */
+    std::string method;
+    /** True if a command with `mutates` succeeded (the caller broadcasts project.changed). */
+    bool projectChanged = false;
+};
+
+/** Parses one JSON-RPC message, runs the command and builds the response. Never throws.
+    Message thread only (calls CommandDispatcher::dispatch). */
+[[nodiscard]] JsonRpcOutcome handleJsonRpcMessage (std::string_view message,
+                                                   commands::CommandDispatcher& dispatcher) noexcept;
+
+/**
+    Builds the `project.changed` notification (schema/notifications/project.changed.json) after `cause`
+    changed the project: `version` and, if a project is open, the `project.get` snapshot. Never throws;
+    returns an empty string only if serialization fails. Message thread only.
+*/
+[[nodiscard]] std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatcher,
+                                                          std::string_view cause, std::uint64_t version) noexcept;
+
+/** Serializes a JSON value for the wire; invalid UTF-8 is replaced instead of throwing. */
+[[nodiscard]] std::string serialize (const nlohmann::json& value);
+} // namespace vibe::rpc

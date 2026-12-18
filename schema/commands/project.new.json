@@ -2,6 +2,7 @@
   "name": "project.new",
   "description": "Replace the open project with a new empty project. Clears the undo history.",
   "undoable": false,
+  "mutates": true,
   "mcp": true,
   "params": {
     "type": "object",

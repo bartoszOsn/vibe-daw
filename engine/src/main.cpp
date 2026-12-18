@@ -1,14 +1,20 @@
 // vibe-engine: console entry point.
-//   --headless  run the engine without window or audio device until SIGINT/SIGTERM
-//               (the RPC server is added to this mode by a later task)
+//   --headless  run the engine without window or audio device until SIGINT/SIGTERM, serving the
+//               command layer as JSON-RPC 2.0 over WebSocket on 127.0.0.1 (engine/rpc)
+//   --port N    RPC port (default 7653); 0 picks a free port. The actual port is printed on stdout as a
+//               line "VIBE_RPC_PORT=<port>" once the server accepts connections.
 //   --version   print version information
 
 #include "vibe/EngineHost.h"
 #include "vibe/EngineInfo.h"
+#include "vibe/commands/CommandDispatcher.h"
+#include "vibe/rpc/RpcServer.h"
 
 #include <atomic>
+#include <charconv>
 #include <csignal>
 #include <iostream>
+#include <optional>
 #include <string_view>
 
 #if JUCE_MAC
@@ -55,7 +61,7 @@ private:
     }
 };
 
-int runHeadless()
+int runHeadless (int port)
 {
     if (std::signal (SIGINT, onTerminationSignal) == SIG_ERR || std::signal (SIGTERM, onTerminationSignal) == SIG_ERR)
     {
@@ -69,11 +75,29 @@ int runHeadless()
     const juce::ScopedJuceInitialiser_GUI juceInit;
 
     {
-        const vibe::EngineHost host;
+        vibe::EngineHost host;
+        vibe::commands::CommandDispatcher dispatcher (host.engine());
+        // Start with an empty project (like opening a new set), created through the command layer.
+        if (const auto created = dispatcher.dispatch ("project.new"); !created.ok())
+        {
+            std::cerr << "vibe-engine: cannot create the initial project: " << created.toJson().dump() << std::endl;
+            return 1;
+        }
+
+        vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{port});
+
+        if (const auto error = server.start())
+        {
+            std::cerr << "vibe-engine: " << *error << std::endl;
+            return 1;
+        }
+
         const SignalWatcher watcher;
 
         std::cout << "vibe-engine " << vibe::versionString() << ": headless engine running (no window, no audio device)"
                   << std::endl;
+        // Machine-readable line for tests and the MCP server (port discovery with --port 0).
+        std::cout << "VIBE_RPC_PORT=" << server.port() << std::endl;
 
         juce::MessageManager::getInstance()->runDispatchLoop();
 
@@ -86,15 +110,30 @@ int runHeadless()
 
 void printUsage()
 {
-    std::cout << "Usage: vibe-engine [--headless] [--version] [--help]\n"
+    std::cout << "Usage: vibe-engine [--headless [--port N]] [--version] [--help]\n"
                  "  --headless  run the engine without window or audio device (stop with SIGINT/SIGTERM)\n"
+                 "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
+                 "  --port N    RPC port (default "
+              << vibe::rpc::defaultRpcPort
+              << "; 0 = any free port, printed as VIBE_RPC_PORT=<port>)\n"
                  "  --version   print version information\n";
+}
+
+std::optional<int> parsePort (std::string_view text)
+{
+    int value = -1;
+    const auto* end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars (text.data(), end, value);
+    if (ec != std::errc() || ptr != end || value < 0 || value > 65535)
+        return std::nullopt;
+    return value;
 }
 } // namespace
 
 int main (int argc, char* argv[])
 {
     bool headless = false;
+    int port = vibe::rpc::defaultRpcPort;
 
     for (int i = 1; i < argc; ++i)
     {
@@ -118,13 +157,26 @@ int main (int argc, char* argv[])
             continue;
         }
 
+        if (arg == "--port")
+        {
+            const auto parsed = i + 1 < argc ? parsePort (argv[i + 1]) : std::nullopt;
+            if (!parsed.has_value())
+            {
+                std::cerr << "vibe-engine: --port needs a number between 0 and 65535\n";
+                return 2;
+            }
+            port = *parsed;
+            ++i;
+            continue;
+        }
+
         std::cerr << "vibe-engine: unknown argument '" << arg << "'\n";
         printUsage();
         return 2;
     }
 
     if (headless)
-        return runHeadless();
+        return runHeadless (port);
 
     // The windowed desktop app lives in app/ (later milestone); this executable is headless only.
     std::cout << "vibe-engine: windowed mode is provided by the desktop app; use --headless.\n";

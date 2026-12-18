@@ -1,4 +1,5 @@
-# vibe_schema: C++ types generated from the command schema (schema/commands/*.json, schema/types/*.json).
+# vibe_schema: C++ types generated from the command schema (schema/commands/*.json,
+# schema/notifications/*.json, schema/types/*.json).
 #
 # The generator (schema/codegen/generate.py, Python 3 standard library only) runs at build time whenever
 # a schema file or the generator changes. The CONFIGURE_DEPENDS globs make CMake re-run (at the start of
@@ -11,8 +12,10 @@ set(VIBE_SCHEMA_TS_OUT "${CMAKE_CURRENT_SOURCE_DIR}/ts/generated"
     CACHE PATH "Output directory of the generated TypeScript command types")
 
 file(GLOB VIBE_SCHEMA_COMMAND_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/commands/*.json")
+file(GLOB VIBE_SCHEMA_NOTIFICATION_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/notifications/*.json")
 file(GLOB VIBE_SCHEMA_TYPE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/types/*.json")
 list(SORT VIBE_SCHEMA_COMMAND_FILES)
+list(SORT VIBE_SCHEMA_NOTIFICATION_FILES)
 
 set(VIBE_SCHEMA_GENERATOR "${CMAKE_CURRENT_SOURCE_DIR}/codegen/generate.py")
 set(VIBE_SCHEMA_CPP_OUT "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -20,6 +23,10 @@ set(VIBE_SCHEMA_CPP_OUT "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # The input list is rewritten only when its content changes, so removing a schema file (which shrinks
 # DEPENDS but does not touch any remaining input) still triggers regeneration.
 list(JOIN VIBE_SCHEMA_COMMAND_FILES "\n" VIBE_SCHEMA_INPUT_LIST_CONTENT)
+if(VIBE_SCHEMA_NOTIFICATION_FILES)
+  list(JOIN VIBE_SCHEMA_NOTIFICATION_FILES "\n" VIBE_SCHEMA_NOTIFICATION_LIST_CONTENT)
+  string(APPEND VIBE_SCHEMA_INPUT_LIST_CONTENT "\n${VIBE_SCHEMA_NOTIFICATION_LIST_CONTENT}")
+endif()
 set(VIBE_SCHEMA_INPUT_LIST "${CMAKE_CURRENT_BINARY_DIR}/schema_commands.txt")
 file(CONFIGURE OUTPUT "${VIBE_SCHEMA_INPUT_LIST}" CONTENT "${VIBE_SCHEMA_INPUT_LIST_CONTENT}\n")
 
@@ -39,6 +46,7 @@ add_custom_command(
           --input-list "${VIBE_SCHEMA_INPUT_LIST}" --cpp-out "${VIBE_SCHEMA_CPP_OUT}" --ts-out
           "${VIBE_SCHEMA_TS_OUT}" --stamp "${VIBE_SCHEMA_STAMP}"
   DEPENDS "${VIBE_SCHEMA_GENERATOR}" "${VIBE_SCHEMA_INPUT_LIST}" ${VIBE_SCHEMA_COMMAND_FILES}
+          ${VIBE_SCHEMA_NOTIFICATION_FILES}
           ${VIBE_SCHEMA_TYPE_FILES}
   COMMENT "Generating C++ and TypeScript command types from schema/"
   VERBATIM)

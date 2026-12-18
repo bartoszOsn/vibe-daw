@@ -2,6 +2,7 @@
   "name": "edit.undo",
   "description": "Undo the most recent undoable command.",
   "undoable": false,
+  "mutates": true,
   "mcp": true,
   "params": {
     "type": "object",

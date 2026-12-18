@@ -2,6 +2,7 @@
   "name": "edit.redo",
   "description": "Redo the most recently undone command.",
   "undoable": false,
+  "mutates": true,
   "mcp": true,
   "params": {
     "type": "object",
