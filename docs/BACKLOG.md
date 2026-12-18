@@ -90,14 +90,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: A mutating command triggers a `project.changed` notification to all connected clients (integration test)
 
 ### T-008: Project save and open
-- Status: in_progress
+- Status: done
 - Depends: T-005
 - Attempts: 0/3
 - Milestone: M0
 - Description: Commands `project.save` and `project.open` using a project folder (`<name>.vibe/`) containing the Edit and an audio folder.
 - Acceptance:
-  - [ ] AC1: Save then open yields identical `project.get` output (Catch2)
-  - [ ] AC2: Opening a missing or corrupt project returns a structured error, engine keeps running (Catch2)
+  - [x] AC1: Save then open yields identical `project.get` output (Catch2)
+  - [x] AC2: Opening a missing or corrupt project returns a structured error, engine keeps running (Catch2)
 
 ### T-009: Track commands
 - Status: in_progress

@@ -31,6 +31,10 @@ namespace vibe::rpc
     | -32603 | dispatcher `internal_error`                                           |
     | -32001 | dispatcher `no_project`                                               |
     | -32002 | dispatcher `not_implemented`                                          |
+    | -32003 | dispatcher `no_path`                                                  |
+    | -32004 | dispatcher `not_found`                                                |
+    | -32005 | dispatcher `invalid_project`                                          |
+    | -32006 | dispatcher `io_error`                                                 |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */
@@ -43,6 +47,10 @@ inline constexpr int invalidParams = -32602;
 inline constexpr int internalError = -32603;
 inline constexpr int noProject = -32001;
 inline constexpr int notImplemented = -32002;
+inline constexpr int noPath = -32003;
+inline constexpr int notFound = -32004;
+inline constexpr int invalidProject = -32005;
+inline constexpr int ioError = -32006;
 } // namespace errorCodes
 
 /** JSON-RPC error code of a dispatcher error code (see table above). */

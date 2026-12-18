@@ -103,3 +103,8 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Date: 2026-12-18 · PM approval: no (autonomous)
 - Context: review of T-007 saw rare JUCE temp-file assertions when several `vibe-tests` processes run in parallel (`ctest -j`), from tests/support/TestEngine.h.
 - Decision: follow-up task T-018 gives every test process its own temp/settings directory.
+
+## ADR-020: Project folder format and save/open (T-008)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Decision: a project is a folder `<name>.vibe/` with `vibe.json` (`{format:"vibe-project", formatVersion:1, appVersion}`, written first), `project.tracktionedit` (Edit XML) and `audio/`; `versions/` reserved for M4. Each file is written to a temp file and renamed. Paths must be absolute (POSIX and Windows rules; `~`, `C:x`, `\x` rejected) and end in `.vibe`. Save refuses non-empty foreign folders and other Vibe projects (except the project's own folder); a folder with only our own files counts as an interrupted save. `project.save {path?}` / `project.open {path}` are non-undoable, `mutates: true`, `mcp: true`. Open validates the whole snapshot against the schema (all tempo/time-signature changes, NaN), keeps track ids, clears undo history; a failed open leaves the current project open. Error codes: `no_path` -32003, `not_found` -32004, `invalid_project` -32005, `io_error` -32006 (data.path). `Project` gains optional `name`, `path`.
+- Consequence: save-as does not copy audio yet (no audio import exists). Old-format Edit files are not converted.

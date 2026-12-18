@@ -5,7 +5,8 @@ include(Catch)
 add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
                           unit/OfflineRenderTests.cpp unit/CommandDispatcherTests.cpp
                           unit/GoldenCompareTests.cpp unit/JsonRpcTests.cpp
-                          unit/RpcServerTests.cpp support/GoldenCompare.cpp
+                          unit/RpcServerTests.cpp unit/ProjectFileTests.cpp
+                          support/GoldenCompare.cpp
                           support/JuceAssertionListener.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.

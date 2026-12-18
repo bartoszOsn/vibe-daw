@@ -1,0 +1,26 @@
+{
+  "name": "project.open",
+  "description": "Open a project folder `<name>.vibe/` saved with project.save, replacing the open project. The undo history starts empty. On failure (not_found, invalid_project, invalid_params) the previously open project stays open.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of the project folder; must end in .vibe. `~` is not expanded; on Windows use X:\\... or a UNC path.",
+        "type": "string"
+      }
+    },
+    "required": ["path"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "project": { "$ref": "../types/Project.json" }
+    },
+    "required": ["project"],
+    "additionalProperties": false
+  }
+}

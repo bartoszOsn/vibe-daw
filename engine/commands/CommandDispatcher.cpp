@@ -1,6 +1,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 
 #include "CoreCommands.h"
+#include "ProjectFileCommands.h"
 
 namespace vibe::commands
 {
@@ -41,6 +42,14 @@ std::string_view toString (ErrorCode code) noexcept
         return "not_implemented";
     case ErrorCode::internalError:
         return "internal_error";
+    case ErrorCode::noPath:
+        return "no_path";
+    case ErrorCode::notFound:
+        return "not_found";
+    case ErrorCode::invalidProject:
+        return "invalid_project";
+    case ErrorCode::ioError:
+        return "io_error";
     }
     return "internal_error";
 }
@@ -78,6 +87,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     registerCoreCommands (*this);
+    registerProjectFileCommands (*this);
 }
 
 CommandDispatcher::~CommandDispatcher()

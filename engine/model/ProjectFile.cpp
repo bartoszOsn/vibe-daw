@@ -1,0 +1,327 @@
+#include "vibe/model/ProjectFile.h"
+
+#include "vibe/Version.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace vibe::model
+{
+namespace
+{
+ProjectFileFailure failure (ProjectFileError error, std::string message, const juce::File& file = {})
+{
+    return ProjectFileFailure{error, std::move (message),
+                              file == juce::File{} ? std::string{} : file.getFullPathName().toStdString()};
+}
+
+/** Writes `file` atomically: a temporary sibling file is written and then renamed over the target. */
+template <typename WriteFn>
+bool writeAtomically (const juce::File& file, WriteFn&& write)
+{
+    juce::TemporaryFile temp (file, juce::TemporaryFile::useHiddenFile);
+    if (!write (temp.getFile()))
+        return false; // the TemporaryFile destructor deletes the partial file
+
+    return temp.overwriteTargetFileWithTemporary();
+}
+
+std::string manifestText()
+{
+    const nlohmann::json manifest{{"format", projectFiles::formatName},
+                                  {"formatVersion", projectFiles::formatVersion},
+                                  {"appVersion", vibe::version::string}};
+    return manifest.dump (2) + "\n";
+}
+
+/** Checks vibe.json; returns a failure message, or an empty string if the manifest is usable. */
+std::string checkManifest (const juce::File& manifestFile)
+{
+    if (!manifestFile.existsAsFile())
+        return "Not a Vibe project: missing " + std::string (projectFiles::manifestFileName);
+
+    const auto manifest =
+        nlohmann::json::parse (manifestFile.loadFileAsString().toStdString(), nullptr, /*allow_exceptions*/ false);
+    if (manifest.is_discarded() || !manifest.is_object())
+        return "Corrupt project manifest (not a JSON object)";
+
+    const auto format = manifest.find ("format");
+    if (format == manifest.end() || *format != projectFiles::formatName)
+        return "Not a Vibe project manifest (format is not \"" + std::string (projectFiles::formatName) + "\")";
+
+    const auto version = manifest.find ("formatVersion");
+    if (version == manifest.end() || !version->is_number_integer() || version->get<std::int64_t>() < 1)
+        return "Corrupt project manifest (formatVersion must be a positive integer)";
+
+    if (version->get<std::int64_t>() > projectFiles::formatVersion)
+        return "Project was saved by a newer version of Vibe DAW (format version " + version->dump() +
+               ", this build supports up to " + std::to_string (projectFiles::formatVersion) + ")";
+
+    return {};
+}
+
+/** True for the hidden temporary files writeAtomically() creates next to `target`
+    (juce::TemporaryFile with useHiddenFile: ".<stem>_temp<hex><ext>"). */
+bool isTempFileFor (const juce::String& name, const juce::File& target)
+{
+    return name.startsWith ("." + target.getFileNameWithoutExtension() + "_temp") &&
+           name.endsWith (target.getFileExtension());
+}
+
+/** True if `entry` (a direct child of a project folder) is something Vibe itself puts there. */
+bool isOwnEntry (const juce::File& entry, const juce::File& folder)
+{
+    const auto name = entry.getFileName();
+    const auto manifest = folder.getChildFile (projectFiles::manifestFileName);
+    const auto editFile = folder.getChildFile (projectFiles::editFileName);
+
+    if (entry.isDirectory())
+        return name == projectFiles::audioFolderName || name == projectFiles::versionsFolderName;
+
+    return name == projectFiles::manifestFileName || name == projectFiles::editFileName ||
+           isTempFileFor (name, manifest) || isTempFileFor (name, editFile);
+}
+
+/** Decides whether saveProject may write into the existing directory `folder`; returns a failure message
+    or an empty string. See saveProject in ProjectFile.h for the rules. */
+std::string checkExistingFolderForSave (const Project& project, const juce::File& folder)
+{
+    if (folder == project.folder())
+        return {}; // our own folder (re-save, or save-as to the current path)
+
+    // Hidden entries count: a `*.vibe` folder holding e.g. only `.git` is not empty.
+    const auto entries = folder.findChildFiles (juce::File::findFilesAndDirectories, false, "*");
+    if (!std::all_of (entries.begin(), entries.end(), [&folder] (const auto& e) { return isOwnEntry (e, folder); }))
+        return "Folder exists, is not empty and is not this project's folder or an incomplete Vibe save; refusing "
+               "to overwrite it";
+
+    // Manifest and Edit file both present: a complete project (possibly of a newer format) - not ours to replace.
+    if (folder.getChildFile (projectFiles::manifestFileName).existsAsFile() &&
+        folder.getChildFile (projectFiles::editFileName).existsAsFile())
+        return "Folder is another Vibe project; save as over a different project is refused (open it, or choose a "
+               "new or empty folder)";
+
+    return {}; // empty, or an incomplete save of ours
+}
+
+/** Checks the loaded project against the schema (generated parser = single source of the ranges). Every tempo
+    and time signature change is checked, not only the first one that project.get reports. Returns a failure
+    message, or an empty string. */
+std::string checkLoadedProject (const Project& project)
+{
+    auto snapshot = project.snapshot();
+    const auto check = [&snapshot] (const std::string& what) -> std::string
+    {
+        if (!std::isfinite (snapshot.tempoBpm)) // the generated range check lets NaN through
+            return what + "tempoBpm: must be a finite number";
+        try
+        {
+            (void)nlohmann::json (snapshot).get<schema::Project>();
+        }
+        catch (const schema::SchemaError& e)
+        {
+            auto reason = std::string (e.what());
+            if (reason.rfind ("Project.", 0) == 0)
+                reason.erase (0, std::string_view ("Project.").size());
+            return what + reason;
+        }
+        return {};
+    };
+
+    if (auto problem = check ({}); !problem.empty())
+        return problem;
+
+    auto& tempoSequence = const_cast<tracktion::Edit&> (project.edit()).tempoSequence;
+    for (int i = 1; i < tempoSequence.getNumTempos(); ++i)
+    {
+        snapshot.tempoBpm = tempoSequence.getTempo (i)->getBpm();
+        if (auto problem = check ("tempo change " + std::to_string (i) + ": "); !problem.empty())
+            return problem;
+    }
+    for (int i = 1; i < tempoSequence.getNumTimeSigs(); ++i)
+    {
+        const auto* timeSig = tempoSequence.getTimeSig (i);
+        snapshot.tempoBpm = tempoSequence.getTempo (0)->getBpm();
+        snapshot.timeSignature.numerator = timeSig->numerator.get();
+        snapshot.timeSignature.denominator = timeSig->denominator.get();
+        if (auto problem = check ("time signature change " + std::to_string (i) + ": "); !problem.empty())
+            return problem;
+    }
+    return {};
+}
+} // namespace
+
+std::optional<std::string> absolutePathProblem (std::string_view path, PathRules rules)
+{
+    if (rules == PathRules::native)
+    {
+#if JUCE_WINDOWS
+        rules = PathRules::windows;
+#else
+        rules = PathRules::posix;
+#endif
+    }
+
+    if (path.empty())
+        return "Project path is empty";
+
+    if (path.front() == '~')
+        return "Project path must be absolute; '~' is not expanded: " + std::string (path);
+
+    if (rules == PathRules::posix)
+    {
+        if (path.front() != '/')
+            return "Project path must be absolute (start with /): " + std::string (path);
+        return std::nullopt;
+    }
+
+    const auto isSeparator = [] (char c) { return c == '\\' || c == '/'; };
+    const auto isDriveLetter = [] (char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+
+    if (path.size() >= 3 && isDriveLetter (path[0]) && path[1] == ':' && isSeparator (path[2]))
+        return std::nullopt; // X:\...
+
+    if (path.size() >= 3 && isSeparator (path[0]) && isSeparator (path[1]) && !isSeparator (path[2]))
+        return std::nullopt; // UNC \\server\share\... (also \\?\ and \\.\ forms)
+
+    return "Project path must be absolute (X:\\... or \\\\server\\share\\...); drive-relative and "
+           "root-relative paths are not allowed: " +
+           std::string (path);
+}
+
+std::variant<juce::File, ProjectFileFailure> projectFolderFromPath (std::string_view path)
+{
+    if (path.empty())
+        return failure (ProjectFileError::invalidPath, "Project path is empty");
+
+    if (path.find ('\0') != std::string_view::npos)
+        return failure (ProjectFileError::invalidPath, "Project path contains a NUL character");
+
+    if (auto problem = absolutePathProblem (path))
+        return failure (ProjectFileError::invalidPath, std::move (*problem));
+
+    const auto text = juce::String::fromUTF8 (path.data(), static_cast<int> (path.size()));
+
+    const juce::File folder (text);
+    const auto fileName = folder.getFileName();
+    const auto extension = juce::String (projectFiles::folderExtension);
+    if (!fileName.endsWithIgnoreCase (extension) || fileName.length() <= extension.length())
+        return failure (ProjectFileError::invalidPath, "Project path must name a folder ending in " +
+                                                           std::string (projectFiles::folderExtension) +
+                                                           ", e.g. /path/to/song.vibe: " + std::string (path));
+
+    return folder;
+}
+
+std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, const juce::File& folder)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    const auto manifestFile = folder.getChildFile (projectFiles::manifestFileName);
+
+    if (folder.existsAsFile())
+        return failure (ProjectFileError::invalidPath, "A file (not a folder) exists at the project path", folder);
+
+    if (folder.isDirectory())
+    {
+        // Never write into an unrelated folder (e.g. one the user named *.vibe by accident) or another project.
+        if (const auto problem = checkExistingFolderForSave (project, folder); !problem.empty())
+            return failure (ProjectFileError::invalidPath, problem, folder);
+    }
+    else if (const auto created = folder.createDirectory(); created.failed())
+    {
+        return failure (ProjectFileError::ioError,
+                        "Cannot create project folder: " + created.getErrorMessage().toStdString(), folder);
+    }
+
+    const auto audioFolder = folder.getChildFile (projectFiles::audioFolderName);
+    if (const auto created = audioFolder.createDirectory(); created.failed())
+        return failure (ProjectFileError::ioError,
+                        "Cannot create audio folder: " + created.getErrorMessage().toStdString(), audioFolder);
+
+    auto& edit = project.edit();
+    edit.flushState(); // plugin and track state into the ValueTree; not recorded in the undo history
+
+    // Manifest first: if the save is interrupted before the Edit file is written, the folder is still
+    // recognisably ours (see checkExistingFolderForSave) and the next save to it succeeds.
+    const auto manifest = manifestText();
+    if (!writeAtomically (manifestFile,
+                          [&manifest] (const juce::File& f) {
+                              return f.replaceWithText (juce::String::fromUTF8 (manifest.c_str()), false, false, "\n");
+                          }))
+        return failure (ProjectFileError::ioError, "Cannot write the project manifest", manifestFile);
+
+    const auto xml = edit.state.createXml();
+    const auto editFile = folder.getChildFile (projectFiles::editFileName);
+    if (xml == nullptr || !writeAtomically (editFile, [&xml] (const juce::File& f) { return xml->writeTo (f); }))
+        return failure (ProjectFileError::ioError, "Cannot write the Edit file", editFile);
+
+    project.setFolder (folder);
+    edit.editFileRetriever = [editFile] { return editFile; }; // relative audio paths resolve in this folder
+    return std::monostate{};
+}
+
+std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktion::Engine& engine,
+                                                                        const juce::File& folder)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    if (!folder.exists())
+        return failure (ProjectFileError::notFound, "Project folder does not exist", folder);
+
+    if (!folder.isDirectory())
+        return failure (ProjectFileError::invalidProject, "Project path is a file, not a project folder", folder);
+
+    const auto manifestFile = folder.getChildFile (projectFiles::manifestFileName);
+    if (const auto problem = checkManifest (manifestFile); !problem.empty())
+        return failure (ProjectFileError::invalidProject, problem, manifestFile);
+
+    const auto editFile = folder.getChildFile (projectFiles::editFileName);
+    if (!editFile.existsAsFile())
+        return failure (ProjectFileError::invalidProject,
+                        "Corrupt project: missing Edit file " + std::string (projectFiles::editFileName), editFile);
+
+    const auto xml = juce::parseXML (editFile);
+    if (xml == nullptr)
+        return failure (ProjectFileError::invalidProject, "Corrupt project: the Edit file is not valid XML", editFile);
+
+    if (!xml->hasTagName (tracktion::IDs::EDIT.toString()))
+        return failure (ProjectFileError::invalidProject, "Corrupt project: the Edit file has no EDIT root element",
+                        editFile);
+
+    auto state = juce::ValueTree::fromXml (*xml);
+    if (!state.isValid())
+        return failure (ProjectFileError::invalidProject, "Corrupt project: cannot read the Edit state", editFile);
+
+    // Edit::flushState (on the next save) requires an app version.
+    if (state.getProperty (tracktion::IDs::appVersion).toString().isEmpty())
+        state.setProperty (tracktion::IDs::appVersion, engine.getPropertyStorage().getApplicationVersion(), nullptr);
+
+    auto id = tracktion::ProjectItemID::fromProperty (state, tracktion::IDs::projectID);
+    if (!id.isValid())
+        id = tracktion::ProjectItemID::createNewID (0);
+
+    tracktion::Edit::Options options{engine, state, id};
+    options.role = tracktion::Edit::forEditing;
+    options.editFileRetriever = [editFile] { return editFile; };
+    options.numAudioTracks = 0; // load exactly the saved tracks
+
+    auto edit = tracktion::Edit::createEdit (std::move (options));
+    if (edit == nullptr)
+        return failure (ProjectFileError::invalidProject, "Corrupt project: cannot load the Edit", editFile);
+
+    // Same post-load steps as Project::createEmpty: materialise lazily created state outside the undo
+    // history, then start with an empty history.
+    edit->getSceneList();
+    edit->getUndoManager().clearUndoHistory();
+
+    auto project = std::make_unique<Project> (std::move (edit));
+    if (const auto problem = checkLoadedProject (*project); !problem.empty())
+        return failure (ProjectFileError::invalidProject, "Corrupt project: " + problem, editFile);
+
+    project->setFolder (folder);
+    return project;
+}
+} // namespace vibe::model

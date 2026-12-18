@@ -17,6 +17,10 @@ enum class ErrorCode
     noProject,      ///< "no_project": the command needs an open project and there is none
     notImplemented, ///< "not_implemented": the command is in the schema but has no handler yet
     internalError,  ///< "internal_error": unexpected failure inside the engine
+    noPath,         ///< "no_path": project.save without a path for a project that was never saved
+    notFound,       ///< "not_found": a referenced file or folder does not exist (data.path)
+    invalidProject, ///< "invalid_project": the folder is not a readable Vibe project (data.path)
+    ioError,        ///< "io_error": reading or writing the file system failed (data.path)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

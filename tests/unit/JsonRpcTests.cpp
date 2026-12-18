@@ -128,6 +128,10 @@ TEST_CASE ("T-007 JSON-RPC protocol errors", "[rpc]")
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::internalError) == -32603);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::noProject) == -32001);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::notImplemented) == -32002);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::noPath) == -32003);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::notFound) == -32004);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::invalidProject) == -32005);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::ioError) == -32006);
     }
 }
 

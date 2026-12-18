@@ -47,7 +47,13 @@ public:
     /** Snapshot as returned by `project.get`. Deterministic for a given Edit state. */
     [[nodiscard]] schema::Project snapshot() const;
 
+    /** The project folder (`<name>.vibe`) this project was last saved to or opened from; an invalid
+        File (juce::File{}) if it has never been saved. See ProjectFile.h. */
+    [[nodiscard]] const juce::File& folder() const noexcept { return projectFolder; }
+    void setFolder (const juce::File& newFolder) { projectFolder = newFolder; }
+
 private:
     std::unique_ptr<tracktion::Edit> trackEdit;
+    juce::File projectFolder;
 };
 } // namespace vibe::model

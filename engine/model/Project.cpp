@@ -64,6 +64,12 @@ schema::Project Project::snapshot() const
         result.tracks.push_back (std::move (entry));
     }
 
+    if (projectFolder != juce::File{})
+    {
+        result.path = projectFolder.getFullPathName().toStdString();
+        result.name = projectFolder.getFileNameWithoutExtension().toStdString();
+    }
+
     return result;
 }
 } // namespace vibe::model

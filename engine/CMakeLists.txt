@@ -13,8 +13,10 @@ target_sources(
           src/EngineHost.cpp
           analysis/OfflineRender.cpp
           model/Project.cpp
+          model/ProjectFile.cpp
           commands/CommandDispatcher.cpp
           commands/CoreCommands.cpp
+          commands/ProjectFileCommands.cpp
           rpc/ConnectionPolicy.cpp
           rpc/JsonRpc.cpp
           rpc/RpcServer.cpp

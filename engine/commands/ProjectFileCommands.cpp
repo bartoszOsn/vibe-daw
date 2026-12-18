@@ -1,0 +1,79 @@
+#include "ProjectFileCommands.h"
+
+#include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/ProjectFile.h"
+
+namespace vibe::commands
+{
+namespace
+{
+namespace sc = vibe::schema::commands;
+
+/** Maps a model failure to a command failure. invalid_params keeps the dispatcher's convention
+    (data.path = JSON path of the parameter); the other codes carry the file system path in data.path. */
+[[noreturn]] void fail (const model::ProjectFileFailure& failure)
+{
+    switch (failure.error)
+    {
+    case model::ProjectFileError::invalidPath:
+        throw CommandFailure (ErrorCode::invalidParams, "params.path: " + failure.message,
+                              nlohmann::json{{"path", "params.path"}});
+    case model::ProjectFileError::notFound:
+        throw CommandFailure (ErrorCode::notFound, failure.message, nlohmann::json{{"path", failure.path}});
+    case model::ProjectFileError::invalidProject:
+        throw CommandFailure (ErrorCode::invalidProject, failure.message, nlohmann::json{{"path", failure.path}});
+    case model::ProjectFileError::ioError:
+        break;
+    }
+    throw CommandFailure (ErrorCode::ioError, failure.message, nlohmann::json{{"path", failure.path}});
+}
+
+juce::File folderFromParam (const std::string& path)
+{
+    auto parsed = model::projectFolderFromPath (path);
+    if (const auto* problem = std::get_if<model::ProjectFileFailure> (&parsed))
+        fail (*problem);
+    return std::get<juce::File> (parsed);
+}
+} // namespace
+
+void registerProjectFileCommands (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::ProjectSave> (
+        [] (CommandContext& context, const schema::ProjectSaveParams& params)
+        {
+            auto& project = context.requireProject();
+
+            juce::File folder;
+            if (params.path)
+                folder = folderFromParam (*params.path);
+            else if (project.folder() != juce::File{})
+                folder = project.folder();
+            else
+                throw CommandFailure (
+                    ErrorCode::noPath,
+                    "The project has never been saved; pass params.path (an absolute path ending in .vibe)",
+                    nlohmann::json{{"path", "params.path"}});
+
+            if (const auto result = model::saveProject (project, folder);
+                const auto* problem = std::get_if<model::ProjectFileFailure> (&result))
+                fail (*problem);
+
+            return schema::ProjectSaveResult{folder.getFullPathName().toStdString()};
+        });
+
+    dispatcher.registerHandler<sc::ProjectOpen> (
+        [] (CommandContext& context, const schema::ProjectOpenParams& params)
+        {
+            const auto folder = folderFromParam (params.path);
+
+            auto opened = model::openProject (context.engine(), folder);
+            if (const auto* problem = std::get_if<model::ProjectFileFailure> (&opened))
+                fail (*problem); // the open project (if any) is left untouched
+
+            context.setProject (std::move (std::get<std::unique_ptr<model::Project>> (opened)));
+            return schema::ProjectOpenResult{context.requireProject().snapshot()};
+        },
+        ProjectRequirement::none);
+}
+} // namespace vibe::commands
