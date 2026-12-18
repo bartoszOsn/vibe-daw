@@ -143,14 +143,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC3: Manual check on Windows by PM listed under "Questions for PM" (not blocking `done`)
 
 ### T-013: Golden render comparison utility
-- Status: in_progress
+- Status: done
 - Depends: T-006
 - Attempts: 0/3
 - Milestone: M0
 - Description: Test helper comparing a rendered WAV with a stored golden file (per-sample tolerance and RMS-difference threshold), with a flag to (re)record goldens.
 - Acceptance:
-  - [ ] AC1: Identical files compare equal; a file with a +1 dB change fails (Catch2)
-  - [ ] AC2: Re-recording requires an explicit `VIBE_UPDATE_GOLDENS=1` (Catch2 / docs)
+  - [x] AC1: Identical files compare equal; a file with a +1 dB change fails (Catch2)
+  - [x] AC2: Re-recording requires an explicit `VIBE_UPDATE_GOLDENS=1` (Catch2 / docs)
 
 ### T-014: Plan backlog for M1–M4
 - Status: todo

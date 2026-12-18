@@ -4,11 +4,13 @@ include(Catch)
 
 add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
                           unit/OfflineRenderTests.cpp unit/CommandDispatcherTests.cpp
+                          unit/GoldenCompareTests.cpp support/GoldenCompare.cpp
                           support/JuceAssertionListener.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain
                                          juce::juce_recommended_warning_flags)
-target_compile_definitions(vibe-tests PRIVATE VIBE_EXPECTED_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(vibe-tests PRIVATE VIBE_EXPECTED_VERSION="${PROJECT_VERSION}"
+                                              VIBE_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/goldens")
 set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 
 # PRE_TEST discovery: test cases are listed when ctest runs, not at build time, so a build never

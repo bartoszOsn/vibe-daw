@@ -1,0 +1,2 @@
+# Audio files (golden renders) are binary: no EOL conversion, no text diffs.
+*.wav binary
