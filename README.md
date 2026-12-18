@@ -12,6 +12,21 @@ Status: pre-alpha, milestone M0 (foundation). See `docs/PROGRESS.md`.
 - [Backlog](docs/BACKLOG.md) · [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md)
 - [Agent and contributor rules](CLAUDE.md)
 
+## Building (Linux)
+
+Requires CMake >= 3.25 and clang-format >= 16 (Ubuntu 24.04 or newer; `scripts/setup.sh` checks this).
+
+```sh
+scripts/setup.sh                          # git hooks + build dependencies (apt, Debian/Ubuntu)
+export CPM_SOURCE_CACHE=$HOME/.cache/CPM  # optional: share JUCE/Tracktion downloads between checkouts
+cmake --preset linux-debug && cmake --build --preset linux-debug
+ctest --preset linux-debug
+build/linux-debug/bin/vibe-engine --version
+```
+
+Presets for Windows (`windows-debug`/`windows-release`, Visual Studio 2022) and macOS
+(`macos-debug`/`macos-release`, Ninja) are in `CMakePresets.json`.
+
 ## How development works
 
 Development is driven by Claude Code agents:

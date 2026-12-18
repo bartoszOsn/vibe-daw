@@ -45,3 +45,15 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Date: 2026-12-18 · PM approval: pending
 - Context: PRD §8 (performance, autosave, crash safety) was drafted by the agent, not stated by the PM.
 - Decision: treat them as targets; ask the PM to confirm (see PROGRESS "Questions for PM").
+
+## ADR-009: Build dependency pinning and fetching (T-001)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Context: T-001 needs exact, reproducible JUCE + Tracktion versions that fetch on any machine and CI.
+- Decision: Tracktion Engine v3.2.0 (commit 0a5f4e6a) and JUCE at the commit TE v3.2.0's submodule points to (8.0.6, 19edd538), both via vendored CPM v0.43.2. TE's own `modules/juce` submodule (SSH URL) is disabled with `GIT_CONFIG submodule.modules/juce.update=none`; JUCE is fetched separately over https. The three pins change together. JUCE + TE are compiled once into static `vibe_engine_lib`; `vibe-engine` is a JUCE console app. Engine flags: no web browser, no curl, no JACK, VST3/AU hosting on. Linux deps installed by `scripts/setup.sh` (Ubuntu 24.04+, CMake ≥ 3.25, clang-format ≥ 16). Version single source: `project(VibeDAW VERSION 0.1.0)`.
+- Alternatives: GitHub archive URLs (blocked by the agent proxy); recursive submodule fetch (fails without SSH keys).
+- Consequence: set `CPM_SOURCE_CACHE=$HOME/.cache/CPM` to share downloads between worktrees. The agent sandbox rewrites `git@github.com:` to https via GIT_CONFIG_* env; test fetches with `GIT_CONFIG_COUNT=0`.
+
+## ADR-010: Commit task status changes immediately
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Context: `scripts/worktree.sh merge` refuses when develop has uncommitted changes, and an uncommitted `in_progress` status is invisible to a new session.
+- Decision: the orchestrator commits (and pushes) each backlog status change on develop right away (`chore(T-NNN): start` etc.).

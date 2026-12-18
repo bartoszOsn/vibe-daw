@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.25)
+
+# The project version is the single source of the Vibe DAW version (semantic versioning).
+project(VibeDAW VERSION 0.1.0 LANGUAGES C CXX)
+
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+if(APPLE)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
+
+# Use ccache when available.
+option(VIBE_USE_CCACHE "Use ccache as compiler launcher when found" ON)
+if(VIBE_USE_CCACHE)
+  find_program(VIBE_CCACHE_PROGRAM ccache)
+  if(VIBE_CCACHE_PROGRAM)
+    message(STATUS "Using ccache: ${VIBE_CCACHE_PROGRAM}")
+    foreach(lang C CXX OBJC OBJCXX)
+      if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER)
+        set(CMAKE_${lang}_COMPILER_LAUNCHER "${VIBE_CCACHE_PROGRAM}")
+      endif()
+    endforeach()
+  endif()
+endif()
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(Dependencies)
+
+enable_testing()
+
+add_subdirectory(engine)

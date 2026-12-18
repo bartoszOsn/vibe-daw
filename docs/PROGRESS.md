@@ -6,11 +6,12 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-18
-- Phase: M0 not started. Repository configured for autonomous work.
+- Phase: M0 in progress (1/14 M0 tasks done).
 - In progress: none
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: start the orchestration loop; first ready task is T-001.
+- Next step: T-002 (unit test harness), then T-004 in parallel.
+- Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
 ## Questions for PM
@@ -27,4 +28,5 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-18 — T-001 done: CMake skeleton, JUCE 8.0.6 + Tracktion Engine 3.2.0 pinned via CPM, vibe-engine --version (ADR-009, ADR-010).
 - 2026-12-18 — Repository set up: docs, agents, skills, hooks, backlog M0 + M1 seeds. No product code yet.

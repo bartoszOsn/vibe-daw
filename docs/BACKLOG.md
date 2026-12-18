@@ -16,15 +16,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 ## M0 — Foundation
 
 ### T-001: CMake skeleton with JUCE and Tracktion Engine
-- Status: todo
+- Status: done
 - Depends: none
 - Attempts: 0/3
 - Milestone: M0
 - Description: Top-level CMake project with presets, CPM-managed JUCE 8 and Tracktion Engine, a `vibe-engine` console executable, `.clang-format`, and `scripts/setup.sh` installing Linux build dependencies.
 - Acceptance:
-  - [ ] AC1: `cmake --preset linux-debug && cmake --build --preset linux-debug` exits 0 on a clean clone after `scripts/setup.sh` (command output)
-  - [ ] AC2: `vibe-engine --version` prints a semantic version and exits 0 (command output)
-  - [ ] AC3: JUCE and Tracktion Engine versions are pinned to exact tags/commits in CMake (file inspection)
+  - [x] AC1: `cmake --preset linux-debug && cmake --build --preset linux-debug` exits 0 on a clean clone after `scripts/setup.sh` (command output)
+  - [x] AC2: `vibe-engine --version` prints a semantic version and exits 0 (command output)
+  - [x] AC3: JUCE and Tracktion Engine versions are pinned to exact tags/commits in CMake (file inspection)
 
 ### T-002: Unit test harness
 - Status: todo

@@ -17,7 +17,8 @@ Repeat until `scripts/backlog.py ready` prints `NO_READY_TASKS` and nothing is `
 ## 1. Select
 - Take ready tasks in file order (earlier milestones first). Max 2 concurrently.
 - Run two tasks in parallel only if they are unlikely to touch the same files; otherwise run one.
-- For each: `python3 scripts/backlog.py set T-NNN in_progress`, then `scripts/worktree.sh create T-NNN`.
+- For each: `python3 scripts/backlog.py set T-NNN in_progress`, commit it on develop (`chore(T-NNN): start`, ADR-010),
+  then `scripts/worktree.sh create T-NNN`.
 
 ## 2. Implement
 - Delegate to `developer` with: task ID, worktree path, `scripts/backlog.py show T-NNN` output,

@@ -1,0 +1,80 @@
+# vibe_engine_lib: all engine code (static library, linked by the executable and tests).
+# vibe-engine: thin console executable around the library.
+
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/include/vibe/Version.h.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/generated/vibe/Version.h" @ONLY)
+
+add_library(vibe_engine_lib STATIC)
+add_library(vibe::engine ALIAS vibe_engine_lib)
+
+target_sources(vibe_engine_lib PRIVATE src/EngineInfo.cpp)
+
+target_include_directories(
+  vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+                         "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+target_compile_features(vibe_engine_lib PUBLIC cxx_std_20)
+
+# JUCE modules are INTERFACE libraries whose sources are compiled into the consumer.
+# They are compiled once, into this static library; their compile definitions and include
+# directories are re-exported so the executable and tests see the same configuration.
+target_link_libraries(
+  vibe_engine_lib
+  PRIVATE tracktion::tracktion_core
+          tracktion::tracktion_graph
+          tracktion::tracktion_engine
+          juce::juce_audio_devices
+          juce::juce_audio_formats
+          juce::juce_audio_processors
+          juce::juce_audio_utils
+          juce::juce_dsp
+          juce::juce_osc
+  PUBLIC juce::juce_recommended_config_flags)
+
+target_compile_definitions(
+  vibe_engine_lib
+  PUBLIC JUCE_DISABLE_JUCE_VERSION_PRINTING=1
+         JUCE_WEB_BROWSER=0
+         JUCE_USE_CURL=0
+         JUCE_STRICT_REFCOUNTEDPOINTER=1
+         JUCE_MODAL_LOOPS_PERMITTED=1
+         JUCE_PLUGINHOST_VST3=1
+         JUCE_PLUGINHOST_AU=1
+         JUCE_PLUGINHOST_LADSPA=0
+         JUCE_JACK=0
+         TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+         TRACKTION_LOG_DEVICES=0)
+
+target_compile_definitions(
+  vibe_engine_lib INTERFACE $<TARGET_PROPERTY:vibe_engine_lib,COMPILE_DEFINITIONS>)
+target_include_directories(
+  vibe_engine_lib INTERFACE $<TARGET_PROPERTY:vibe_engine_lib,INCLUDE_DIRECTORIES>)
+
+set_target_properties(vibe_engine_lib PROPERTIES POSITION_INDEPENDENT_CODE ON
+                                                 C_VISIBILITY_PRESET hidden
+                                                 CXX_VISIBILITY_PRESET hidden)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+  target_compile_options(vibe_engine_lib PRIVATE -Wno-unknown-pragmas)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_libraries(vibe_engine_lib PUBLIC atomic)
+endif()
+
+if(APPLE)
+  target_compile_options(vibe_engine_lib PRIVATE -fno-aligned-allocation)
+endif()
+
+# Console executable.
+juce_add_console_app(vibe-engine PRODUCT_NAME "vibe-engine")
+target_sources(vibe-engine PRIVATE src/main.cpp)
+target_link_libraries(vibe-engine PRIVATE vibe::engine juce::juce_recommended_warning_flags)
+# Single-config: <build>/bin/vibe-engine; multi-config (Visual Studio): <build>/bin/<Config>/vibe-engine.exe
+set_target_properties(vibe-engine PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+
+# T-001 AC2: `vibe-engine --version` prints a semantic version and exits 0.
+add_test(NAME "T-001 AC2 vibe-engine --version prints semver"
+         COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:vibe-engine>
+                 -DEXPECTED_VERSION=${PROJECT_VERSION} -P
+                 "${PROJECT_SOURCE_DIR}/cmake/tests/CheckVersion.cmake")
