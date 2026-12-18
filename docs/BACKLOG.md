@@ -90,7 +90,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: A mutating command triggers a `project.changed` notification to all connected clients (integration test)
 
 ### T-008: Project save and open
-- Status: todo
+- Status: in_progress
 - Depends: T-005
 - Attempts: 0/3
 - Milestone: M0
@@ -100,7 +100,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC2: Opening a missing or corrupt project returns a structured error, engine keeps running (Catch2)
 
 ### T-009: Track commands
-- Status: todo
+- Status: in_progress
 - Depends: T-005
 - Attempts: 0/3
 - Milestone: M0
