@@ -110,7 +110,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Each command is undoable (Catch2)
 
 ### T-010: MCP server skeleton
-- Status: todo
+- Status: in_progress
 - Depends: T-007, T-009
 - Attempts: 0/3
 - Milestone: M0
@@ -121,7 +121,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC3: `claude mcp add` instructions in `mcp-server/README.md` work in a fresh Claude Code session (tester runs it, transcript excerpt in report)
 
 ### T-011: UI skeleton in the browser
-- Status: todo
+- Status: in_progress
 - Depends: T-007, T-009
 - Attempts: 0/3
 - Milestone: M0
