@@ -1,0 +1,21 @@
+# Build output
+/build/
+/out/
+cmake-build-*/
+# Dependencies
+node_modules/
+.cpm-cache/
+# Agent worktrees and local state
+/.worktrees/
+/.claude/state/
+/.claude/STOP
+/.claude/settings.local.json
+# Test artifacts
+test-results/
+playwright-report/
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
