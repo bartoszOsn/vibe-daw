@@ -1,0 +1,29 @@
+{
+  "name": "clip.delete",
+  "description": "Delete a clip and its notes. Undoable (one edit.undo restores the clip with the same id, position and notes, including note ids). Fails with clip_not_found if no clip has this id.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip to delete (from project.get).",
+        "type": "string"
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deletedClipId": {
+        "description": "Id of the deleted clip.",
+        "type": "string"
+      }
+    },
+    "required": ["deletedClipId"],
+    "additionalProperties": false
+  }
+}

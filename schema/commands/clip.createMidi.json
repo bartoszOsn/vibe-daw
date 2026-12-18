@@ -1,0 +1,46 @@
+{
+  "name": "clip.createMidi",
+  "description": "Create an empty MIDI clip on a MIDI track and return it. Times are in beats (quarter notes), 0 = song start; e.g. in 4/4, bar 2 starts at beat 4. Add notes with notes.add. Clips on one track may touch but not overlap: fails with clip_overlap (data.clipId = the clip in the way) if [start, start + length) intersects another clip on the track. Fails with track_not_found for an unknown trackId and with invalid_params (data.path = \"params.trackId\") if the track is an audio track. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the MIDI track to put the clip on (from project.get or track.list).",
+        "type": "string"
+      },
+      "start": {
+        "description": "Start position in beats from the song start (>= 0).",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 4, 16]
+      },
+      "length": {
+        "description": "Length in beats, must be > 0 (e.g. 4 = one bar of 4/4).",
+        "type": "number",
+        "minimum": 0,
+        "examples": [4, 16]
+      },
+      "name": {
+        "description": "Display name, 1 to 64 characters, not blank. Default: the track's name.",
+        "type": "string",
+        "examples": ["Bassline", "Chorus chords"]
+      }
+    },
+    "required": ["trackId", "start", "length"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The created clip (no notes yet)."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

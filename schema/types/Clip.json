@@ -1,0 +1,44 @@
+{
+  "title": "Clip",
+  "description": "A clip in the arrangement. Times are in beats (quarter notes) from the song start (beat 0). The clip's notes are not part of the clip object: read them with notes.list {clipId}.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable clip identifier, unique within the project. Pass it as clipId to clip.* and notes.* commands. It stays the same when the clip is moved, resized, or the project is saved and opened again.",
+      "type": "string"
+    },
+    "trackId": {
+      "description": "Id of the track the clip is on.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "ClipKind.json",
+      "description": "Clip type; \"midi\" for clips created with clip.createMidi."
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "start": {
+      "description": "Start position in beats (quarter notes) from the song start, 0 = song start.",
+      "type": "number",
+      "minimum": 0
+    },
+    "length": {
+      "description": "Length in beats (quarter notes); always > 0. The clip ends at start + length.",
+      "type": "number",
+      "minimum": 0
+    },
+    "noteCount": {
+      "description": "Number of notes in the clip (MIDI clips), including notes that lie beyond the clip end.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "notesHash": {
+      "description": "Opaque fingerprint of the clip's notes (MIDI clips): it changes whenever a note is added, removed or changed, and is identical whenever the notes are identical (also after undo). Clients can cache notes.list results per clip and refetch only when notesHash changes.",
+      "type": "string"
+    }
+  },
+  "required": ["id", "trackId", "kind", "name", "start", "length"],
+  "additionalProperties": false
+}

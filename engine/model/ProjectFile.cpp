@@ -1,5 +1,7 @@
 #include "vibe/model/ProjectFile.h"
 
+#include "vibe/model/Clips.h"
+
 #include "vibe/Version.h"
 
 #include <nlohmann/json.hpp>
@@ -316,6 +318,9 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
     // history, perform Tracktion's deferred follow-up changes (e.g. re-sorting out-of-order tracks, which
     // would otherwise become a stray undo step when the message loop runs), then start with an empty history.
     edit->getSceneList();
+
+    // Notes from Edits not written by Vibe have no note ids (Clips.h); give them one before the first query.
+    assignMissingNoteIds (*edit);
 
     auto project = std::make_unique<Project> (std::move (edit));
     project->settlePendingChanges();

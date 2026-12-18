@@ -134,6 +134,9 @@ TEST_CASE ("T-007 JSON-RPC protocol errors", "[rpc]")
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::ioError) == -32006);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::trackNotFound) == -32007);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::limitExceeded) == -32010);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::clipNotFound) == -32008);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::noteNotFound) == -32009);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::clipOverlap) == -32011);
     }
 }
 

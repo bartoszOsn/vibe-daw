@@ -1,5 +1,6 @@
 #include "vibe/commands/CommandDispatcher.h"
 
+#include "ClipCommands.h"
 #include "CoreCommands.h"
 #include "ProjectFileCommands.h"
 #include "TrackCommands.h"
@@ -55,6 +56,12 @@ std::string_view toString (ErrorCode code) noexcept
         return "track_not_found";
     case ErrorCode::limitExceeded:
         return "limit_exceeded";
+    case ErrorCode::clipNotFound:
+        return "clip_not_found";
+    case ErrorCode::noteNotFound:
+        return "note_not_found";
+    case ErrorCode::clipOverlap:
+        return "clip_overlap";
     }
     return "internal_error";
 }
@@ -94,6 +101,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerCoreCommands (*this);
     registerProjectFileCommands (*this);
     registerTrackCommands (*this);
+    registerClipCommands (*this);
 }
 
 CommandDispatcher::~CommandDispatcher()

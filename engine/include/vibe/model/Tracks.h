@@ -36,7 +36,7 @@ inline constexpr int maxTrackNameLength = 64;
 
 [[nodiscard]] schema::TrackKind trackKind (const tracktion::AudioTrack& track);
 
-/** The track as reported by project.get / track.list. */
+/** The track as reported by project.get / track.list, including its clips (see Clips.h). */
 [[nodiscard]] schema::Track toSchemaTrack (const tracktion::AudioTrack& track);
 
 /** All arrangement tracks as schema tracks, top to bottom. */

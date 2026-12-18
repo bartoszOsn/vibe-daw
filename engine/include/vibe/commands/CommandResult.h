@@ -23,6 +23,9 @@ enum class ErrorCode
     ioError,        ///< "io_error": reading or writing the file system failed (data.path)
     trackNotFound,  ///< "track_not_found": no track has the given id (data.trackId)
     limitExceeded,  ///< "limit_exceeded": the project cannot hold more of something (data.what, data.limit)
+    clipNotFound,   ///< "clip_not_found": no clip has the given id (data.clipId)
+    noteNotFound,   ///< "note_not_found": the clip has no note with the given id (data.clipId, data.noteId)
+    clipOverlap,    ///< "clip_overlap": a clip would overlap another clip on its track (data.trackId, data.clipId)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

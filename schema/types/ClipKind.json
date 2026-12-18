@@ -1,0 +1,6 @@
+{
+  "title": "ClipKind",
+  "description": "Clip type: \"midi\" clips hold notes and live on MIDI tracks. (Audio clips will be added later as \"audio\".)",
+  "type": "string",
+  "enum": ["midi"]
+}

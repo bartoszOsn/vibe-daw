@@ -166,14 +166,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 ## M1 — Arrangement (seed tasks; T-014 adds the rest)
 
 ### T-015: MIDI clips and notes
-- Status: in_progress
+- Status: done
 - Depends: T-009
 - Attempts: 0/3
 - Milestone: M1
 - Description: Commands `clip.createMidi`, `clip.delete`, `clip.move`, `clip.resize`, `notes.add`, `notes.remove`, `notes.list`.
 - Acceptance:
-  - [ ] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
-  - [ ] AC2: Each mutating command is undoable (Catch2)
+  - [x] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
+  - [x] AC2: Each mutating command is undoable (Catch2)
 
 ### T-016: Transport
 - Status: todo

@@ -19,6 +19,8 @@ target_sources(
           commands/ProjectFileCommands.cpp
           model/Tracks.cpp
           commands/TrackCommands.cpp
+          model/Clips.cpp
+          commands/ClipCommands.cpp
           rpc/ConnectionPolicy.cpp
           rpc/JsonRpc.cpp
           rpc/RpcServer.cpp

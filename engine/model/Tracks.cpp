@@ -1,5 +1,7 @@
 #include "vibe/model/Tracks.h"
 
+#include "vibe/model/Clips.h"
+
 #include <algorithm>
 #include <stdexcept>
 
@@ -47,6 +49,7 @@ schema::Track toSchemaTrack (const tracktion::AudioTrack& track)
     result.id = track.itemID.toString().toStdString();
     result.name = track.getName().toStdString();
     result.kind = trackKind (track);
+    result.clips = clipList (const_cast<tracktion::AudioTrack&> (track)); // Tracktion's accessors are not const
     return result;
 }
 

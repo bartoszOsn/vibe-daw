@@ -1,5 +1,6 @@
 #include "vibe/model/Project.h"
 
+#include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
 
 namespace vibe::model
@@ -47,6 +48,10 @@ void Project::settlePendingChanges()
     // the Edit's UndoManager. Running it now records the moves (if any) in the current command's
     // transaction; the deferred call then finds the children sorted and records nothing.
     tracktion::TrackList::sortTracksByType (trackEdit->state, &trackEdit->getUndoManager());
+
+    // ClipOwner::ClipList re-sorts a track's clips (by start) from an AsyncUpdater after a clip is added,
+    // moved or resized; do it now so the moves belong to this command.
+    sortClipsLikeTracktion (*trackEdit, &trackEdit->getUndoManager());
 
     // Edit's own pending timer work (playback-graph restart); not recorded in the UndoManager, but keeps
     // the Edit consistent before the next command reads it.

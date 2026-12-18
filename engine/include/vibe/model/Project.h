@@ -47,7 +47,8 @@ public:
     /** Performs, synchronously, the follow-up changes Tracktion would otherwise make later from the message
         loop and record in the UndoManager on their own (so they would become a separate, unnamed undo step,
         or end up in whatever transaction is open when they run). Currently: TrackList's deferred
-        "sort tracks by type" (triggered whenever a track is added). Idempotent; changes nothing if the Edit
+        "sort tracks by type" (triggered whenever a track is added) and ClipOwner::ClipList's deferred "sort clips
+        by start" (triggered when a clip is added, moved or resized). Idempotent; changes nothing if the Edit
         is already settled. Called by the command dispatcher at the end of every undoable command, inside
         that command's transaction (ADR-015: one command = one undo step). */
     void settlePendingChanges();

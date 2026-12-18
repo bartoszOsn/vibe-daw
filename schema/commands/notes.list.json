@@ -1,0 +1,34 @@
+{
+  "name": "notes.list",
+  "description": "List all notes of a MIDI clip, ordered by start, then pitch, then id. Note times are in beats relative to the clip start; add the clip's start (project.get) for song position. Includes notes beyond the clip end (not played). Read-only query. Fails with clip_not_found for an unknown clipId.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip (from project.get).",
+        "type": "string"
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip.",
+        "type": "string"
+      },
+      "notes": {
+        "description": "The clip's notes.",
+        "type": "array",
+        "items": { "$ref": "../types/Note.json" }
+      }
+    },
+    "required": ["clipId", "notes"],
+    "additionalProperties": false
+  }
+}

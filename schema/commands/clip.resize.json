@@ -1,0 +1,35 @@
+{
+  "name": "clip.resize",
+  "description": "Change the length of a clip by moving its end; the start and the notes stay where they are. Notes that start at or after the new end are kept but not played (they play again if the clip is made longer). Fails with clip_not_found for an unknown id and with clip_overlap (data.clipId = the clip in the way) if the longer clip would overlap the next clip on the track. Setting the current length changes nothing and adds no undo step. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip to resize.",
+        "type": "string"
+      },
+      "length": {
+        "description": "New length in beats, must be > 0.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [8]
+      }
+    },
+    "required": ["clipId", "length"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after resizing."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -88,7 +89,9 @@ void registerTestCommands (CommandDispatcher& dispatcher)
 struct UndoCase
 {
     std::string method;
-    /** String values "$track<N>" are replaced by the id of the N-th track (after setup). */
+    /** String values "$track<N>" are replaced by the id of the N-th track, "$clip<N>" by the id of the N-th clip
+        (all tracks top to bottom, each track's clips in order) and "$note<N>" by the id of the N-th note of the
+        first clip (notes.list order), resolved when the command runs (setup commands too). */
     json params;
     /** Commands run before the snapshot (not undone), e.g. to create a track a command edits. */
     std::vector<std::pair<std::string, json>> setup;
@@ -98,6 +101,19 @@ struct UndoCase
     AC3 cases. Every undoable schema command must be listed here (checked below), so tasks adding
     undoable commands (track.create, clip.*, transport.setTempo, ...) extend this table.
 */
+/** Two MIDI tracks; the first has one clip (0..4 beats) with two notes. */
+std::vector<std::pair<std::string, json>> clipWithNotesSetup()
+{
+    return {{"track.create", {{"kind", "midi"}}},
+            {"track.create", {{"kind", "midi"}}},
+            {"clip.createMidi", {{"trackId", "$track0"}, {"start", 0}, {"length", 4}}},
+            {"notes.add",
+             {{"clipId", "$clip0"},
+              {"notes",
+               {{{"pitch", 60}, {"start", 0}, {"length", 1}, {"velocity", 100}},
+                {{"pitch", 64}, {"start", 2}, {"length", 1}}}}}}};
+}
+
 std::vector<UndoCase> undoCases()
 {
     return {
@@ -114,21 +130,57 @@ std::vector<UndoCase> undoCases()
         {"track.move",
          {{"trackId", "$track0"}, {"index", 1}},
          {{"track.create", {{"kind", "midi"}}}, {"track.create", {{"kind", "audio"}}}}},
+        // T-015: clips and notes.
+        {"clip.createMidi",
+         {{"trackId", "$track0"}, {"start", 4}, {"length", 4}},
+         {{"track.create", {{"kind", "midi"}}}}},
+        {"clip.createMidi",
+         {{"trackId", "$track0"}, {"start", 0.5}, {"length", 1.25}, {"name", "Hook"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"clip.createMidi", {{"trackId", "$track0"}, {"start", 2}, {"length", 2}}}}},
+        {"clip.delete", {{"clipId", "$clip0"}}, clipWithNotesSetup()},
+        {"clip.move", {{"clipId", "$clip0"}, {"start", 8}}, clipWithNotesSetup()},
+        {"clip.move", {{"clipId", "$clip0"}, {"trackId", "$track1"}, {"start", 1}}, clipWithNotesSetup()},
+        {"clip.resize", {{"clipId", "$clip0"}, {"length", 16}}, clipWithNotesSetup()},
+        {"notes.add",
+         {{"clipId", "$clip0"}, {"notes", {{{"pitch", 72}, {"start", 1.5}, {"length", 0.5}, {"velocity", 30}}}}},
+         clipWithNotesSetup()},
+        {"notes.remove", {{"clipId", "$clip0"}, {"noteIds", {"$note1", "$note0"}}}, clipWithNotesSetup()},
     };
 }
 
-/** Replaces "$track<N>" string values in `params` by the id of the N-th track in project.get. */
+/** Replaces "$track<N>", "$clip<N>" and "$note<N>" string values anywhere in `params` (see UndoCase). */
 json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
 {
     const auto tracks = call (dispatcher, "project.get").at ("tracks");
-    for (auto& [key, value] : params.items())
+    json clips = json::array();
+    for (const auto& track : tracks)
+        for (const auto& clip : track.at ("clips"))
+            clips.push_back (clip);
+
+    const std::function<void (json&)> resolve = [&] (json& value)
     {
+        if (value.is_object() || value.is_array())
+        {
+            for (auto& child : value)
+                resolve (child);
+            return;
+        }
         if (!value.is_string())
-            continue;
+            return;
+
         const auto text = value.get<std::string>();
         if (text.rfind ("$track", 0) == 0)
             value = tracks.at (std::stoul (text.substr (6))).at ("id");
-    }
+        else if (text.rfind ("$clip", 0) == 0)
+            value = clips.at (std::stoul (text.substr (5))).at ("id");
+        else if (text.rfind ("$note", 0) == 0)
+            value = call (dispatcher, "notes.list", {{"clipId", clips.at (0).at ("id")}})
+                        .at ("notes")
+                        .at (std::stoul (text.substr (5)))
+                        .at ("id");
+    };
+    resolve (params);
     return params;
 }
 } // namespace
@@ -207,7 +259,7 @@ TEST_CASE ("T-005 AC3 any undoable command followed by edit.undo restores projec
             pumpMessageLoop();
             for (const auto& [method, params] : undoCase.setup)
             {
-                call (dispatcher, method, params);
+                call (dispatcher, method, resolveTrackRefs (dispatcher, params));
                 projectJson (dispatcher);
                 pumpMessageLoop();
             }

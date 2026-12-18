@@ -133,6 +133,12 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::trackNotFound;
     case commands::ErrorCode::limitExceeded:
         return errorCodes::limitExceeded;
+    case commands::ErrorCode::clipNotFound:
+        return errorCodes::clipNotFound;
+    case commands::ErrorCode::noteNotFound:
+        return errorCodes::noteNotFound;
+    case commands::ErrorCode::clipOverlap:
+        return errorCodes::clipOverlap;
     }
     return errorCodes::internalError;
 }
