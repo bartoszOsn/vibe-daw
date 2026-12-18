@@ -94,8 +94,8 @@ jobs:
           # macOS never runs on push, so a manual dispatch on develop is what fills the macOS cache.
           save: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
 
-      # CPM downloads (JUCE, Tracktion Engine, Catch2, nlohmann/json). Only the sources are cached:
-      # the git metadata (several GB, mostly Tracktion's history) is removed before saving.
+      # Dependency sources (JUCE, Tracktion Engine, Catch2, nlohmann/json; shallow fetches, see
+      # cmake/Dependencies.cmake). Only the sources are cached: the git metadata is removed before saving.
       - name: Locate CPM source cache
         shell: bash
         run: |
@@ -108,8 +108,17 @@ jobs:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
 
+      # Configure fetches the dependencies on a CPM cache miss (cmake/Dependencies.cmake, which also
+      # retries each git fetch). Retry the whole step against transient GitHub transfer failures.
       - name: Configure
-        run: cmake --preset ${{ env.PRESET }}
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if cmake --preset "$PRESET"; then exit 0; fi
+            echo "::warning::Configure attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 30; fi
+          done
+          exit 1
 
       - name: Strip git metadata from CPM sources
         if: steps.cpm-cache.outputs.cache-hit != 'true'
