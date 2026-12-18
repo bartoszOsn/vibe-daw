@@ -47,7 +47,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC2: A push to `develop` produces green runs on all three OSes (GitHub Actions run URL in report)
 
 ### T-004: Command schema and code generation
-- Status: todo
+- Status: in_progress
 - Depends: T-001
 - Attempts: 0/3
 - Milestone: M0
@@ -69,7 +69,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC3: Any undoable command followed by `edit.undo` restores `project.get` output byte-for-byte (Catch2)
 
 ### T-006: Headless engine and offline render
-- Status: todo
+- Status: in_progress
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M0

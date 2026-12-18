@@ -17,6 +17,9 @@ check() { # name expected(deny|allow|block|pass) actual-output
 }
 
 cp -a "$SRC/scripts" "$SRC/docs" "$TMP/"
+# Fixture: reset the copied backlog to a pristine state, independent of real project progress.
+find "$TMP/docs/reports" -name 'T-*.md' -delete
+sed -i -E -e 's/^- Status: .*/- Status: todo/' -e 's/^- Attempts: .*/- Attempts: 0\/3/' -e 's/^  - \[x\] /  - [ ] /' "$TMP/docs/BACKLOG.md"
 mkdir -p "$TMP/.claude"
 cd "$TMP"
 git init -q -b main && git config user.email t@t && git config user.name t
