@@ -79,3 +79,8 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Date: 2026-12-18 · PM approval: yes (Q2)
 - Decision: Linux and Windows build + test on every push to `develop` and on PRs; macOS only on PRs to `main` and manual `workflow_dispatch`. T-003 AC2 changed accordingly by the PM's decision.
 - Alternatives: public repo (unlimited minutes); macOS on every push (paid minutes).
+
+## ADR-015: Command dispatcher semantics (T-005)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Decision: `vibe::commands::CommandDispatcher::dispatch(method, params)` is `noexcept`, runs on the message thread, returns ok+result or error {code, message, data}. Codes: `unknown_command`, `invalid_params` (data.path), `no_project`, `not_implemented`, `internal_error`. Handlers registered from generated schema traits; a test enforces a handler for every schema command and an AC3 undo case for every undoable command. Every command runs in a fresh Tracktion undo transaction named after the command; a failing undoable command is rolled back; a non-undoable command that leaves undo actions is reverted and returns `internal_error`. `vibe::model::Project` owns the Edit; track ids are Tracktion EditItemIDs. Debug test builds abort on any JUCE assertion (Catch2 listener, `JUCE_LOG_ASSERTIONS=1`).
+- Consequence: T-009 must add real track kinds (all tracks report "audio" now). `Project::createEmpty` pre-creates Tracktion's SCENES state to avoid an undo assertion. MSVC abort dialog in the assertion listener must be suppressed in T-003. Assertions outside a test case don't fail the binary.

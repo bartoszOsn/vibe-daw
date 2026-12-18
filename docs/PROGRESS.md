@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-18
-- Phase: M0 in progress (4/14 M0 tasks done).
-- In progress: T-005, T-013
+- Phase: M0 in progress (5/14 M0 tasks done).
+- In progress: T-013 (integrating)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: finish T-005 and T-013, then T-003 (CI) and T-007/T-008/T-009.
@@ -29,6 +29,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-18 — T-005 done: command dispatcher, project.new/get, edit.undo/redo (ADR-015).
 - 2026-12-18 — T-004 done: command schema + Python codegen to C++/TS (ADR-013).
 - 2026-12-18 — T-006 done: EngineHost, `vibe-engine --headless`, offline WAV render (ADR-012).
 - 2026-12-18 — T-002 done: Catch2 v3.9.1 harness, headless tracktion::Engine smoke test (ADR-011).

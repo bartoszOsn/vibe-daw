@@ -3,7 +3,8 @@
 include(Catch)
 
 add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
-                          unit/OfflineRenderTests.cpp)
+                          unit/OfflineRenderTests.cpp unit/CommandDispatcherTests.cpp
+                          support/JuceAssertionListener.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain
                                          juce::juce_recommended_warning_flags)

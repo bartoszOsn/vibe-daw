@@ -1,0 +1,136 @@
+#pragma once
+
+#include "vibe/commands/CommandResult.h"
+#include "vibe/model/Project.h"
+#include "vibe/schema/Commands.h"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vibe::commands
+{
+/** State shared by command handlers: the engine and the open project (if any). */
+class CommandContext final
+{
+public:
+    explicit CommandContext (tracktion::Engine& engineToUse) noexcept
+        : trackEngine (engineToUse)
+    {
+    }
+
+    [[nodiscard]] tracktion::Engine& engine() noexcept { return trackEngine; }
+
+    /** The open project, or nullptr. */
+    [[nodiscard]] model::Project* project() noexcept { return openProject.get(); }
+
+    /** The open project; throws CommandFailure(noProject) when there is none. */
+    [[nodiscard]] model::Project& requireProject();
+
+    /** Replaces (and destroys) the open project. */
+    void setProject (std::unique_ptr<model::Project> newProject);
+
+private:
+    tracktion::Engine& trackEngine;
+    std::unique_ptr<model::Project> openProject;
+};
+
+/** Whether a command needs an open project. Undoable commands always do. */
+enum class ProjectRequirement
+{
+    required,
+    none,
+};
+
+/** Metadata of a registered command. */
+struct CommandSpec
+{
+    std::string name;
+    bool undoable = false;
+    ProjectRequirement project = ProjectRequirement::required;
+};
+
+/**
+    Executes commands by name: the single entry point for every state change and query
+    (UI and MCP via RPC, tests directly). See docs/ARCHITECTURE.md §3.
+
+    - Every command in the generated schema registry (vibe::schema::commandRegistry) has a handler,
+      registered with registerHandler<Cmd>() so params/result types and the undoable flag come
+      from the schema. A test enforces that no schema command lacks a handler; at runtime a missing
+      handler yields `not_implemented`.
+    - Undoable commands run in their own undo transaction (named after the command), so one command
+      is one undo step. A failing undoable command rolls back its partial changes.
+    - Non-undoable commands also start a fresh transaction, so they can never merge changes into the
+      previous command's undo step. If a non-undoable handler records undo actions anyway, its changes
+      are reverted and the command fails with `internal_error` (a handler bug).
+    - dispatch() never throws: every failure is returned as a structured CommandError.
+
+    Threading: construct, dispatch and destroy on the JUCE message thread only. Must be destroyed
+    before the tracktion::Engine it uses.
+*/
+class CommandDispatcher final
+{
+public:
+    /** JSON handler: receives params (always an object) and returns the result JSON. May throw;
+        dispatch() converts exceptions into error results. */
+    using Handler = std::function<nlohmann::json (CommandContext&, const nlohmann::json& params)>;
+
+    /** Creates a dispatcher with all built-in command handlers and no open project. */
+    explicit CommandDispatcher (tracktion::Engine& engine);
+    ~CommandDispatcher();
+
+    CommandDispatcher (const CommandDispatcher&) = delete;
+    CommandDispatcher& operator= (const CommandDispatcher&) = delete;
+
+    /** Runs a command. `params` may be null (treated as {}) or an object. Never throws. */
+    [[nodiscard]] CommandResult dispatch (std::string_view method, const nlohmann::json& params = nullptr) noexcept;
+
+    /** Registers the handler of schema command `Cmd` (a vibe::schema::commands:: trait). Params are parsed
+        strictly with the generated from_json (errors become invalid_params); the result is serialized with
+        the generated to_json. */
+    template <typename Cmd>
+    void registerHandler (std::function<typename Cmd::Result (CommandContext&, const typename Cmd::Params&)> handler,
+                          ProjectRequirement requirement = ProjectRequirement::required)
+    {
+        [[maybe_unused]] const bool added =
+            addHandler (CommandSpec{std::string (Cmd::name), Cmd::undoable, requirement},
+                        [fn = std::move (handler)] (CommandContext& context, const nlohmann::json& params)
+                        {
+                            const auto typedParams = params.template get<typename Cmd::Params>();
+                            return nlohmann::json (fn (context, typedParams));
+                        });
+        jassert (added); // each schema command has exactly one handler
+    }
+
+    /** Registers a command that is not part of the schema (tests, internal tooling). Not exposed in
+        the generated TS/MCP types. Returns false (and registers nothing) if the name is a schema
+        command or already registered. */
+    bool registerCustomCommand (CommandSpec spec, Handler handler);
+
+    /** True if a handler is registered for `method`. */
+    [[nodiscard]] bool hasHandler (std::string_view method) const;
+
+    /** Names of all registered commands, sorted. */
+    [[nodiscard]] std::vector<std::string> registeredCommands() const;
+
+    [[nodiscard]] CommandContext& context() noexcept { return commandContext; }
+
+private:
+    struct Entry
+    {
+        CommandSpec spec;
+        Handler handler;
+    };
+
+    bool addHandler (CommandSpec spec, Handler handler);
+    CommandResult run (const Entry& entry, const nlohmann::json& params);
+    CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
+                              const std::function<void()>& rollBackOnFailure);
+
+    CommandContext commandContext;
+    std::map<std::string, Entry, std::less<>> handlers;
+};
+} // namespace vibe::commands

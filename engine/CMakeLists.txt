@@ -7,7 +7,14 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/include/vibe/Version.h.in"
 add_library(vibe_engine_lib STATIC)
 add_library(vibe::engine ALIAS vibe_engine_lib)
 
-target_sources(vibe_engine_lib PRIVATE src/EngineInfo.cpp src/EngineHost.cpp analysis/OfflineRender.cpp)
+target_sources(
+  vibe_engine_lib
+  PRIVATE src/EngineInfo.cpp
+          src/EngineHost.cpp
+          analysis/OfflineRender.cpp
+          model/Project.cpp
+          commands/CommandDispatcher.cpp
+          commands/CoreCommands.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -43,7 +50,10 @@ target_compile_definitions(
          JUCE_PLUGINHOST_LADSPA=0
          JUCE_JACK=0
          TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
-         TRACKTION_LOG_DEVICES=0)
+         TRACKTION_LOG_DEVICES=0
+         # Debug: route jassert failures through juce::Logger so the test binary can turn them
+         # into test failures (tests/support/JuceAssertionListener.cpp). Release keeps jassert a no-op.
+         $<$<CONFIG:Debug>:JUCE_LOG_ASSERTIONS=1>)
 
 target_compile_definitions(
   vibe_engine_lib INTERFACE $<TARGET_PROPERTY:vibe_engine_lib,COMPILE_DEFINITIONS>)
