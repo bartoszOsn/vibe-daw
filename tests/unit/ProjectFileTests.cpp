@@ -704,3 +704,51 @@ TEST_CASE ("T-008 save into an existing folder: hidden entries, interrupted firs
         CHECK (call (dispatcher, "project.save", {{"path", pathOf (other)}}) == json ({{"path", pathOf (other)}}));
     }
 }
+
+// T-009 rebase: a saved Edit whose tracks are out of order (a track before the Edit's non-track state) is
+// sorted while loading and must not leave a stray undo step for the message loop to record later (the
+// dispatcher's debug tripwire would abort the test binary on the next command). project.open also calls
+// settlePendingChanges() before clearing the undo history; with the current Tracktion version the load
+// itself already sorts, so this is a regression guard for both.
+TEST_CASE ("T-009 opening a project with out-of-order tracks creates no undo step", "[project][file][tracks]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    const auto folder = dir.file ("Unsorted.vibe");
+    using vibe::test::pumpMessageLoop;
+
+    CommandDispatcher dispatcher (testEngine.engine());
+    call (dispatcher, "project.new");
+    call (dispatcher, "track.create", {{"kind", "audio"}, {"name", "Drums"}});
+    call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Keys"}});
+    call (dispatcher, "project.save", {{"path", pathOf (folder)}});
+    const auto saved = call (dispatcher, "project.get");
+
+    // Move the first track element to the front of EDIT in the saved file (the tracks keep their relative
+    // order, so the stable sort by type restores the saved arrangement).
+    const auto editFile = folder.getChildFile ("project.tracktionedit");
+    auto xml = juce::parseXML (editFile);
+    REQUIRE (xml != nullptr);
+    auto* const firstTrack = xml->getChildByName (tracktion::IDs::TRACK.toString());
+    REQUIRE (firstTrack != nullptr);
+    REQUIRE (xml->getFirstChildElement() != firstTrack);
+    xml->removeChildElement (firstTrack, false);
+    xml->prependChildElement (firstTrack);
+    REQUIRE (xml->writeTo (editFile));
+
+    call (dispatcher, "project.new");
+    pumpMessageLoop();
+    call (dispatcher, "project.open", {{"path", pathOf (folder)}});
+    CHECK (dispatcher.context().project()->undoManager().getUndoDescriptions().isEmpty());
+
+    // Settled while loading: the moved track is back after the Edit's non-track state.
+    const auto& state = dispatcher.context().project()->edit().state;
+    CHECK_FALSE (state.getChild (0).hasType (tracktion::IDs::TRACK));
+    CHECK (state.getChild (state.getNumChildren() - 1).hasType (tracktion::IDs::TRACK));
+
+    pumpMessageLoop (500);
+    CHECK (dispatcher.context().project()->undoManager().getUndoDescriptions().isEmpty());
+    CHECK (call (dispatcher, "edit.undo").at ("applied") == false);
+
+    CHECK (call (dispatcher, "project.get").at ("tracks") == saved.at ("tracks"));
+}

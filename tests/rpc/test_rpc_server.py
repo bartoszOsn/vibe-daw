@@ -309,6 +309,57 @@ class RpcServerTests(unittest.TestCase):
         self.assertIn("error", sender.call("project.new", {"tempoBpm": 5}))
         observer.expect_nothing(QUIET_S)
 
+    def test_t009_track_create_notifies_and_track_not_found_maps_to_32007(self) -> None:
+        sender = self.connect()
+        observer = self.connect()
+        response = sender.call("track.create", {"kind": "midi"})
+        track = response["result"]["track"]
+        self.assertEqual((track["name"], track["kind"]), ("MIDI 1", "midi"))
+
+        n = observer.recv_json()
+        self.assertEqual(n["method"], "project.changed")
+        self.assertEqual(n["params"]["cause"], "track.create")
+        self.assertEqual(n["params"]["project"]["tracks"], [track])
+
+        error = sender.call("track.delete", {"trackId": "nope"})["error"]
+        self.assertEqual(error["code"], -32007)
+        self.assertEqual(error["data"]["code"], "track_not_found")
+        self.assertEqual(error["data"]["trackId"], "nope")
+        observer.expect_nothing(QUIET_S)
+
+    def test_t009_ac2_track_create_is_one_undo_step_over_rpc(self) -> None:
+        # Regression: Tracktion's deferred track sort used to become a separate unnamed undo step, so the
+        # first edit.undo after track.create changed nothing visible. Pauses let the engine's message loop
+        # run asynchronous work between requests, as with a real client.
+        client = self.connect()
+
+        def result(method: str, params: dict | None = None) -> dict:
+            response = client.call(method, params if params is not None else {})
+            self.assertIn("result", response, response)
+            time.sleep(0.1)
+            return response["result"]
+
+        def track_names() -> list[str]:
+            return [t["name"] for t in result("project.get")["tracks"]]
+
+        result("track.create", {"kind": "midi"})
+        self.assertEqual(result("edit.undo"), {"applied": True, "description": "track.create"})
+        self.assertEqual(track_names(), [])
+        self.assertEqual(result("edit.undo"), {"applied": False})
+
+        result("track.create", {"kind": "midi", "name": "One"})
+        result("track.create", {"kind": "audio", "name": "Two"})
+        self.assertEqual(result("edit.undo"), {"applied": True, "description": "track.create"})
+        self.assertEqual(track_names(), ["One"])
+        self.assertEqual(result("edit.undo"), {"applied": True, "description": "track.create"})
+        self.assertEqual(track_names(), [])
+        self.assertEqual(result("edit.undo"), {"applied": False})
+
+        self.assertEqual(result("edit.redo"), {"applied": True, "description": "track.create"})
+        self.assertEqual(result("edit.redo"), {"applied": True, "description": "track.create"})
+        self.assertEqual(track_names(), ["One", "Two"])
+        self.assertEqual(result("edit.redo"), {"applied": False})
+
     def test_ac3_mutating_notification_request_also_notifies(self) -> None:
         sender = self.connect()
         observer = self.connect()

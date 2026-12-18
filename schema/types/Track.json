@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "id": {
-      "description": "Stable track identifier, unique within the project.",
+      "description": "Stable track identifier, unique within the project. Pass it as trackId to track.* commands.",
       "type": "string"
     },
     "name": {
@@ -12,9 +12,8 @@
       "type": "string"
     },
     "kind": {
-      "description": "Track type.",
-      "type": "string",
-      "enum": ["audio", "midi"]
+      "$ref": "TrackKind.json",
+      "description": "Track type (\"midi\" or \"audio\"); fixed when the track is created."
     }
   },
   "required": ["id", "name", "kind"],

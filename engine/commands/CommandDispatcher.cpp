@@ -2,6 +2,7 @@
 
 #include "CoreCommands.h"
 #include "ProjectFileCommands.h"
+#include "TrackCommands.h"
 
 namespace vibe::commands
 {
@@ -50,6 +51,10 @@ std::string_view toString (ErrorCode code) noexcept
         return "invalid_project";
     case ErrorCode::ioError:
         return "io_error";
+    case ErrorCode::trackNotFound:
+        return "track_not_found";
+    case ErrorCode::limitExceeded:
+        return "limit_exceeded";
     }
     return "internal_error";
 }
@@ -88,6 +93,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     JUCE_ASSERT_MESSAGE_THREAD;
     registerCoreCommands (*this);
     registerProjectFileCommands (*this);
+    registerTrackCommands (*this);
 }
 
 CommandDispatcher::~CommandDispatcher()
@@ -166,7 +172,42 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
     }
 }
 
+CommandDispatcher::UndoFingerprint CommandDispatcher::undoFingerprint()
+{
+    auto* const project = commandContext.project();
+    if (project == nullptr)
+        return {};
+
+    const auto& undoManager = project->undoManager();
+    return UndoFingerprint{project, undoManager.getUndoDescriptions().size(), undoManager.getRedoDescriptions().size(),
+                           undoManager.getNumActionsInCurrentTransaction()};
+}
+
+bool CommandDispatcher::UndoFingerprint::unchangedSince (const UndoFingerprint& earlier) const noexcept
+{
+    // Tracktion's UndoTransactionTimer calls beginNewTransaction() ~350 ms after a change, which makes
+    // getNumActionsInCurrentTransaction() read 0 without any new undo action. An action recorded after that
+    // starts a new undo step (undoSteps grows) and one recorded after edit.undo drops the redo history
+    // (redoSteps shrinks), so the step counts are the reliable signal; the action count only adds the case
+    // of an action merged into the open transaction before the timer fired.
+    return project == earlier.project && undoSteps == earlier.undoSteps && redoSteps == earlier.redoSteps &&
+           (actionsInCurrentTransaction == earlier.actionsInCurrentTransaction || actionsInCurrentTransaction == 0);
+}
+
 CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& params)
+{
+    // Undo actions recorded between two commands come from asynchronous Edit changes (AsyncUpdater, timer)
+    // that settlePendingChanges() does not cover yet: they become an unnamed undo step of their own (or,
+    // after edit.undo, drop the redo history). Add the missing case to Project::settlePendingChanges().
+    jassert (fingerprintAfterLastCommand.project != commandContext.project() ||
+             undoFingerprint().unchangedSince (fingerprintAfterLastCommand));
+
+    auto result = runInTransaction (entry, params);
+    fingerprintAfterLastCommand = undoFingerprint();
+    return result;
+}
+
+CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlohmann::json& params)
 {
     const auto& spec = entry.spec;
 
@@ -188,6 +229,30 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
     };
 
     auto result = runHandler (entry, params, spec.undoable ? rollBack : std::function<void()>{});
+
+    // Perform Tracktion's deferred follow-up changes now, inside this command's transaction.
+    // If that fails, revert the whole command like a failing handler.
+    if (spec.undoable && result.ok() && commandContext.project() == project && project != nullptr)
+    {
+        try
+        {
+            project->settlePendingChanges();
+        }
+        catch (const std::exception& error)
+        {
+            rollBack();
+            return CommandResult::failure (ErrorCode::internalError,
+                                           std::string (spec.name) + " failed while settling changes: " + error.what(),
+                                           nlohmann::json{{"method", spec.name}});
+        }
+        catch (...)
+        {
+            rollBack();
+            return CommandResult::failure (ErrorCode::internalError,
+                                           std::string (spec.name) + " failed while settling changes",
+                                           nlohmann::json{{"method", spec.name}});
+        }
+    }
 
     // A non-undoable command must not leave undo actions behind: they would form an undo step that
     // edit.undo could revert although the command claims not to be undoable. Treat it as a handler bug:

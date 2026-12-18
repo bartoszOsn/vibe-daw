@@ -8,6 +8,8 @@ add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.
                           unit/RpcServerTests.cpp unit/ProjectFileTests.cpp
                           support/GoldenCompare.cpp
                           support/JuceAssertionListener.cpp)
+# T-009: track commands.
+target_sources(vibe-tests PRIVATE unit/TrackCommandsTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket

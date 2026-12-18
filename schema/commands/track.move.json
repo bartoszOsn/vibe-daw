@@ -1,0 +1,35 @@
+{
+  "name": "track.move",
+  "description": "Move a track to another position in the arrangement and return all tracks in their new order. The other tracks keep their relative order. Undoable. Fails with track_not_found if no track has this id, or invalid_params if index is out of range. Moving a track to its current position changes nothing and adds no undo step.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track to move (from project.get or track.list).",
+        "type": "string"
+      },
+      "index": {
+        "description": "Position the track has after the move, 0 = top. Must be between 0 and the number of tracks minus 1 (inclusive).",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": ["trackId", "index"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "tracks": {
+        "description": "All tracks in their new arrangement order, index 0 = top.",
+        "type": "array",
+        "items": { "$ref": "../types/Track.json" }
+      }
+    },
+    "required": ["tracks"],
+    "additionalProperties": false
+  }
+}

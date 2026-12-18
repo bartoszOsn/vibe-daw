@@ -88,6 +88,7 @@ void registerTestCommands (CommandDispatcher& dispatcher)
 struct UndoCase
 {
     std::string method;
+    /** String values "$track<N>" are replaced by the id of the N-th track (after setup). */
     json params;
     /** Commands run before the snapshot (not undone), e.g. to create a track a command edits. */
     std::vector<std::pair<std::string, json>> setup;
@@ -104,7 +105,31 @@ std::vector<UndoCase> undoCases()
         {"test.addAudioTrack", {{"name", "Bass"}}, {}},
         {"test.addAudioTrack", {{"name", "Keys"}}, {{"test.addAudioTrack", {{"name", "Drums"}}}}},
         {"test.tempoAndTrack", json::object(), {}},
+        {"track.create", {{"kind", "midi"}}, {}},
+        {"track.create", {{"kind", "audio"}, {"name", "Gtr"}, {"index", 0}}, {{"track.create", {{"kind", "midi"}}}}},
+        {"track.delete",
+         {{"trackId", "$track1"}},
+         {{"track.create", {{"kind", "midi"}}}, {"track.create", {{"kind", "audio"}}}}},
+        {"track.rename", {{"trackId", "$track0"}, {"name", "Lead"}}, {{"track.create", {{"kind", "midi"}}}}},
+        {"track.move",
+         {{"trackId", "$track0"}, {"index", 1}},
+         {{"track.create", {{"kind", "midi"}}}, {"track.create", {{"kind", "audio"}}}}},
     };
+}
+
+/** Replaces "$track<N>" string values in `params` by the id of the N-th track in project.get. */
+json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
+{
+    const auto tracks = call (dispatcher, "project.get").at ("tracks");
+    for (auto& [key, value] : params.items())
+    {
+        if (!value.is_string())
+            continue;
+        const auto text = value.get<std::string>();
+        if (text.rfind ("$track", 0) == 0)
+            value = tracks.at (std::stoul (text.substr (6))).at ("id");
+    }
+    return params;
 }
 } // namespace
 
@@ -173,19 +198,33 @@ TEST_CASE ("T-005 AC3 any undoable command followed by edit.undo restores projec
             CommandDispatcher dispatcher (testEngine.engine());
             registerTestCommands (dispatcher);
 
+            // Between commands the message loop runs, as in the engine serving RPC: asynchronous Tracktion
+            // work triggered by a command must not show up as an extra undo step (each projectJson() is a
+            // project.get, which is what the RPC server runs for its project.changed notification).
+            using vibe::test::pumpMessageLoop;
+
             call (dispatcher, "project.new");
+            pumpMessageLoop();
             for (const auto& [method, params] : undoCase.setup)
+            {
                 call (dispatcher, method, params);
+                projectJson (dispatcher);
+                pumpMessageLoop();
+            }
 
             const auto before = projectJson (dispatcher);
 
-            call (dispatcher, undoCase.method, undoCase.params);
+            call (dispatcher, undoCase.method, resolveTrackRefs (dispatcher, undoCase.params));
             const auto after = projectJson (dispatcher);
             REQUIRE (after != before); // the command really changed the project
+            pumpMessageLoop();
+            CHECK (projectJson (dispatcher) == after);
 
             const auto undo = call (dispatcher, "edit.undo");
             CHECK (undo.at ("applied") == true);
             CHECK (undo.at ("description") == undoCase.method);
+            CHECK (projectJson (dispatcher) == before);
+            pumpMessageLoop();
             CHECK (projectJson (dispatcher) == before);
 
             // Redo re-applies the same change.
@@ -193,6 +232,12 @@ TEST_CASE ("T-005 AC3 any undoable command followed by edit.undo restores projec
             CHECK (redo.at ("applied") == true);
             CHECK (redo.at ("description") == undoCase.method);
             CHECK (projectJson (dispatcher) == after);
+            pumpMessageLoop();
+            CHECK (projectJson (dispatcher) == after);
+
+            // Still exactly one step: undo once more returns to `before`, and nothing else is left in between.
+            CHECK (call (dispatcher, "edit.undo").at ("description") == undoCase.method);
+            CHECK (projectJson (dispatcher) == before);
         }
     }
 }

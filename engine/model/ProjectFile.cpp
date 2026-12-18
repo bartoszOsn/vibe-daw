@@ -313,11 +313,13 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
         return failure (ProjectFileError::invalidProject, "Corrupt project: cannot load the Edit", editFile);
 
     // Same post-load steps as Project::createEmpty: materialise lazily created state outside the undo
-    // history, then start with an empty history.
+    // history, perform Tracktion's deferred follow-up changes (e.g. re-sorting out-of-order tracks, which
+    // would otherwise become a stray undo step when the message loop runs), then start with an empty history.
     edit->getSceneList();
-    edit->getUndoManager().clearUndoHistory();
 
     auto project = std::make_unique<Project> (std::move (edit));
+    project->settlePendingChanges();
+    project->undoManager().clearUndoHistory();
     if (const auto problem = checkLoadedProject (*project); !problem.empty())
         return failure (ProjectFileError::invalidProject, "Corrupt project: " + problem, editFile);
 

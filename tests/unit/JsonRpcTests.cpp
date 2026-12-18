@@ -132,6 +132,8 @@ TEST_CASE ("T-007 JSON-RPC protocol errors", "[rpc]")
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::notFound) == -32004);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::invalidProject) == -32005);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::ioError) == -32006);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::trackNotFound) == -32007);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::limitExceeded) == -32010);
     }
 }
 

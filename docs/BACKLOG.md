@@ -100,14 +100,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Opening a missing or corrupt project returns a structured error, engine keeps running (Catch2)
 
 ### T-009: Track commands
-- Status: in_progress
+- Status: done
 - Depends: T-005
 - Attempts: 0/3
 - Milestone: M0
 - Description: `track.create` (midi|audio), `track.delete`, `track.rename`, `track.list`, `track.move`. All undoable.
 - Acceptance:
-  - [ ] AC1: Each command changes `project.get` as specified in its schema (Catch2, one test per command)
-  - [ ] AC2: Each command is undoable (Catch2)
+  - [x] AC1: Each command changes `project.get` as specified in its schema (Catch2, one test per command)
+  - [x] AC2: Each command is undoable (Catch2)
 
 ### T-010: MCP server skeleton
 - Status: todo

@@ -21,6 +21,8 @@ enum class ErrorCode
     notFound,       ///< "not_found": a referenced file or folder does not exist (data.path)
     invalidProject, ///< "invalid_project": the folder is not a readable Vibe project (data.path)
     ioError,        ///< "io_error": reading or writing the file system failed (data.path)
+    trackNotFound,  ///< "track_not_found": no track has the given id (data.trackId)
+    limitExceeded,  ///< "limit_exceeded": the project cannot hold more of something (data.what, data.limit)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

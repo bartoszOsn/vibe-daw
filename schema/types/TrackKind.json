@@ -1,0 +1,6 @@
+{
+  "title": "TrackKind",
+  "description": "Track type: \"midi\" tracks hold MIDI clips played by an instrument, \"audio\" tracks hold audio clips.",
+  "type": "string",
+  "enum": ["audio", "midi"]
+}

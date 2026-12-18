@@ -8,6 +8,13 @@
 
 namespace vibe::test
 {
+/** Runs the JUCE message loop for `milliseconds`, so asynchronous work (AsyncUpdater, timers) runs as it
+    would between two RPC requests in the real engine. Call on the message thread. */
+inline void pumpMessageLoop (int milliseconds = 50)
+{
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
+}
+
 /** A temporary folder that is deleted (recursively) when this object goes out of scope. */
 class TempDir final
 {

@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-18
-- Phase: M0 in progress (9/15 M0 tasks done).
-- In progress: T-009
+- Phase: M0 in progress (10/15 M0 tasks done).
+- In progress: T-014
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: finish T-008 + T-009, then T-010, T-011, T-014, T-018.
@@ -29,6 +29,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-18 — T-009 done: track commands; tester caught a stray undo step from Tracktion deferred sort, fixed generally in the dispatcher (ADR-022).
 - 2026-12-18 — T-008 done: project.save/open with `<name>.vibe/` folders (ADR-020).
 - 2026-12-18 — T-003 done: CI green on develop push (Linux, Windows) and manual run (Linux, Windows, macOS).
 - 2026-12-18 — T-007 done: WebSocket JSON-RPC server with project.changed (ADR-018). T-003 merged, verification pending (ADR-017). New task T-018 (ADR-019). ~2 h pause from a usage limit.

@@ -35,6 +35,8 @@ namespace vibe::rpc
     | -32004 | dispatcher `not_found`                                                |
     | -32005 | dispatcher `invalid_project`                                          |
     | -32006 | dispatcher `io_error`                                                 |
+    | -32007 | dispatcher `track_not_found`                                          |
+    | -32010 | dispatcher `limit_exceeded`                                           |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */
@@ -51,6 +53,8 @@ inline constexpr int noPath = -32003;
 inline constexpr int notFound = -32004;
 inline constexpr int invalidProject = -32005;
 inline constexpr int ioError = -32006;
+inline constexpr int trackNotFound = -32007;
+inline constexpr int limitExceeded = -32010;
 } // namespace errorCodes
 
 /** JSON-RPC error code of a dispatcher error code (see table above). */

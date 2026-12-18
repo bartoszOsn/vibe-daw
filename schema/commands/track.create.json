@@ -1,0 +1,39 @@
+{
+  "name": "track.create",
+  "description": "Create a new empty track in the arrangement and return it. kind \"midi\" makes a MIDI track (for MIDI clips and an instrument), \"audio\" an audio track (for audio clips). The new track gets a new unique id; use it as trackId in other track.* commands. Undoable (one edit.undo removes the track again). Fails with limit_exceeded (data.limit = maximum number of tracks) if the project already has the maximum number of tracks.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "$ref": "../types/TrackKind.json",
+        "description": "Track type: \"midi\" or \"audio\"."
+      },
+      "name": {
+        "description": "Display name, 1 to 64 characters, not blank, stored exactly as given (no trimming). Names of the form \"Track <number>\" are reserved and rejected. Default: \"MIDI <n>\" or \"Audio <n>\" (by kind), where <n> is the smallest positive number whose name is not used by another track (e.g. \"MIDI 1\", then \"MIDI 2\").",
+        "type": "string",
+        "examples": ["Bass", "Drums"]
+      },
+      "index": {
+        "description": "Position of the new track in the arrangement, 0 = top. Must be between 0 and the current number of tracks (inclusive); the tracks at and below this position move down by one. Default: the end (below all tracks).",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": ["kind"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The created track."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

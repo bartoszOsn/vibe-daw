@@ -1,0 +1,24 @@
+{
+  "name": "track.list",
+  "description": "List all tracks in arrangement order (top to bottom) with id, name and kind. Read-only query: changes nothing and is not an undo step.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "tracks": {
+        "description": "Tracks in arrangement order, index 0 = top (same as project.get tracks).",
+        "type": "array",
+        "items": { "$ref": "../types/Track.json" }
+      }
+    },
+    "required": ["tracks"],
+    "additionalProperties": false
+  }
+}

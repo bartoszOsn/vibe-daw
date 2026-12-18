@@ -66,6 +66,10 @@ struct CommandSpec
       handler yields `not_implemented`.
     - Undoable commands run in their own undo transaction (named after the command), so one command
       is one undo step. A failing undoable command rolls back its partial changes.
+    - Before an undoable command's transaction is closed, the project's pending asynchronous Tracktion
+      follow-up changes are performed synchronously (model::Project::settlePendingChanges()), so they are
+      part of that command's undo step instead of becoming a separate step later, when the message loop
+      runs between two commands. Debug builds assert if undo actions still appear between two commands.
     - Non-undoable commands also start a fresh transaction, so they can never merge changes into the
       previous command's undo step. If a non-undoable handler records undo actions anyway, its changes
       are reverted and the command fails with `internal_error` (a handler bug).
@@ -133,10 +137,29 @@ private:
 
     bool addHandler (CommandSpec spec, Handler handler);
     CommandResult run (const Entry& entry, const nlohmann::json& params);
+    CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
                               const std::function<void()>& rollBackOnFailure);
 
+    /** Undo history shape when the last command finished; compared when the next one starts to detect
+        undo actions recorded in between (asynchronous Edit changes). */
+    struct UndoFingerprint
+    {
+        const model::Project* project = nullptr;
+        int undoSteps = 0;
+        int redoSteps = 0;
+        int actionsInCurrentTransaction = 0;
+
+        bool operator== (const UndoFingerprint&) const = default;
+
+        /** True if no undo action was recorded since `earlier` was taken (robust against Tracktion's
+            UndoTransactionTimer starting a new, empty transaction in between). */
+        [[nodiscard]] bool unchangedSince (const UndoFingerprint& earlier) const noexcept;
+    };
+    [[nodiscard]] UndoFingerprint undoFingerprint();
+
     CommandContext commandContext;
     std::map<std::string, Entry, std::less<>> handlers;
+    UndoFingerprint fingerprintAfterLastCommand;
 };
 } // namespace vibe::commands

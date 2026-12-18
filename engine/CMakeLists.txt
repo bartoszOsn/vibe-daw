@@ -17,6 +17,8 @@ target_sources(
           commands/CommandDispatcher.cpp
           commands/CoreCommands.cpp
           commands/ProjectFileCommands.cpp
+          model/Tracks.cpp
+          commands/TrackCommands.cpp
           rpc/ConnectionPolicy.cpp
           rpc/JsonRpc.cpp
           rpc/RpcServer.cpp

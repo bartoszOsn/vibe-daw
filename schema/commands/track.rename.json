@@ -1,0 +1,34 @@
+{
+  "name": "track.rename",
+  "description": "Change the display name of a track and return the updated track. Undoable. Fails with track_not_found if no track has this id, or invalid_params if the name is not allowed. Renaming a track to its current name changes nothing and adds no undo step.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track to rename (from project.get or track.list).",
+        "type": "string"
+      },
+      "name": {
+        "description": "New display name, 1 to 64 characters, not blank, stored exactly as given (no trimming). Names of the form \"Track <number>\" are reserved and rejected. Names need not be unique.",
+        "type": "string",
+        "examples": ["Lead Synth"]
+      }
+    },
+    "required": ["trackId", "name"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The renamed track."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

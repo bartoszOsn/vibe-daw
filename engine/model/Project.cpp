@@ -1,5 +1,7 @@
 #include "vibe/model/Project.h"
 
+#include "vibe/model/Tracks.h"
+
 namespace vibe::model
 {
 std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const ProjectSettings& settings)
@@ -25,10 +27,30 @@ std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const 
     // in AddOrRemoveChildAction::undo), so materialise it now, outside the undo history.
     edit->getSceneList();
 
-    // Creating and initialising the project is not an undoable step.
-    edit->getUndoManager().clearUndoHistory();
+    auto project = std::make_unique<Project> (std::move (edit));
+    project->settlePendingChanges();
 
-    return std::make_unique<Project> (std::move (edit));
+    // Creating and initialising the project is not an undoable step.
+    project->undoManager().clearUndoHistory();
+
+    return project;
+}
+
+void Project::settlePendingChanges()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    if (trackEdit->isLoading())
+        return;
+
+    // TrackList::newObjectAdded() triggers an AsyncUpdater whose handleAsyncUpdate() runs exactly this with
+    // the Edit's UndoManager. Running it now records the moves (if any) in the current command's
+    // transaction; the deferred call then finds the children sorted and records nothing.
+    tracktion::TrackList::sortTracksByType (trackEdit->state, &trackEdit->getUndoManager());
+
+    // Edit's own pending timer work (playback-graph restart); not recorded in the UndoManager, but keeps
+    // the Edit consistent before the next command reads it.
+    trackEdit->dispatchPendingUpdatesSynchronously();
 }
 
 Project::Project (std::unique_ptr<tracktion::Edit> edit)
@@ -53,16 +75,8 @@ schema::Project Project::snapshot() const
     result.timeSignature.numerator = timeSig->numerator.get();
     result.timeSignature.denominator = timeSig->denominator.get();
 
-    // Arrangement order. MIDI and audio tracks are both tracktion::AudioTrack; until track kinds
-    // are introduced (T-009) every track reports "audio".
-    for (auto* track : tracktion::getAudioTracks (editRef))
-    {
-        schema::Track entry;
-        entry.id = track->itemID.toString().toStdString();
-        entry.name = track->getName().toStdString();
-        entry.kind = schema::TrackKind::audio;
-        result.tracks.push_back (std::move (entry));
-    }
+    // Arrangement order. MIDI and audio tracks are both tracktion::AudioTrack; the kind is a track property.
+    result.tracks = trackList (editRef);
 
     if (projectFolder != juce::File{})
     {

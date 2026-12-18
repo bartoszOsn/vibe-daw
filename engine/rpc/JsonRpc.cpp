@@ -129,6 +129,10 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::invalidProject;
     case commands::ErrorCode::ioError:
         return errorCodes::ioError;
+    case commands::ErrorCode::trackNotFound:
+        return errorCodes::trackNotFound;
+    case commands::ErrorCode::limitExceeded:
+        return errorCodes::limitExceeded;
     }
     return errorCodes::internalError;
 }
