@@ -62,3 +62,8 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Date: 2026-12-18 · PM approval: no (autonomous)
 - Decision: Catch2 v3.9.1 (commit 644821ce, BSL-1.0) via CPM, only when `VIBE_BUILD_TESTS=ON` (default). Test binary `vibe-tests` in `tests/`, cases registered with `catch_discover_tests(DISCOVERY_MODE PRE_TEST)`. Headless `tracktion::Engine` construction works on Linux without audio device or display (automatic device setup off).
 - Consequence: Tracktion's default property storage writes `~/.config/VibeDAWTests`; a no-op storage for tests may be added later. Shared headless-engine test helper to be extracted when a second test needs it.
+
+## ADR-012: Headless engine host and offline render (T-006)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Decision: `vibe::EngineHost` owns `tracktion::Engine` and never opens an audio/MIDI device by itself (settings folder configurable for tests). `vibe-engine --headless` runs a JUCE message loop; SIGINT/SIGTERM exit 0, a second signal force-quits. `vibe::renderToWav` uses Tracktion's `EditRenderer::render`; defaults 48 kHz, 32-bit float, stereo master, no dither; empty edits render silence. Result struct, no exceptions.
+- Consequence: `renderToWav` must run on the message thread and spins a nested dispatch loop, so T-007 must serialize commands around renders (no mutation of the Edit during a render). An explicit null/offline audio device for live transport is left to T-016. Catch2 tests have a 120 s CTest timeout.

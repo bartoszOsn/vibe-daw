@@ -69,14 +69,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC3: Any undoable command followed by `edit.undo` restores `project.get` output byte-for-byte (Catch2)
 
 ### T-006: Headless engine and offline render
-- Status: in_progress
+- Status: done
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M0
 - Description: `vibe-engine --headless` starts with no window and a null audio device; library function renders an Edit range to a WAV file offline.
 - Acceptance:
-  - [ ] AC1: `vibe-engine --headless` starts and stays alive on a machine with no audio device (CI Linux log)
-  - [ ] AC2: Offline render of an empty 4-bar edit at 120 BPM produces a WAV of 8.000 s ± 1 sample, all samples zero (Catch2)
+  - [x] AC1: `vibe-engine --headless` starts and stays alive on a machine with no audio device (CI Linux log)
+  - [x] AC2: Offline render of an empty 4-bar edit at 120 BPM produces a WAV of 8.000 s ± 1 sample, all samples zero (Catch2)
 
 ### T-007: WebSocket JSON-RPC server
 - Status: todo

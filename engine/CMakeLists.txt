@@ -7,7 +7,7 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/include/vibe/Version.h.in"
 add_library(vibe_engine_lib STATIC)
 add_library(vibe::engine ALIAS vibe_engine_lib)
 
-target_sources(vibe_engine_lib PRIVATE src/EngineInfo.cpp)
+target_sources(vibe_engine_lib PRIVATE src/EngineInfo.cpp src/EngineHost.cpp analysis/OfflineRender.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

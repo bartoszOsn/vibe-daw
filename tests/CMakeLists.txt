@@ -2,7 +2,9 @@
 
 include(Catch)
 
-add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp)
+add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
+                          unit/OfflineRenderTests.cpp)
+target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain
                                          juce::juce_recommended_warning_flags)
 target_compile_definitions(vibe-tests PRIVATE VIBE_EXPECTED_VERSION="${PROJECT_VERSION}")
@@ -10,4 +12,13 @@ set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_
 
 # PRE_TEST discovery: test cases are listed when ctest runs, not at build time, so a build never
 # fails because the test binary cannot start.
-catch_discover_tests(vibe-tests DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(vibe-tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
+
+# Process-level tests of the vibe-engine executable.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# T-006 AC1: `vibe-engine --headless` stays alive without audio device/display, exits 0 on SIGTERM/SIGINT.
+add_test(NAME "T-006 AC1 vibe-engine --headless stays alive and exits cleanly"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_headless.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-006 AC1 vibe-engine --headless stays alive and exits cleanly" PROPERTIES TIMEOUT 60)

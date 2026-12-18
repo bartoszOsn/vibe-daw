@@ -1,0 +1,68 @@
+#pragma once
+
+// Shared helpers for C++ tests that need a headless engine.
+
+#include "vibe/EngineHost.h"
+
+#include <tracktion_engine/tracktion_engine.h>
+
+namespace vibe::test
+{
+/** A temporary folder that is deleted (recursively) when this object goes out of scope. */
+class TempDir final
+{
+public:
+    TempDir()
+        : folder (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                      .getNonexistentChildFile ("vibe-tests-", {}, false))
+    {
+        folder.createDirectory();
+    }
+
+    ~TempDir() { folder.deleteRecursively(); }
+
+    TempDir (const TempDir&) = delete;
+    TempDir& operator= (const TempDir&) = delete;
+
+    [[nodiscard]] const juce::File& path() const noexcept { return folder; }
+    [[nodiscard]] juce::File file (const juce::String& name) const { return folder.getChildFile (name); }
+
+private:
+    juce::File folder;
+};
+
+/**
+    JUCE initialisation + headless vibe::EngineHost whose settings live in a temporary folder
+    (nothing is written to the user's real settings or the repository).
+    Construct it on the test thread, which becomes the JUCE message thread.
+*/
+class TestEngine final
+{
+public:
+    TestEngine()
+        : host (makeOptions (settings))
+    {
+    }
+
+    TestEngine (const TestEngine&) = delete;
+    TestEngine& operator= (const TestEngine&) = delete;
+
+    [[nodiscard]] tracktion::Engine& engine() noexcept { return host.engine(); }
+    [[nodiscard]] const TempDir& tempDir() const noexcept { return scratch; }
+
+private:
+    static EngineHostOptions makeOptions (const TempDir& dir)
+    {
+        EngineHostOptions options;
+        options.applicationName = "VibeDAWTests";
+        options.settingsDirectory = dir.path();
+        return options;
+    }
+
+    // Declaration order matters: JUCE first, engine last (destroyed first).
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    TempDir settings;
+    TempDir scratch;
+    EngineHost host;
+};
+} // namespace vibe::test
