@@ -37,14 +37,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: A deliberately failing test makes `ctest` exit non-zero (verified by tester, then reverted)
 
 ### T-003: CI on Linux, Windows and macOS
-- Status: in_progress
+- Status: done
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M0
 - Description: GitHub Actions workflow building and running CTest: ubuntu + windows on pushes to `develop` and PRs, macos on PRs to `main` and manual dispatch (ADR-014); keeps the existing docs/backlog validation job.
 - Acceptance:
-  - [ ] AC1: Workflow file passes `actionlint` (command output)
-  - [ ] AC2: A push to `develop` produces green Linux and Windows runs; a manual `workflow_dispatch` run is green on all three OSes, and macOS also runs on PRs to `main` (GitHub Actions run URLs in report; PM decision Q2, ADR-014)
+  - [x] AC1: Workflow file passes `actionlint` (command output)
+  - [x] AC2: A push to `develop` produces green Linux and Windows runs; a manual `workflow_dispatch` run is green on all three OSes, and macOS also runs on PRs to `main` (GitHub Actions run URLs in report; PM decision Q2, ADR-014)
 
 ### T-004: Command schema and code generation
 - Status: done
