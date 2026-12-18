@@ -180,7 +180,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 - Depends: T-005, T-006, T-090
 - Attempts: 0/3
 - Milestone: M1
-- Description: Commands `transport.play`, `transport.stop`, `transport.setPosition`, `transport.setTempo`, `transport.setTimeSignature`, `transport.setLoop`, `transport.get`. Headless playback runs on the T-090 real-time null device. All commands except `transport.get` are `mutates: true` (ADR-021 `mutates` rule: starting the transport is not allowed on `read` connections); `transport.get` is `mutates: false`.
+- Description: Commands `transport.play`, `transport.stop`, `transport.setPosition`, `transport.setTempo`, `transport.setTimeSignature`, `transport.setLoop`, `transport.get`. Headless playback runs on the T-090 real-time null device. All commands except `transport.get` are `mutates: true` (ADR-021 `mutates` rule: starting the transport is not allowed on `read` connections); `transport.get` is `mutates: false`. Tempo changes must keep clip and note positions in beats unchanged (Tracktion stores clip positions in seconds; remap the Edit, e.g. via the TempoSequence / EditTimecodeRemapperSnapshot), as Ableton does.
 - Acceptance:
   - [ ] AC1: In headless mode, after `play` the reported position advances; after `stop` it does not (integration test with timing tolerance)
   - [ ] AC2: Tempo change is undoable and reflected in `project.get` (Catch2)
