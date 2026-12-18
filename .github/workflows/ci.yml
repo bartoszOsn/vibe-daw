@@ -78,6 +78,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm -r typecheck
+          pnpm --filter ui lint
+          pnpm --filter ui format:check
 
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
@@ -145,6 +147,16 @@ jobs:
 
       - name: Test
         run: ctest --preset ${{ env.PRESET }} --output-on-failure
+
+      # UI end-to-end tests: Playwright (Chromium, version pinned by ui/package.json) against the
+      # headless engine built above.
+      - name: UI end-to-end tests (Playwright)
+        if: runner.os == 'Linux'
+        env:
+          VIBE_ENGINE_BIN: build/linux-debug/bin/vibe-engine
+        run: |
+          pnpm --filter ui exec playwright install --with-deps chromium
+          pnpm --filter ui test:e2e
 
       - name: ccache statistics
         if: always()

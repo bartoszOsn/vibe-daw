@@ -1,0 +1,305 @@
+:root {
+  --bg: #1b1b1b;
+  --panel: #2b2b2b;
+  --panel-raised: #363636;
+  --lane: #242424;
+  --lane-alt: #222222;
+  --grid: #2f2f2f;
+  --border: #111111;
+  --text: #d8d8d8;
+  --text-dim: #8a8a8a;
+  --accent: #ff9f43;
+  --ok: #57d16a;
+  --warn: #f5c542;
+  --bad: #ef5350;
+  --header-width: 220px;
+  --track-height: 44px;
+  --bar-width: 64px;
+  color-scheme: dark;
+  font-family:
+    "Inter",
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-raised);
+  border: 1px solid #4a4a4a;
+  border-radius: 3px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+}
+
+/* Top bar: brand, transport, connection status */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.brand-mark {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, var(--accent), #ff6f61);
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lcd {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 56px;
+  padding: 3px 8px;
+  background: #151515;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lcd-value {
+  color: var(--accent);
+}
+
+.lcd-unit {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.transport-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+}
+
+.transport-button svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.topbar-spacer {
+  flex: 1;
+}
+
+.connection {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
+.connection-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bad);
+}
+
+.connection-open .connection-dot {
+  background: var(--ok);
+  box-shadow: 0 0 6px var(--ok);
+}
+
+.connection-connecting .connection-dot {
+  background: var(--warn);
+}
+
+/* Arrangement: lanes on the left, track headers on the right (Ableton layout) */
+.arrangement {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.ruler-row,
+.track,
+.drop-row {
+  display: grid;
+  grid-template-columns: 1fr var(--header-width);
+}
+
+.ruler-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.ruler {
+  display: flex;
+  overflow: hidden;
+}
+
+.ruler-bar {
+  flex: 0 0 var(--bar-width);
+  padding: 5px 0 0 4px;
+  border-left: 1px solid #4a4a4a;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.ruler-corner {
+  padding: 5px 10px;
+  border-left: 1px solid var(--border);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tracks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.track {
+  height: var(--track-height);
+  border-bottom: 1px solid var(--border);
+}
+
+.lane {
+  background-color: var(--lane);
+  background-image: repeating-linear-gradient(to right, var(--grid) 0 1px, transparent 1px var(--bar-width));
+}
+
+.track:nth-child(even) .lane {
+  background-color: var(--lane-alt);
+}
+
+.track-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  background: var(--panel);
+  border-left: 4px solid var(--track-color, var(--accent));
+}
+
+.track-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.kind-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #1b1b1b;
+}
+
+.kind-midi {
+  background: #8c9eff;
+}
+
+.kind-audio {
+  background: #7bd389;
+}
+
+.tracks-empty {
+  margin: 0;
+  padding: 16px 12px;
+  color: var(--text-dim);
+}
+
+.drop-row {
+  flex: 1;
+  min-height: 80px;
+}
+
+.lane-filler {
+  background: var(--bg);
+}
+
+.add-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px;
+  border-left: 1px solid var(--border);
+  background: #232323;
+}
+
+.statusbar {
+  padding: 4px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.statusbar-error {
+  color: var(--bad);
+}

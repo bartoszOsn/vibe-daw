@@ -142,3 +142,8 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 ## ADR-023: T-010 AC3 verified without a model session
 - Date: 2026-12-18 · PM approval: yes (Q6)
 - Decision: agent containers have no signed-in Claude Code, so T-010 AC3 is "README `claude mcp add` in a fresh config → `claude mcp list` shows Connected, plus the Vitest MCP-client tests". Real-AI scenario tasks (per milestone) must account for this: they need an API key or a PM-run step.
+
+## ADR-024: Browser UI skeleton (T-011)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Decision: `ui/` = Vite 8 + React 19 + TS strict, ESLint/Prettier inside `ui/`. UI state comes only from the engine: `project.get` on (re)connect, then `project.changed` snapshots. Typed browser JSON-RPC client (`ui/src/engine/rpcClient.ts`) with 30 s call timeout and reconnect backoff 250 ms → 5 s. Engine URL from `?engine=`, `VITE_ENGINE_URL`, default ws://127.0.0.1:7653. Playwright `@playwright/test` 1.63.0 pinned to the pre-installed Chromium; e2e global setup runs a headless engine with an isolated HOME/temp; report screenshots are written to docs/reports only with `VIBE_UPDATE_SCREENSHOTS=1`. CI Linux job runs ui lint/format/typecheck and e2e.
+- Consequence: T-012 must narrow the engine's Origin policy to the WebView origin plus the dev server.

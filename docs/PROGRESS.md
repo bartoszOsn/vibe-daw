@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-18
-- Phase: M0 in progress (11/15 M0 tasks done; backlog now 92 tasks).
-- In progress: T-010, T-011
+- Phase: M0 in progress (12/15 M0 tasks done; backlog 92 tasks).
+- In progress: T-010 (re-verify AC3), T-015, T-018
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: finish T-010 + T-011, then T-012, T-018 and M1 (T-015, T-090, T-016, T-089 …).
@@ -33,6 +33,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-18 — T-011 done: browser UI skeleton with Playwright e2e against a headless engine (ADR-024).
 - 2026-12-18 — T-014 done: backlog for M1–M4 planned (T-019..T-092, ADR-021); T-086 autosave needs PM (Q1); new PM questions Q3–Q5.
 - 2026-12-18 — T-009 done: track commands; tester caught a stray undo step from Tracktion deferred sort, fixed generally in the dispatcher (ADR-022).
 - 2026-12-18 — T-008 done: project.save/open with `<name>.vibe/` folders (ADR-020).

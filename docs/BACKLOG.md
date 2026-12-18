@@ -121,15 +121,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC3: Following `claude mcp add` instructions in `mcp-server/README.md` in a fresh Claude Code config makes `claude mcp list` show the server as Connected, and the Vitest MCP-client tests pass (tester runs it, output in report; PM decision Q6)
 
 ### T-011: UI skeleton in the browser
-- Status: in_progress
+- Status: done
 - Depends: T-007, T-009
 - Attempts: 0/3
 - Milestone: M0
 - Description: `ui/` Vite + React + TS app connecting to the engine over WebSocket, showing the track list and an "Add track" button. Playwright test setup that starts a headless engine.
 - Acceptance:
-  - [ ] AC1: Playwright test: clicking "Add MIDI track" results in a new track in `track.list` from the engine
-  - [ ] AC2: A track created via RPC (as the agent would) appears in the UI within 500 ms (Playwright)
-  - [ ] AC3: Screenshot of the page attached to the report
+  - [x] AC1: Playwright test: clicking "Add MIDI track" results in a new track in `track.list` from the engine
+  - [x] AC2: A track created via RPC (as the agent would) appears in the UI within 500 ms (Playwright)
+  - [x] AC3: Screenshot of the page attached to the report
 
 ### T-012: Desktop shell with WebView
 - Status: todo
