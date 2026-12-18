@@ -34,9 +34,15 @@ if(VIBE_USE_CCACHE)
   endif()
 endif()
 
+option(VIBE_BUILD_TESTS "Build the C++ unit tests (Catch2)" ON)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Dependencies)
 
 enable_testing()
 
 add_subdirectory(engine)
+
+if(VIBE_BUILD_TESTS)
+  add_subdirectory(tests)
+endif()

@@ -57,3 +57,8 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Date: 2026-12-18 · PM approval: no (autonomous)
 - Context: `scripts/worktree.sh merge` refuses when develop has uncommitted changes, and an uncommitted `in_progress` status is invisible to a new session.
 - Decision: the orchestrator commits (and pushes) each backlog status change on develop right away (`chore(T-NNN): start` etc.).
+
+## ADR-011: Unit test harness (T-002)
+- Date: 2026-12-18 · PM approval: no (autonomous)
+- Decision: Catch2 v3.9.1 (commit 644821ce, BSL-1.0) via CPM, only when `VIBE_BUILD_TESTS=ON` (default). Test binary `vibe-tests` in `tests/`, cases registered with `catch_discover_tests(DISCOVERY_MODE PRE_TEST)`. Headless `tracktion::Engine` construction works on Linux without audio device or display (automatic device setup off).
+- Consequence: Tracktion's default property storage writes `~/.config/VibeDAWTests`; a no-op storage for tests may be added later. Shared headless-engine test helper to be extracted when a second test needs it.

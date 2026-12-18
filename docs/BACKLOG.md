@@ -27,14 +27,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: JUCE and Tracktion Engine versions are pinned to exact tags/commits in CMake (file inspection)
 
 ### T-002: Unit test harness
-- Status: in_progress
+- Status: done
 - Depends: T-001
 - Attempts: 0/3
 - Milestone: M0
 - Description: Catch2 v3 via CPM, `tests/` target registered with CTest, one sample test touching the engine library.
 - Acceptance:
-  - [ ] AC1: `ctest --preset linux-debug` runs ≥1 test and exits 0 (command output)
-  - [ ] AC2: A deliberately failing test makes `ctest` exit non-zero (verified by tester, then reverted)
+  - [x] AC1: `ctest --preset linux-debug` runs ≥1 test and exits 0 (command output)
+  - [x] AC2: A deliberately failing test makes `ctest` exit non-zero (verified by tester, then reverted)
 
 ### T-003: CI on Linux, Windows and macOS
 - Status: todo

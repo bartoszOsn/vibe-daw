@@ -46,3 +46,16 @@ endif()
 # (targets tracktion::tracktion_*).
 add_subdirectory("${tracktion_engine_SOURCE_DIR}/modules" "${CMAKE_BINARY_DIR}/_deps/tracktion_modules"
                  EXCLUDE_FROM_ALL)
+
+# Catch2 v3 (BSL-1.0, GPLv3-compatible) for C++ unit tests. Pinned to tag v3.9.1 (commit below).
+if(VIBE_BUILD_TESTS)
+  set(VIBE_CATCH2_COMMIT "644821ce28cb25d7992a4d0375b1d83214392592") # v3.9.1
+  CPMAddPackage(
+    NAME Catch2
+    VERSION 3.9.1
+    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+    GIT_TAG ${VIBE_CATCH2_COMMIT}
+    EXCLUDE_FROM_ALL YES
+    OPTIONS "CATCH_INSTALL_DOCS OFF" "CATCH_INSTALL_EXTRAS OFF")
+  list(APPEND CMAKE_MODULE_PATH "${Catch2_SOURCE_DIR}/extras")
+endif()
