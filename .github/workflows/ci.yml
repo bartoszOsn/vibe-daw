@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main')) && '["linux", "windows", "macos"]' || '["linux", "windows"]') }}
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/task/T-003' || (github.event_name == 'pull_request' && github.base_ref == 'main')) && '["linux", "windows", "macos"]' || '["linux", "windows"]') }}
     runs-on: ${{ matrix.os == 'windows' && 'windows-2025' || (matrix.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
     timeout-minutes: 90
     env:
