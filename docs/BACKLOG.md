@@ -166,7 +166,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 ## M1 — Arrangement (seed tasks; T-014 adds the rest)
 
 ### T-015: MIDI clips and notes
-- Status: todo
+- Status: in_progress
 - Depends: T-009
 - Attempts: 0/3
 - Milestone: M1
@@ -196,7 +196,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC2: Rendering an empty MIDI clip produces silence (golden test)
 
 ### T-018: Per-process isolation of test temp and settings files
-- Status: todo
+- Status: in_progress
 - Depends: T-007
 - Attempts: 0/3
 - Milestone: M0
