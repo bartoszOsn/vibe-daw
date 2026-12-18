@@ -74,3 +74,8 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Decision: one JSON file per command in `schema/commands/` (name, description, undoable, mcp, params, result) plus shared `schema/types/`. Generator `schema/codegen/generate.py` (Python 3.10+, stdlib) runs from CMake (CONFIGURE_DEPENDS glob) and writes C++ (`vibe::schema` library, build dir) and TS (`@vibe-daw/schema`, `schema/ts/generated/`, gitignored) atomically, only when changed. C++ JSON: nlohmann/json v3.12.0 (MIT). Registry sorted by command name (static_assert). Parsing is strict and throws `vibe::schema::SchemaError` with a JSON path; optional `null` = absent; integral floats accepted for integers. pnpm 10.28.0, TypeScript 5.9.3 strict.
 - Alternatives: Node generator (would make the C++ build need Node); juce::var (verbose, ties schema to JUCE).
 - Consequence: T-005 dispatcher must catch SchemaError/json exceptions and return structured errors. TS JSON Schemas do not allow `null` for optionals; T-010 must handle that if it validates input. On Visual Studio the generator may rerun each build (cheap).
+
+## ADR-014: CI runner policy (private repo, limited Actions minutes)
+- Date: 2026-12-18 · PM approval: yes (Q2)
+- Decision: Linux and Windows build + test on every push to `develop` and on PRs; macOS only on PRs to `main` and manual `workflow_dispatch`. T-003 AC2 changed accordingly by the PM's decision.
+- Alternatives: public repo (unlimited minutes); macOS on every push (paid minutes).

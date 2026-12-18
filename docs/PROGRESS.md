@@ -10,7 +10,7 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 - In progress: T-005, T-013
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: finish T-005 and T-013; T-003 waits for PM answer Q2.
+- Next step: finish T-005 and T-013, then T-003 (CI) and T-007/T-008/T-009.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -20,7 +20,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | # | Date | Question | Affects | Answer |
 |---|---|---|---|---|
 | Q1 | 2026-12-18 | Potwierdź wymagania niefunkcjonalne w PRD §8 (wydajność, autozapis, odporność na awarię wtyczki). | ADR-008 | open |
-| Q2 | 2026-12-18 | Repozytorium jest prywatne, więc minuty GitHub Actions są limitowane (darmowo 2000 min/mies.; macOS liczy się x10, Windows x2). Pełny build JUCE+Tracktion na macOS przy każdym pushu na develop zużyje limit po kilku zadaniach. Propozycja: Linux + Windows przy każdym pushu na develop, macOS tylko przy PR do main i ręcznie; T-003 AC2 sprawdzane ręcznym uruchomieniem na wszystkich 3 systemach. Alternatywy: repo publiczne (darmowe minuty bez limitu) albo macOS przy każdym pushu (płatne minuty). | T-003 | open |
+| Q2 | 2026-12-18 | Repozytorium jest prywatne, więc minuty GitHub Actions są limitowane (darmowo 2000 min/mies.; macOS liczy się x10, Windows x2). Pełny build JUCE+Tracktion na macOS przy każdym pushu na develop zużyje limit po kilku zadaniach. Propozycja: Linux + Windows przy każdym pushu na develop, macOS tylko przy PR do main i ręcznie; T-003 AC2 sprawdzane ręcznym uruchomieniem na wszystkich 3 systemach. Alternatywy: repo publiczne (darmowe minuty bez limitu) albo macOS przy każdym pushu (płatne minuty). | T-003 | 2026-12-18: macOS tylko przy PR do main i ręcznie (ADR-014) |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
