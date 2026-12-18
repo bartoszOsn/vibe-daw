@@ -110,7 +110,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Each command is undoable (Catch2)
 
 ### T-010: MCP server skeleton
-- Status: in_progress
+- Status: needs_decision
 - Depends: T-007, T-009
 - Attempts: 0/3
 - Milestone: M0
