@@ -1,0 +1,111 @@
+# Vibe DAW MCP server
+
+MCP server (stdio transport, official `@modelcontextprotocol/sdk`) that lets an AI client such as Claude
+Code operate Vibe DAW. Every engine command marked `"mcp": true` in `schema/commands/` is one MCP tool;
+a tool call is forwarded to the engine as a JSON-RPC request over its localhost WebSocket (ADR-018).
+
+## Build
+
+Requires Node 22.12+ and pnpm 10 (repo root):
+
+```sh
+pnpm install
+pnpm --filter @vibe-daw/mcp-server build      # -> mcp-server/dist/main.js
+```
+
+The engine is built with CMake (`cmake --preset linux-debug && cmake --build --preset linux-debug`),
+which produces `build/linux-debug/bin/vibe-engine`.
+
+## Add it to Claude Code
+
+Run these from the repository root (`$PWD` must be the repo root, so the paths are absolute).
+
+**Option A: the server starts its own headless engine** (simplest; the engine stops with the server):
+
+```sh
+claude mcp add vibe-daw -- node "$PWD/mcp-server/dist/main.js" --spawn-engine "$PWD/build/linux-debug/bin/vibe-engine"
+```
+
+**Option B: connect to an engine that is already running** (desktop app, or
+`build/linux-debug/bin/vibe-engine --headless`, default port 7653):
+
+```sh
+claude mcp add vibe-daw -e VIBE_ENGINE_URL=ws://127.0.0.1:7653 -- node "$PWD/mcp-server/dist/main.js"
+```
+
+Add `--scope user` to make it available in every project. Check it with:
+
+```sh
+claude mcp list          # vibe-daw: node .../mcp-server/dist/main.js ... - Connected
+claude mcp get vibe-daw
+```
+
+Then, in a new Claude Code session, `/mcp` shows the server and its tools; ask for example
+"Create a MIDI track called Bass and list the tracks". Remove it with `claude mcp remove vibe-daw`.
+
+On Windows use the engine path `build\windows-debug\bin\vibe-engine.exe` (or your preset's output).
+
+## Options
+
+| Flag / variable                               | Meaning                                                                                                   |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `--engine-url <url>` / `VIBE_ENGINE_URL`      | Engine WebSocket URL (default `ws://127.0.0.1:7653`). The flag wins.                                      |
+| `--spawn-engine <path>` / `VIBE_SPAWN_ENGINE` | Start `<path> --headless --port 0 --exit-on-stdin-eof`, read its `VIBE_RPC_PORT=` line and connect to it. |
+
+The server connects to the engine lazily on the first tool call and reconnects on the next call after the
+connection was lost, so it starts (and lists its tools) even when the engine is not running yet. A call that
+cannot reach the engine returns a tool error with code `engine_unavailable`. All logs go to stderr.
+
+Tool error codes produced by the server itself (engine errors keep the engine's code, e.g. `track_not_found`):
+
+| Code                 | Meaning                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `engine_unavailable` | The engine cannot be reached or the connection was lost.                                       |
+| `engine_timeout`     | The engine did not answer within 55 s (below the 60 s default request timeout of MCP clients). |
+| `engine_exited`      | `--spawn-engine` only: the spawned engine exited; `data` has `exitCode` and `signal`.          |
+
+An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as the MCP spec requires.
+
+### Spawned engine lifetime (`--spawn-engine`)
+
+- The engine is stopped when the server exits (stdin EOF, SIGINT/SIGTERM/SIGHUP, fatal error).
+- If the server is killed (`SIGKILL`, crash), the engine still stops: it runs with `--exit-on-stdin-eof`
+  and its stdin is a pipe held only by the server, so the OS closes it when the server dies.
+- If the engine crashes, the next tool call returns `engine_exited` (the unsaved project is lost) and starts a
+  new engine with an empty project in the same call; the call after that works normally. A call that was in
+  flight when the engine died also gets `engine_exited`, and then the next call restarts without an error.
+
+## Tools
+
+Tool name = command name `<noun>.<verb>` mapped to `<verb>_<noun>`, both parts converted from camelCase to
+snake_case; for the verb `list` the noun gets a plural `s` (unless it already ends in `s`). Examples:
+
+| Command                    | Tool               |
+| -------------------------- | ------------------ |
+| `project.get`              | `get_project`      |
+| `track.create`             | `create_track`     |
+| `track.list`               | `list_tracks`      |
+| `edit.undo`                | `undo_edit`        |
+| `clip.createMidi` (future) | `create_midi_clip` |
+
+The server refuses to start if two commands map to the same tool name (also checked by the tests).
+
+- Description = command `description`; input schema = the command's params JSON Schema (with `$ref`s
+  resolved); output schema = the result schema when it is an object. Queries (`mutates: false`) carry
+  `readOnlyHint: true`.
+- Results: the engine result as pretty-printed JSON text content plus the same object as `structuredContent`.
+- Errors from the engine (invalid params, `track_not_found`, ...) are tool results with `isError: true` and
+  text `{"error": {"code", "message", "data"?}}` where `code` is the engine's `error.data.code`.
+- `null` for an optional argument is treated as absent (removed before forwarding; the engine does the same).
+
+## Development
+
+```sh
+pnpm --filter @vibe-daw/mcp-server typecheck
+pnpm --filter @vibe-daw/mcp-server lint
+pnpm --filter @vibe-daw/mcp-server test   # needs the engine binary
+```
+
+The integration tests start `build/linux-debug/bin/vibe-engine` (override with `VIBE_ENGINE_BIN`) and
+`dist/main.js` (built by the test setup) and talk to it with the SDK's stdio client.
+`src/engineClient.ts` is the reusable Node JSON-RPC client of the engine.

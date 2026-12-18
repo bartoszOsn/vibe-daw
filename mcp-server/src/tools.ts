@@ -1,0 +1,76 @@
+// MCP tool definitions generated at runtime from the command registry of @vibe-daw/schema.
+//
+// Every command with `mcp: true` becomes one tool. Tool name mapping (deterministic, see README):
+//   "<noun>.<verb>" -> "<verb>_<noun>", both parts converted from camelCase to snake_case;
+//   for the verb "list" the noun is pluralized ("track.list" -> "list_tracks").
+// Examples: project.get -> get_project, track.create -> create_track, edit.undo -> undo_edit,
+// clip.createMidi -> create_midi_clip.
+import { commandRegistry, type CommandInfo, type JsonSchema } from "@vibe-daw/schema";
+
+/** MCP tool names must match this (MCP spec / Claude API tool name rules). */
+const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+
+export interface ToolDefinition {
+  name: string;
+  /** Engine command (JSON-RPC method) the tool calls. */
+  command: string;
+  description: string;
+  inputSchema: JsonSchema & { type: "object" };
+  /** Present when the command result is a JSON object (MCP structuredContent must be an object). */
+  outputSchema?: JsonSchema & { type: "object" };
+  /** readOnlyHint = the command is a query (`mutates: false`). */
+  annotations: { readOnlyHint: boolean };
+}
+
+function snakeCase(identifier: string): string {
+  return identifier.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+}
+
+function plural(noun: string): string {
+  return noun.endsWith("s") ? noun : `${noun}s`;
+}
+
+/** Maps a command name to its MCP tool name. Throws for names that are not "<noun>.<verb>". */
+export function toolNameForCommand(command: string): string {
+  const parts = command.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error(`command name "${command}" is not of the form <noun>.<verb>`);
+  }
+  const noun = snakeCase(parts[0]);
+  const verb = snakeCase(parts[1]);
+  const name = `${verb}_${verb === "list" ? plural(noun) : noun}`;
+  if (!TOOL_NAME_PATTERN.test(name)) throw new Error(`tool name "${name}" (from ${command}) is not a valid tool name`);
+  return name;
+}
+
+function isObjectSchema(schema: JsonSchema): schema is JsonSchema & { type: "object" } {
+  return schema["type"] === "object";
+}
+
+/** Builds the tool list from command metadata; throws on non-object params or name collisions. */
+export function buildTools(commands: readonly CommandInfo[] = Object.values(commandRegistry)): ToolDefinition[] {
+  const tools: ToolDefinition[] = [];
+  const byName = new Map<string, string>();
+  for (const info of commands) {
+    if (!info.mcp) continue;
+    const name = toolNameForCommand(info.name);
+    const previous = byName.get(name);
+    if (previous !== undefined) {
+      throw new Error(`commands ${previous} and ${info.name} both map to the MCP tool name ${name}`);
+    }
+    byName.set(name, info.name);
+    if (!isObjectSchema(info.paramsSchema)) {
+      throw new Error(`params schema of ${info.name} must be an object schema to become an MCP tool`);
+    }
+    const tool: ToolDefinition = {
+      name,
+      command: info.name,
+      description: info.description,
+      inputSchema: info.paramsSchema,
+      annotations: { readOnlyHint: !info.mutates },
+    };
+    if (isObjectSchema(info.resultSchema)) tool.outputSchema = info.resultSchema;
+    tools.push(tool);
+  }
+  return tools.sort((a, b) => a.name.localeCompare(b.name));
+}

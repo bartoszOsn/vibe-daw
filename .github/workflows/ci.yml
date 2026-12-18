@@ -158,6 +158,15 @@ jobs:
           pnpm --filter ui exec playwright install --with-deps chromium
           pnpm --filter ui test:e2e
 
+      # MCP server: lint + Vitest integration tests against the headless engine built above.
+      - name: MCP server tests
+        if: runner.os == 'Linux'
+        env:
+          VIBE_ENGINE_BIN: ${{ github.workspace }}/build/${{ env.PRESET }}/bin/vibe-engine
+        run: |
+          pnpm --filter @vibe-daw/mcp-server lint
+          pnpm --filter @vibe-daw/mcp-server test
+
       - name: ccache statistics
         if: always()
         run: ccache --show-stats

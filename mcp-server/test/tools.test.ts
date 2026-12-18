@@ -1,0 +1,59 @@
+// Unit tests of the command -> MCP tool mapping (no engine needed).
+import { commandRegistry, type CommandInfo } from "@vibe-daw/schema";
+import { describe, expect, it } from "vitest";
+import { buildTools, toolNameForCommand } from "../src/tools.js";
+
+describe("tool name mapping", () => {
+  it("maps <noun>.<verb> to <verb>_<noun> (snake_case, list pluralizes)", () => {
+    expect(toolNameForCommand("project.get")).toBe("get_project");
+    expect(toolNameForCommand("track.create")).toBe("create_track");
+    expect(toolNameForCommand("track.list")).toBe("list_tracks");
+    expect(toolNameForCommand("edit.undo")).toBe("undo_edit");
+    expect(toolNameForCommand("clip.createMidi")).toBe("create_midi_clip");
+    expect(toolNameForCommand("mixerChannel.list")).toBe("list_mixer_channels");
+    expect(toolNameForCommand("analysis.list")).toBe("list_analysis");
+  });
+
+  it("rejects command names that are not <noun>.<verb>", () => {
+    expect(() => toolNameForCommand("project")).toThrow(/<noun>.<verb>/);
+    expect(() => toolNameForCommand("a.b.c")).toThrow(/<noun>.<verb>/);
+    expect(() => toolNameForCommand("track.")).toThrow(/<noun>.<verb>/);
+  });
+
+  it("every command of the registry maps to a unique valid tool name", () => {
+    const names = Object.keys(commandRegistry).map(toolNameForCommand);
+    expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe("buildTools", () => {
+  const info = (name: string, overrides: Partial<CommandInfo> = {}): CommandInfo =>
+    ({
+      ...commandRegistry["project.get"],
+      name,
+      ...overrides,
+    }) as CommandInfo;
+
+  it("skips commands with mcp: false", () => {
+    const tools = buildTools([info("project.get"), info("track.list", { mcp: false })]);
+    expect(tools.map((t) => t.name)).toEqual(["get_project"]);
+  });
+
+  it("detects tool name collisions", () => {
+    expect(() => buildTools([info("track.list"), info("tracks.list")])).toThrow(/both map to the MCP tool name/);
+  });
+
+  it("requires object params schemas", () => {
+    expect(() => buildTools([info("project.get", { paramsSchema: { type: "string" } })])).toThrow(/object schema/);
+  });
+
+  it("uses the command description and params schema; queries are read-only", () => {
+    const [getProject] = buildTools([commandRegistry["project.get"]]);
+    expect(getProject?.description).toBe(commandRegistry["project.get"].description);
+    expect(getProject?.inputSchema).toEqual(commandRegistry["project.get"].paramsSchema);
+    expect(getProject?.outputSchema).toEqual(commandRegistry["project.get"].resultSchema);
+    expect(getProject?.annotations.readOnlyHint).toBe(true);
+    const [createTrack] = buildTools([commandRegistry["track.create"]]);
+    expect(createTrack?.annotations.readOnlyHint).toBe(false);
+  });
+});

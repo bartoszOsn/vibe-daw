@@ -1,0 +1,270 @@
+// Test helpers: start a headless engine and the MCP server (dist/main.js) with an MCP client.
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+export const mcpServerDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const repoRoot = resolve(mcpServerDir, "..");
+export const serverEntry = join(mcpServerDir, "dist", "main.js");
+
+/** Path of the vibe-engine binary: $VIBE_ENGINE_BIN or build/linux-debug/bin/vibe-engine. Throws if missing. */
+export function engineBinary(): string {
+  const fromEnv = process.env["VIBE_ENGINE_BIN"];
+  const path = fromEnv ? resolve(fromEnv) : join(repoRoot, "build", "linux-debug", "bin", "vibe-engine");
+  if (!existsSync(path)) {
+    throw new Error(
+      `vibe-engine not found at ${path}. Build the engine first (cmake --preset linux-debug && ` +
+        "cmake --build --preset linux-debug) or set VIBE_ENGINE_BIN to the binary.",
+    );
+  }
+  return path;
+}
+
+/** A fresh HOME/config dir per process so tests never share settings files (ADR-019). */
+export function isolatedEnv(home: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined && key !== "DISPLAY") env[key] = value;
+  env["HOME"] = home;
+  env["XDG_CONFIG_HOME"] = join(home, ".config");
+  env["APPDATA"] = join(home, "AppData");
+  return env;
+}
+
+export interface RunningEngine {
+  url: string;
+  stop(): Promise<void>;
+}
+
+export async function startEngine(): Promise<RunningEngine> {
+  const home = mkdtempSync(join(tmpdir(), "vibe-mcp-test-"));
+  const child: ChildProcess = spawn(engineBinary(), ["--headless", "--port", "0"], {
+    env: isolatedEnv(home),
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const output: string[] = [];
+  const port = await new Promise<string>((resolvePort, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`engine did not print VIBE_RPC_PORT in time:\n${output.join("\n")}`));
+    }, 60_000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`engine exited (code ${code}) before listening:\n${output.join("\n")}`));
+    });
+    if (!child.stdout) throw new Error("no engine stdout");
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      output.push(line);
+      const match = /^VIBE_RPC_PORT=(\d+)/.exec(line);
+      if (match?.[1]) {
+        clearTimeout(timer);
+        resolvePort(match[1]);
+      }
+    });
+  });
+  return {
+    url: `ws://127.0.0.1:${port}`,
+    stop: () =>
+      stopProcess(child).finally(() => {
+        rmSync(home, { recursive: true, force: true });
+      }),
+  };
+}
+
+function stopProcess(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((done) => {
+    const killer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+    child.once("exit", () => {
+      clearTimeout(killer);
+      done();
+    });
+    child.kill("SIGTERM");
+  });
+}
+
+export interface McpSession {
+  client: Client;
+  close(): Promise<void>;
+}
+
+/** Starts dist/main.js over stdio (args/env as given) and connects an MCP client to it. */
+export async function startMcp(options: { args?: string[]; env?: Record<string, string> } = {}): Promise<McpSession> {
+  const home = mkdtempSync(join(tmpdir(), "vibe-mcp-home-"));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverEntry, ...(options.args ?? [])],
+    env: { ...isolatedEnv(home), ...options.env },
+    stderr: "inherit",
+  });
+  const client = new Client({ name: "vibe-daw-mcp-tests", version: "0.0.0" });
+  await client.connect(transport);
+  return {
+    client,
+    close: async () => {
+      await client.close();
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+/** A loopback TCP port that was free a moment ago and has nothing listening (bind, read port, close). */
+export function closedPort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("no TCP address"));
+        return;
+      }
+      server.close(() => {
+        resolvePort(address.port);
+      });
+    });
+  });
+}
+
+/** True while a process with this pid exists and is not a zombie (an exited but unreaped process). */
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  return !isZombie(pid);
+}
+
+/** State "Z" in /proc/<pid>/stat (Linux) or `ps -o stat=` (macOS). */
+function isZombie(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // Format: "<pid> (<comm>) <state> ..."; comm may contain spaces/parentheses, so split after the last ")".
+    return stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .startsWith("Z");
+  } catch {
+    // No /proc (macOS) or the process vanished: fall back to ps.
+  }
+  const result = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  if (result.error) return false;
+  const state = result.stdout.trim();
+  // Empty output = the process is gone by now.
+  return state.length === 0 || state.startsWith("Z");
+}
+
+/** Polls until the process is gone; resolves with the time it took (ms) or rejects after timeoutMs. */
+export async function waitForExit(pid: number, timeoutMs: number): Promise<number> {
+  const start = Date.now();
+  while (isAlive(pid)) {
+    if (Date.now() - start > timeoutMs) throw new Error(`process ${pid} still alive after ${timeoutMs} ms`);
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+  }
+  return Date.now() - start;
+}
+
+/** Pids of the direct children of a process (Linux/macOS, via pgrep). */
+export function childPids(pid: number): number[] {
+  const result = spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" });
+  if (result.error) {
+    throw new Error(
+      `cannot run pgrep (${result.error.message}); these tests need it to find the spawned engine. ` +
+        "Install procps (Debian/Ubuntu: apt-get install procps).",
+    );
+  }
+  // pgrep exits 1 when nothing matches; anything above that is a real failure.
+  if (result.status !== null && result.status > 1)
+    throw new Error(`pgrep -P ${pid} failed (exit ${result.status}): ${result.stderr}`);
+  return result.stdout
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .map(Number);
+}
+
+/**
+ * The MCP server as a raw child process speaking newline-delimited JSON-RPC on stdio, for tests that
+ * inspect stdout byte-for-byte or kill the server. Every stdout line is kept in `stdoutLines`.
+ */
+export interface RawMcpServer {
+  child: ChildProcess;
+  stdoutLines: string[];
+  /** Sends a request and resolves with the response object (matched by id). */
+  request(method: string, params?: unknown): Promise<Record<string, unknown>>;
+  notify(method: string, params?: unknown): void;
+  /** Ends stdin and waits for the server to exit. */
+  close(): Promise<void>;
+}
+
+export function startRawMcp(args: string[]): RawMcpServer {
+  const home = mkdtempSync(join(tmpdir(), "vibe-mcp-raw-"));
+  const child = spawn(process.execPath, [serverEntry, ...args], {
+    env: isolatedEnv(home),
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const stdoutLines: string[] = [];
+  const waiting = new Map<number, (response: Record<string, unknown>) => void>();
+  let nextId = 1;
+  const stdin = child.stdin;
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    stdoutLines.push(line);
+    try {
+      const message = JSON.parse(line) as Record<string, unknown>;
+      if (typeof message["id"] === "number") waiting.get(message["id"])?.(message);
+    } catch {
+      // Recorded in stdoutLines; the test asserts on it.
+    }
+  });
+  const send = (message: Record<string, unknown>): void => {
+    stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  };
+  return {
+    child,
+    stdoutLines,
+    request: (method, params) =>
+      new Promise((resolveResponse, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          reject(new Error(`no response to ${method}`));
+        }, 60_000);
+        waiting.set(id, (response) => {
+          clearTimeout(timer);
+          resolveResponse(response);
+        });
+        send({ id, method, ...(params === undefined ? {} : { params }) });
+      }),
+    notify: (method, params) => {
+      send({ method, ...(params === undefined ? {} : { params }) });
+    },
+    close: () =>
+      new Promise<void>((done) => {
+        const finish = (): void => {
+          rmSync(home, { recursive: true, force: true });
+          done();
+        };
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish();
+          return;
+        }
+        child.once("exit", finish);
+        stdin.end();
+      }),
+  };
+}
+
+/** initialize + notifications/initialized. */
+export async function initializeRaw(server: RawMcpServer): Promise<void> {
+  const response = await server.request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "vibe-daw-raw-test", version: "0.0.0" },
+  });
+  if (!("result" in response)) throw new Error(`initialize failed: ${JSON.stringify(response)}`);
+  server.notify("notifications/initialized");
+}

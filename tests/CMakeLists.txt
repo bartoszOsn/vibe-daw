@@ -41,6 +41,12 @@ add_test(NAME "T-006 AC1 vibe-engine --headless stays alive and exits cleanly"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-006 AC1 vibe-engine --headless stays alive and exits cleanly" PROPERTIES TIMEOUT 60)
 
+# T-010: `--exit-on-stdin-eof` stops the headless engine when its parent (the MCP server) closes stdin or dies.
+add_test(NAME "T-010 vibe-engine --exit-on-stdin-eof exits cleanly on stdin EOF"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_stdin_eof.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-010 vibe-engine --exit-on-stdin-eof exits cleanly on stdin EOF" PROPERTIES TIMEOUT 60)
+
 # T-007: JSON-RPC over WebSocket against a real `vibe-engine --headless --port 0` (Python 3 standard
 # library client, tests/rpc/wsclient.py), including Host/Origin policy, message size and stalled-client
 # limits. Can also be run directly:

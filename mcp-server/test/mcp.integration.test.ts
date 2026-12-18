@@ -1,0 +1,169 @@
+// Integration tests: real headless engine + real MCP server process (dist/main.js) + SDK MCP client.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { commandRegistry } from "@vibe-daw/schema";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { toolNameForCommand } from "../src/tools.js";
+import {
+  closedPort,
+  engineBinary,
+  repoRoot,
+  startEngine,
+  startMcp,
+  type McpSession,
+  type RunningEngine,
+} from "./helpers.js";
+
+interface Track {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+function textOf(result: CallToolResult): string {
+  const first = result.content[0];
+  if (first?.type !== "text") throw new Error(`expected text content, got ${JSON.stringify(result.content)}`);
+  return first.text;
+}
+
+/** Calls a tool, expects success and returns the parsed JSON text content. */
+async function call(session: McpSession, name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  const result = (await session.client.callTool({ name, arguments: args })) as CallToolResult;
+  expect(result.isError ?? false, textOf(result)).toBe(false);
+  const parsed: unknown = JSON.parse(textOf(result));
+  expect(result.structuredContent).toEqual(parsed);
+  return parsed;
+}
+
+/** Commands marked `mcp: true`, read directly from the schema files. */
+function mcpCommandsFromSchemaFiles(): string[] {
+  const dir = join(repoRoot, "schema", "commands");
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")) as { name: string; mcp: boolean })
+    .filter((command) => command.mcp)
+    .map((command) => command.name);
+}
+
+describe("MCP server against a headless engine", () => {
+  let engine: RunningEngine | undefined;
+  let session: McpSession | undefined;
+
+  beforeAll(async () => {
+    engine = await startEngine();
+    session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+  });
+
+  afterAll(async () => {
+    await session?.close();
+    await engine?.stop();
+  });
+
+  const mcp = (): McpSession => {
+    if (!session) throw new Error("MCP session not started");
+    return session;
+  };
+
+  it("T-010 AC1 create_track via MCP, then list_tracks returns the new track", async () => {
+    const before = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
+    const created = (await call(mcp(), "create_track", { kind: "midi", name: "Bass" })) as { track: Track };
+    expect(created.track).toMatchObject({ name: "Bass", kind: "midi" });
+    expect(typeof created.track.id).toBe("string");
+
+    const after = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
+    expect(after.tracks).toHaveLength(before.tracks.length + 1);
+    expect(after.tracks).toContainEqual(created.track);
+
+    const project = (await call(mcp(), "get_project")) as { tracks: Track[] };
+    expect(project.tracks).toContainEqual(created.track);
+  });
+
+  it("T-010 AC2 tools/list contains exactly the schema commands marked mcp: true", async () => {
+    const { tools } = await mcp().client.listTools();
+    const names = tools.map((tool) => tool.name).sort();
+    const expected = mcpCommandsFromSchemaFiles().map(toolNameForCommand).sort();
+    expect(names).toEqual(expected);
+    expect(names).toEqual(expect.arrayContaining(["create_track", "get_project", "list_tracks"]));
+    expect(new Set(names).size).toBe(names.length);
+
+    // Each tool carries the command's description and params JSON Schema.
+    for (const tool of tools) {
+      const command = Object.values(commandRegistry).find((info) => toolNameForCommand(info.name) === tool.name);
+      expect(command, tool.name).toBeDefined();
+      expect(tool.description).toBe(command?.description);
+      expect(tool.inputSchema).toEqual(command?.paramsSchema);
+      expect(tool.inputSchema.type).toBe("object");
+    }
+  });
+
+  it("T-010 engine errors become tool errors with the engine error code", async () => {
+    const result = (await mcp().client.callTool({
+      name: "rename_track",
+      arguments: { trackId: "no-such-track", name: "X" },
+    })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    const { error } = JSON.parse(textOf(result)) as { error: { code: string; message: string } };
+    expect(error.code).toBe("track_not_found");
+    expect(error.message.length).toBeGreaterThan(0);
+
+    const invalid = (await mcp().client.callTool({
+      name: "create_track",
+      arguments: { kind: "piano" },
+    })) as CallToolResult;
+    expect(invalid.isError).toBe(true);
+    expect((JSON.parse(textOf(invalid)) as { error: { code: string } }).error.code).toBe("invalid_params");
+
+    // The server keeps working after errors.
+    await call(mcp(), "get_project");
+  });
+
+  it("T-010 null for an optional argument is treated as absent", async () => {
+    const created = (await call(mcp(), "create_track", { kind: "audio", name: null, index: null })) as {
+      track: Track;
+    };
+    expect(created.track.kind).toBe("audio");
+    expect(created.track.name).toMatch(/^Audio \d+$/);
+  });
+
+  it("T-010 unknown tool is a JSON-RPC InvalidParams protocol error", async () => {
+    const unknown = mcp().client.callTool({ name: "no_such_tool", arguments: {} });
+    await expect(unknown).rejects.toBeInstanceOf(McpError);
+    await expect(unknown).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+    // The server keeps working.
+    await call(mcp(), "get_project");
+  });
+});
+
+describe("MCP server without a reachable engine", () => {
+  it("T-010 lists tools and returns engine_unavailable tool errors", async () => {
+    const port = await closedPort();
+    const session = await startMcp({ args: ["--engine-url", `ws://127.0.0.1:${port}`] });
+    try {
+      const { tools } = await session.client.listTools();
+      expect(tools.length).toBe(mcpCommandsFromSchemaFiles().length);
+      const result = (await session.client.callTool({ name: "get_project", arguments: {} })) as CallToolResult;
+      expect(result.isError).toBe(true);
+      const { error } = JSON.parse(textOf(result)) as { error: { code: string; message: string } };
+      expect(error.code).toBe("engine_unavailable");
+      expect(error.message).toContain(`ws://127.0.0.1:${port}`);
+    } finally {
+      await session.close();
+    }
+  });
+});
+
+describe("MCP server with --spawn-engine", () => {
+  it("T-010 starts its own headless engine and forwards tool calls to it", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    try {
+      const project = (await call(session, "get_project")) as { tracks: Track[] };
+      expect(project.tracks).toEqual([]);
+      await call(session, "create_track", { kind: "midi" });
+      const { tracks } = (await call(session, "list_tracks")) as { tracks: Track[] };
+      expect(tracks.map((t) => t.name)).toEqual(["MIDI 1"]);
+    } finally {
+      await session.close();
+    }
+  });
+});

@@ -3,6 +3,9 @@
 //               command layer as JSON-RPC 2.0 over WebSocket on 127.0.0.1 (engine/rpc)
 //   --port N    RPC port (default 7653); 0 picks a free port. The actual port is printed on stdout as a
 //               line "VIBE_RPC_PORT=<port>" once the server accepts connections.
+//   --exit-on-stdin-eof  (with --headless) also shut down cleanly when stdin reaches end-of-file, so a
+//               parent process that holds the write end of a stdin pipe takes the engine down with it
+//               even if the parent is killed (used by the MCP server's --spawn-engine)
 //   --version   print version information
 
 #include "vibe/EngineHost.h"
@@ -11,11 +14,19 @@
 #include "vibe/rpc/RpcServer.h"
 
 #include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <iostream>
 #include <optional>
 #include <string_view>
+#include <thread>
+
+#if JUCE_WINDOWS
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #if JUCE_MAC
 namespace juce
@@ -32,6 +43,8 @@ namespace
 // Set from the signal handler; lock-free atomics are async-signal-safe.
 std::atomic<int> pendingSignal{0};
 static_assert (std::atomic<int>::is_always_lock_free);
+// Set by the stdin watcher thread (--exit-on-stdin-eof) when stdin reaches EOF or fails.
+std::atomic<bool> stdinClosed{false};
 
 extern "C" void onTerminationSignal (int signalNumber)
 {
@@ -53,7 +66,7 @@ public:
 private:
     void timerCallback() override
     {
-        if (pendingSignal.load() != 0)
+        if (pendingSignal.load() != 0 || stdinClosed.load())
         {
             stopTimer();
             juce::MessageManager::getInstance()->stopDispatchLoop();
@@ -61,7 +74,27 @@ private:
     }
 };
 
-int runHeadless (int port)
+/** Reads (and discards) stdin until EOF or error, then requests shutdown. Uses the unbuffered OS read
+    (not stdio) so a thread still blocked here never holds a FILE lock during process exit. */
+void watchStdinUntilEof()
+{
+    char buffer[256];
+    for (;;)
+    {
+#if JUCE_WINDOWS
+        const int n = ::_read (0, buffer, static_cast<unsigned int> (sizeof (buffer)));
+#else
+        const auto n = ::read (STDIN_FILENO, buffer, sizeof (buffer));
+        if (n < 0 && errno == EINTR)
+            continue;
+#endif
+        if (n <= 0)
+            break;
+    }
+    stdinClosed.store (true);
+}
+
+int runHeadless (int port, bool exitOnStdinEof)
 {
     if (std::signal (SIGINT, onTerminationSignal) == SIG_ERR || std::signal (SIGTERM, onTerminationSignal) == SIG_ERR)
     {
@@ -94,6 +127,13 @@ int runHeadless (int port)
 
         const SignalWatcher watcher;
 
+        if (exitOnStdinEof)
+        {
+            // Detached: it may stay blocked in read() until the process exits (e.g. after SIGTERM). It only
+            // touches the stdinClosed atomic.
+            std::thread (watchStdinUntilEof).detach();
+        }
+
         std::cout << "vibe-engine " << vibe::versionString() << ": headless engine running (no window, no audio device)"
                   << std::endl;
         // Machine-readable line for tests and the MCP server (port discovery with --port 0).
@@ -101,7 +141,10 @@ int runHeadless (int port)
 
         juce::MessageManager::getInstance()->runDispatchLoop();
 
-        std::cout << "vibe-engine: received signal " << pendingSignal.load() << ", shutting down" << std::endl;
+        if (const auto signalNumber = pendingSignal.load(); signalNumber != 0)
+            std::cout << "vibe-engine: received signal " << signalNumber << ", shutting down" << std::endl;
+        else
+            std::cout << "vibe-engine: stdin closed, shutting down" << std::endl;
     }
 
     std::cout << "vibe-engine: stopped" << std::endl;
@@ -110,12 +153,13 @@ int runHeadless (int port)
 
 void printUsage()
 {
-    std::cout << "Usage: vibe-engine [--headless [--port N]] [--version] [--help]\n"
+    std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof]] [--version] [--help]\n"
                  "  --headless  run the engine without window or audio device (stop with SIGINT/SIGTERM)\n"
                  "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
                  "  --port N    RPC port (default "
               << vibe::rpc::defaultRpcPort
               << "; 0 = any free port, printed as VIBE_RPC_PORT=<port>)\n"
+                 "  --exit-on-stdin-eof  with --headless: also stop cleanly when stdin reaches end-of-file\n"
                  "  --version   print version information\n";
 }
 
@@ -133,6 +177,7 @@ std::optional<int> parsePort (std::string_view text)
 int main (int argc, char* argv[])
 {
     bool headless = false;
+    bool exitOnStdinEof = false;
     int port = vibe::rpc::defaultRpcPort;
 
     for (int i = 1; i < argc; ++i)
@@ -157,6 +202,12 @@ int main (int argc, char* argv[])
             continue;
         }
 
+        if (arg == "--exit-on-stdin-eof")
+        {
+            exitOnStdinEof = true;
+            continue;
+        }
+
         if (arg == "--port")
         {
             const auto parsed = i + 1 < argc ? parsePort (argv[i + 1]) : std::nullopt;
@@ -176,7 +227,7 @@ int main (int argc, char* argv[])
     }
 
     if (headless)
-        return runHeadless (port);
+        return runHeadless (port, exitOnStdinEof);
 
     // The windowed desktop app lives in app/ (later milestone); this executable is headless only.
     std::cout << "vibe-engine: windowed mode is provided by the desktop app; use --headless.\n";
