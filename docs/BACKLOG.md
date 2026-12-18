@@ -37,7 +37,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: A deliberately failing test makes `ctest` exit non-zero (verified by tester, then reverted)
 
 ### T-003: CI on Linux, Windows and macOS
-- Status: todo
+- Status: in_progress
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M0
@@ -79,7 +79,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Offline render of an empty 4-bar edit at 120 BPM produces a WAV of 8.000 s ± 1 sample, all samples zero (Catch2)
 
 ### T-007: WebSocket JSON-RPC server
-- Status: todo
+- Status: in_progress
 - Depends: T-005, T-006
 - Attempts: 0/3
 - Milestone: M0
