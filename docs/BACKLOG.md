@@ -110,7 +110,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Each command is undoable (Catch2)
 
 ### T-010: MCP server skeleton
-- Status: needs_decision
+- Status: in_progress
 - Depends: T-007, T-009
 - Attempts: 0/3
 - Milestone: M0
@@ -118,7 +118,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 - Acceptance:
   - [ ] AC1: Vitest integration test starts headless engine + MCP server, calls `create_track` via an MCP client, then `list_tracks` returns the new track
   - [ ] AC2: MCP `tools/list` contains exactly the tools defined in `schema/` marked `mcp: true` (Vitest)
-  - [ ] AC3: `claude mcp add` instructions in `mcp-server/README.md` work in a fresh Claude Code session (tester runs it, transcript excerpt in report)
+  - [ ] AC3: Following `claude mcp add` instructions in `mcp-server/README.md` in a fresh Claude Code config makes `claude mcp list` show the server as Connected, and the Vitest MCP-client tests pass (tester runs it, output in report; PM decision Q6)
 
 ### T-011: UI skeleton in the browser
 - Status: in_progress

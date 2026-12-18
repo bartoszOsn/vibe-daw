@@ -8,7 +8,7 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 - Updated: 2026-12-18
 - Phase: M0 in progress (11/15 M0 tasks done; backlog now 92 tasks).
 - In progress: T-010, T-011
-- Blocked: none; T-010 needs_decision (Q6, code ready in .worktrees/T-010)
+- Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: finish T-010 + T-011, then T-012, T-018 and M1 (T-015, T-090, T-016, T-089 …).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
@@ -24,7 +24,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q3 | 2026-12-18 | Izolacja awarii wtyczek (VST3 w osobnym procesie) to istotna zmiana architektury. Propozycja: w MVP tylko autozapis + skanowanie wtyczek w osobnym procesie, pełna izolacja po MVP. Zgoda? | ADR-021, PRD §8 | open |
 | Q4 | 2026-12-18 | Czy zwykły użytkownik ma mieć w UI panel analizy („uszy”: głośność, widmo, opis)? Obecnie zaplanowane tylko dla agenta (MCP). | M3 | open |
 | Q5 | 2026-12-18 | Tymczasowe progi wydajności (T-051, build release): render offline ≥ 4× czasu rzeczywistego, 0 przerw w 30 s przy 16 ścieżkach. Czy to odpowiada „przeciętnemu laptopowi”? | T-051 | open |
-| Q6 | 2026-12-18 | T-010 AC3 wymaga zalogowanej sesji Claude Code, a kontener agentów nie jest zalogowany. Wszystko inne działa (testy MCP, `claude mcp add` + `claude mcp list` = Connected). Propozycja: Bartek uruchamia instrukcję z `mcp-server/README.md` ręcznie na Windows (lub zmieniamy AC3 na: `claude mcp list` pokazuje Connected + test klienta MCP). | T-010 | open |
+| Q6 | 2026-12-18 | T-010 AC3 wymaga zalogowanej sesji Claude Code, a kontener agentów nie jest zalogowany. Wszystko inne działa (testy MCP, `claude mcp add` + `claude mcp list` = Connected). Propozycja: Bartek uruchamia instrukcję z `mcp-server/README.md` ręcznie na Windows (lub zmieniamy AC3 na: `claude mcp list` pokazuje Connected + test klienta MCP). | T-010 | 2026-12-18: zmienić AC3 na test automatyczny |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
