@@ -11,6 +11,16 @@
 #include <iostream>
 #include <string_view>
 
+#if JUCE_MAC
+namespace juce
+{
+// Defined in juce_events (juce_MessageManager_mac.mm): creates the shared NSApplication. JUCE calls it
+// only from JUCEApplicationBase::main, so a console app must call it itself; otherwise NSApp is nil and
+// MessageManager::runDispatchLoop() ([NSApp run]) returns immediately.
+void initialiseNSApplication();
+} // namespace juce
+#endif
+
 namespace
 {
 // Set from the signal handler; lock-free atomics are async-signal-safe.
@@ -53,6 +63,9 @@ int runHeadless()
         return 1;
     }
 
+#if JUCE_MAC
+    juce::initialiseNSApplication();
+#endif
     const juce::ScopedJuceInitialiser_GUI juceInit;
 
     {
