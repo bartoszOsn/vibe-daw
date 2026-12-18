@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  process:
+    name: Backlog and agent hooks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate backlog
+        run: python3 scripts/backlog.py validate
+      - name: Hook self-test
+        run: scripts/hooks/selftest.sh
+      - name: Validate Claude Code settings JSON
+        run: python3 -m json.tool .claude/settings.json > /dev/null
+
+  # Build and test jobs for Linux, Windows and macOS are added by backlog task T-003.

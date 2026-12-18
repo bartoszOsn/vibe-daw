@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Git commit-msg: Conventional-style subject, task id required for feat/fix.
+set -euo pipefail
+subject="$(head -n1 "$1")"
+re='^(feat|fix|test|refactor|docs|build|ci|chore|perf)(\(T-[0-9]{3}\))?: .{3,}$'
+if [[ "$subject" =~ ^Merge\  ]]; then exit 0; fi
+if ! [[ "$subject" =~ $re ]]; then
+  echo "commit-msg: subject must look like 'feat(T-012): add MIDI clip command' (got: $subject)" >&2
+  exit 1
+fi
+if [[ "$subject" =~ ^(feat|fix) ]] && ! [[ "$subject" =~ \(T-[0-9]{3}\) ]]; then
+  echo "commit-msg: feat/fix commits must reference a task, e.g. 'feat(T-012): ...'" >&2
+  exit 1
+fi
