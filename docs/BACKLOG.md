@@ -132,7 +132,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: Screenshot of the page attached to the report
 
 ### T-012: Desktop shell with WebView
-- Status: todo
+- Status: in_progress
 - Depends: T-011, T-003
 - Attempts: 0/3
 - Milestone: M0
@@ -436,7 +436,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: `project.get` and the undo history are unchanged after a render, and the command is listed as an MCP tool (Catch2 + Vitest)
 
 ### T-090: Real-time null audio device for headless playback
-- Status: todo
+- Status: in_progress
 - Depends: T-006
 - Attempts: 0/3
 - Milestone: M1
