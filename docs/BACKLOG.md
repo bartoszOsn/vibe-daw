@@ -37,7 +37,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: A deliberately failing test makes `ctest` exit non-zero (verified by tester, then reverted)
 
 ### T-003: CI on Linux, Windows and macOS
-- Status: todo
+- Status: needs_decision
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M0
@@ -58,7 +58,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: Round-trip unit test: C++ params serialize to JSON and back equal (Catch2)
 
 ### T-005: Command layer core with undo/redo
-- Status: todo
+- Status: in_progress
 - Depends: T-002, T-004
 - Attempts: 0/3
 - Milestone: M0
@@ -143,7 +143,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC3: Manual check on Windows by PM listed under "Questions for PM" (not blocking `done`)
 
 ### T-013: Golden render comparison utility
-- Status: todo
+- Status: in_progress
 - Depends: T-006
 - Attempts: 0/3
 - Milestone: M0
