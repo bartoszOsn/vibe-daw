@@ -30,6 +30,16 @@ CPMAddPackage(
   EXCLUDE_FROM_ALL YES
   OPTIONS "JUCE_BUILD_EXAMPLES OFF" "JUCE_BUILD_EXTRAS OFF" "JUCE_ENABLE_MODULE_SOURCE_GROUPS ON")
 
+# JUCE's recommended config flags hard-code /Zi for MSVC Debug; use /Z7 like the rest of the build
+# (see CMAKE_MSVC_DEBUG_INFORMATION_FORMAT in the top-level CMakeLists.txt) so ccache can cache it.
+if(MSVC)
+  get_target_property(_vibe_juce_config_flags juce_recommended_config_flags INTERFACE_COMPILE_OPTIONS)
+  string(REPLACE "/Zi" "/Z7" _vibe_juce_config_flags "${_vibe_juce_config_flags}")
+  set_target_properties(juce_recommended_config_flags PROPERTIES INTERFACE_COMPILE_OPTIONS
+                                                                 "${_vibe_juce_config_flags}")
+  unset(_vibe_juce_config_flags)
+endif()
+
 CPMAddPackage(
   NAME tracktion_engine
   GIT_REPOSITORY https://github.com/Tracktion/tracktion_engine.git
