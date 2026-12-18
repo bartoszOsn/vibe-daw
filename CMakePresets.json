@@ -53,6 +53,17 @@
       "inherits": "windows-base"
     },
     {
+      "name": "windows-ninja-debug",
+      "displayName": "Windows Debug (Ninja + MSVC; run from a VS developer shell, used by CI)",
+      "inherits": "ninja-base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl"
+      }
+    },
+    {
       "name": "macos-base",
       "hidden": true,
       "inherits": "ninja-base",
@@ -76,6 +87,7 @@
     { "name": "linux-release", "configurePreset": "linux-release" },
     { "name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug" },
     { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
+    { "name": "windows-ninja-debug", "configurePreset": "windows-ninja-debug" },
     { "name": "macos-debug", "configurePreset": "macos-debug" },
     { "name": "macos-release", "configurePreset": "macos-release" }
   ],
@@ -90,6 +102,7 @@
     { "name": "linux-release", "inherits": "test-base", "configurePreset": "linux-release" },
     { "name": "windows-debug", "inherits": "test-base", "configurePreset": "windows-debug", "configuration": "Debug" },
     { "name": "windows-release", "inherits": "test-base", "configurePreset": "windows-release", "configuration": "Release" },
+    { "name": "windows-ninja-debug", "inherits": "test-base", "configurePreset": "windows-ninja-debug" },
     { "name": "macos-debug", "inherits": "test-base", "configurePreset": "macos-debug" },
     { "name": "macos-release", "inherits": "test-base", "configurePreset": "macos-release" }
   ]

@@ -1,9 +1,18 @@
 name: CI
 
+# Runner policy (ADR-014, private repo with limited Actions minutes):
+# - Linux + Windows build and test on pushes to develop, on pull requests and on manual dispatch.
+# - macOS only on manual dispatch and on pull requests whose base is main.
 on:
   push:
-    branches: [develop, main]
+    branches: [develop, task/T-003]
   pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs of the same branch / pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -13,8 +22,8 @@ jobs:
     name: Backlog and agent hooks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Validate backlog
@@ -24,4 +33,107 @@ jobs:
       - name: Validate Claude Code settings JSON
         run: python3 -m json.tool .claude/settings.json > /dev/null
 
-  # Build and test jobs for Linux, Windows and macOS are added by backlog task T-003.
+  build:
+    name: Build and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main')) && '["linux", "windows", "macos"]' || '["linux", "windows"]') }}
+    runs-on: ${{ matrix.os == 'windows' && 'windows-2025' || (matrix.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
+    timeout-minutes: 90
+    env:
+      # Debug builds: JUCE assertions fail the tests (ADR-015). Windows uses Ninja + MSVC so that
+      # ccache works (the Visual Studio generator ignores compiler launchers).
+      PRESET: ${{ matrix.os == 'windows' && 'windows-ninja-debug' || format('{0}-debug', matrix.os) }}
+      CCACHE_NOHASHDIR: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          scripts/setup.sh
+
+      - name: Install Ninja
+        if: runner.os != 'Linux'
+        run: python -m pip install ninja==1.13.0
+
+      # Schema codegen + TypeScript type check (platform independent, so Linux only).
+      - uses: pnpm/action-setup@v6
+        if: runner.os == 'Linux'
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Type check (pnpm -r typecheck)
+        if: runner.os == 'Linux'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r typecheck
+
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ matrix.os }}-debug
+          max-size: 2G
+          # Only pushes (develop) update the compiler cache; pull requests reuse it.
+          save: ${{ github.event_name == 'push' }}
+
+      # CPM downloads (JUCE, Tracktion Engine, Catch2, nlohmann/json). Only the sources are cached:
+      # the git metadata (several GB, mostly Tracktion's history) is removed before saving.
+      - name: Locate CPM source cache
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then base="$(cygpath -m "$RUNNER_TEMP")"; else base="$RUNNER_TEMP"; fi
+          echo "CPM_SOURCE_CACHE=$base/cpm" >> "$GITHUB_ENV"
+      - name: Restore CPM sources
+        id: cpm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+
+      - name: Configure
+        run: cmake --preset ${{ env.PRESET }}
+
+      - name: Strip git metadata from CPM sources
+        if: steps.cpm-cache.outputs.cache-hit != 'true'
+        shell: python
+        run: |
+          import os, pathlib, shutil, stat
+
+          def make_writable_and_retry(func, path, _exc):
+              os.chmod(path, stat.S_IWRITE)
+              func(path)
+
+          for git_dir in pathlib.Path(os.environ["CPM_SOURCE_CACHE"]).glob("*/*/.git"):
+              print(f"removing {git_dir}")
+              shutil.rmtree(git_dir, onexc=make_writable_and_retry)
+      - name: Save CPM sources
+        if: steps.cpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: ${{ steps.cpm-cache.outputs.cache-primary-key }}
+
+      - name: Build
+        run: cmake --build --preset ${{ env.PRESET }}
+
+      - name: Test
+        run: ctest --preset ${{ env.PRESET }} --output-on-failure
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats

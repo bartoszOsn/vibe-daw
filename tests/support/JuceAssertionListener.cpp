@@ -14,6 +14,10 @@
 #include <cstdio>
 #include <cstdlib>
 
+#if defined(_MSC_VER)
+    #include <crtdbg.h>
+#endif
+
 namespace
 {
 class FailOnAssertionLogger final : public juce::Logger
@@ -32,12 +36,30 @@ public:
     }
 };
 
+/** On MSVC, std::abort() and CRT assertions show a modal dialog in Debug builds, which would hang a
+    headless CI run. Route them to stderr and terminate without a dialog instead. */
+void disableCrtDialogs()
+{
+#if defined(_MSC_VER)
+    _set_abort_behavior (0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    for (const int reportType : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT})
+    {
+        _CrtSetReportMode (reportType, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile (reportType, _CRTDBG_FILE_STDERR);
+    }
+#endif
+}
+
 class JuceAssertionListener final : public Catch::EventListenerBase
 {
 public:
     using Catch::EventListenerBase::EventListenerBase;
 
-    void testRunStarting (const Catch::TestRunInfo&) override { juce::Logger::setCurrentLogger (&logger); }
+    void testRunStarting (const Catch::TestRunInfo&) override
+    {
+        disableCrtDialogs();
+        juce::Logger::setCurrentLogger (&logger);
+    }
     void testRunEnded (const Catch::TestRunStats&) override { juce::Logger::setCurrentLogger (nullptr); }
 
 private:

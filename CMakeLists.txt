@@ -14,6 +14,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  # Debug info embedded in the object files (/Z7) instead of a shared PDB (/Zi): compiler caches
+  # (ccache, used by CI) can only cache /Z7 compilations, and parallel Ninja builds need no /FS.
+  # The linker still writes a PDB. JUCE's /Zi is rewritten to match in cmake/Dependencies.cmake.
+  set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 endif()
 
 if(APPLE)
