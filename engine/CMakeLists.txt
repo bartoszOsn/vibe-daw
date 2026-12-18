@@ -29,7 +29,7 @@ target_link_libraries(
           juce::juce_audio_utils
           juce::juce_dsp
           juce::juce_osc
-  PUBLIC juce::juce_recommended_config_flags)
+  PUBLIC juce::juce_recommended_config_flags vibe::schema)
 
 target_compile_definitions(
   vibe_engine_lib

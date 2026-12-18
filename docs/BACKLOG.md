@@ -47,15 +47,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC2: A push to `develop` produces green runs on all three OSes (GitHub Actions run URL in report)
 
 ### T-004: Command schema and code generation
-- Status: in_progress
+- Status: done
 - Depends: T-001
 - Attempts: 0/3
 - Milestone: M0
 - Description: `schema/` holds JSON Schema definitions of commands (params, result, undoable flag). A generator produces C++ structs/(de)serializers and TypeScript types. Generation runs as part of the build.
 - Acceptance:
-  - [ ] AC1: Adding a command to `schema/` regenerates C++ and TS types on build without manual steps (tester adds a dummy command, builds, removes it)
-  - [ ] AC2: Generated TS passes `tsc --noEmit` in strict mode (command output)
-  - [ ] AC3: Round-trip unit test: C++ params serialize to JSON and back equal (Catch2)
+  - [x] AC1: Adding a command to `schema/` regenerates C++ and TS types on build without manual steps (tester adds a dummy command, builds, removes it)
+  - [x] AC2: Generated TS passes `tsc --noEmit` in strict mode (command output)
+  - [x] AC3: Round-trip unit test: C++ params serialize to JSON and back equal (Catch2)
 
 ### T-005: Command layer core with undo/redo
 - Status: todo

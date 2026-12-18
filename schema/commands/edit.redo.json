@@ -1,0 +1,26 @@
+{
+  "name": "edit.redo",
+  "description": "Redo the most recently undone command.",
+  "undoable": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "applied": {
+        "description": "False when there was nothing to redo.",
+        "type": "boolean"
+      },
+      "description": {
+        "description": "Description of the command that was redone, if any.",
+        "type": "string"
+      }
+    },
+    "required": ["applied"],
+    "additionalProperties": false
+  }
+}

@@ -19,3 +19,5 @@ Thumbs.db
 .vscode/
 .idea/
 __pycache__/
+# Generated command types (schema/codegen)
+/schema/ts/generated/

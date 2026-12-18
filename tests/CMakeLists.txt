@@ -14,6 +14,14 @@ set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_
 # fails because the test binary cannot start.
 catch_discover_tests(vibe-tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
 
+# Command schema tests (T-004): generated types and (de)serializers. Links only vibe_schema (no JUCE),
+# so it builds in seconds.
+add_executable(vibe-schema-tests unit/SchemaRoundTripTests.cpp)
+target_link_libraries(vibe-schema-tests PRIVATE vibe::schema Catch2::Catch2WithMain
+                                                juce::juce_recommended_warning_flags)
+set_target_properties(vibe-schema-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+catch_discover_tests(vibe-schema-tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
+
 # Process-level tests of the vibe-engine executable.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 

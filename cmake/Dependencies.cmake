@@ -59,3 +59,14 @@ if(VIBE_BUILD_TESTS)
     OPTIONS "CATCH_INSTALL_DOCS OFF" "CATCH_INSTALL_EXTRAS OFF")
   list(APPEND CMAKE_MODULE_PATH "${Catch2_SOURCE_DIR}/extras")
 endif()
+
+# nlohmann/json (MIT, GPLv3-compatible) for the generated command (de)serializers (vibe_schema).
+# Pinned to tag v3.12.0 (commit below). Header-only.
+set(VIBE_NLOHMANN_JSON_COMMIT "55f93686c01528224f448c19128836e7df245f72") # v3.12.0
+CPMAddPackage(
+  NAME nlohmann_json
+  VERSION 3.12.0
+  GIT_REPOSITORY https://github.com/nlohmann/json.git
+  GIT_TAG ${VIBE_NLOHMANN_JSON_COMMIT}
+  EXCLUDE_FROM_ALL YES
+  OPTIONS "JSON_BuildTests OFF" "JSON_Install OFF")

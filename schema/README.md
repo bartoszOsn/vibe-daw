@@ -1,0 +1,61 @@
+# Command schema
+
+Single source of truth for every engine command (see `docs/ARCHITECTURE.md` §3). The build generates
+C++ and TypeScript types from these files; nothing generated is checked in.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `commands/<name>.json` | One command per file; file name = command name (`track.create.json`) |
+| `types/<Name>.json` | Shared object/enum types, referenced with `{"$ref": "../types/<Name>.json"}` |
+| `codegen/generate.py` | Generator (Python 3.10+, standard library only) |
+| `codegen/test_generate.py` | Generator unit tests |
+| `ts/` | TypeScript package `@vibe-daw/schema` (`ts/generated/` is gitignored) |
+
+## Command file
+
+```json
+{
+  "name": "project.get",
+  "description": "Shown to agents (MCP tool description) and used as doc comment.",
+  "undoable": false,
+  "mcp": true,
+  "params": { "type": "object", "properties": {}, "additionalProperties": false },
+  "result": { "$ref": "../types/Project.json" }
+}
+```
+
+`params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
+`type` (object, string, number, integer, boolean, array), `properties`, `required`,
+`additionalProperties` (boolean only; `false` makes parsing reject unknown properties), `items`,
+`enum` (strings), `$ref` (relative file path, no fragments; `description` may sit next to it),
+`minimum`/`maximum` (number/integer fields, enforced when parsing), `title`, `description`,
+`default`/`examples` (documentation only — handlers apply defaults). Anything else is an error.
+
+Naming: params/result types are `<Command>Params` / `<Command>Result` (`project.get` →
+`ProjectGetParams`); inline nested objects and enums are `<Parent><Property>` unless they set `title`;
+shared types use their `title` (or file name). Properties not in `required` are `std::optional` in C++
+and `?:` in TypeScript. Type titles and command names may not map to identifiers the generator itself
+emits (`SchemaError`, `CommandInfo`, `CommandMap`, `JsonSchema`, ... see `RESERVED_TYPE_NAMES`).
+
+Parsing (`from_json`): an optional property sent as `null` is treated as absent (a required one may not
+be `null`); an integer field accepts a number with no fractional part such as `4.0` and rejects `4.5`.
+Text may be any Unicode; C++ string literals hold its UTF-8 bytes as escapes, so the generated C++ is
+pure ASCII.
+
+## Generated code
+
+- C++ (`build/<preset>/schema/generated/`, library `vibe::schema`, namespace `vibe::schema`): structs,
+  enums with `toString`, nlohmann::json `to_json`/`from_json` (throws `vibe::schema::SchemaError` naming
+  the JSON path), `commands::<Command>` traits (`name`, `undoable`, `mcp`, `Params`, `Result`),
+  `commands::All`, `commandRegistry` (sorted by command name, checked by a `static_assert`) and
+  `findCommand()`. `vibe/schema/Samples.h` provides deterministic
+  sample values for round-trip tests.
+- TypeScript (`ts/generated/commands.ts`): interfaces, `CommandMap` (method → `{params, result}`),
+  `CommandName`, `CommandParams<N>`, `CommandResult<N>`, `commandNames` and `commandRegistry` with the
+  `$ref`-resolved JSON Schemas of params and result (for MCP tool definitions).
+
+Adding a command: drop a new file into `commands/` and build — CMake re-globs and regenerates both
+outputs. Outputs are only rewritten (atomically) when their content changes, so a no-op regeneration
+rebuilds nothing. Standalone TS generation: `pnpm codegen`; type check: `pnpm -r typecheck`.

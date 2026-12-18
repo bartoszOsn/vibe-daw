@@ -1,0 +1,21 @@
+{
+  "title": "Project",
+  "description": "Snapshot of the open project as returned by project.get.",
+  "type": "object",
+  "properties": {
+    "tempoBpm": {
+      "description": "Tempo in beats per minute.",
+      "type": "number",
+      "minimum": 20,
+      "maximum": 999
+    },
+    "timeSignature": { "$ref": "TimeSignature.json" },
+    "tracks": {
+      "description": "Tracks in arrangement order (top to bottom).",
+      "type": "array",
+      "items": { "$ref": "Track.json" }
+    }
+  },
+  "required": ["tempoBpm", "timeSignature", "tracks"],
+  "additionalProperties": false
+}

@@ -1,0 +1,21 @@
+{
+  "title": "TimeSignature",
+  "description": "Musical time signature, e.g. 4/4.",
+  "type": "object",
+  "properties": {
+    "numerator": {
+      "description": "Beats per bar.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "denominator": {
+      "description": "Note value of one beat (1, 2, 4, 8, 16 or 32).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    }
+  },
+  "required": ["numerator", "denominator"],
+  "additionalProperties": false
+}

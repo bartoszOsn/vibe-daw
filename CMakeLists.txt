@@ -41,6 +41,7 @@ include(Dependencies)
 
 enable_testing()
 
+add_subdirectory(schema)
 add_subdirectory(engine)
 
 if(VIBE_BUILD_TESTS)

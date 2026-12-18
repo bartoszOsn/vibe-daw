@@ -1,0 +1,22 @@
+{
+  "title": "Track",
+  "description": "A track in the arrangement.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable track identifier, unique within the project.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "kind": {
+      "description": "Track type.",
+      "type": "string",
+      "enum": ["audio", "midi"]
+    }
+  },
+  "required": ["id", "name", "kind"],
+  "additionalProperties": false
+}

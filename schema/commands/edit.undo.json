@@ -1,0 +1,26 @@
+{
+  "name": "edit.undo",
+  "description": "Undo the most recent undoable command.",
+  "undoable": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "applied": {
+        "description": "False when there was nothing to undo.",
+        "type": "boolean"
+      },
+      "description": {
+        "description": "Description of the command that was undone, if any.",
+        "type": "string"
+      }
+    },
+    "required": ["applied"],
+    "additionalProperties": false
+  }
+}
