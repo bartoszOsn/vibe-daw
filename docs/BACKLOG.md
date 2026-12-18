@@ -27,7 +27,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: JUCE and Tracktion Engine versions are pinned to exact tags/commits in CMake (file inspection)
 
 ### T-002: Unit test harness
-- Status: todo
+- Status: in_progress
 - Depends: T-001
 - Attempts: 0/3
 - Milestone: M0
