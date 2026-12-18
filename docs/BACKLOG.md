@@ -153,15 +153,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Re-recording requires an explicit `VIBE_UPDATE_GOLDENS=1` (Catch2 / docs)
 
 ### T-014: Plan backlog for M1–M4
-- Status: in_progress
+- Status: done
 - Depends: T-005
 - Attempts: 0/3
 - Milestone: M0
 - Description: Decompose PRD §4 into atomic tasks (≤ 1 day of agent work each) for M1–M4, with dependencies and measurable acceptance criteria; record decomposition assumptions in DECISIONS.md.
 - Acceptance:
-  - [ ] AC1: Every PRD §4 item maps to ≥1 task (mapping table in report)
-  - [ ] AC2: `python3 scripts/backlog.py validate` exits 0 (no cycles, no unknown dependencies)
-  - [ ] AC3: Every new acceptance criterion names how it is verified (reviewer check)
+  - [x] AC1: Every PRD §4 item maps to ≥1 task (mapping table in report)
+  - [x] AC2: `python3 scripts/backlog.py validate` exits 0 (no cycles, no unknown dependencies)
+  - [x] AC3: Every new acceptance criterion names how it is verified (reviewer check)
 
 ## M1 — Arrangement (seed tasks; T-014 adds the rest)
 
@@ -177,10 +177,10 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
 
 ### T-016: Transport
 - Status: todo
-- Depends: T-005, T-006
+- Depends: T-005, T-006, T-090
 - Attempts: 0/3
 - Milestone: M1
-- Description: Commands `transport.play`, `transport.stop`, `transport.setPosition`, `transport.setTempo`, `transport.setLoop`, `transport.get`.
+- Description: Commands `transport.play`, `transport.stop`, `transport.setPosition`, `transport.setTempo`, `transport.setTimeSignature`, `transport.setLoop`, `transport.get`. Headless playback runs on the T-090 real-time null device. All commands except `transport.get` are `mutates: true` (ADR-021 `mutates` rule: starting the transport is not allowed on `read` connections); `transport.get` is `mutates: false`.
 - Acceptance:
   - [ ] AC1: In headless mode, after `play` the reported position advances; after `stop` it does not (integration test with timing tolerance)
   - [ ] AC2: Tempo change is undoable and reflected in `project.get` (Catch2)
@@ -205,3 +205,835 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC1: `ctest --preset linux-debug -j8 --repeat until-fail:20` passes with no JUCE assertion (command output)
   - [ ] AC2: No test writes outside the system temp directory (tester checks `$HOME` and the repo for new files after a full run)
   - [ ] AC3: CI runs ctest with parallelism ≥ 2 (workflow file inspection + green run URL)
+
+## M1 — Arrangement (continued, planned in T-014)
+
+Conventions for M1–M4 tasks (ADR-021): positions and lengths are in beats (quarter notes, `number`, 0 = song start); every
+command lives in `schema/commands/` with handler, undo test (if undoable) and RPC exposure; MCP tools follow
+from `mcp: true`; UI tasks only call existing commands and are verified with Playwright against a headless engine.
+
+### T-019: Note editing commands
+- Status: todo
+- Depends: T-015
+- Attempts: 0/3
+- Milestone: M1
+- Description: Commands `notes.update` (change pitch, start, length, velocity, mute of notes by id), `notes.quantize` (snap note starts, optionally ends, to a grid with strength 0–1) and `notes.transpose` (semitones). All undoable, `mcp: true`.
+- Acceptance:
+  - [ ] AC1: Each command changes `notes.list` output exactly as specified in its schema, including out-of-range pitch/velocity rejected with `invalid_params` (Catch2, one test per command)
+  - [ ] AC2: Each command followed by `edit.undo` restores `notes.list` and `project.get` byte-for-byte (Catch2)
+  - [ ] AC3: `notes.quantize` with grid 1/16 and strength 1 moves a note at beat 1.07 to 1.0 and with strength 0.5 to 1.035 (Catch2)
+
+### T-020: Clip editing commands
+- Status: todo
+- Depends: T-015
+- Attempts: 0/3
+- Milestone: M1
+- Description: Commands `clip.duplicate` (copy to a position/track, default right after the source), `clip.split` (at a beat, notes divided between the two clips), `clip.update` (name, color, muted). All undoable, `mcp: true`.
+- Acceptance:
+  - [ ] AC1: Each command changes `project.get` and `notes.list` as specified in its schema (Catch2, one test per command)
+  - [ ] AC2: Splitting a 4-beat clip at beat 2 yields two clips of 2 beats whose notes together equal the original notes (a note crossing the split is shortened in the first clip and not duplicated) (Catch2)
+  - [ ] AC3: Each command is undoable (Catch2)
+
+### T-021: Audio file import into the project
+- Status: todo
+- Depends: T-008, T-009, T-013
+- Attempts: 0/3
+- Milestone: M1
+- Description: Command `clip.importAudio {trackId, filePath, start}` creating an audio clip on an audio track. The file (WAV, AIFF, FLAC) is copied once into the project's `audio/` folder under a content hash name (ARCHITECTURE §6), so identical files are stored once. `project.save` to a new path ("save as") copies the referenced audio (closes the ADR-020 consequence). Undoable (undo removes the clip; the stored file may stay).
+- Acceptance:
+  - [ ] AC1: Importing a 1 s 440 Hz WAV at beat 4 creates a clip with the source length in beats at 120 BPM (2 beats) and an offline render matches a golden (golden test)
+  - [ ] AC2: Importing the same file twice stores exactly one file in `audio/`; an unsupported or missing file returns `invalid_params`/`not_found` and changes nothing (Catch2)
+  - [ ] AC3: Save-as to a new folder, then open from it after deleting the source file, renders identically (Catch2 + golden)
+  - [ ] AC4: Import is undoable (Catch2)
+
+### T-022: Audio clip properties
+- Status: todo
+- Depends: T-020, T-021
+- Attempts: 0/3
+- Milestone: M1
+- Description: `clip.move`, `clip.resize`, `clip.split`, `clip.duplicate` work on audio clips; new commands `clip.setGain` (dB), `clip.setFades` (fade-in/out length in beats) and `clip.setOffset` (start offset into the source, i.e. trimming the start). Undoable.
+- Acceptance:
+  - [ ] AC1: Clip gain -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [ ] AC2: A 1-beat fade-in renders a ramp: the first sample is 0 and the RMS of the first quarter of the fade is below the RMS of the last quarter (golden test)
+  - [ ] AC3: Offset and split on an audio clip render the expected part of the source (golden test)
+  - [ ] AC4: Each new command is undoable (Catch2)
+
+### T-023: Audio waveform peaks query
+- Status: todo
+- Depends: T-021
+- Attempts: 0/3
+- Milestone: M1
+- Description: Query command `clip.getPeaks {clipId, pointsPerBeat}` returning per-channel min/max pairs for drawing waveforms (cached per audio file in an engine-owned cache, which does not count as writing files under the ADR-021 `mutates` rule). Not undoable, `mutates: false`.
+- Acceptance:
+  - [ ] AC1: For a full-scale square-wave file the peaks are ±1.0 ± 0.01 in every bucket; for a silent file all 0 (Catch2)
+  - [ ] AC2: The number of points equals ceil(clip length in beats × pointsPerBeat) and respects clip offset and gain (Catch2)
+  - [ ] AC3: A second call for the same file does not re-read it (cache hit counter in a Catch2 test)
+
+### T-024: Engine-enforced permission levels
+- Status: todo
+- Depends: T-007, T-010
+- Attempts: 0/3
+- Milestone: M1
+- Description: PRD §3 autonomy levels. Each RPC connection has an access level `full` or `read` (chosen at connect time, e.g. query parameter); the engine rejects commands with `mutates: true` on `read` connections with error `permission_denied`. Which commands are `mutates: true` follows the ADR-021 `mutates` rule (anything that changes the project, writes files at a caller-chosen path, changes engine settings or devices, or controls transport or recording). The MCP server gets `--read-only`, which connects with `read` and lists only non-mutating tools.
+- Acceptance:
+  - [ ] AC1: On a `read` connection every `mutates: true` command in the schema returns `permission_denied` and `project.get` is unchanged; queries succeed (integration test iterating the schema)
+  - [ ] AC2: MCP server with `--read-only`: `tools/list` contains only `mutates: false` tools, and a raw `track.create` sent by a test client on that connection is still refused by the engine (Vitest)
+  - [ ] AC3: Default access stays `full`, existing RPC/MCP tests pass unchanged (full test suite)
+
+### T-025: UI-to-MCP parity check
+- Status: todo
+- Depends: T-010, T-011
+- Attempts: 0/3
+- Milestone: M1
+- Description: PRD §8 "every UI operation is available through MCP". All UI engine calls go through one typed client using generated command names; a check script collects every command the UI calls and fails if one is not in `schema/` with `mcp: true`. Runs in `pnpm test` and CI.
+- Acceptance:
+  - [ ] AC1: The check passes on the current tree and fails (non-zero, naming the command) when a test fixture calls a command with `mcp: false` or an unknown name (Vitest)
+  - [ ] AC2: An ESLint rule or the check itself rejects raw WebSocket sends outside the typed client (Vitest/ESLint fixture)
+  - [ ] AC3: CI runs the check (workflow file inspection + green run URL)
+
+### T-026: UI layout and theme
+- Status: todo
+- Depends: T-011
+- Attempts: 0/3
+- Milestone: M1
+- Description: Ableton-like dark layout: transport bar on top, browser sidebar on the left, arrangement in the centre, detail panel (piano roll / devices) at the bottom; panels resizable and collapsible; design tokens (colors, spacing, fonts) in one place.
+- Acceptance:
+  - [ ] AC1: Playwright test finds the four regions by test id at 1280×800 and 1920×1080 with no overlap (bounding boxes)
+  - [ ] AC2: Dragging the splitter changes the detail panel height and the value survives a reload (Playwright)
+  - [ ] AC3: Screenshots at both sizes attached to the report and reviewed for Ableton-like layout (reviewer check)
+
+### T-027: Arrangement view
+- Status: todo
+- Depends: T-026, T-015, T-016
+- Attempts: 0/3
+- Milestone: M1
+- Description: Timeline ruler in bars.beats derived from tempo and time signature, one lane per track, clips drawn at their positions with name and a MIDI note preview, horizontal zoom (Ctrl+wheel, +/-) and scroll, vertical scroll. Read-only view driven by `project.get` / `project.changed` and `notes.list`.
+- Acceptance:
+  - [ ] AC1: A clip created via RPC at beat 4 (0-based) with length 4 appears within 500 ms with its left edge at the x of bar 2 in 4/4 (±1 px) (Playwright)
+  - [ ] AC2: Zooming in doubles the pixel width of a clip (±1 px) and keeps the bar under the mouse fixed (Playwright)
+  - [ ] AC3: Changing the time signature to 3/4 via RPC relabels the ruler (bar 2 starts at beat 3) (Playwright)
+  - [ ] AC4: Screenshot of a 4-track arrangement with MIDI clips attached to the report (reviewer check)
+
+### T-028: Clip editing in the arrangement UI
+- Status: todo
+- Depends: T-027, T-020
+- Attempts: 0/3
+- Milestone: M1
+- Description: Select clips (click, Shift/Ctrl multi-select), double-click empty MIDI lane creates a 1-bar clip, drag to move (grid snap, Alt disables snap), drag edges to resize, Delete, Ctrl+D duplicate, Ctrl+E split at the clicked position, drag a clip to another track. All via commands.
+- Acceptance:
+  - [ ] AC1: Each gesture results in the expected engine state in `project.get` (one Playwright test per gesture)
+  - [ ] AC2: Moving a clip with snap at 1/16 lands on a 0.25-beat multiple (Playwright)
+  - [ ] AC3: Each gesture is a single undo step: one `edit.undo` RPC restores the previous `project.get` (Playwright)
+
+### T-029: Track headers UI
+- Status: todo
+- Depends: T-027
+- Attempts: 0/3
+- Milestone: M1
+- Description: Track header column: name, kind icon, selection; add MIDI/audio track (menu and Ctrl+Shift+T / Ctrl+T), rename on double-click, delete via context menu or Delete, drag to reorder. Uses T-009 commands.
+- Acceptance:
+  - [ ] AC1: Add, rename, delete and reorder each produce the expected `track.list` result (Playwright, one test per action)
+  - [ ] AC2: A track renamed via RPC updates the header within 500 ms (Playwright)
+
+### T-030: Piano roll view
+- Status: todo
+- Depends: T-027
+- Attempts: 0/3
+- Milestone: M1
+- Description: Double-clicking a MIDI clip opens it in the detail panel: piano keyboard (note names), time grid in bars.beats, notes drawn with velocity shading, horizontal/vertical zoom and scroll; view initially scrolled to the clip's notes.
+- Acceptance:
+  - [ ] AC1: Notes added via RPC appear at the correct pitch row and x position (±1 px) within 500 ms (Playwright)
+  - [ ] AC2: Opening a clip whose notes are C5–E5 shows those rows without manual scrolling (Playwright)
+  - [ ] AC3: Screenshot attached to the report (reviewer check)
+
+### T-031: Piano roll editing
+- Status: todo
+- Depends: T-030, T-019
+- Attempts: 0/3
+- Milestone: M1
+- Description: Draw mode (click adds a note of the grid length), select (click, box select, Ctrl+A), drag to move (time and pitch), drag right edge to resize, Delete, velocity lane editing, quantize button (Ctrl+U), arrow keys move by grid/semitone. All via `notes.*` commands.
+- Acceptance:
+  - [ ] AC1: Each edit gesture produces the expected `notes.list` result (Playwright, one test per gesture)
+  - [ ] AC2: Moving 3 selected notes up one octave is a single undo step (Playwright + `edit.undo`)
+  - [ ] AC3: Velocity lane drag sets velocity to the value under the pointer ±2 (Playwright)
+
+### T-032: Transport bar UI
+- Status: todo
+- Depends: T-026, T-027, T-016
+- Attempts: 0/3
+- Milestone: M1
+- Description: Play/stop (Space), position display (bars.beats.sixteenths), editable tempo and time signature fields, loop toggle and loop brace in the ruler, playhead in the arrangement during playback (polls `transport.get` or a transport notification at ≥ 20 Hz), click on ruler sets the position.
+- Acceptance:
+  - [ ] AC1: Pressing Space starts playback (engine `transport.get` reports playing) and the playhead x increases over 1 s; Space again stops it (Playwright with headless engine)
+  - [ ] AC2: Typing 100 in the tempo field sets `project.get.tempoBpm` to 100 (Playwright)
+  - [ ] AC3: Dragging the loop brace from bar 1 to bar 3 sets the loop range 0–8 beats in `transport.get` (Playwright)
+
+### T-033: Audio clips in the UI
+- Status: todo
+- Depends: T-027, T-022, T-023
+- Attempts: 0/3
+- Milestone: M1
+- Description: Waveforms drawn from `clip.getPeaks`; "Import audio…" action on audio tracks (absolute path input in browser mode, native dialog via the T-035 bridge in the app); gain and fade handles on audio clips. Moving/resizing works as in T-028.
+- Acceptance:
+  - [ ] AC1: Importing a test WAV through the UI creates a clip in `project.get` and draws a non-empty waveform (Playwright + screenshot)
+  - [ ] AC2: Dragging the fade-in handle sets the fade length in `project.get` (Playwright)
+  - [ ] AC3: Screenshot of audio and MIDI clips side by side attached to the report (reviewer check)
+
+### T-034: Undo/redo and file operations in the UI
+- Status: todo
+- Depends: T-026, T-008
+- Attempts: 0/3
+- Milestone: M1
+- Description: Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) and Edit menu calling `edit.undo`/`edit.redo`; File menu New/Open/Save/Save As (path prompt in browser mode, native dialog through the T-035 bridge in the app); window/page title shows project name and an unsaved-changes marker (engine exposes `dirty` in `project.get`).
+- Acceptance:
+  - [ ] AC1: Create track, Ctrl+Z, Ctrl+Shift+Z leaves exactly the states before/after in `track.list` (Playwright)
+  - [ ] AC2: Save As to a temp path, New, Open restores the project (`project.get` equal apart from path) (Playwright)
+  - [ ] AC3: `dirty` is false after save/open/new and true after any mutating command (Catch2 + Playwright title check)
+
+### T-035: Desktop shell native file bridge
+- Status: todo
+- Depends: T-012, T-033, T-034
+- Attempts: 0/3
+- Milestone: M1
+- Description: The app exposes `window.vibeNative` to the UI: native open/save dialogs and OS file drag-and-drop (paths of dropped files). UI uses it for Open/Save As/Import audio when present and falls back to path prompts in the browser. Dropping a WAV on an audio track imports it.
+- Acceptance:
+  - [ ] AC1: With a mocked `window.vibeNative` returning a path, Open, Save As and Import audio use the mocked dialogs, and dropping a mocked file on an audio track calls `clip.importAudio` with that path (Playwright)
+  - [ ] AC2: Windows CI `--smoke-test=bridge` checks that the bridge object exists in the WebView and answers a ping (Actions run URL)
+  - [ ] AC3: Manual check on Windows by PM listed in the report for "Questions for PM" (not blocking `done`)
+
+### T-036: MCP integration scenario for M1
+- Status: todo
+- Depends: T-010, T-016, T-017, T-019, T-020, T-022, T-089
+- Attempts: 0/3
+- Milestone: M1
+- Description: Vitest test with a scripted MCP client against a headless engine that builds a short song only through MCP tools: tempo, two MIDI tracks with synth, clips, notes, quantize, duplicate, an imported audio clip, loop, save; then checks `project.get` and renders. Also checks every M1 command with `mcp: true` is listed as a tool with a non-empty description.
+- Acceptance:
+  - [ ] AC1: The scripted session produces the expected `project.get` snapshot (stored fixture, ids normalized) (Vitest)
+  - [ ] AC2: A render of the resulting project is not silent (peak > -30 dBFS) and has the expected length ±1 sample (Vitest calling `project.render`, T-089, via MCP and reading the WAV)
+  - [ ] AC3: Every command in `schema/` with `mcp: true` appears in `tools/list` with a description ≥ 20 characters and an input schema (Vitest)
+
+### T-037: Real-AI scenario M1 and harness
+- Status: todo
+- Depends: T-036
+- Attempts: 0/3
+- Milestone: M1
+- Description: Harness `tests/ai/run-scenario.sh <name>` starting a headless engine, writing an MCP config and running `claude -p` with a scenario prompt from `tests/ai/<name>.md`, then a checker script asserting project state. Scenario M1: "create a 4-bar loop at 100 BPM: a MIDI track with a synth playing a C–Am–F–G chord progression, one chord per bar, and a bass line on a second track". Not run in CI (needs an AI subscription).
+- Acceptance:
+  - [ ] AC1: Checker asserts tempo 100, ≥ 2 MIDI tracks each with an instrument, chord notes matching C, Am, F, G per bar (pitch classes), bass notes in octave ≤ 3 (tester runs the scenario; transcript excerpt + checker output in report)
+  - [ ] AC2: Checker fails on a hand-made wrong project (e.g. tempo 120) (unit test of the checker, Vitest or pytest)
+  - [ ] AC3: `tests/ai/README.md` documents how to run scenarios locally (file inspection)
+
+### T-089: Offline project render command
+- Status: todo
+- Depends: T-006, T-007, T-016
+- Attempts: 0/3
+- Milestone: M1
+- Description: Command `project.render {path, range?: song|loop|{start, end}, sampleRate?: 44100|48000}` rendering the master offline (ADR-012 `renderToWav`) to a 32-bit float stereo WAV at an absolute caller-chosen path; returns `{path, lengthSamples, sampleRate, peakDb}`. Range defaults to `song` (0 to end of the last clip); `loop` uses the T-016 loop range; ranges in beats. Not undoable, `mutates: true` (writes a file at a caller-chosen path, ADR-021 `mutates` rule), `mcp: true`. Used by the scripted MCP scenarios (T-036, T-057), T-072 and later by `export.audio` (T-083).
+- Acceptance:
+  - [ ] AC1: Rendering a one-note synth project via RPC writes a WAV identical (within 1e-6 per sample) to `vibe::renderToWav` of the same edit (integration test)
+  - [ ] AC2: Range `{start: 0, end: 4}` at 120 BPM / 48 kHz yields exactly 96000 samples ±1; range `loop` yields the loop length ±1 sample (Catch2)
+  - [ ] AC3: A relative path, a path in a missing directory or an existing directory returns a structured error (`invalid_params` / `io_error` with data.path) and writes nothing (Catch2)
+  - [ ] AC4: `project.get` and the undo history are unchanged after a render, and the command is listed as an MCP tool (Catch2 + Vitest)
+
+### T-090: Real-time null audio device for headless playback
+- Status: todo
+- Depends: T-006
+- Attempts: 0/3
+- Milestone: M1
+- Description: ADR-012 leaves live playback without a device open. In headless mode (`--headless`) and in tests the engine uses a null audio device: no hardware, output discarded, its own high-priority thread calling the audio callback with the configured buffer size (default 48 kHz / 256 samples) paced by a monotonic clock, so transport, meters and recording run at real-time rate. Tracktion's DeviceManager uses it via a custom `juce::AudioIODeviceType`. An overrun counter (callback took longer than its buffer period) is exposed internally for T-051. The audio thread rules apply (no allocation/locks/logging/I/O in the callback).
+- Acceptance:
+  - [ ] AC1: With no audio hardware (Linux CI container), playing a test edit through Tracktion's `TransportControl` for 3 s wall-clock advances the position by 3.0 s ± 3 % (Catch2 with timing tolerance)
+  - [ ] AC2: Callback count × buffer size over 3 s equals 3 s × sample rate ± 3 %, at 44.1 and 48 kHz (Catch2)
+  - [ ] AC3: Closing the device joins its thread within 500 ms; the device can be reopened afterwards and runs again (Catch2)
+  - [ ] AC4: The callback path has no locks, allocation or I/O (reviewer check)
+
+### T-091: Default audio output in the desktop app
+- Status: todo
+- Depends: T-012, T-016, T-090
+- Attempts: 0/3
+- Milestone: M1
+- Description: The desktop app (not headless) opens the system default audio output device at startup (WASAPI shared mode on Windows, CoreAudio on macOS) so the PM hears playback from M1 on; if no output device can be opened it falls back to the T-090 null device and logs the reason. Device selection commands come later (T-070); `transport.get` gains a read-only `audioOutput {name, type, sampleRate, bufferSize, isNull}` field.
+- Acceptance:
+  - [ ] AC1: Windows CI `--smoke-test=audio-output` starts the app and reports via `transport.get` either a real output device or `isNull: true` with a logged fallback reason, and exits 0 (Actions run URL)
+  - [ ] AC2: In headless mode `transport.get.audioOutput.isNull` is true and no system device is opened (integration test)
+  - [ ] AC3: Manual check on Windows by PM: pressing Space in the app plays an audible synth clip; listed under "Questions for PM" (not blocking `done`)
+
+## M2 — Sound (VST3 hosting, built-ins, mixer)
+
+### T-038: Test VST3 plugins
+- Status: todo
+- Depends: T-002
+- Attempts: 0/3
+- Milestone: M2
+- Description: JUCE-built VST3 plugins in `tests/plugins/`, built with the test target on Linux/Windows/macOS: `VibeTestSynth` (instrument, deterministic sine per note, velocity-scaled, one `gain` parameter, two factory programs), `VibeTestGain` (effect, `gainDb` parameter -60..+12 dB, state save/restore), `VibeTestCrash` (crashes on instantiation, only for scan robustness tests).
+- Acceptance:
+  - [ ] AC1: `cmake --build` produces the three `.vst3` bundles in a known build path on Linux (command output) and on Windows CI (Actions run URL)
+  - [ ] AC2: `VibeTestGain` loaded with JUCE's VST3 format and set to -6 dB attenuates a 0 dBFS sine by 6.0 ± 0.05 dB (Catch2)
+  - [ ] AC3: Note A4 rendered through `VibeTestSynth` has a 440 ± 2 Hz fundamental (Catch2)
+
+### T-039: Plugin scanning and catalogue
+- Status: todo
+- Depends: T-038, T-005
+- Attempts: 0/3
+- Milestone: M2
+- Description: Commands `plugins.scan {paths?}` (default system VST3 folders plus configured paths; scanning in a child process so a crashing plugin cannot take the engine down) and `plugins.list` (id, name, vendor, format, category instrument/effect, built-in flag). Built-in Tracktion devices are listed alongside. Known-plugin list persists in engine settings. `plugins.scan` is `mutates: true` (it changes engine settings, ADR-021 `mutates` rule); `plugins.list` is `mutates: false`.
+- Acceptance:
+  - [ ] AC1: Scanning the test plugin folder lists `VibeTestSynth` as instrument and `VibeTestGain` as effect (Catch2 or RPC integration test)
+  - [ ] AC2: Scanning a folder containing `VibeTestCrash` completes, the engine keeps answering RPC, and the plugin is reported in a `failed` list (integration test)
+  - [ ] AC3: After restarting the engine with the same settings folder `plugins.list` still contains the scanned plugins without rescanning (integration test)
+
+### T-040: Device chain commands
+- Status: todo
+- Depends: T-017, T-039
+- Attempts: 0/3
+- Milestone: M2
+- Description: Generalise T-017's `device.addInstrument` to accept any instrument id from `plugins.list` (built-in or VST3); add `device.addEffect {trackId, pluginId, index?}`, `device.remove`, `device.move`, `device.setBypass`. Each track's devices (id, pluginId, name, bypassed) appear in `project.get`. Undoable.
+- Acceptance:
+  - [ ] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
+  - [ ] AC2: Each command is undoable (Catch2)
+  - [ ] AC3: A MIDI track with `VibeTestSynth` + `VibeTestGain` renders a golden; with the gain device bypassed it renders the synth golden (golden test)
+  - [ ] AC4: Adding an effect id as instrument, or an unknown id, returns `invalid_params` (Catch2)
+
+### T-041: Device parameters
+- Status: todo
+- Depends: T-040
+- Attempts: 0/3
+- Milestone: M2
+- Description: Commands `device.listParameters` (id, name, normalized value, display text, range, unit), `device.getParameter`, `device.setParameter` (normalized 0–1 or a plain value in the parameter's unit). `setParameter` undoable; consecutive changes of one parameter coalesce into one undo step within one command call only.
+- Acceptance:
+  - [ ] AC1: Setting `VibeTestGain.gainDb` to -6 lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [ ] AC2: `listParameters` for a built-in synth and for `VibeTestSynth` returns ≥ 1 parameter with name, value and display text (Catch2)
+  - [ ] AC3: `setParameter` is undoable; an out-of-range value returns `invalid_params` (Catch2)
+
+### T-042: Plugin state persistence and presets
+- Status: todo
+- Depends: T-041
+- Attempts: 0/3
+- Milestone: M2
+- Description: Device state (VST3 and built-in) is saved with the project and restored on open. Commands `device.listPresets` (factory programs and `.vstpreset` files from the standard VST3 preset folders) and `device.loadPreset` (undoable).
+- Acceptance:
+  - [ ] AC1: Set parameters on `VibeTestGain` and a built-in synth, save, open: `device.listParameters` values are identical and the render matches (Catch2 + golden)
+  - [ ] AC2: `device.listPresets` on `VibeTestSynth` lists its two programs; loading the second changes the rendered output (Catch2)
+  - [ ] AC3: `device.loadPreset` is undoable (Catch2)
+
+### T-043: Open-source VST3 hosting check
+- Status: todo
+- Depends: T-040
+- Attempts: 0/3
+- Milestone: M2
+- Description: ARCHITECTURE §8 "one open-source plugin". A CI job (Linux, Windows) downloads a pinned GPL-compatible open-source VST3 instrument (candidate: Surge XT, GPLv3; not committed to the repo), scans it, adds it to a track and renders a note. To save Actions minutes (ADR-014) the job runs only on a weekly schedule and on `workflow_dispatch`, never on push/PR.
+- Acceptance:
+  - [ ] AC1: The job downloads a pinned version verified by SHA-256 and is triggered only by `schedule` and `workflow_dispatch` (workflow file inspection)
+  - [ ] AC2: The render of one note is not silent (peak > -40 dBFS) and the engine exits cleanly (URL of a `workflow_dispatch` run, Linux and Windows)
+  - [ ] AC3: The plugin's license is recorded in DECISIONS.md by the orchestrator (assumption listed in the report)
+
+### T-044: Plugin editor windows in the app
+- Status: todo
+- Depends: T-012, T-040
+- Attempts: 0/3
+- Milestone: M2
+- Description: Commands `device.openEditor` / `device.closeEditor` open a native window with the plugin's GUI in the desktop app (`mutates: false`: a window changes neither the project, files, settings nor transport, ADR-021 `mutates` rule; parameter changes made in the GUI go through the normal undoable path); in headless mode they return `not_supported`.
+- Acceptance:
+  - [ ] AC1: Headless engine returns `not_supported` for `device.openEditor` (Catch2)
+  - [ ] AC2: Windows CI `--smoke-test=plugin-editor` opens and closes the `VibeTestGain` editor and exits 0 (Actions run URL)
+  - [ ] AC3: Manual check on Windows by PM listed for "Questions for PM" (not blocking `done`)
+
+### T-045: Built-in instruments
+- Status: todo
+- Depends: T-040, T-041, T-021
+- Attempts: 0/3
+- Milestone: M2
+- Description: Built-in instrument set: the T-017 synth (Tracktion 4OSC) and a Sampler (Tracktion SamplerPlugin) usable as a single-sample instrument or a drum kit. Command `sampler.setSounds {deviceId, sounds: [{filePath, rootNote, lowNote, highNote, gainDb}]}` (files imported into the project's `audio/` like T-021). Undoable.
+- Acceptance:
+  - [ ] AC1: A sampler with a sine sample at root C4 played at C5 renders an octave higher (fundamental ratio 2.0 ± 0.01) (Catch2 on render)
+  - [ ] AC2: A drum-kit mapping of three samples on C1, D1, F#1 renders a golden for a one-bar pattern (golden test)
+  - [ ] AC3: Sampler sounds survive save/open with the source files deleted (Catch2 + golden)
+  - [ ] AC4: `sampler.setSounds` is undoable (Catch2)
+
+### T-046: Built-in audio effects
+- Status: todo
+- Depends: T-040, T-041
+- Attempts: 0/3
+- Milestone: M2
+- Description: Built-in effects exposed through `plugins.list` and `device.addEffect`: EQ (Tracktion Equaliser), compressor, reverb, delay, chorus, low/high-pass filter. Parameters reachable with `device.setParameter`.
+- Acceptance:
+  - [ ] AC1: Each effect with fixed parameters renders a golden from a fixed input (golden test per effect)
+  - [ ] AC2: EQ low-shelf +6 dB at 100 Hz raises a 50 Hz sine by 6 ± 0.5 dB and a 5 kHz sine by < 0.5 dB (Catch2 on render)
+  - [ ] AC3: Compressor at threshold -20 dB, ratio 4:1, attack ≤ 1 ms, release 100 ms, no make-up gain: a 2 s 1 kHz sine at 0 dBFS peak has a steady-state output peak (last 500 ms) of -15.0 ± 1.5 dBFS (static curve: 20 dB over threshold × (1 − 1/4) = 15 dB gain reduction), and a -30 dBFS sine changes by < 0.5 dB (Catch2 on render)
+
+### T-047: Mixer channel commands
+- Status: todo
+- Depends: T-017
+- Attempts: 0/3
+- Milestone: M2
+- Description: Commands `mixer.setVolume` (dB, -inf..+6), `mixer.setPan` (-1..1, constant-power law documented), `track.setMute`, `track.setSolo`. Values appear per track in `project.get`. Undoable.
+- Acceptance:
+  - [ ] AC1: Volume -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [ ] AC2: Pan -1 makes the right channel silent (peak < -90 dBFS) (Catch2 on render)
+  - [ ] AC3: With two tracks, solo on track A renders only A; mute on A renders only B (golden tests)
+  - [ ] AC4: Each command is undoable (Catch2)
+
+### T-048: Return tracks and sends
+- Status: todo
+- Depends: T-047, T-040
+- Attempts: 0/3
+- Milestone: M2
+- Description: `track.create` gains kind `return`; commands `send.add {trackId, returnTrackId, levelDb, preFader}`, `send.setLevel`, `send.remove`. Returns have volume/pan/mute/solo and a device chain. Sends and returns appear in `project.get`. Undoable.
+- Acceptance:
+  - [ ] AC1: A post-fader send at -6 dB to an empty return raises the master peak by 20·log10(1.501) = 3.53 ± 0.1 dB over the dry track alone (Catch2 on render)
+  - [ ] AC2: A pre-fader send still feeds the return when track volume is -inf; a post-fader send does not (Catch2 on render)
+  - [ ] AC3: Each command is undoable and a send to a non-return track returns `invalid_params` (Catch2)
+
+### T-049: Master channel
+- Status: todo
+- Depends: T-047, T-040
+- Attempts: 0/3
+- Milestone: M2
+- Description: The master appears in `project.get` with volume, pan and a device chain; mixer and device commands accept `trackId: "master"`.
+- Acceptance:
+  - [ ] AC1: Master volume -6 dB lowers the full-mix peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [ ] AC2: `VibeTestGain` on the master at -12 dB lowers the render by 12.0 ± 0.1 dB (Catch2 on render)
+  - [ ] AC3: Master changes are undoable; the master cannot be deleted or moved (`invalid_params`) (Catch2)
+
+### T-050: Level metering
+- Status: todo
+- Depends: T-047, T-016, T-090
+- Attempts: 0/3
+- Milestone: M2
+- Description: Per-track, return and master peak/RMS meters measured on the audio thread with atomics only (no locks/allocation), read by query `mixer.getMeters` and pushed to clients as a `mixer.meters` notification at ~20 Hz while playing.
+- Acceptance:
+  - [ ] AC1: During headless playback of a synth clip, the playing track's meter peak is > -30 dBFS and a silent track reads -inf/below -100 dBFS (integration test with timing tolerance)
+  - [ ] AC2: Notifications arrive at 15–30 Hz while playing and stop within 500 ms after stop (integration test)
+  - [ ] AC3: Meter code on the audio thread has no locks or allocations (reviewer check)
+
+### T-051: Playback performance benchmark
+- Status: todo
+- Depends: T-046, T-047, T-090
+- Attempts: 0/3
+- Milestone: M2
+- Description: PRD §8 target "16 tracks, a few plugins, no dropouts" (assumption pending PM Q1). Benchmark: 16 MIDI tracks each with the built-in synth + EQ + compressor, 2 returns with reverb/delay; measures offline render speed and runs 30 s of real-time playback on the T-090 null device counting overruns. Built with the `linux-release` preset (debug timings are meaningless). Runs only on a weekly schedule and `workflow_dispatch` (ADR-014 Actions minutes), never on push/PR. Thresholds per ADR-021, tunable after Q1.
+- Acceptance:
+  - [ ] AC1: Offline render of 30 s of the benchmark project, `linux-release` build, finishes ≥ 4× faster than real time on the Linux CI runner (CTest benchmark output from a `workflow_dispatch` run)
+  - [ ] AC2: 30 s real-time headless playback, `linux-release` build, reports 0 audio-callback overruns (CTest output from a `workflow_dispatch` run)
+  - [ ] AC3: The benchmark is a separate workflow triggered only by `schedule` and `workflow_dispatch`, not by push/PR, and does not block merges (workflow file inspection + run URL)
+
+### T-052: Browser sidebar UI
+- Status: todo
+- Depends: T-026, T-039, T-040
+- Attempts: 0/3
+- Milestone: M2
+- Description: Left sidebar with categories Instruments, Audio Effects, Plugins (from `plugins.list`), search field and "Rescan plugins" action; double-click adds the item to the selected track, drag-and-drop onto a track or device chain adds it there.
+- Acceptance:
+  - [ ] AC1: Searching "gain" shows `VibeTestGain` and hides non-matching items (Playwright)
+  - [ ] AC2: Dragging the built-in synth onto a MIDI track results in the device in `project.get` (Playwright)
+  - [ ] AC3: Screenshot attached to the report (reviewer check)
+
+### T-053: Device chain view UI
+- Status: todo
+- Depends: T-052, T-030
+- Attempts: 0/3
+- Milestone: M2
+- Description: Detail panel tab showing the selected track's devices left-to-right (Ableton device view): bypass toggle, delete, drag to reorder, collapsed/expanded state.
+- Acceptance:
+  - [ ] AC1: Bypass, delete and reorder each produce the expected `project.get` device list (Playwright, one test per action)
+  - [ ] AC2: A device added via RPC appears in the chain within 500 ms (Playwright)
+
+### T-054: Device parameter controls UI
+- Status: todo
+- Depends: T-053, T-042, T-044
+- Attempts: 0/3
+- Milestone: M2
+- Description: Generic controls for every device parameter (knob/slider with display text, double-click to reset), preset dropdown from `device.listPresets`, "Edit" button calling `device.openEditor` when supported (hidden in browser mode on `not_supported`).
+- Acceptance:
+  - [ ] AC1: Dragging the `gainDb` control of `VibeTestGain` changes the value in `device.getParameter` and the displayed text matches the engine's display text (Playwright)
+  - [ ] AC2: Choosing a preset calls `device.loadPreset` and the controls update (Playwright)
+  - [ ] AC3: A parameter changed via RPC updates the control within 500 ms (Playwright)
+
+### T-055: Track mixer controls UI
+- Status: todo
+- Depends: T-029, T-047, T-050
+- Attempts: 0/3
+- Milestone: M2
+- Description: Arrangement track header mixer section: volume slider (dB readout), pan knob, mute and solo buttons, level meter fed by `mixer.meters`.
+- Acceptance:
+  - [ ] AC1: Each control produces the expected `project.get` mixer value (Playwright, one test per control)
+  - [ ] AC2: During playback the meter of a playing track is visibly above its idle height (Playwright pixel/height check + screenshot)
+
+### T-056: Mixer view UI (returns, sends, master)
+- Status: todo
+- Depends: T-055, T-048, T-049
+- Attempts: 0/3
+- Milestone: M2
+- Description: Mixer section/view with return tracks and master: send level knobs per track per return, "Add return track", master volume and meter, return and master device chains reachable in the detail panel.
+- Acceptance:
+  - [ ] AC1: Adding a return and turning a send knob produce the expected `project.get` sends (Playwright)
+  - [ ] AC2: Master volume control changes the master volume in `project.get` (Playwright)
+  - [ ] AC3: Screenshot attached to the report (reviewer check)
+
+### T-057: MCP integration scenario for M2
+- Status: todo
+- Depends: T-010, T-042, T-045, T-046, T-048, T-049, T-089
+- Attempts: 0/3
+- Milestone: M2
+- Description: Vitest scripted MCP session building a small mix: synth and sampler tracks, EQ/compressor on tracks, a reverb return with sends, master volume, parameter changes, preset load; checks project state and render.
+- Acceptance:
+  - [ ] AC1: The resulting `project.get` matches a stored fixture (ids normalized) (Vitest)
+  - [ ] AC2: `project.render` (T-089) via MCP writes a WAV whose peak/RMS match the fixture within 0.1 dB (Vitest)
+  - [ ] AC3: `plugins.list` via MCP includes built-ins and the scanned test plugins (Vitest)
+
+### T-058: Real-AI scenario M2
+- Status: todo
+- Depends: T-057, T-037
+- Attempts: 0/3
+- Milestone: M2
+- Description: Scenario using the T-037 harness: on a prepared project with drums, bass and chords, "make the chords sit behind the drums: lower them, pan them slightly left, add a reverb return with a send from the chords and an EQ cutting their low end".
+- Acceptance:
+  - [ ] AC1: Checker asserts chord volume below its initial value, pan in [-0.5, -0.05], a return with a reverb device and a send > -inf dB from the chord track, an EQ on the chord track with a low-cut/low-shelf reduction (tester runs the scenario; transcript excerpt + checker output in report)
+  - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
+
+## M3 — Ears (audio analysis)
+
+### T-059: Analysis render targets
+- Status: todo
+- Depends: T-006, T-048, T-049
+- Attempts: 0/3
+- Milestone: M3
+- Description: Internal analysis API rendering a time range (beats) of: one track (its clips, devices and fader, excluding sends and the master chain), a set of tracks (sum of those), or the master (full mix with returns and master chain) into an in-memory buffer or temp WAV. Does not change project state or undo history.
+- Acceptance:
+  - [ ] AC1: Two tracks with different notes: rendering track A alone matches the golden of A even when B is soloed in the project (golden test)
+  - [ ] AC2: Rendering the set {A, B} equals the sample-wise sum of A and B within 1e-5 (Catch2)
+  - [ ] AC3: Rendering the master with a `VibeTestGain` at -6 dB on the master is 6 dB below the set {A, B} (Catch2)
+  - [ ] AC4: `project.get` and the undo history are unchanged after any analysis render (Catch2)
+
+### T-060: Loudness and level statistics
+- Status: todo
+- Depends: T-002
+- Attempts: 0/3
+- Milestone: M3
+- Description: Pure DSP module on audio buffers: integrated LUFS (ITU-R BS.1770-4 with gating), max short-term and momentary LUFS, loudness range, sample peak and true peak (≥ 4× oversampling) in dBFS, RMS per channel, crest factor, clipped-sample count, stereo correlation.
+- Acceptance:
+  - [ ] AC1: A 20 s 1 kHz stereo sine at -23 dBFS per channel (EBU Tech 3341 test 1) measures -23.0 ± 0.1 LUFS integrated (Catch2)
+  - [ ] AC2: An amplitude-1.0 sine at fs/4 with 45° phase has sample peak -3.01 ± 0.05 dBFS and true peak 0.0 ± 0.5 dBTP (Catch2)
+  - [ ] AC3: RMS of a full-scale sine is -3.01 ± 0.01 dBFS, silence returns -inf/floor value without NaN (Catch2)
+  - [ ] AC4: Correlation is +1 for identical channels and -1 for inverted channels (±0.01) (Catch2)
+
+### T-061: Spectral band analysis
+- Status: todo
+- Depends: T-002
+- Attempts: 0/3
+- Milestone: M3
+- Description: FFT-based (juce::dsp::FFT) average spectrum (FFT size 8192 at any sample rate up to 48 kHz, 16384 above; Hann window, 50 % overlap, power averaged over frames) and energy per band, where each bin's power is split between bands in proportion to the overlap of the bin's frequency interval [f − Δf/2, f + Δf/2] with the band (fractional bin weighting): sub 20–60, bass 60–250, low-mid 250–500, mid 500–2k, upper-mid 2k–4k, presence 4k–6k, air 6k–20k Hz (dB relative to total), spectral centroid and rolloff.
+- Acceptance:
+  - [ ] AC1: A 100 Hz sine puts ≥ 99 % of energy in the bass band (Catch2)
+  - [ ] AC2: 10 s of seeded white noise at 48 kHz (FFT size 8192, Δf ≈ 5.9 Hz) gives band energies proportional to bandwidth within ±1 dB, including the 40 Hz-wide sub band (Catch2)
+  - [ ] AC3: Spectral centroid of a 1 kHz sine is 1000 ± 20 Hz (Catch2)
+
+### T-062: Spectrogram PNG
+- Status: todo
+- Depends: T-002
+- Attempts: 0/3
+- Milestone: M3
+- Description: STFT spectrogram rendered to PNG (default 1024×512) with a log-frequency axis (20 Hz–20 kHz), dB color map, time and frequency labels; works headless (software rendering, no display).
+- Acceptance:
+  - [ ] AC1: For a 2 s log sweep 100 Hz→10 kHz, the brightest row in each column follows the expected frequency (±1/6 octave) (Catch2 on decoded PNG pixels)
+  - [ ] AC2: Output is deterministic: two runs produce byte-identical PNGs on the same platform (Catch2)
+  - [ ] AC3: Generated on Linux CI without a display (CI log) and the sample image is attached to the report (reviewer check)
+
+### T-063: `analysis.analyze` command
+- Status: todo
+- Depends: T-059, T-060, T-061, T-062
+- Attempts: 0/3
+- Milestone: M3
+- Description: Command `analysis.analyze {target: master | tracks [ids], range?, spectrogram?: {width, height}}` returning loudness/level stats, band energies and the spectrogram (path of a PNG in the engine temp folder, plus base64 when requested). `mutates: false` (writing only into the engine-owned temp folder does not count as writing files under the ADR-021 `mutates` rule), not undoable, `mcp: true`. Range defaults to the whole song.
+- Acceptance:
+  - [ ] AC1: Result fields validate against the schema and match the T-060/T-061 values for the same render (Catch2)
+  - [ ] AC2: Analysing a 4-bar project with 2 tracks finishes within 10 s on CI Linux (Catch2 timing)
+  - [ ] AC3: Unknown track id returns `invalid_params`; an empty range returns `invalid_params` (Catch2)
+  - [ ] AC4: Available via RPC; `project.changed` is not sent (integration test)
+
+### T-064: Text description of analysis results
+- Status: todo
+- Depends: T-063
+- Attempts: 0/3
+- Milestone: M3
+- Description: Deterministic rule-based English text (2–5 sentences) generated from stats and bands, e.g. loudness class, clipping, dominant/weak bands, dynamics (crest factor), stereo width, silence; included as `description` in `analysis.analyze`. Thresholds documented in code and the schema description.
+- Acceptance:
+  - [ ] AC1: Fixture stats map to expected phrases: clipping > 0 → mentions clipping; integrated > -9 LUFS → "very loud"; bass band ≥ 6 dB above mid → "bass-heavy"; silence → "silent" (Catch2 table test)
+  - [ ] AC2: Same input always gives the same text (Catch2)
+  - [ ] AC3: Description of every fixture is ≤ 600 characters (Catch2)
+
+### T-065: Plugin and preset audition
+- Status: todo
+- Depends: T-063, T-064, T-042, T-045, T-046
+- Attempts: 0/3
+- Milestone: M3
+- Description: Command `analysis.audition {pluginId, presetId?, parameters?, phrase?}`: instruments play a built-in reference MIDI phrase (bass note, chord, short melody over 2 bars at 120 BPM) or given notes; effects process a built-in reference signal (drum-like transients + pink noise + sine chord). Rendered in a temporary edit that never touches the open project; returns `analysis.analyze`-style results. `mutates: false`.
+- Acceptance:
+  - [ ] AC1: Auditioning `VibeTestSynth` returns non-silent stats and its spectrum has its strongest band where the phrase's fundamentals are (Catch2)
+  - [ ] AC2: Auditioning `VibeTestGain` at -12 dB returns integrated loudness 12 ± 0.2 LU below the reference signal's (Catch2)
+  - [ ] AC3: Two presets of `VibeTestSynth` give different descriptions/stats (Catch2)
+  - [ ] AC4: `project.get` and undo history are unchanged after audition (Catch2)
+
+### T-066: MCP image content for analysis
+- Status: todo
+- Depends: T-010, T-063, T-065
+- Attempts: 0/3
+- Milestone: M3
+- Description: MCP tools for `analysis.analyze` and `analysis.audition` return the text description and stats as text content and the spectrogram as MCP `image` content (`image/png`, base64), with a size cap documented in the tool description.
+- Acceptance:
+  - [ ] AC1: Tool result contains one `image` item with mimeType `image/png` whose decoded bytes start with the PNG signature, and one text item with the description (Vitest)
+  - [ ] AC2: `spectrogram: false` returns no image item (Vitest)
+  - [ ] AC3: The image is ≤ 1 MB for the default size (Vitest)
+
+### T-067: MCP integration scenario for M3
+- Status: todo
+- Depends: T-066, T-064
+- Attempts: 0/3
+- Milestone: M3
+- Description: Vitest scripted MCP session on a prepared project (bass-heavy track, quiet hi-hat track, clipping master) analysing each track, a set of tracks and the master, and auditioning a built-in synth preset.
+- Acceptance:
+  - [ ] AC1: The bass track's result has the bass band dominant, the hi-hat track's the presence/air bands (Vitest)
+  - [ ] AC2: The master result reports clipping and the description mentions it (Vitest)
+  - [ ] AC3: Every analysis tool response arrives within 15 s (Vitest timing)
+
+### T-068: Real-AI scenario M3
+- Status: todo
+- Depends: T-067, T-037
+- Attempts: 0/3
+- Milestone: M3
+- Description: Scenario: on a prepared project where one of four tracks is 10 dB too loud and muddy (boosted 200–400 Hz), ask "listen to the mix and fix the most obvious problem" with the analysis tools available.
+- Acceptance:
+  - [ ] AC1: The transcript shows the agent called an analysis tool, and the checker asserts the offending track's level was reduced by ≥ 4 dB or its low-mid band energy by ≥ 3 dB in a re-analysis (tester runs the scenario; transcript excerpt + checker output in report)
+  - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
+
+## M4 — Recording, automation, versioning, export
+
+### T-069: Test audio and MIDI input devices
+- Status: todo
+- Depends: T-016
+- Attempts: 0/3
+- Milestone: M4
+- Description: For headless tests: a file-backed audio device type (input plays a given WAV, output discarded) and a virtual MIDI input whose events can be injected by tests with sample-accurate timestamps; enabled only by an engine flag (`--test-devices`), never in release UI.
+- Acceptance:
+  - [ ] AC1: With `--test-devices`, the engine lists the test audio input and virtual MIDI input (integration test)
+  - [ ] AC2: Without the flag, neither device exists (integration test)
+  - [ ] AC3: The audio input delivers the WAV samples unchanged to an input monitor tap (Catch2)
+
+### T-070: Audio and MIDI device settings commands
+- Status: todo
+- Depends: T-069, T-091
+- Attempts: 0/3
+- Milestone: M4
+- Description: Commands `audio.getDevices` (types, inputs, outputs, sample rates, buffer sizes, current), `audio.setDevice`, `midi.listInputs`, `midi.setInputEnabled`. Stored in engine settings (not the project), not undoable, `mcp: true`. `audio.setDevice` and `midi.setInputEnabled` are `mutates: true` (they change settings/devices, ADR-021 `mutates` rule); `audio.getDevices` and `midi.listInputs` are `mutates: false`.
+- Acceptance:
+  - [ ] AC1: Selecting the test device with 48 kHz / 256 samples is reported back by `audio.getDevices` (integration test)
+  - [ ] AC2: Settings persist across an engine restart with the same settings folder (integration test)
+  - [ ] AC3: An unsupported sample rate returns `invalid_params` and keeps the previous device (integration test)
+
+### T-071: Track inputs, arm and monitoring
+- Status: todo
+- Depends: T-070, T-009, T-090
+- Attempts: 0/3
+- Milestone: M4
+- Description: Commands `track.setInput` (audio input channel(s) for audio tracks, MIDI input or "all" for MIDI tracks), `track.setArmed`, `track.setMonitor` (auto/in/off). Shown in `project.get`; input/monitor undoable, arm not undoable. All three are `mutates: true` (arming prepares recording, ADR-021 `mutates` rule).
+- Acceptance:
+  - [ ] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
+  - [ ] AC2: With monitor `in`, the test audio input is audible in the track's meter while stopped (integration test)
+
+### T-072: Metronome and count-in
+- Status: todo
+- Depends: T-016, T-089, T-090
+- Attempts: 0/3
+- Milestone: M4
+- Description: Command `transport.setMetronome {enabled, countInBars 0|1|2, levelDb}`; click on the beat with accent on the downbeat during playback and recording; never included in offline renders (`project.render`, export, analysis). `transport.setMetronome` is `mutates: true` (ADR-021 `mutates` rule).
+- Acceptance:
+  - [ ] AC1: Real-time headless playback with metronome on produces clicks at beat times ±1 ms on the master tap (integration test)
+  - [ ] AC2: `project.render` (T-089) with metronome on is sample-identical to metronome off (Catch2)
+  - [ ] AC3: Settings appear in `transport.get` (Catch2)
+
+### T-073: Audio recording
+- Status: todo
+- Depends: T-071, T-021, T-072
+- Attempts: 0/3
+- Milestone: M4
+- Description: Command `transport.record` (start at the current position, after the T-072 count-in if enabled; `mutates: true`, ADR-021 `mutates` rule) and `transport.stop` finishing the take: armed audio tracks get a new audio clip whose file is stored in the project's `audio/` folder; recording latency compensated. Undo removes the recorded clips. Recording progress for clients: `transport.get` gains `recording {active, startBeat, currentBeat, trackIds}` and the engine sends a `transport.recordingProgress` notification at ≥ 10 Hz while recording (in-progress take ranges per track; T-074 adds MIDI notes recorded so far), so the UI can draw growing clips without new commands.
+- Acceptance:
+  - [ ] AC1: Recording 2 s from the test audio device yields a clip whose audio has correlation ≥ 0.99 with the source after alignment and start error ≤ 1 ms (integration test)
+  - [ ] AC2: Two armed audio tracks record in one take into two clips (integration test)
+  - [ ] AC3: The take survives save/open and is undoable as one step (integration test)
+  - [ ] AC4: During a 2 s recording, `transport.recordingProgress` notifications arrive at ≥ 10 Hz with monotonically increasing `currentBeat`, `transport.get.recording.active` is true, and both stop within 500 ms after `transport.stop` (integration test)
+
+### T-074: MIDI recording
+- Status: todo
+- Depends: T-071, T-073, T-015
+- Attempts: 0/3
+- Milestone: M4
+- Description: During `transport.record`, armed MIDI tracks record notes from their MIDI input into a new MIDI clip (overdub into an existing clip not required); undo removes the take. `transport.recordingProgress` (T-073) also carries the notes recorded so far per armed MIDI track.
+- Acceptance:
+  - [ ] AC1: Injected notes (pitch, velocity, start, length) appear in `notes.list` with timing error ≤ 2 ms at 120 BPM (integration test)
+  - [ ] AC2: A note still held at stop ends at the stop position (integration test)
+  - [ ] AC3: The take is undoable as one step (integration test)
+  - [ ] AC4: An injected note appears in a `transport.recordingProgress` notification within 200 ms while recording (integration test)
+
+### T-075: Recording UI
+- Status: todo
+- Depends: T-073, T-074, T-072, T-032, T-029
+- Attempts: 0/3
+- Milestone: M4
+- Description: Arm button and input/monitor selectors in track headers, record button (F9) in the transport bar, metronome and count-in toggles, recording clips drawn as they grow from `transport.recordingProgress` notifications (T-073/T-074).
+- Acceptance:
+  - [ ] AC1: Arm + record + stop through the UI with test devices creates a clip on the armed track (Playwright with `--test-devices`)
+  - [ ] AC2: Metronome toggle changes `transport.get` (Playwright)
+  - [ ] AC3: Screenshot during recording attached to the report (reviewer check)
+
+### T-076: Audio settings UI
+- Status: todo
+- Depends: T-070, T-026
+- Attempts: 0/3
+- Milestone: M4
+- Description: Preferences dialog: audio device type, input/output devices, sample rate, buffer size (latency shown), MIDI inputs enable/disable.
+- Acceptance:
+  - [ ] AC1: Changing the buffer size in the dialog is reported by `audio.getDevices` (Playwright with `--test-devices`)
+  - [ ] AC2: Enabling the virtual MIDI input updates `midi.listInputs` (Playwright)
+
+### T-077: Automation commands
+- Status: todo
+- Depends: T-041, T-047, T-048, T-049
+- Attempts: 0/3
+- Milestone: M4
+- Description: Commands `automation.listTargets {trackId}` (volume, pan, send levels, device parameters), `automation.setPoints {trackId, target, points [{beat, value, curve}]}` (replaces points in the given range), `automation.removePoints`, `automation.get`, `automation.setEnabled` (Ableton "re-enable automation"). Undoable. Automation appears in `project.get` per track.
+- Acceptance:
+  - [ ] AC1: Volume automation from -inf to 0 dB over one bar renders levels within ±0.5 dB of the expected curve at 4 checkpoints (Catch2 on render)
+  - [ ] AC2: Automating `VibeTestGain.gainDb` changes the render as expected (golden test)
+  - [ ] AC3: Each command is undoable; automation survives save/open (Catch2)
+
+### T-078: Automation UI
+- Status: todo
+- Depends: T-077, T-027
+- Attempts: 0/3
+- Milestone: M4
+- Description: Automation lanes under tracks (toggle with A), target chooser, breakpoint drawing (click adds, drag moves, double-click deletes), line drawn between points, re-enable automation button.
+- Acceptance:
+  - [ ] AC1: Adding, moving and deleting a breakpoint produce the expected `automation.get` points (Playwright, one test per gesture)
+  - [ ] AC2: Automation added via RPC appears within 500 ms (Playwright)
+  - [ ] AC3: Screenshot attached to the report (reviewer check)
+
+### T-079: Project versions: save, list, switch
+- Status: todo
+- Depends: T-008, T-021
+- Attempts: 0/3
+- Milestone: M4
+- Description: ARCHITECTURE §6. Commands `version.save {name, note?}`, `version.list`, `version.switch {id}` storing Edit snapshots in the project folder's `versions/` with metadata (id, name, note, timestamp, parent); audio is referenced, never copied. Switching first saves unsaved changes as an automatic version so no work is lost. Not undoable (the switch clears undo history), `mcp: true`. `version.save` and `version.switch` are `mutates: true` (they write files and change the project, ADR-021 `mutates` rule); `version.list` is `mutates: false`. Requires a saved project (`no_path` otherwise).
+- Acceptance:
+  - [ ] AC1: Save v1, change tempo, save v2, switch to v1: `project.get` equals the v1 state (Catch2)
+  - [ ] AC2: Ten versions of a project with a 10 MB audio file increase the folder size by < 1 MB (Catch2)
+  - [ ] AC3: Switching with unsaved changes creates an automatic version containing them (Catch2)
+  - [ ] AC4: Versions survive closing and reopening the project (Catch2)
+
+### T-080: A/B comparison
+- Status: todo
+- Depends: T-079, T-016, T-090
+- Attempts: 0/3
+- Milestone: M4
+- Description: Commands `version.setAB {a, b}` and `version.toggleAB` switching between two versions quickly, keeping transport position and play state; `transport.get`/`project.get` report which slot is active. Both are `mutates: true` (ADR-021 `mutates` rule).
+- Acceptance:
+  - [ ] AC1: Toggling during headless playback swaps `project.get` to the other version and playback continues from the same position ±50 ms (integration test)
+  - [ ] AC2: A toggle on a 16-track project completes in < 500 ms on CI Linux (Catch2 timing)
+  - [ ] AC3: Toggling never loses unsaved edits (they are saved as an automatic version first) (Catch2)
+
+### T-081: Version diff summary
+- Status: todo
+- Depends: T-079
+- Attempts: 0/3
+- Milestone: M4
+- Description: Command `version.diff {from, to}` (`mutates: false`) returning structured changes (tracks added/removed/renamed, clips added/removed/moved, note count changes per clip, devices and parameters changed, mixer and automation changes, tempo) and a short English text summary.
+- Acceptance:
+  - [ ] AC1: For a fixture pair (one track added, tempo 120→100, a clip moved, a volume change) every change is listed and nothing else (Catch2)
+  - [ ] AC2: Diff of a version with itself is empty with summary "No changes" (Catch2)
+
+### T-082: Versioning UI
+- Status: todo
+- Depends: T-080, T-081, T-026, T-032
+- Attempts: 0/3
+- Milestone: M4
+- Description: Versions panel for non-AI users: save version (name, note), list with timestamps, switch, pick A and B and an A/B toggle button in the transport bar, diff summary view between two versions.
+- Acceptance:
+  - [ ] AC1: Saving and switching versions through the panel produce the expected `version.list` and `project.get` (Playwright)
+  - [ ] AC2: The A/B button toggles the active slot and shows which one is active (Playwright)
+  - [ ] AC3: Diff view shows the `version.diff` summary text (Playwright + screenshot)
+
+### T-083: WAV export
+- Status: todo
+- Depends: T-006, T-049, T-016, T-089
+- Attempts: 0/3
+- Milestone: M4
+- Description: Command `export.audio {path, format: "wav", sampleRate 44100|48000, bitDepth 16|24|32f, range: song|loop|{start,end}, normalize?, dither?}` rendering the master; builds on `project.render` (T-089), adding format options, normalize and dither. Song range = start to end of the last clip plus effect tail (documented); `loop` uses the T-016 loop range. Not undoable, `mutates: true` (writes a file at a caller-chosen path, ADR-021 `mutates` rule).
+- Acceptance:
+  - [ ] AC1: Exported 24-bit WAV has the expected header (rate, bit depth, channels) and matches the offline render within 1 LSB (Catch2)
+  - [ ] AC2: Range `loop` exports exactly the loop length ±1 sample (Catch2)
+  - [ ] AC3: Normalize produces a sample peak of -0.1 dBFS ± 0.05 dB (Catch2)
+  - [ ] AC4: An invalid path or existing directory returns a structured error (Catch2)
+
+### T-084: MP3 export
+- Status: todo
+- Depends: T-083, T-092
+- Attempts: 0/3
+- Milestone: M4
+- Description: `export.audio` gains `format: "mp3"` with CBR 128/192/320 kbps and title/artist ID3 tags, using the libmp3lame shared library built by T-092 (LGPL-2.0-or-later, GPLv3-compatible; ARCHITECTURE §4).
+- Acceptance:
+  - [ ] AC1: Exported MP3 decodes (JUCE MP3 reader or ffmpeg in the test) to the same duration ±1 frame and correlation ≥ 0.95 with the WAV export (Catch2)
+  - [ ] AC2: The file header reports the requested bitrate and contains the ID3 title (Catch2)
+  - [ ] AC3: MP3 export tests pass on Linux and Windows CI using the T-092 library (Actions run URL)
+
+### T-085: Export UI
+- Status: todo
+- Depends: T-083, T-084, T-034
+- Attempts: 0/3
+- Milestone: M4
+- Description: File > Export Audio dialog: format (WAV/MP3), sample rate, bit depth or bitrate, range, normalize, path (native save dialog through the T-035 bridge when available); progress and result message.
+- Acceptance:
+  - [ ] AC1: Exporting through the dialog creates a WAV and an MP3 with the chosen settings (Playwright + file inspection in the test)
+  - [ ] AC2: An export error is shown to the user (Playwright)
+
+### T-086: Autosave and crash recovery
+- Status: needs_decision
+- Depends: T-008, T-079
+- Attempts: 0/3
+- Milestone: M4
+- Description: PRD §8 "project saves automatically and work is not lost after a plugin crash" (assumption pending PM Q1, ADR-008). Proposed: periodic autosave (default every 2 min and after N commands) to a recovery file in the project folder (or temp for unsaved projects); on startup offer recovery. Plugin crash isolation (out-of-process plugins) is not included: it needs an architecture change and a PM decision.
+- Acceptance:
+  - [ ] AC1: After killing the engine process (SIGKILL) 2 min + 5 s after the last edit, restarting offers recovery and restores `project.get` (integration test)
+  - [ ] AC2: Autosave never overwrites the user's saved Edit file (Catch2)
+  - [ ] AC3: Autosave interval is configurable and autosave can be turned off through a settings command that is `mutates: true` (ADR-021 `mutates` rule) (Catch2)
+
+### T-087: MCP integration scenario for M4
+- Status: todo
+- Depends: T-010, T-073, T-074, T-077, T-080, T-081, T-084
+- Attempts: 0/3
+- Milestone: M4
+- Description: Vitest scripted MCP session: record MIDI and audio with test devices, add volume and parameter automation, save versions, A/B toggle, diff, export WAV and MP3.
+- Acceptance:
+  - [ ] AC1: Final `project.get`, `version.list` and `version.diff` match stored fixtures (ids and timestamps normalized) (Vitest)
+  - [ ] AC2: Both exported files exist, decode and have the expected duration ±1 frame (Vitest)
+
+### T-088: Real-AI scenario M4
+- Status: todo
+- Depends: T-087, T-037
+- Attempts: 0/3
+- Milestone: M4
+- Description: Scenario: "save the current state as version 'before', make the chorus louder with an automation rise over the last 2 bars, save as 'after', compare both versions and export the 'after' version as MP3 320 kbps".
+- Acceptance:
+  - [ ] AC1: Checker asserts versions 'before' and 'after' exist, 'after' has rising volume automation in the last 2 bars, `version.diff` lists the automation change, and an MP3 at 320 kbps exists at the requested path (tester runs the scenario; transcript excerpt + checker output in report)
+  - [ ] AC2: Checker fails on a project without the 'after' version (unit test of the checker)
+
+### T-092: LAME (libmp3lame) build as a separate shared library
+- Status: todo
+- Depends: T-003
+- Attempts: 0/3
+- Milestone: M4
+- Description: LAME has no CMake build. Add `third_party/lame/` with a CMake build of libmp3lame from a pinned upstream release tarball (version and SHA-256 pinned, fetched with CPM/`FetchContent`, not committed), producing a shared library (`.so` / `.dll` / `.dylib`) on Linux, Windows (MSVC) and macOS that the engine links dynamically. LGPL-2.0-or-later compliance: the library stays a separate, replaceable shared object; the LAME license text and a pointer to the exact source are shipped next to the binary (`licenses/`); compliance is documented in `docs/THIRD_PARTY.md`. No encoder features beyond what T-084 needs.
+- Acceptance:
+  - [ ] AC1: `cmake --build` produces the libmp3lame shared library on Linux (command output) and on Windows and macOS CI (Actions run URL)
+  - [ ] AC2: A Catch2 test encodes 1 s of a 440 Hz sine at 192 kbps through the library API and the result decodes (JUCE MP3 reader) to 1 s ± 1 frame (Catch2)
+  - [ ] AC3: The engine binary links the library dynamically (`ldd`/`dumpbin /dependents` output) and the build output contains the LAME license text (command output)
+  - [ ] AC4: The source URL, version and SHA-256 are pinned and `docs/THIRD_PARTY.md` describes the LGPL compliance (file inspection)

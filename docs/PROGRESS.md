@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-18
-- Phase: M0 in progress (10/15 M0 tasks done).
-- In progress: T-014
+- Phase: M0 in progress (11/15 M0 tasks done; backlog now 92 tasks).
+- In progress: T-010, T-011
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: finish T-008 + T-009, then T-010, T-011, T-014, T-018.
+- Next step: finish T-010 + T-011, then T-012, T-018 and M1 (T-015, T-090, T-016, T-089 …).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -21,6 +21,9 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 |---|---|---|---|---|
 | Q1 | 2026-12-18 | Potwierdź wymagania niefunkcjonalne w PRD §8 (wydajność, autozapis, odporność na awarię wtyczki). | ADR-008 | open |
 | Q2 | 2026-12-18 | Repozytorium jest prywatne, więc minuty GitHub Actions są limitowane (darmowo 2000 min/mies.; macOS liczy się x10, Windows x2). Pełny build JUCE+Tracktion na macOS przy każdym pushu na develop zużyje limit po kilku zadaniach. Propozycja: Linux + Windows przy każdym pushu na develop, macOS tylko przy PR do main i ręcznie; T-003 AC2 sprawdzane ręcznym uruchomieniem na wszystkich 3 systemach. Alternatywy: repo publiczne (darmowe minuty bez limitu) albo macOS przy każdym pushu (płatne minuty). | T-003 | 2026-12-18: macOS tylko przy PR do main i ręcznie (ADR-014) |
+| Q3 | 2026-12-18 | Izolacja awarii wtyczek (VST3 w osobnym procesie) to istotna zmiana architektury. Propozycja: w MVP tylko autozapis + skanowanie wtyczek w osobnym procesie, pełna izolacja po MVP. Zgoda? | ADR-021, PRD §8 | open |
+| Q4 | 2026-12-18 | Czy zwykły użytkownik ma mieć w UI panel analizy („uszy”: głośność, widmo, opis)? Obecnie zaplanowane tylko dla agenta (MCP). | M3 | open |
+| Q5 | 2026-12-18 | Tymczasowe progi wydajności (T-051, build release): render offline ≥ 4× czasu rzeczywistego, 0 przerw w 30 s przy 16 ścieżkach. Czy to odpowiada „przeciętnemu laptopowi”? | T-051 | open |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
@@ -29,6 +32,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-18 — T-014 done: backlog for M1–M4 planned (T-019..T-092, ADR-021); T-086 autosave needs PM (Q1); new PM questions Q3–Q5.
 - 2026-12-18 — T-009 done: track commands; tester caught a stray undo step from Tracktion deferred sort, fixed generally in the dispatcher (ADR-022).
 - 2026-12-18 — T-008 done: project.save/open with `<name>.vibe/` folders (ADR-020).
 - 2026-12-18 — T-003 done: CI green on develop push (Linux, Windows) and manual run (Linux, Windows, macOS).
