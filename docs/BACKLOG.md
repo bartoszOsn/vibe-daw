@@ -347,7 +347,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-031: Piano roll editing
-- Status: todo
+- Status: in_progress
 - Depends: T-030, T-019
 - Attempts: 0/3
 - Milestone: M1
