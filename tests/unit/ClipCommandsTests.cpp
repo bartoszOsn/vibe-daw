@@ -354,10 +354,10 @@ TEST_CASE ("T-015 AC1 notes.add adds notes with stable ids; project.get shows co
 
     // notes.list: ordered by start, then pitch, then id; times relative to the clip start.
     CHECK (notesOf (d, id) == json::parse (R"([
-        {"id":"n2","pitch":60,"start":0.0,"length":1.0,"velocity":100},
-        {"id":"n4","pitch":60,"start":0.0,"length":0.25,"velocity":127},
-        {"id":"n1","pitch":64,"start":1.0,"length":0.5,"velocity":100},
-        {"id":"n3","pitch":67,"start":3.75,"length":2.0,"velocity":1}])"));
+        {"id":"n2","pitch":60,"start":0.0,"length":1.0,"velocity":100,"muted":false},
+        {"id":"n4","pitch":60,"start":0.0,"length":0.25,"velocity":127,"muted":false},
+        {"id":"n1","pitch":64,"start":1.0,"length":0.5,"velocity":100,"muted":false},
+        {"id":"n3","pitch":67,"start":3.75,"length":2.0,"velocity":1,"muted":false}])"));
 
     const auto clipAfter = clipsOf (d, 0).at (0);
     CHECK (clipAfter.at ("noteCount") == 4);
@@ -416,7 +416,8 @@ TEST_CASE ("T-015 AC1 notes.remove removes notes by id", "[commands][notes]")
 
     CHECK (call (d, "notes.remove", {{"clipId", id}, {"noteIds", {"n3", "n1", "n3"}}}).at ("removedNoteIds") ==
            json ({"n3", "n1"}));
-    CHECK (notesOf (d, id) == json::parse (R"([{"id":"n2","pitch":62,"start":1.0,"length":1.0,"velocity":90}])"));
+    CHECK (notesOf (d, id) ==
+           json::parse (R"([{"id":"n2","pitch":62,"start":1.0,"length":1.0,"velocity":90,"muted":false}])"));
     CHECK (countAndHash().first == 1);
     CHECK (countAndHash().second != before.second);
 

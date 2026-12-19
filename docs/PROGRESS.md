@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017 done).
-- In progress: T-019
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019 done).
+- In progress: T-020
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: T-019 review, T-020, T-089, T-021 …
+- Next step: T-020 (rebase on T-019, re-review, verify), then T-089, T-021, T-024 …
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -34,6 +34,8 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-019 done: notes.update, notes.quantize, notes.transpose (ADR-032).
+- 2026-12-19 — RPC fix: IXWebSocket non-blocking server sends, fixes Windows connection stall (ADR-031).
 - 2026-12-19 — T-016 done: transport commands with real-time headless playback (ADR-030).
 - 2026-12-19 — T-007 test fix: stalled-client RPC tests faster (Windows CI timeouts).
 - 2026-12-19 — T-018 done: per-process test temp isolation; verified on CI (run 50427550102).

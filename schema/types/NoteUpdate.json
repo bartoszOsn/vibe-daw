@@ -1,0 +1,39 @@
+{
+  "title": "NoteUpdate",
+  "description": "Changes to one existing note (see notes.update). Only the given fields change; omitted fields keep their value.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Id of the note to change (from notes.list or notes.add).",
+      "type": "string"
+    },
+    "pitch": {
+      "description": "New MIDI note number 0..127 (60 = middle C, C4).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "start": {
+      "description": "New start in beats (quarter notes) relative to the clip start; must be less than the clip length.",
+      "type": "number",
+      "minimum": 0
+    },
+    "length": {
+      "description": "New length in beats (quarter notes), must be > 0.",
+      "type": "number",
+      "minimum": 0
+    },
+    "velocity": {
+      "description": "New MIDI velocity 1..127.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 127
+    },
+    "muted": {
+      "description": "true mutes the note (it stays in the clip but is not played), false unmutes it.",
+      "type": "boolean"
+    }
+  },
+  "required": ["id"],
+  "additionalProperties": false
+}

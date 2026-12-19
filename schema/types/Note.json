@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "id": {
-      "description": "Note identifier, unique within its clip and stable (kept on save/open; never reused for another note of the same clip while the note exists). Pass it in noteIds to notes.remove.",
+      "description": "Note identifier, unique within its clip and stable (kept on save/open; never reused for another note of the same clip while the note exists). Pass it in noteIds to notes.remove, notes.quantize or notes.transpose, or as id to notes.update.",
       "type": "string"
     },
     "pitch": {
@@ -28,8 +28,12 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 127
+    },
+    "muted": {
+      "description": "true if the note is muted (kept in the clip but not played). Change it with notes.update.",
+      "type": "boolean"
     }
   },
-  "required": ["id", "pitch", "start", "length", "velocity"],
+  "required": ["id", "pitch", "start", "length", "velocity", "muted"],
   "additionalProperties": false
 }

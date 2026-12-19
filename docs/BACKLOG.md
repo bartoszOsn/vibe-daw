@@ -213,15 +213,15 @@ command lives in `schema/commands/` with handler, undo test (if undoable) and RP
 from `mcp: true`; UI tasks only call existing commands and are verified with Playwright against a headless engine.
 
 ### T-019: Note editing commands
-- Status: in_progress
+- Status: done
 - Depends: T-015
 - Attempts: 0/3
 - Milestone: M1
 - Description: Commands `notes.update` (change pitch, start, length, velocity, mute of notes by id), `notes.quantize` (snap note starts, optionally ends, to a grid with strength 0–1) and `notes.transpose` (semitones). All undoable, `mcp: true`.
 - Acceptance:
-  - [ ] AC1: Each command changes `notes.list` output exactly as specified in its schema, including out-of-range pitch/velocity rejected with `invalid_params` (Catch2, one test per command)
-  - [ ] AC2: Each command followed by `edit.undo` restores `notes.list` and `project.get` byte-for-byte (Catch2)
-  - [ ] AC3: `notes.quantize` with grid 1/16 and strength 1 moves a note at beat 1.07 to 1.0 and with strength 0.5 to 1.035 (Catch2)
+  - [x] AC1: Each command changes `notes.list` output exactly as specified in its schema, including out-of-range pitch/velocity rejected with `invalid_params` (Catch2, one test per command)
+  - [x] AC2: Each command followed by `edit.undo` restores `notes.list` and `project.get` byte-for-byte (Catch2)
+  - [x] AC3: `notes.quantize` with grid 1/16 and strength 1 moves a note at beat 1.07 to 1.0 and with strength 0.5 to 1.035 (Catch2)
 
 ### T-020: Clip editing commands
 - Status: in_progress

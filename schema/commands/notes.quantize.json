@@ -1,0 +1,52 @@
+{
+  "name": "notes.quantize",
+  "description": "Snap note starts (and optionally ends) of a MIDI clip towards the nearest line of a beat grid on the song timeline (grid lines at song positions 0, grid, 2*grid, ...; for a clip starting on a grid line this equals the grid relative to the clip start). Each start moves by strength * (nearest grid line - start); halfway between two lines rounds to the later line (the grid index is rounded to 1e-9 first, so with grid 0.1 a note at 0.15 snaps to 0.2). A start never moves before the clip start. With quantizeEnds false (default) the length is kept; with true the note end is snapped the same way (an end that would snap onto or before its note's snapped start snaps to one grid step after it). Changed positions are rounded to 1e-9 beats, so grid 0.25 and strength 0.5 move a note at 1.07 to exactly 1.035. A note may end up at or after the clip end (it is then not played, as after clip.resize). Unknown clip: clip_not_found; unknown note id: note_not_found (data.noteId), nothing changes. One undo step; if nothing moves no undo step is added.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip.",
+        "type": "string"
+      },
+      "noteIds": {
+        "description": "Ids of the notes to quantize; repeated ids count once. Default (omitted): all notes of the clip. An empty list quantizes nothing.",
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "grid": {
+        "description": "Grid step in beats (quarter notes), 0.000001..64: 1 = quarter notes, 0.5 = 1/8, 0.25 = 1/16, 0.125 = 1/32, 1/3 (0.3333333333) = 1/8 triplets, 4 = bars in 4/4.",
+        "type": "number",
+        "minimum": 0.000001,
+        "maximum": 64,
+        "examples": [0.25, 0.5, 1]
+      },
+      "strength": {
+        "description": "How far notes move towards the grid, 0..1: 1 = onto the grid line, 0.5 = halfway, 0 = not at all. Default: 1.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "quantizeEnds": {
+        "description": "Also snap note ends (changing lengths). Default: false (lengths are kept).",
+        "type": "boolean"
+      }
+    },
+    "required": ["clipId", "grid"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "notes": {
+        "description": "The quantized notes (all selected notes, moved or not) after the change, in notes.list order.",
+        "type": "array",
+        "items": { "$ref": "../types/Note.json" }
+      }
+    },
+    "required": ["notes"],
+    "additionalProperties": false
+  }
+}

@@ -12,6 +12,8 @@ add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.
 target_sources(vibe-tests PRIVATE unit/TrackCommandsTests.cpp)
 # T-015: MIDI clip and note commands.
 target_sources(vibe-tests PRIVATE unit/ClipCommandsTests.cpp)
+# T-019: note editing commands (notes.update, notes.quantize, notes.transpose).
+target_sources(vibe-tests PRIVATE unit/NoteEditCommandsTests.cpp)
 # T-018: per-process temp root (support/ProcessTempRoot) and its tests.
 target_sources(vibe-tests PRIVATE support/ProcessTempRoot.cpp unit/ProcessTempRootTests.cpp)
 # T-090: real-time null audio device.

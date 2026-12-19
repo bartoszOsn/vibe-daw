@@ -65,6 +65,8 @@ std::string notesHash (const std::vector<schema::Note>& notes)
         std::snprintf (buffer, sizeof (buffer), "|%lld|%.17g|%.17g|%lld;", static_cast<long long> (note.pitch),
                        note.start, note.length, static_cast<long long> (note.velocity));
         feed (buffer);
+        if (note.muted)
+            feed ("m;"); // only for muted notes, so hashes of unmuted notes are the same as before T-019
     }
 
     std::snprintf (buffer, sizeof (buffer), "%016llx", static_cast<unsigned long long> (hash));
@@ -218,6 +220,7 @@ std::vector<schema::Note> noteList (tracktion::MidiClip& clip)
         out.start = note->getStartBeat().inBeats();
         out.length = note->getLengthBeats().inBeats();
         out.velocity = std::max (1, note->getVelocity());
+        out.muted = note->isMute();
         result.push_back (std::move (out));
     }
 

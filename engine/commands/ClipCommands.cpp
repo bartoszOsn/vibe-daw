@@ -4,6 +4,10 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
 
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -72,6 +76,73 @@ void requireFreeSpan (tracktion::AudioTrack& track, const model::BeatSpan& span,
                                   ") on track \"" + trackId + "\"",
                               nlohmann::json{{"trackId", trackId}, {"clipId", otherId}});
     }
+}
+
+CommandFailure noteNotFound (const std::string& clipId, const std::string& noteId)
+{
+    return CommandFailure (ErrorCode::noteNotFound, "Clip \"" + clipId + "\" has no note with id \"" + noteId + "\"",
+                           nlohmann::json{{"clipId", clipId}, {"noteId", noteId}});
+}
+
+std::string noteIdOf (const tracktion::MidiNote& note)
+{
+    return note.state.getProperty (model::noteIdProperty()).toString().toStdString();
+}
+
+/** Notes chosen by an optional `noteIds` parameter (absent = all notes of the clip; repeated ids count once). */
+struct NoteSelection
+{
+    std::vector<tracktion::MidiNote*> notes;
+    std::set<std::string> ids;
+};
+
+NoteSelection selectNotes (tracktion::MidiClip& clip, const std::string& clipId,
+                           const std::optional<std::vector<std::string>>& noteIds)
+{
+    NoteSelection selection;
+    if (!noteIds)
+    {
+        for (auto* note : clip.getSequence().getNotes())
+        {
+            selection.notes.push_back (note);
+            selection.ids.insert (noteIdOf (*note));
+        }
+        return selection;
+    }
+
+    for (const auto& noteId : *noteIds)
+    {
+        if (!selection.ids.insert (noteId).second)
+            continue;
+        auto* note = model::findNote (clip, noteId);
+        if (note == nullptr)
+            throw noteNotFound (clipId, noteId);
+        selection.notes.push_back (note);
+    }
+    return selection;
+}
+
+/** The clip's notes (notes.list order) whose ids are in `ids`. */
+std::vector<schema::Note> notesWithIds (tracktion::MidiClip& clip, const std::set<std::string>& ids)
+{
+    auto notes = model::noteList (clip);
+    std::erase_if (notes, [&ids] (const schema::Note& note) { return !ids.contains (note.id); });
+    return notes;
+}
+
+/** Rounds a beat value to model::beatReportResolution (1e-9). Dividing by the exact integer 1e9 (instead of
+    multiplying by 1e-9) yields the double closest to the decimal value, e.g. exactly 1.035. */
+double roundBeats (double beats)
+{
+    constexpr double stepsPerBeat = 1.0e9; // 1 / model::beatReportResolution
+    return std::round (beats * stepsPerBeat) / stepsPerBeat;
+}
+
+/** `value` moved by `strength` towards `target`, rounded with roundBeats(); unchanged if it does not move. */
+double moveTowards (double value, double target, double strength)
+{
+    const auto delta = strength * (target - value);
+    return delta == 0.0 ? value : roundBeats (value + delta);
 }
 
 void requireRoomForClip (tracktion::AudioTrack& track)
@@ -204,9 +275,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
 
                 auto* note = model::findNote (clip, noteId);
                 if (note == nullptr)
-                    throw CommandFailure (ErrorCode::noteNotFound,
-                                          "Clip \"" + params.clipId + "\" has no note with id \"" + noteId + "\"",
-                                          nlohmann::json{{"clipId", params.clipId}, {"noteId", noteId}});
+                    throw noteNotFound (params.clipId, noteId);
                 removedIds.push_back (noteId);
                 states.push_back (note->state);
             }
@@ -216,6 +285,141 @@ void registerClipCommands (CommandDispatcher& dispatcher)
                 sequenceState.removeChild (state, &edit.getUndoManager());
 
             return schema::NotesRemoveResult{removedIds};
+        });
+
+    dispatcher.registerHandler<sc::NotesUpdate> (
+        [] (CommandContext& context, const schema::NotesUpdateParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireClip (edit, params.clipId);
+
+            // Validate everything first, so an invalid entry changes nothing.
+            const auto clipLength = model::toSchemaClip (clip).length;
+            std::vector<tracktion::MidiNote*> targets;
+            std::set<std::string> seen;
+            for (std::size_t i = 0; i < params.notes.size(); ++i)
+            {
+                const auto& update = params.notes[i];
+                const auto path = "params.notes[" + std::to_string (i) + "]";
+                if (!seen.insert (update.id).second)
+                    throw invalidParam (path + ".id", "note \"" + update.id + "\" is listed more than once");
+
+                auto* note = model::findNote (clip, update.id);
+                if (note == nullptr)
+                    throw noteNotFound (params.clipId, update.id);
+
+                if (update.start && !(*update.start < clipLength))
+                    throw invalidParam (path + ".start", "must be less than the clip length (" +
+                                                             std::to_string (clipLength) + " beats)");
+                if (update.length)
+                    requirePositive (*update.length, path + ".length");
+                targets.push_back (note);
+            }
+
+            auto* undoManager = &edit.getUndoManager();
+            for (std::size_t i = 0; i < params.notes.size(); ++i)
+            {
+                const auto& update = params.notes[i];
+                auto& note = *targets[i];
+                if (update.pitch)
+                    note.setNoteNumber (static_cast<int> (*update.pitch), undoManager);
+                if (update.velocity)
+                    note.setVelocity (static_cast<int> (*update.velocity), undoManager);
+                if (update.muted)
+                    note.setMute (*update.muted, undoManager);
+                if (update.start || update.length)
+                    note.setStartAndLength (
+                        update.start ? tracktion::BeatPosition::fromBeats (*update.start) : note.getStartBeat(),
+                        update.length ? tracktion::BeatDuration::fromBeats (*update.length) : note.getLengthBeats(),
+                        undoManager);
+            }
+
+            std::map<std::string, schema::Note> byId;
+            for (auto& note : notesWithIds (clip, seen))
+                byId.emplace (note.id, std::move (note));
+
+            schema::NotesUpdateResult result;
+            for (const auto& update : params.notes)
+                result.notes.push_back (byId.at (update.id));
+            return result;
+        });
+
+    dispatcher.registerHandler<sc::NotesQuantize> (
+        [] (CommandContext& context, const schema::NotesQuantizeParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireClip (edit, params.clipId);
+            const auto selection = selectNotes (clip, params.clipId, params.noteIds);
+
+            const auto grid = params.grid; // 1e-6..64 (schema)
+            const auto strength = params.strength.value_or (1.0);
+            const auto quantizeEnds = params.quantizeEnds.value_or (false);
+
+            // The grid is on the song timeline; note positions are relative to the clip start.
+            // The grid index is rounded to 1e-9 before std::round so that "halfway rounds to the later line"
+            // also holds for grids that are not binary fractions (0.15 / 0.1 = 1.4999999999999998 -> 1.5 -> 2).
+            const auto clipStart = model::toSchemaClip (clip).start;
+            const auto nearestLine = [grid, clipStart] (double relative)
+            { return std::round (roundBeats ((clipStart + relative) / grid)) * grid - clipStart; };
+
+            auto* undoManager = &edit.getUndoManager();
+            for (auto* note : selection.notes)
+            {
+                const auto start = note->getStartBeat().inBeats();
+                const auto length = note->getLengthBeats().inBeats();
+                const auto startTarget = std::max (0.0, nearestLine (start)); // never before the clip start
+                const auto newStart = moveTowards (start, startTarget, strength);
+
+                auto newLength = length;
+                if (quantizeEnds)
+                {
+                    const auto end = start + length;
+                    auto endTarget = nearestLine (end);
+                    if (!(endTarget > startTarget))
+                        endTarget = startTarget + grid; // never collapse a note to zero length
+                    const auto newEnd = moveTowards (end, endTarget, strength);
+                    if (newEnd != end || newStart != start)
+                    {
+                        const auto rounded = roundBeats (newEnd - newStart);
+                        newLength = rounded > 0.0 ? rounded : length;
+                    }
+                }
+
+                if (newStart != start || newLength != length)
+                    note->setStartAndLength (tracktion::BeatPosition::fromBeats (newStart),
+                                             tracktion::BeatDuration::fromBeats (newLength), undoManager);
+            }
+
+            return schema::NotesQuantizeResult{notesWithIds (clip, selection.ids)};
+        });
+
+    dispatcher.registerHandler<sc::NotesTranspose> (
+        [] (CommandContext& context, const schema::NotesTransposeParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireClip (edit, params.clipId);
+            const auto selection = selectNotes (clip, params.clipId, params.noteIds);
+            const auto semitones = params.semitones; // -127..127 (schema)
+
+            if (semitones != 0)
+            {
+                for (const auto& note : notesWithIds (clip, selection.ids))
+                {
+                    const auto pitch = note.pitch + semitones;
+                    if (pitch < 0 || pitch > 127)
+                        throw CommandFailure (ErrorCode::invalidParams,
+                                              "params.semitones: note \"" + note.id + "\" (pitch " +
+                                                  std::to_string (note.pitch) + ") would get pitch " +
+                                                  std::to_string (pitch) + ", outside the MIDI range 0..127",
+                                              nlohmann::json{{"path", "params.semitones"}, {"noteId", note.id}});
+                }
+
+                auto* undoManager = &edit.getUndoManager();
+                for (auto* note : selection.notes)
+                    note->setNoteNumber (note->getNoteNumber() + static_cast<int> (semitones), undoManager);
+            }
+
+            return schema::NotesTransposeResult{notesWithIds (clip, selection.ids)};
         });
 
     dispatcher.registerHandler<sc::NotesList> (
