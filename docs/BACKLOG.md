@@ -224,7 +224,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: `notes.quantize` with grid 1/16 and strength 1 moves a note at beat 1.07 to 1.0 and with strength 0.5 to 1.035 (Catch2)
 
 ### T-020: Clip editing commands
-- Status: todo
+- Status: in_progress
 - Depends: T-015
 - Attempts: 0/3
 - Milestone: M1
