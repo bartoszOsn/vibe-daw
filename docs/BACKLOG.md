@@ -281,7 +281,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Default access stays `full`, existing RPC/MCP tests pass unchanged (full test suite)
 
 ### T-025: UI-to-MCP parity check
-- Status: todo
+- Status: in_progress
 - Depends: T-010, T-011
 - Attempts: 0/3
 - Milestone: M1
@@ -402,7 +402,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Manual check on Windows by PM listed in the report for "Questions for PM" (not blocking `done`)
 
 ### T-036: MCP integration scenario for M1
-- Status: todo
+- Status: in_progress
 - Depends: T-010, T-016, T-017, T-019, T-020, T-022, T-089
 - Attempts: 0/3
 - Milestone: M1
