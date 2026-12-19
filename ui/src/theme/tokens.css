@@ -67,6 +67,24 @@
   --color-loop-off: #5a5a5a;
   --color-loop-strip: #202020;
 
+  /* Piano roll (detail panel clip view). Note fill goes from -low (velocity 0) to -high (127). */
+  --color-pr-row: #2a2a2a;
+  --color-pr-row-black: #232323;
+  --color-pr-row-line: #1f1f1f;
+  --color-pr-octave-line: #111111;
+  --color-pr-grid-bar: #4a4a4a;
+  --color-pr-grid-beat: #363636;
+  --color-pr-grid-fine: #2f2f2f;
+  --color-pr-outside: #00000059;
+  --color-pr-key-white: #d9d9d9;
+  --color-pr-key-black: #1e1e1e;
+  --color-pr-key-line: #9a9a9a;
+  --color-pr-key-label: #3a3a3a;
+  --color-pr-note-high: #ff5a3c;
+  --color-pr-note-low: #f2c9b8;
+  --color-pr-note-border: #1b1b1b;
+  --color-pr-note-muted: #6a6a6a;
+
   /* Spacing scale */
   --space-1: 2px;
   --space-2: 4px;

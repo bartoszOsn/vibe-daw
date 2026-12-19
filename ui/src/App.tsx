@@ -1,5 +1,5 @@
 import type { Project } from "@vibe-daw/schema";
-import { type CSSProperties, useCallback, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { ArrangementView } from "./arrangement/ArrangementView";
 import { type TrackEditing, useTrackEditing } from "./arrangement/useTrackEditing";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
@@ -11,6 +11,7 @@ import { useEngineProject } from "./engine/useEngineProject";
 import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
 import { useElementSize } from "./layout/useElementSize";
+import { PianoRoll } from "./pianoroll/PianoRoll";
 import { useTransportStore } from "./transport/transportStore";
 
 const { browserWidth: browserLimits, detailHeight: detailLimits } = layoutLimits;
@@ -63,6 +64,17 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const { actions: trackActions, menu: trackMenu } = trackEditing;
 
   const message = commandError ?? error;
+
+  // MIDI clip shown in the detail panel's piano roll (T-030): view state, opened by double-clicking a clip.
+  const [openClipId, setOpenClipId] = useState<string | null>(null);
+  // A new or opened project replaces every clip, and its clip ids may repeat the old ones: close the clip.
+  useEffect(
+    () =>
+      client.onNotification("project.changed", ({ cause }) => {
+        if (cause === "project.new" || cause === "project.open") setOpenClipId(null);
+      }),
+    [client],
+  );
 
   // Panel sizes are limited to what fits next to a minimum-size arrangement. The stored sizes are kept, so
   // a panel gets its size back when the window grows again.
@@ -123,7 +135,18 @@ export function App({ engineUrl }: { engineUrl: string }) {
             onCollapse={() => updateLayout({ browserCollapsed: true })}
           />
         )}
-        <div className="center" ref={centerRef}>
+        <div
+          className="center"
+          ref={centerRef}
+          onDoubleClick={(event) => {
+            const clip =
+              event.target instanceof Element ? event.target.closest("[data-clip-kind='midi']") : null;
+            const clipId = clip instanceof HTMLElement ? clip.dataset["clipId"] : undefined;
+            if (clipId === undefined) return;
+            setOpenClipId(clipId);
+            if (layout.detailCollapsed) updateLayout({ detailCollapsed: false });
+          }}
+        >
           <ArrangementView
             client={client}
             status={status}
@@ -179,7 +202,17 @@ export function App({ engineUrl }: { engineUrl: string }) {
             collapsed={layout.detailCollapsed}
             height={detailHeight}
             onToggle={() => updateLayout({ detailCollapsed: !layout.detailCollapsed })}
-          />
+          >
+            {openClipId === null ? null : (
+              <PianoRoll
+                client={client}
+                status={status}
+                project={project}
+                clipId={openClipId}
+                onClose={() => setOpenClipId(null)}
+              />
+            )}
+          </DetailPanel>
         </div>
       </div>
 

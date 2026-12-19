@@ -336,22 +336,22 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A track renamed via RPC updates the header within 500 ms (Playwright)
 
 ### T-030: Piano roll view
-- Status: in_progress
+- Status: done
 - Depends: T-027
 - Attempts: 0/3
 - Milestone: M1
 - Description: Double-clicking a MIDI clip opens it in the detail panel: piano keyboard (note names), time grid in bars.beats, notes drawn with velocity shading, horizontal/vertical zoom and scroll; view initially scrolled to the clip's notes.
 - Acceptance:
-  - [ ] AC1: Notes added via RPC appear at the correct pitch row and x position (±1 px) within 500 ms (Playwright)
-  - [ ] AC2: Opening a clip whose notes are C5–E5 shows those rows without manual scrolling (Playwright)
-  - [ ] AC3: Screenshot attached to the report (reviewer check)
+  - [x] AC1: Notes added via RPC appear at the correct pitch row and x position (±1 px) within 500 ms (Playwright)
+  - [x] AC2: Opening a clip whose notes are C5–E5 shows those rows without manual scrolling (Playwright)
+  - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-031: Piano roll editing
 - Status: todo
 - Depends: T-030, T-019
 - Attempts: 0/3
 - Milestone: M1
-- Description: Draw mode (click adds a note of the grid length), select (click, box select, Ctrl+A), drag to move (time and pitch), drag right edge to resize, Delete, velocity lane editing, quantize button (Ctrl+U), arrow keys move by grid/semitone. All via `notes.*` commands.
+- Description: Draw mode (click adds a note of the grid length), select (click, box select, Ctrl+A), drag to move (time and pitch), drag right edge to resize, Delete, velocity lane editing, quantize button (Ctrl+U), arrow keys move by grid/semitone. All via `notes.*` commands. Also from the T-030 review: make clips focusable with Enter opening the piano roll, give the note area tabIndex and accessible labels for notes.
 - Acceptance:
   - [ ] AC1: Each edit gesture produces the expected `notes.list` result (Playwright, one test per gesture)
   - [ ] AC2: Moving 3 selected notes up one octave is a single undo step (Playwright + `edit.undo`)

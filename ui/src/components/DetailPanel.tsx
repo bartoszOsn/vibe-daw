@@ -1,6 +1,6 @@
-// Bottom panel (Ableton's detail view): will host the piano roll (clip view) and the device chain.
-// Placeholder until those views exist.
-import type { CSSProperties } from "react";
+// Bottom panel (Ableton's detail view): hosts the piano roll of the open clip (T-030) and, later, the
+// device chain. Shows a hint while nothing is open.
+import type { CSSProperties, ReactNode } from "react";
 import { PanelToggle } from "./PanelToggle";
 
 export const DETAIL_PANEL_ID = "detail-panel";
@@ -9,11 +9,14 @@ export function DetailPanel({
   collapsed,
   height,
   onToggle,
+  children,
 }: {
   collapsed: boolean;
   /** Height in CSS px when expanded. */
   height: number;
   onToggle: () => void;
+  /** View of the open clip; the hint is shown without one. */
+  children?: ReactNode;
 }) {
   return (
     <section
@@ -34,9 +37,11 @@ export function DetailPanel({
           onClick={onToggle}
         />
       </div>
-      {collapsed ? null : (
+      {collapsed ? null : children !== undefined && children !== null ? (
+        <div className="panel-body detail-body detail-body-content">{children}</div>
+      ) : (
         <div className="panel-body detail-body">
-          <p className="panel-hint">Select a clip to edit its notes, or a track to see its devices.</p>
+          <p className="panel-hint">Double-click a MIDI clip to see its notes.</p>
         </div>
       )}
     </section>
