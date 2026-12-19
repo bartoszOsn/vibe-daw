@@ -1,8 +1,10 @@
-import type { TrackKind } from "@vibe-daw/schema";
+import type { Project } from "@vibe-daw/schema";
 import { type CSSProperties, useRef, useState } from "react";
 import { ArrangementView } from "./arrangement/ArrangementView";
+import { type TrackEditing, useTrackEditing } from "./arrangement/useTrackEditing";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
+import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
 import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
@@ -11,6 +13,35 @@ import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layou
 import { useElementSize } from "./layout/useElementSize";
 
 const { browserWidth: browserLimits, detailHeight: detailLimits } = layoutLimits;
+/** Track list while no project is loaded; one constant so memoised consumers keep their props. */
+const NO_TRACKS: Project["tracks"] = [];
+
+/** Items of the track header column's context menu (on a track or on the empty part below them). */
+function trackMenuItems(editing: TrackEditing, canEdit: boolean): ContextMenuItem[] {
+  const { menu, actions } = editing;
+  const items: ContextMenuItem[] = [
+    {
+      label: "Insert MIDI track",
+      shortcut: "Ctrl+Shift+T",
+      disabled: !canEdit,
+      onSelect: () => actions.add("midi"),
+    },
+    {
+      label: "Insert audio track",
+      shortcut: "Ctrl+T",
+      disabled: !canEdit,
+      onSelect: () => actions.add("audio"),
+    },
+  ];
+  const trackId = menu?.trackId ?? null;
+  if (trackId !== null) {
+    items.push(
+      { label: "Rename", shortcut: "F2", disabled: !canEdit, onSelect: () => actions.startRename(trackId) },
+      { label: "Delete", shortcut: "Del", disabled: !canEdit, onSelect: () => actions.remove(trackId, true) },
+    );
+  }
+  return items;
+}
 
 export function App({ engineUrl }: { engineUrl: string }) {
   const { client, status, project, error } = useEngineProject(engineUrl);
@@ -18,13 +49,15 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const connected = status === "open";
   const canEdit = connected && project !== null;
 
-  // UI state is not changed here: the new track arrives through project.changed like any other change.
-  const addTrack = (kind: TrackKind): void => {
-    setCommandError(null);
-    client.call("track.create", { kind }).catch((reason: unknown) => {
-      setCommandError(`Could not add track: ${reason instanceof Error ? reason.message : String(reason)}`);
-    });
-  };
+  // Track commands from the header column, buttons, menu and shortcuts. The project is not changed here:
+  // every change arrives through project.changed like any other change.
+  const trackEditing = useTrackEditing({
+    client,
+    tracks: project?.tracks ?? NO_TRACKS,
+    canEdit,
+    onError: setCommandError,
+  });
+  const { actions: trackActions, menu: trackMenu } = trackEditing;
 
   const message = commandError ?? error;
 
@@ -82,12 +115,32 @@ export function App({ engineUrl }: { engineUrl: string }) {
           />
         )}
         <div className="center" ref={centerRef}>
-          <ArrangementView client={client} status={status} project={project}>
-            <div className="add-buttons" role="group" aria-label="Add track">
-              <button type="button" onClick={() => addTrack("midi")} disabled={!canEdit}>
+          <ArrangementView client={client} status={status} project={project} trackEditing={trackEditing}>
+            <div
+              className="add-buttons"
+              role="group"
+              aria-label="Add track"
+              onContextMenu={(event) => {
+                event.preventDefault();
+                trackActions.openMenu({ x: event.clientX, y: event.clientY, trackId: null });
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => trackActions.add("midi")}
+                disabled={!canEdit}
+                aria-keyshortcuts="Control+Shift+T"
+                title="Ctrl+Shift+T"
+              >
                 Add MIDI track
               </button>
-              <button type="button" onClick={() => addTrack("audio")} disabled={!canEdit}>
+              <button
+                type="button"
+                onClick={() => trackActions.add("audio")}
+                disabled={!canEdit}
+                aria-keyshortcuts="Control+T"
+                title="Ctrl+T"
+              >
                 Add audio track
               </button>
             </div>
@@ -113,6 +166,16 @@ export function App({ engineUrl }: { engineUrl: string }) {
           />
         </div>
       </div>
+
+      {trackMenu === null ? null : (
+        <ContextMenu
+          x={trackMenu.x}
+          y={trackMenu.y}
+          label="Track"
+          items={trackMenuItems(trackEditing, canEdit)}
+          onClose={trackActions.closeMenu}
+        />
+      )}
 
       <footer className="statusbar">
         {message !== null ? (

@@ -48,6 +48,10 @@
   --track-palette-5: #e57fd8;
   --track-palette-6: #ff6f61;
   --track-palette-7: #b5e655;
+  --color-track-selected: #45413b;
+
+  /* Overlays */
+  --shadow-menu: 0 4px 14px #00000099;
 
   /* Clips (the clip's own colour comes from the project: Clip.color) */
   --color-clip-body: #1e1e1e;

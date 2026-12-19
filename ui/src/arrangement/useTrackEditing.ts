@@ -1,0 +1,163 @@
+// Track header editing (T-029): selection, inline rename, context menu and the track.* commands behind
+// them. The track list itself always comes from the engine (project.get / project.changed); this hook
+// only keeps view state (which track is selected, being renamed or has the menu open) and sends commands.
+// Selection is view state, like zoom: it is not part of the project and never reaches the engine.
+import type { Track, TrackKind } from "@vibe-daw/schema";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { EngineClient } from "../engine/rpcClient";
+
+/** Where a context menu was opened and for which track (null = the empty part of the header column). */
+export interface TrackMenuState {
+  x: number;
+  y: number;
+  trackId: string | null;
+}
+
+/** Stable callbacks for the header column; safe to pass to memoised components. */
+export interface TrackEditActions {
+  select(trackId: string): void;
+  /** Adds a track below the selected one (or at the end) and selects it. */
+  add(kind: TrackKind): void;
+  startRename(trackId: string): void;
+  /** Ends inline editing; renames the track if `name` (trimmed) is a different, non-blank name. */
+  finishRename(trackId: string, name: string | null): void;
+  /** Deletes the track; selects (and with `focusNext` focuses) the track that takes its place. */
+  remove(trackId: string, focusNext: boolean): void;
+  /** Moves the track to `index` (its position after the move) and keeps focus on it. */
+  move(trackId: string, index: number): void;
+  openMenu(menu: TrackMenuState): void;
+  /** Closes the menu; with `restoreFocus` the menu's track header gets keyboard focus back. */
+  closeMenu(restoreFocus: boolean): void;
+}
+
+export interface TrackEditing {
+  /** Selected track id, only if that track still exists. */
+  selectedTrackId: string | null;
+  renamingTrackId: string | null;
+  menu: TrackMenuState | null;
+  /** Track whose header should take keyboard focus; `sequence` changes with every request. */
+  focusRequest: { trackId: string; sequence: number } | null;
+  actions: TrackEditActions;
+}
+
+function errorText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+
+/** Ctrl+Shift+T adds a MIDI track and Ctrl+T an audio track (Cmd on macOS), like Ableton Live. */
+function shortcutKind(event: KeyboardEvent): TrackKind | null {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== "KeyT") return null;
+  return event.shiftKey ? "midi" : "audio";
+}
+
+export function useTrackEditing({
+  client,
+  tracks,
+  canEdit,
+  onError,
+}: {
+  client: EngineClient;
+  tracks: readonly Track[];
+  canEdit: boolean;
+  /** Reports a failed command (null clears the last error). */
+  onError: (message: string | null) => void;
+}): TrackEditing {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [menu, setMenu] = useState<TrackMenuState | null>(null);
+  const [focusRequest, setFocusRequest] = useState<TrackEditing["focusRequest"]>(null);
+
+  // Latest values for the stable callbacks below (updated after every render).
+  const latest = useRef({ client, tracks, canEdit, onError, selected, menu });
+  useEffect(() => {
+    latest.current = { client, tracks, canEdit, onError, selected, menu };
+  });
+
+  const requestFocus = useCallback((trackId: string) => {
+    setFocusRequest((previous) => ({ trackId, sequence: (previous?.sequence ?? 0) + 1 }));
+  }, []);
+
+  const actions = useMemo<TrackEditActions>(() => {
+    const run = <T>(label: string, call: Promise<T>, then?: (result: T) => void): void => {
+      latest.current.onError(null);
+      call.then(then, (reason: unknown) => latest.current.onError(`${label}: ${errorText(reason)}`));
+    };
+    return {
+      select: (trackId) => setSelected(trackId),
+      add: (kind) => {
+        const { client: engine, tracks: list, canEdit: editable, selected: current } = latest.current;
+        if (!editable) return;
+        const selectedIndex = list.findIndex((track) => track.id === current);
+        const params = selectedIndex >= 0 ? { kind, index: selectedIndex + 1 } : { kind };
+        run("Could not add track", engine.call("track.create", params), ({ track }) => setSelected(track.id));
+      },
+      startRename: (trackId) => {
+        if (!latest.current.canEdit) return;
+        setSelected(trackId);
+        setRenaming(trackId);
+      },
+      finishRename: (trackId, name) => {
+        setRenaming(null);
+        requestFocus(trackId);
+        const { client: engine, tracks: list, canEdit: editable } = latest.current;
+        const next = name?.trim() ?? "";
+        const track = list.find((candidate) => candidate.id === trackId);
+        if (!editable || next === "" || track === undefined || track.name === next) return;
+        run("Could not rename track", engine.call("track.rename", { trackId, name: next }));
+      },
+      remove: (trackId, focusNext) => {
+        const { client: engine, tracks: list, canEdit: editable } = latest.current;
+        if (!editable) return;
+        const index = list.findIndex((track) => track.id === trackId);
+        const neighbour = list[index + 1] ?? list[index - 1];
+        run("Could not delete track", engine.call("track.delete", { trackId }), () => {
+          if (neighbour === undefined) return;
+          setSelected(neighbour.id);
+          if (focusNext) requestFocus(neighbour.id);
+        });
+      },
+      move: (trackId, index) => {
+        const { client: engine, tracks: list, canEdit: editable } = latest.current;
+        const from = list.findIndex((track) => track.id === trackId);
+        if (!editable || from < 0 || index === from || index < 0 || index >= list.length) return;
+        setSelected(trackId);
+        run("Could not move track", engine.call("track.move", { trackId, index }), () =>
+          requestFocus(trackId),
+        );
+      },
+      openMenu: (next) => {
+        if (next.trackId !== null) setSelected(next.trackId);
+        setMenu(next);
+      },
+      closeMenu: (restoreFocus) => {
+        const owner = latest.current.menu?.trackId ?? null;
+        if (restoreFocus && owner !== null) requestFocus(owner);
+        setMenu(null);
+      },
+    };
+  }, [requestFocus]);
+
+  // Add-track shortcuts work anywhere except while typing in a text field.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      const kind = shortcutKind(event);
+      if (kind === null) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.tagName === "INPUT")) return;
+      event.preventDefault();
+      actions.add(kind);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [actions]);
+
+  const exists = (id: string | null): id is string => id !== null && tracks.some((track) => track.id === id);
+  return {
+    selectedTrackId: exists(selected) ? selected : null,
+    renamingTrackId: exists(renaming) && canEdit ? renaming : null,
+    menu: menu !== null && (menu.trackId === null || exists(menu.trackId)) ? menu : null,
+    focusRequest,
+    actions,
+  };
+}

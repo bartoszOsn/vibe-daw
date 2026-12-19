@@ -1,7 +1,17 @@
 import type { Track } from "@vibe-daw/schema";
-import { type CSSProperties, memo } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ClipView } from "../arrangement/ClipView";
+import { type TrackDragHandlers, TrackHeader } from "../arrangement/TrackHeader";
 import type { NotesByClip } from "../arrangement/useClipNotes";
+import type { TrackEditActions, TrackEditing } from "../arrangement/useTrackEditing";
 
 // Ableton-like palette (--track-palette-N in theme/tokens.css); a track's colour is derived from its id
 // so it stays stable.
@@ -13,7 +23,102 @@ function colorFor(id: string): string {
   return `var(--track-palette-${hash % TRACK_PALETTE_SIZE})`;
 }
 
-const kindLabel: Record<Track["kind"], string> = { midi: "MIDI", audio: "Audio" };
+/** Pointer travel (px) before a press on a header becomes a drag. */
+const DRAG_THRESHOLD_PX = 4;
+
+interface DragState {
+  trackId: string;
+  pointerId: number;
+  from: number;
+  startY: number;
+  active: boolean;
+  /** Position the track would have after the drop (the track.move index). */
+  target: number;
+}
+
+/** Where to draw the drop marker: above row `row` ("before") or below the last row ("after"). */
+interface DropMarker {
+  trackId: string;
+  row: number;
+  edge: "before" | "after";
+}
+
+/**
+ * Index the dragged track gets when dropped at `clientY`: the gap between rows nearest to the pointer,
+ * minus one if that gap is below the track's current row.
+ */
+function dropIndex(rows: readonly Element[], from: number, clientY: number): number {
+  let gap = 0;
+  for (const row of rows) {
+    const box = row.getBoundingClientRect();
+    if (clientY > box.top + box.height / 2) gap++;
+  }
+  return gap > from ? gap - 1 : gap;
+}
+
+function markerFor(trackId: string, target: number, from: number, count: number): DropMarker | null {
+  if (target === from) return null;
+  // Moving up: the track lands above row `target`; moving down: below it (= above the next row).
+  if (target < from) return { trackId, row: target, edge: "before" };
+  if (target + 1 < count) return { trackId, row: target + 1, edge: "before" };
+  return { trackId, row: count - 1, edge: "after" };
+}
+
+/** Drag-to-reorder over the track rows; sends one track.move on drop. */
+function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const drag = useRef<DragState | null>(null);
+  const tracksRef = useRef(tracks);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+  const [marker, setMarker] = useState<DropMarker | null>(null);
+  const [draggedTrackId, setDraggedTrackId] = useState<string | null>(null);
+
+  const handlers = useMemo<TrackDragHandlers>(() => {
+    const end = (): void => {
+      drag.current = null;
+      setMarker(null);
+      setDraggedTrackId(null);
+    };
+    return {
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>, trackId: string) => {
+        const from = tracksRef.current.findIndex((track) => track.id === trackId);
+        if (from < 0) return;
+        drag.current = {
+          trackId,
+          pointerId: event.pointerId,
+          from,
+          startY: event.clientY,
+          active: false,
+          target: from,
+        };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      },
+      onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+        const state = drag.current;
+        if (state === null || state.pointerId !== event.pointerId) return;
+        if (!state.active && Math.abs(event.clientY - state.startY) < DRAG_THRESHOLD_PX) return;
+        if (!state.active) {
+          state.active = true;
+          setDraggedTrackId(state.trackId);
+        }
+        const rows = Array.from(listRef.current?.children ?? []);
+        state.target = dropIndex(rows, state.from, event.clientY);
+        setMarker(markerFor(state.trackId, state.target, state.from, rows.length));
+      },
+      onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+        const state = drag.current;
+        if (state === null || state.pointerId !== event.pointerId) return;
+        end();
+        if (state.active && state.target !== state.from) actions.move(state.trackId, state.target);
+      },
+      onPointerCancel: end,
+    };
+  }, [actions]);
+
+  return { listRef, handlers, marker, draggedTrackId };
+}
 
 /** A track's lane: its clips at their beat positions over the bar grid (grid spacing from CSS variables). */
 const Lane = memo(function Lane({
@@ -40,31 +145,47 @@ export const TrackList = memo(function TrackList({
   loaded,
   notes,
   pixelsPerBeat,
+  selectedTrackId,
+  renamingTrackId,
+  focusRequest,
+  actions,
 }: {
   tracks: readonly Track[];
   loaded: boolean;
   notes: NotesByClip;
   pixelsPerBeat: number;
+  selectedTrackId: string | null;
+  renamingTrackId: string | null;
+  focusRequest: TrackEditing["focusRequest"];
+  actions: TrackEditActions;
 }) {
+  const { listRef, handlers, marker, draggedTrackId } = useTrackDrag(tracks, actions);
   return (
     <div className="tracks-area">
-      <ul className="tracks" aria-label="Tracks">
-        {tracks.map((track) => (
+      <ul className="tracks" aria-label="Tracks" ref={listRef}>
+        {tracks.map((track, index) => (
           <li
             key={track.id}
             className="track"
             aria-label={track.name}
+            aria-current={track.id === selectedTrackId ? "true" : undefined}
             data-track-id={track.id}
             data-track-kind={track.kind}
+            data-drag-source={track.id === draggedTrackId || undefined}
+            data-drop={marker?.row === index ? marker.edge : undefined}
             style={{ "--track-color": colorFor(track.id) } as CSSProperties}
           >
             <Lane track={track} notes={notes} pixelsPerBeat={pixelsPerBeat} />
-            <div className="track-header">
-              <span className="track-name">{track.name}</span>
-              <span className={`kind-badge kind-${track.kind}`} title={`${kindLabel[track.kind]} track`}>
-                {kindLabel[track.kind]}
-              </span>
-            </div>
+            <TrackHeader
+              track={track}
+              index={index}
+              trackCount={tracks.length}
+              selected={track.id === selectedTrackId}
+              renaming={track.id === renamingTrackId}
+              focusSequence={focusRequest?.trackId === track.id ? focusRequest.sequence : 0}
+              actions={actions}
+              drag={handlers}
+            />
           </li>
         ))}
       </ul>

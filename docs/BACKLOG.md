@@ -326,14 +326,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Each gesture is a single undo step: one `edit.undo` RPC restores the previous `project.get` (Playwright)
 
 ### T-029: Track headers UI
-- Status: in_progress
+- Status: done
 - Depends: T-027
 - Attempts: 0/3
 - Milestone: M1
 - Description: Track header column: name, kind icon, selection; add MIDI/audio track (menu and Ctrl+Shift+T / Ctrl+T), rename on double-click, delete via context menu or Delete, drag to reorder. Uses T-009 commands.
 - Acceptance:
-  - [ ] AC1: Add, rename, delete and reorder each produce the expected `track.list` result (Playwright, one test per action)
-  - [ ] AC2: A track renamed via RPC updates the header within 500 ms (Playwright)
+  - [x] AC1: Add, rename, delete and reorder each produce the expected `track.list` result (Playwright, one test per action)
+  - [x] AC2: A track renamed via RPC updates the header within 500 ms (Playwright)
 
 ### T-030: Piano roll view
 - Status: todo

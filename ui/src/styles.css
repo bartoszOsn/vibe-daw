@@ -472,37 +472,77 @@ button:disabled {
   z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-4);
+  min-width: 0;
   padding: 0 var(--space-5) 0 var(--space-6);
   background: var(--color-surface);
   border-left: 4px solid var(--track-color, var(--color-accent));
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.track-header:focus {
+  outline: none;
+}
+
+.track-header:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.track-header[data-selected="true"] {
+  background: var(--color-track-selected);
+  color: var(--color-text-strong);
+}
+
+.track[data-drag-source] .track-header {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+/* Drop marker while dragging a track header: a line above or below the target row. */
+.track[data-drop="before"] .track-header {
+  box-shadow: inset 0 2px 0 var(--color-accent);
+}
+
+.track[data-drop="after"] .track-header {
+  box-shadow: inset 0 -2px 0 var(--color-accent);
 }
 
 .track-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--font-weight-medium);
 }
 
-.kind-badge {
+.track-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px var(--space-2);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-lcd);
+  color: var(--color-text-strong);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  outline: none;
+}
+
+.kind-icon {
   flex: none;
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-on-accent);
+  display: inline-flex;
 }
 
 .kind-midi {
-  background: var(--color-kind-midi);
+  color: var(--color-kind-midi);
 }
 
 .kind-audio {
-  background: var(--color-kind-audio);
+  color: var(--color-kind-audio);
 }
 
 .tracks-empty {
@@ -546,4 +586,49 @@ button:disabled {
 
 .statusbar-error {
   color: var(--color-bad);
+}
+
+/* Context menu (track header column) */
+.context-menu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: var(--space-2) 0;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-menu);
+}
+
+.context-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-7);
+  padding: var(--space-2) var(--space-6);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.context-menu-item:hover:not(:disabled),
+.context-menu-item:focus-visible {
+  outline: none;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+
+.context-menu-item:disabled {
+  color: var(--color-text-faint);
+}
+
+.context-menu-shortcut {
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  opacity: 0.75;
 }

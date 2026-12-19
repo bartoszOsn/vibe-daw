@@ -23,6 +23,7 @@ import { useElementSize } from "../layout/useElementSize";
 import { Ruler } from "./Ruler";
 import { anchoredScrollLeft, clampZoom, gridSpacing, timelineBeats, zoomLimits } from "./timeline";
 import { useClipNotes } from "./useClipNotes";
+import type { TrackEditing } from "./useTrackEditing";
 
 const DEFAULT_SIGNATURE = { numerator: 4, denominator: 4 } as const;
 const DEFAULT_TEMPO = 120;
@@ -51,11 +52,14 @@ export function ArrangementView({
   client,
   status,
   project,
+  trackEditing,
   children,
 }: {
   client: EngineClient;
   status: ConnectionStatus;
   project: Project | null;
+  /** Selection, rename and track commands for the track headers (T-029). */
+  trackEditing: TrackEditing;
   /** Content of the header column under the last track (the add-track buttons). */
   children: ReactNode;
 }) {
@@ -201,6 +205,10 @@ export function ArrangementView({
           loaded={project !== null}
           notes={notes}
           pixelsPerBeat={pixelsPerBeat}
+          selectedTrackId={trackEditing.selectedTrackId}
+          renamingTrackId={trackEditing.renamingTrackId}
+          focusRequest={trackEditing.focusRequest}
+          actions={trackEditing.actions}
         />
 
         <div className="drop-row">
