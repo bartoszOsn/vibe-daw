@@ -292,7 +292,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: CI runs the check (workflow file inspection + green run URL)
 
 ### T-026: UI layout and theme
-- Status: todo
+- Status: in_progress
 - Depends: T-011
 - Attempts: 0/3
 - Milestone: M1
@@ -448,7 +448,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: The callback path has no locks, allocation or I/O (reviewer check)
 
 ### T-091: Default audio output in the desktop app
-- Status: todo
+- Status: in_progress
 - Depends: T-012, T-016, T-090
 - Attempts: 0/3
 - Milestone: M1
