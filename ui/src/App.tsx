@@ -1,6 +1,7 @@
 import type { Project } from "@vibe-daw/schema";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { ArrangementView } from "./arrangement/ArrangementView";
+import { useAudioImport } from "./arrangement/useAudioImport";
 import { type TrackEditing, useTrackEditing } from "./arrangement/useTrackEditing";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
@@ -8,6 +9,8 @@ import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
 import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
+import { nativeAudioFilePicker } from "./files/filePicker";
+import { usePathInputPicker } from "./files/PathInputDialog";
 import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
 import { useElementSize } from "./layout/useElementSize";
@@ -19,7 +22,12 @@ const { browserWidth: browserLimits, detailHeight: detailLimits } = layoutLimits
 const NO_TRACKS: Project["tracks"] = [];
 
 /** Items of the track header column's context menu (on a track or on the empty part below them). */
-function trackMenuItems(editing: TrackEditing, canEdit: boolean): ContextMenuItem[] {
+function trackMenuItems(
+  editing: TrackEditing,
+  canEdit: boolean,
+  tracks: Project["tracks"],
+  importAudio: (trackId: string) => void,
+): ContextMenuItem[] {
   const { menu, actions } = editing;
   const items: ContextMenuItem[] = [
     {
@@ -37,6 +45,9 @@ function trackMenuItems(editing: TrackEditing, canEdit: boolean): ContextMenuIte
   ];
   const trackId = menu?.trackId ?? null;
   if (trackId !== null) {
+    if (tracks.find((track) => track.id === trackId)?.kind === "audio") {
+      items.push({ label: "Import audio…", disabled: !canEdit, onSelect: () => importAudio(trackId) });
+    }
     items.push(
       { label: "Rename", shortcut: "F2", disabled: !canEdit, onSelect: () => actions.startRename(trackId) },
       { label: "Delete", shortcut: "Del", disabled: !canEdit, onSelect: () => actions.remove(trackId, true) },
@@ -64,6 +75,18 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const { actions: trackActions, menu: trackMenu } = trackEditing;
 
   const message = commandError ?? error;
+
+  // "Import audio…" (T-033): the desktop app's native file dialog when the bridge offers one (T-035),
+  // otherwise a path field. The hook always runs so the hook order never changes.
+  const pathInput = usePathInputPicker();
+  const [nativePicker] = useState(nativeAudioFilePicker);
+  const importAudio = useAudioImport({
+    client,
+    project,
+    canEdit,
+    picker: nativePicker ?? pathInput.picker,
+    onError: setCommandError,
+  });
 
   // MIDI clip shown in the detail panel's piano roll (T-030): view state, opened by double-clicking a clip.
   const [openClipId, setOpenClipId] = useState<string | null>(null);
@@ -245,10 +268,12 @@ export function App({ engineUrl }: { engineUrl: string }) {
           x={trackMenu.x}
           y={trackMenu.y}
           label="Track"
-          items={trackMenuItems(trackEditing, canEdit)}
+          items={trackMenuItems(trackEditing, canEdit, project?.tracks ?? NO_TRACKS, importAudio)}
           onClose={trackActions.closeMenu}
         />
       )}
+
+      {pathInput.dialog}
 
       <footer className="statusbar">
         {message !== null ? (

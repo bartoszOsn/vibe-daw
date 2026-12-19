@@ -13,7 +13,8 @@
 // headers stick to the right, so lanes, clips and ruler share one coordinate system (x = beat * zoom from
 // the content's left edge) and stay aligned with the track rows. Lanes and clips are memoised, so a scroll
 // only re-renders the ruler, which renders just the visible marks. Bar/tick grid lines are CSS gradients;
-// a clip's note preview is a single SVG path.
+// a clip's note preview is a single SVG path, an audio clip's waveform one SVG path per channel (T-033,
+// peaks from clip.getPeaks at a resolution chosen from the zoom, see useClipPeaks).
 import type { Project } from "@vibe-daw/schema";
 import {
   type CSSProperties,
@@ -45,6 +46,7 @@ import {
 } from "./timeline";
 import { ClipEditingContext, useClipEditing } from "./useClipEditing";
 import { useClipNotes } from "./useClipNotes";
+import { useClipPeaks } from "./useClipPeaks";
 import type { TrackEditing } from "./useTrackEditing";
 
 const DEFAULT_SIGNATURE = { numerator: 4, denominator: 4 } as const;
@@ -102,6 +104,7 @@ export function ArrangementView({
   const viewWidth = Math.max(0, container.width - headerWidth);
 
   const [pixelsPerBeat, setPixelsPerBeat] = useState<number>(zoomLimits.initial);
+  const peaks = useClipPeaks(client, status, project, pixelsPerBeat);
   const [scrollLeft, setScrollLeft] = useState(0);
   // Latest zoom and scroll offset, also between a zoom and the next render (several wheel events can
   // arrive before React renders), and the scroll offset still to be applied after the next render.
@@ -299,6 +302,7 @@ export function ArrangementView({
             tracks={project?.tracks ?? NO_TRACKS}
             loaded={project !== null}
             notes={notes}
+            peaks={peaks}
             pixelsPerBeat={pixelsPerBeat}
             selectedTrackId={trackEditing.selectedTrackId}
             renamingTrackId={trackEditing.renamingTrackId}

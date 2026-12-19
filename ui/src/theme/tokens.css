@@ -64,6 +64,15 @@
   --color-clip-ghost-body: #ffffff1f;
   --color-grid-fine: #262626;
   --size-clip-resize-handle: 6px;
+  /* Audio clips (T-033) */
+  --color-clip-waveform: #e8e8e8d9;
+  --color-clip-fade-area: #0000006b;
+  --color-clip-fade-curve: #ffffffb3;
+  --color-clip-gain-line: #ffffff59;
+  --color-clip-handle: #d8d8d8;
+  --color-clip-handle-hover: #ffffff;
+  --size-clip-handle: 8px;
+  --color-backdrop: #00000080;
 
   /* Transport overlays: playhead, loop brace */
   --color-playhead: #ffffff;

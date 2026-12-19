@@ -14,6 +14,8 @@
 //  - drag a clip's left edge: trim or extend its start while its content stays at its song position, as in
 //    Ableton (clip.setStart: the end stays, MIDI notes keep their song position, also hidden ones, notes that
 //    would start before the new start are removed; audio: the file offset follows).
+//  - selected audio clips (T-033, AudioClipBody): drag the fade-in / fade-out handle at the top corners (clip.setFades)
+//    or the gain handle on the gain line up and down (clip.setGain); double-click the gain handle for 0 dB.
 //  - Delete/Backspace, Ctrl+D, Ctrl+E (Cmd on macOS): delete, duplicate, split the selected clips. Keys coming
 //    from inside the piano roll belong to it (its note editor uses Delete etc.) and are ignored here.
 // Every gesture is one undo step: one command, or several sent as one edit.batch (all-or-nothing).
@@ -62,6 +64,10 @@ export interface ClipEditingValue {
   onClipPointerDown(event: ReactPointerEvent<HTMLElement>, clip: Clip): void;
   onLanePointerDown(event: ReactPointerEvent<HTMLElement>, track: Track): void;
   onLaneDoubleClick(event: ReactMouseEvent<HTMLElement>, track: Track): void;
+  /** Audio clip fades (T-033): one clip.setFades (one undo step). Resolves true on success. */
+  setFades(clipId: string, fades: { fadeIn?: number; fadeOut?: number }): Promise<boolean>;
+  /** Audio clip gain (T-033): one clip.setGain (one undo step). Resolves true on success. */
+  setGain(clipId: string, gainDb: number): Promise<boolean>;
 }
 
 export const ClipEditingContext = createContext<ClipEditingValue | null>(null);
@@ -564,6 +570,26 @@ export function useClipEditing({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [runEdit]);
 
+  const setFades = useCallback(
+    (clipId: string, fades: { fadeIn?: number; fadeOut?: number }): Promise<boolean> =>
+      !latest.current.canEdit
+        ? Promise.resolve(false)
+        : runEdit("Could not set the fades", async () => {
+            await latest.current.client.call("clip.setFades", { clipId, ...fades });
+          }),
+    [runEdit],
+  );
+
+  const setGain = useCallback(
+    (clipId: string, gainDb: number): Promise<boolean> =>
+      !latest.current.canEdit
+        ? Promise.resolve(false)
+        : runEdit("Could not set the clip gain", async () => {
+            await latest.current.client.call("clip.setGain", { clipId, gainDb });
+          }),
+    [runEdit],
+  );
+
   const visiblePending = pending !== null && pending.base === project ? pending : null;
   const ghosts = dragGhosts ?? visiblePending?.ghosts ?? NO_GHOSTS;
   // Stable per drag / per sent edit (not rebuilt on pointer moves), so the context value only changes when a
@@ -571,8 +597,16 @@ export function useClipEditing({
   const dragged = (dragGhosts === null ? null : dragIds) ?? visiblePending?.ids ?? EMPTY;
 
   const value = useMemo<ClipEditingValue>(
-    () => ({ selected, dragged, onClipPointerDown, onLanePointerDown, onLaneDoubleClick }),
-    [selected, dragged, onClipPointerDown, onLanePointerDown, onLaneDoubleClick],
+    () => ({
+      selected,
+      dragged,
+      onClipPointerDown,
+      onLanePointerDown,
+      onLaneDoubleClick,
+      setFades,
+      setGain,
+    }),
+    [selected, dragged, onClipPointerDown, onLanePointerDown, onLaneDoubleClick, setFades, setGain],
   );
   return { value, ghosts };
 }

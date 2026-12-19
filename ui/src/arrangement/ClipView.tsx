@@ -1,5 +1,7 @@
 import type { Clip, Note } from "@vibe-daw/schema";
 import { type CSSProperties, memo, useContext } from "react";
+import { AudioClipBody } from "./AudioClipBody";
+import type { ClipPeaks } from "./useClipPeaks";
 import { ClipEditingContext } from "./useClipEditing";
 
 /** Smallest pitch range shown in a note preview, so a few notes do not fill the whole clip height. */
@@ -48,7 +50,8 @@ function NotePreview({ notes, length }: { notes: readonly Note[]; length: number
 
 /**
  * A clip in its lane: positioned in CSS px from the song start (left = start x zoom, width = length x zoom),
- * coloured with Clip.color. MIDI clips show a note preview; audio clips a placeholder until waveforms exist.
+ * coloured with Clip.color. MIDI clips show a note preview; audio clips their waveform, fades and gain
+ * (AudioClipBody, T-033).
  * Position and size are also exposed as data attributes (beats) for tests and tools.
  * With a ClipEditingContext (T-028) the clip can be selected, dragged and resized by
  * either edge.
@@ -56,10 +59,13 @@ function NotePreview({ notes, length }: { notes: readonly Note[]; length: number
 export const ClipView = memo(function ClipView({
   clip,
   notes,
+  peaks,
   pixelsPerBeat,
 }: {
   clip: Clip;
   notes: readonly Note[] | undefined;
+  /** Waveform peaks of an audio clip (undefined while loading, and for MIDI clips). */
+  peaks: ClipPeaks | undefined;
   pixelsPerBeat: number;
 }) {
   const style = {
@@ -94,7 +100,7 @@ export const ClipView = memo(function ClipView({
         {clip.kind === "midi" ? (
           <NotePreview notes={notes ?? []} length={clip.length} />
         ) : (
-          <span className="clip-audio-placeholder">Audio</span>
+          <AudioClipBody clip={clip} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
         )}
       </div>
       {editing === null ? null : (

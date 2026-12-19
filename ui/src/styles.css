@@ -645,6 +645,158 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* Audio clips (T-033): waveform, fade curves, gain line and the fade / gain handles */
+.clip-audio {
+  position: absolute;
+  inset: 0;
+}
+
+.clip-waveform {
+  position: absolute;
+  top: var(--space-1);
+  left: 0;
+  height: calc(100% - 2 * var(--space-1));
+  overflow: hidden;
+}
+
+.clip-waveform-path {
+  fill: var(--color-clip-waveform);
+  stroke: var(--color-clip-waveform);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.clip-fades {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.clip-fade-area {
+  fill: var(--color-clip-fade-area);
+}
+
+.clip-fade-curve {
+  fill: none;
+  stroke: var(--color-clip-fade-curve);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.clip-gain-line {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 0;
+  border-top: 1px solid var(--color-clip-gain-line);
+  pointer-events: none;
+}
+
+.clip-fade-handle,
+.clip-gain-handle {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  width: var(--size-clip-handle);
+  height: var(--size-clip-handle);
+  border: 1px solid var(--color-clip-border);
+  background: var(--color-clip-handle);
+  touch-action: none;
+}
+
+.clip-fade-handle {
+  top: 0;
+  cursor: ew-resize;
+}
+
+.clip-gain-handle {
+  left: calc(50% - var(--size-clip-handle) / 2);
+  margin-top: calc(var(--size-clip-handle) / -2);
+  border-radius: 50%;
+  cursor: ns-resize;
+}
+
+.clip-fade-handle:hover,
+.clip-gain-handle:hover {
+  background: var(--color-clip-handle-hover);
+}
+
+.clip-gain-label {
+  position: absolute;
+  right: var(--space-2);
+  bottom: 0;
+  z-index: 1;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-xs);
+  pointer-events: none;
+}
+
+/* Modal dialog (T-033: import audio by path in browser mode) */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: var(--color-backdrop);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(560px, calc(100vw - 2 * var(--space-7)));
+  padding: var(--space-7);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+}
+
+.dialog-title {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dialog-field input {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+  font: inherit;
+}
+
+.dialog-hint {
+  margin: 0;
+  color: var(--color-text-dim);
+  font-size: var(--font-size-sm);
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.dialog-primary:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
 .track-header {
   position: sticky;
   right: 0;

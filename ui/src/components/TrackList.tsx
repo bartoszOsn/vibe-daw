@@ -13,6 +13,7 @@ import { ClipView } from "../arrangement/ClipView";
 import { type TrackDragHandlers, TrackHeader } from "../arrangement/TrackHeader";
 import { ClipEditingContext } from "../arrangement/useClipEditing";
 import type { NotesByClip } from "../arrangement/useClipNotes";
+import type { PeaksByClip } from "../arrangement/useClipPeaks";
 import type { TrackEditActions, TrackEditing } from "../arrangement/useTrackEditing";
 
 // Ableton-like palette (--track-palette-N in theme/tokens.css); a track's colour is derived from its id
@@ -126,10 +127,12 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
 const Lane = memo(function Lane({
   track,
   notes,
+  peaks,
   pixelsPerBeat,
 }: {
   track: Track;
   notes: NotesByClip;
+  peaks: PeaksByClip;
   pixelsPerBeat: number;
 }) {
   const editing = useContext(ClipEditingContext);
@@ -141,7 +144,13 @@ const Lane = memo(function Lane({
       onDoubleClick={editing === null ? undefined : (event) => editing.onLaneDoubleClick(event, track)}
     >
       {track.clips.map((clip) => (
-        <ClipView key={clip.id} clip={clip} notes={notes.get(clip.id)?.notes} pixelsPerBeat={pixelsPerBeat} />
+        <ClipView
+          key={clip.id}
+          clip={clip}
+          notes={notes.get(clip.id)?.notes}
+          peaks={peaks.get(clip.id)}
+          pixelsPerBeat={pixelsPerBeat}
+        />
       ))}
     </div>
   );
@@ -152,6 +161,7 @@ export const TrackList = memo(function TrackList({
   tracks,
   loaded,
   notes,
+  peaks,
   pixelsPerBeat,
   selectedTrackId,
   renamingTrackId,
@@ -161,6 +171,7 @@ export const TrackList = memo(function TrackList({
   tracks: readonly Track[];
   loaded: boolean;
   notes: NotesByClip;
+  peaks: PeaksByClip;
   pixelsPerBeat: number;
   selectedTrackId: string | null;
   renamingTrackId: string | null;
@@ -183,7 +194,7 @@ export const TrackList = memo(function TrackList({
             data-drop={marker?.row === index ? marker.edge : undefined}
             style={{ "--track-color": colorFor(track.id) } as CSSProperties}
           >
-            <Lane track={track} notes={notes} pixelsPerBeat={pixelsPerBeat} />
+            <Lane track={track} notes={notes} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
             <TrackHeader
               track={track}
               index={index}

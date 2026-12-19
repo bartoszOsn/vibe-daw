@@ -369,15 +369,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Dragging the loop brace from bar 1 to bar 3 sets the loop range 0–8 beats in `transport.get` (Playwright)
 
 ### T-033: Audio clips in the UI
-- Status: in_progress
+- Status: done
 - Depends: T-027, T-022, T-023
 - Attempts: 0/3
 - Milestone: M1
 - Description: Waveforms drawn from `clip.getPeaks`; "Import audio…" action on audio tracks (absolute path input in browser mode, native dialog via the T-035 bridge in the app); gain and fade handles on audio clips. Moving/resizing works as in T-028.
 - Acceptance:
-  - [ ] AC1: Importing a test WAV through the UI creates a clip in `project.get` and draws a non-empty waveform (Playwright + screenshot)
-  - [ ] AC2: Dragging the fade-in handle sets the fade length in `project.get` (Playwright)
-  - [ ] AC3: Screenshot of audio and MIDI clips side by side attached to the report (reviewer check)
+  - [x] AC1: Importing a test WAV through the UI creates a clip in `project.get` and draws a non-empty waveform (Playwright + screenshot)
+  - [x] AC2: Dragging the fade-in handle sets the fade length in `project.get` (Playwright)
+  - [x] AC3: Screenshot of audio and MIDI clips side by side attached to the report (reviewer check)
 
 ### T-034: Undo/redo and file operations in the UI
 - Status: in_progress

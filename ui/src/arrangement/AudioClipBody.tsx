@@ -1,0 +1,303 @@
+// Body of an audio clip in the arrangement (T-033): the waveform from clip.getPeaks, the fade curves, the
+// gain line, and (when editing is available) the fade-in, fade-out and gain handles.
+//
+// Rendering: SVG, like the MIDI note preview. The waveform is one filled envelope path per channel in a
+// bucket x band coordinate system stretched over the clip (preserveAspectRatio="none"), so zooming scales it
+// without rebuilding the path until a new resolution arrives. A canvas would need redrawing on every zoom
+// step and is harder to inspect in tests; at most 65536 points per clip keeps the paths small enough.
+//
+// Gestures: each handle drag shows a local preview and sends ONE command on release (clip.setFades or
+// clip.setGain = one undo step). The preview stays until the engine's next snapshot of the clip arrives (or
+// the command fails), so the handle does not jump back in between. The project itself only changes through
+// project.changed.
+import type { Clip } from "@vibe-daw/schema";
+import { type PointerEvent as ReactPointerEvent, useContext, useMemo, useRef, useState } from "react";
+import type { ClipPeaks } from "./useClipPeaks";
+import { ClipEditingContext } from "./useClipEditing";
+import {
+  clampFade,
+  draggedGain,
+  formatGain,
+  gainLineFraction,
+  peakAmplitude,
+  waveformPath,
+} from "./waveform";
+
+/** Gain change per pixel of vertical drag, and with Shift (fine). */
+const DB_PER_PIXEL = 0.5;
+const FINE_DB_PER_PIXEL = 0.1;
+/** Keeps fadeIn + fadeOut strictly within the clip length despite floating-point rounding. */
+const FADE_EPSILON = 1e-9;
+/**
+ * Narrowest clip (px) that shows the handles: two edge resize zones, two fade handles and room left to grab
+ * the clip itself. Narrower clips are edited by zooming in.
+ */
+const MIN_HANDLES_WIDTH_PX = 48;
+/** Fade handles stay clear of the clip's edge resize zones (T-028), which span the full clip height. */
+const HANDLE_INSET = "var(--size-clip-resize-handle)";
+
+function Waveform({ peaks, clipLength, gainDb }: { peaks: ClipPeaks; clipLength: number; gainDb: number }) {
+  const paths = useMemo(
+    () => peaks.channels.map((channel, band) => waveformPath(channel, band)),
+    [peaks.channels],
+  );
+  const amplitude = useMemo(() => peakAmplitude(peaks.channels), [peaks.channels]);
+  const bands = Math.max(1, peaks.channels.length);
+  // Peaks include the gain they were fetched with; a newer gain (dragged, or not fetched yet) is previewed
+  // by scaling each channel around its centre line.
+  const scale = 10 ** ((gainDb - peaks.gainDb) / 20);
+  // The last bucket may reach past the clip end, and older peaks (a resize in flight) may be shorter or
+  // longer than the clip: size the drawing by the beats it covers.
+  const coveredBeats = peaks.points / peaks.pointsPerBeat;
+  return (
+    <svg
+      className="clip-waveform"
+      viewBox={`0 0 ${String(Math.max(1, peaks.points))} ${String(bands)}`}
+      preserveAspectRatio="none"
+      style={{ width: `${String((coveredBeats / clipLength) * 100)}%` }}
+      aria-hidden="true"
+      data-testid="clip-waveform"
+      data-points={peaks.points}
+      data-points-per-beat={peaks.pointsPerBeat}
+      data-channels={peaks.channels.length}
+      data-peak={amplitude}
+    >
+      {paths.map((d, band) => {
+        const centre = String(band + 0.5);
+        return (
+          <path
+            key={band}
+            className="clip-waveform-path"
+            d={d}
+            transform={
+              scale === 1
+                ? undefined
+                : `translate(0 ${centre}) scale(1 ${String(scale)}) translate(0 -${centre})`
+            }
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+/** Fade-in and fade-out shading and curves (linear fades), in a beats x 0..1 coordinate system. */
+function Fades({ length, fadeIn, fadeOut }: { length: number; fadeIn: number; fadeOut: number }) {
+  if (fadeIn <= 0 && fadeOut <= 0) return null;
+  const l = String(length);
+  const fadeOutStart = String(length - fadeOut);
+  return (
+    <svg
+      className="clip-fades"
+      viewBox={`0 0 ${l} 1`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      data-testid="clip-fades"
+    >
+      {fadeIn > 0 ? (
+        <>
+          <path className="clip-fade-area" d={`M0 0H${String(fadeIn)}L0 1Z`} />
+          <path className="clip-fade-curve" data-testid="clip-fade-in-curve" d={`M0 1L${String(fadeIn)} 0`} />
+        </>
+      ) : null}
+      {fadeOut > 0 ? (
+        <>
+          <path className="clip-fade-area" d={`M${fadeOutStart} 0H${l}V1Z`} />
+          <path
+            className="clip-fade-curve"
+            data-testid="clip-fade-out-curve"
+            d={`M${fadeOutStart} 0L${l} 1`}
+          />
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
+type Handle = "fade-in" | "fade-out" | "gain";
+
+interface Values {
+  fadeIn: number;
+  fadeOut: number;
+  gainDb: number;
+}
+
+interface HandleDrag {
+  handle: Handle;
+  pointerId: number;
+  pressX: number;
+  pressY: number;
+  start: Values;
+}
+
+function handleOf(element: HTMLElement): Handle | null {
+  const handle = element.dataset["clipHandle"];
+  return handle === "fade-in" || handle === "fade-out" || handle === "gain" ? handle : null;
+}
+
+const sameValues = (a: Values, b: Values): boolean =>
+  a.fadeIn === b.fadeIn && a.fadeOut === b.fadeOut && a.gainDb === b.gainDb;
+
+export function AudioClipBody({
+  clip,
+  peaks,
+  pixelsPerBeat,
+}: {
+  clip: Clip;
+  peaks: ClipPeaks | undefined;
+  pixelsPerBeat: number;
+}) {
+  const editing = useContext(ClipEditingContext);
+  // Handles only on a selected clip (click it first, as the gain handle sits in the middle of the clip where
+  // a press would otherwise start a move) that is wide enough.
+  const showHandles =
+    editing !== null && editing.selected.has(clip.id) && clip.length * pixelsPerBeat >= MIN_HANDLES_WIDTH_PX;
+  const engineValues: Values = {
+    fadeIn: clip.fadeIn ?? 0,
+    fadeOut: clip.fadeOut ?? 0,
+    gainDb: clip.gainDb ?? 0,
+  };
+  // Values shown during a drag and until the engine's answer: only for the clip snapshot it started from.
+  const [preview, setPreview] = useState<{ values: Values; base: Clip } | null>(null);
+  const shown = preview !== null && preview.base === clip ? preview.values : engineValues;
+  const drag = useRef<HandleDrag | null>(null);
+  // The handle being dragged, for the gain read-out (state: refs are not read during render).
+  const [activeHandle, setActiveHandle] = useState<Handle | null>(null);
+
+  const valuesFor = (current: HandleDrag, event: ReactPointerEvent): Values => {
+    const { start } = current;
+    const deltaBeats = (event.clientX - current.pressX) / pixelsPerBeat;
+    if (current.handle === "fade-in") {
+      return {
+        ...start,
+        fadeIn: clampFade(start.fadeIn + deltaBeats, clip.length - FADE_EPSILON, start.fadeOut),
+      };
+    }
+    if (current.handle === "fade-out") {
+      return {
+        ...start,
+        fadeOut: clampFade(start.fadeOut - deltaBeats, clip.length - FADE_EPSILON, start.fadeIn),
+      };
+    }
+    const dbPerPixel = event.shiftKey ? FINE_DB_PER_PIXEL : DB_PER_PIXEL;
+    return { ...start, gainDb: draggedGain(start.gainDb, event.clientY - current.pressY, dbPerPixel) };
+  };
+
+  const send = (values: Values, handle: Handle): void => {
+    if (editing === null) return;
+    setPreview({ values, base: clip });
+    const result =
+      handle === "gain"
+        ? editing.setGain(clip.id, values.gainDb)
+        : editing.setFades(
+            clip.id,
+            handle === "fade-in" ? { fadeIn: values.fadeIn } : { fadeOut: values.fadeOut },
+          );
+    void result.then((ok) => {
+      if (!ok) setPreview(null);
+    });
+  };
+
+  // One set of handlers for the three handles; the handle is identified by its data-clip-handle attribute.
+  const handleEvents = {
+    "aria-hidden": true,
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      // The handle owns this press: the clip must not start a move and the lane must not clear the selection.
+      event.stopPropagation();
+      const handle = handleOf(event.currentTarget);
+      if (event.button !== 0 || editing === null || handle === null) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = {
+        handle,
+        pointerId: event.pointerId,
+        pressX: event.clientX,
+        pressY: event.clientY,
+        start: shown,
+      };
+      setPreview({ values: shown, base: clip });
+      setActiveHandle(handle);
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+      const current = drag.current;
+      if (current === null || current.pointerId !== event.pointerId) return;
+      setPreview({ values: valuesFor(current, event), base: clip });
+    },
+    onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+      const current = drag.current;
+      if (current === null || current.pointerId !== event.pointerId) return;
+      drag.current = null;
+      setActiveHandle(null);
+      const values = valuesFor(current, event);
+      if (sameValues(values, engineValues)) setPreview(null);
+      else send(values, current.handle);
+    },
+    onLostPointerCapture: () => {
+      if (drag.current === null) return;
+      drag.current = null;
+      setActiveHandle(null);
+      setPreview(null);
+    },
+    onDoubleClick: (event: { stopPropagation(): void }) => event.stopPropagation(),
+  };
+
+  const fadeInPercent = (shown.fadeIn / clip.length) * 100;
+  const fadeOutPercent = (shown.fadeOut / clip.length) * 100;
+  const gainPercent = gainLineFraction(shown.gainDb) * 100;
+  const gainText = formatGain(shown.gainDb);
+
+  return (
+    <div
+      className="clip-audio"
+      data-testid="clip-audio"
+      data-fade-in={shown.fadeIn}
+      data-fade-out={shown.fadeOut}
+      data-gain-db={shown.gainDb}
+    >
+      {peaks === undefined ? (
+        <span className="clip-audio-placeholder">Audio</span>
+      ) : (
+        <Waveform peaks={peaks} clipLength={clip.length} gainDb={shown.gainDb} />
+      )}
+      <Fades length={clip.length} fadeIn={shown.fadeIn} fadeOut={shown.fadeOut} />
+      <div className="clip-gain-line" style={{ top: `${String(gainPercent)}%` }} aria-hidden="true" />
+      {!showHandles ? null : (
+        <>
+          <div
+            className="clip-fade-handle clip-fade-in-handle"
+            data-testid="clip-fade-in-handle"
+            title={`Fade in: ${shown.fadeIn.toFixed(2)} beats`}
+            style={{
+              left: `clamp(${HANDLE_INSET}, calc(${String(fadeInPercent)}% - var(--size-clip-handle) / 2), calc(100% - ${HANDLE_INSET} - var(--size-clip-handle)))`,
+            }}
+            data-clip-handle="fade-in"
+            {...handleEvents}
+          />
+          <div
+            className="clip-fade-handle clip-fade-out-handle"
+            data-testid="clip-fade-out-handle"
+            title={`Fade out: ${shown.fadeOut.toFixed(2)} beats`}
+            style={{
+              right: `clamp(${HANDLE_INSET}, calc(${String(fadeOutPercent)}% - var(--size-clip-handle) / 2), calc(100% - ${HANDLE_INSET} - var(--size-clip-handle)))`,
+            }}
+            data-clip-handle="fade-out"
+            {...handleEvents}
+          />
+          <div
+            className="clip-gain-handle"
+            data-testid="clip-gain-handle"
+            title={`Clip gain: ${gainText} (drag up/down, Shift for fine, double-click for 0 dB)`}
+            style={{ top: `${String(gainPercent)}%` }}
+            data-clip-handle="gain"
+            {...handleEvents}
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              if (shown.gainDb !== 0) send({ ...shown, gainDb: 0 }, "gain");
+            }}
+          />
+          {activeHandle === "gain" ? <span className="clip-gain-label">{gainText}</span> : null}
+        </>
+      )}
+    </div>
+  );
+}
