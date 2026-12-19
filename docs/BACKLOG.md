@@ -1007,11 +1007,11 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: An export error is shown to the user (Playwright)
 
 ### T-086: Autosave and crash recovery
-- Status: needs_decision
+- Status: todo
 - Depends: T-008, T-079
 - Attempts: 0/3
 - Milestone: M4
-- Description: PRD §8 "project saves automatically and work is not lost after a plugin crash" (assumption pending PM Q1, ADR-008). Proposed: periodic autosave (default every 2 min and after N commands) to a recovery file in the project folder (or temp for unsaved projects); on startup offer recovery. Plugin crash isolation (out-of-process plugins) is not included: it needs an architecture change and a PM decision.
+- Description: PRD §8 "project saves automatically and work is not lost after a plugin crash" (confirmed by the PM, Q1/Q3, ADR-034). Proposed: periodic autosave (default every 2 min and after N commands) to a recovery file in the project folder (or temp for unsaved projects); on startup offer recovery. Plugin crash isolation (out-of-process plugins) is post-MVP (PM Q3, ADR-034); in the MVP, autosave plus out-of-process plugin scanning (T-039) cover plugin crashes.
 - Acceptance:
   - [ ] AC1: After killing the engine process (SIGKILL) 2 min + 5 s after the last edit, restarting offers recovery and restores `project.get` (integration test)
   - [ ] AC2: Autosave never overwrites the user's saved Edit file (Catch2)
