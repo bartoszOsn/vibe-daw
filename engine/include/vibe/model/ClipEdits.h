@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vibe::model
 {
@@ -34,4 +35,11 @@ tracktion::MidiClip::Ptr duplicateMidiClip (tracktion::MidiClip& source, trackti
     from `beat` to the old end receives the notes that start at or after the split (rebased, new ids); notes
     crossing the split are shortened to end at it. Returns the new clip, or nullptr if Tracktion refused. */
 tracktion::MidiClip::Ptr splitMidiClip (tracktion::MidiClip& clip, double beat);
+
+/** Moves the clip's start to the song position `startBeats` (before its end) while its end and every note's song
+    position stay put: all notes, including those hidden at or after the clip end, are rebased by the change; notes
+    that would then start before the clip start (also notes crossing it) are removed, as in splitMidiClip. Returns
+    the ids of the removed notes (notes.list order). The clip's content offset is not used (Vibe keeps it at 0, so
+    notes.list starts stay relative to the clip start). */
+std::vector<std::string> setMidiClipStart (tracktion::MidiClip& clip, double startBeats);
 } // namespace vibe::model

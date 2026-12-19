@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030 done).
-- In progress: T-028
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028 done).
+- In progress: T-031
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: finish M1 (T-028, T-031, T-033, T-034, T-035, T-025, T-036, T-037, T-094, T-095), then STOP: PM tests M1 manually before M2 starts.
+- Next step: finish M1 (T-031, T-033, T-034, T-035, T-025, T-036, T-037, T-094, T-095), then STOP: PM tests M1 manually before M2 starts.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -36,6 +36,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-028 done: clip editing gestures, edit.batch, clip.setStart (ADR-047). Note: `T-016 transport RPC integration (AC1)` failed once under parallel ctest load on Linux (passed on rerun); investigating.
 - 2026-12-19 — T-030 done: piano roll view (ADR-046). PM asked to stop after M1 for manual testing before M2.
 - 2026-12-19 — T-032 done: transport bar, loop strip, playhead (ADR-045); follow-up T-095.
 - 2026-12-19 — T-029 done: track headers with add/rename/delete/reorder (ADR-044).

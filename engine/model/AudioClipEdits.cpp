@@ -134,4 +134,16 @@ tracktion::WaveAudioClip::Ptr splitAudioClip (tracktion::WaveAudioClip& clip, do
 
     return insertAudioCopy (state, *track, clip, secondPosition);
 }
+
+void setAudioClipStart (tracktion::WaveAudioClip& clip, double startBeats)
+{
+    const auto beatsPerSecond = beatsPerSecondAt (clip);
+    const auto delta = startBeats - clipSpan (clip).start;
+    const auto offset = std::max (0.0, offsetBeats (clip) + delta);
+
+    auto position = clip.getPosition();
+    position.time = position.time.withStart (beatsToTime (clip.edit, startBeats));
+    position.offset = tracktion::TimeDuration::fromSeconds (offset / beatsPerSecond);
+    clip.setPosition (position);
+}
 } // namespace vibe::model

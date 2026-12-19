@@ -152,3 +152,17 @@ export function snapBeat(beat: number, step: number): number {
   if (step <= 0) return Math.max(0, beat);
   return Math.max(0, Math.round(beat / step) * step);
 }
+
+/** Finest snap step for clip edits: a sixteenth note. */
+export const MIN_EDIT_SNAP_BEATS = 0.25;
+
+/**
+ * Snap step in beats for clip edits (move, resize, create, split position): the timeline snap step
+ * (snapStepBeats), halved while the halves are still at least MIN_LINE_PX apart, down to a sixteenth note
+ * (an adaptive grid like Ableton's). E.g. 4/4 at 16 px/beat snaps to 1/8 notes, from 32 px/beat to 1/16.
+ */
+export function editSnapStepBeats(signature: TimeSignature, pixelsPerBeat: number): number {
+  let step = snapStepBeats(signature, pixelsPerBeat);
+  while (step / 2 >= MIN_EDIT_SNAP_BEATS && (step / 2) * pixelsPerBeat >= MIN_LINE_PX) step /= 2;
+  return step;
+}

@@ -79,6 +79,8 @@ struct CommandSpec
     - Non-undoable commands also start a fresh transaction, so they can never merge changes into the
       previous command's undo step. If a non-undoable handler records undo actions anyway, its changes
       are reverted and the command fails with `internal_error` (a handler bug).
+    - edit.batch runs a list of undoable commands inside its own single transaction (one undo step);
+      the first failure rolls back the whole batch and is reported with data.index / data.method.
     - dispatch() never throws: every failure is returned as a structured CommandError.
 
     Threading: construct, dispatch and destroy on the JUCE message thread only. Must be destroyed
@@ -149,6 +151,8 @@ private:
     CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
                               const std::function<void()>& rollBackOnFailure);
+    /** edit.batch (T-028): runs undoable commands in the caller's undo transaction, all-or-nothing. */
+    nlohmann::json runBatch (CommandContext& context, const nlohmann::json& params);
 
     /** Undo history shape when the last command finished; compared when the next one starts to detect
         undo actions recorded in between (asynchronous Edit changes). */

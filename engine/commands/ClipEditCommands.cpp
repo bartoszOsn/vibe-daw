@@ -77,6 +77,41 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
             return schema::ClipSplitResult{model::toSchemaClip (clip), model::toSchemaClip (*second)};
         });
 
+    dispatcher.registerHandler<sc::ClipSetStart> (
+        [] (CommandContext& context, const schema::ClipSetStartParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio
+            auto& track = requireTrackOf (clip);
+
+            const auto reported = model::toSchemaClip (clip);
+            const auto end = reported.start + reported.length;
+            // The schema minimum (0) is checked again so the model never sees another value (also rejects NaN).
+            if (!(params.start >= 0.0))
+                throw invalidParam ("params.start", "must be >= 0");
+            if (!(params.start < end - model::clipOverlapTolerance))
+                throw invalidParam ("params.start", "must be less than the clip end (beat " + beatText (end) + ")");
+            if (params.start == reported.start)
+                return schema::ClipSetStartResult{reported, {}}; // no change, no undo step
+
+            const auto span = model::clipSpan (clip);
+            requireFreeSpan (track, {params.start, span.end}, &clip, "params.start");
+
+            if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip))
+            {
+                const auto offset = model::offsetBeats (*audioClip) + (params.start - span.start);
+                if (offset < -model::clipOverlapTolerance)
+                    throw invalidParam ("params.start", "an audio clip cannot start before the beginning of its file "
+                                                        "(earliest start: beat " +
+                                                            beatText (reported.start - *reported.offset) + ")");
+                model::setAudioClipStart (*audioClip, params.start);
+                return schema::ClipSetStartResult{model::toSchemaClip (clip), {}};
+            }
+
+            auto removed = model::setMidiClipStart (dynamic_cast<tracktion::MidiClip&> (clip), params.start);
+            return schema::ClipSetStartResult{model::toSchemaClip (clip), std::move (removed)};
+        });
+
     dispatcher.registerHandler<sc::ClipUpdate> (
         [] (CommandContext& context, const schema::ClipUpdateParams& params)
         {

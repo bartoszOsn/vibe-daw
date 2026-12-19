@@ -392,6 +392,43 @@ class RpcServerTests(unittest.TestCase):
         self.assertEqual(track_names(), ["One", "Two"])
         self.assertEqual(result("edit.redo"), {"applied": False})
 
+    def test_t028_edit_batch_is_one_undo_step_with_one_notification(self) -> None:
+        sender = self.connect()
+        observer = self.observer()
+        batch = {
+            "label": "Make tracks",
+            "commands": [
+                {"method": "track.create", "params": {"kind": "midi", "name": "One"}},
+                {"method": "track.create", "params": {"kind": "audio", "name": "Two"}},
+            ],
+        }
+        response = sender.call("edit.batch", batch)
+        self.assertIn("result", response, response)
+        results = response["result"]["results"]
+        self.assertEqual([r["track"]["name"] for r in results], ["One", "Two"])
+
+        n = observer.recv_json()
+        self.assertEqual(n["params"]["cause"], "edit.batch")
+        self.assertEqual([t["name"] for t in n["params"]["project"]["tracks"]], ["One", "Two"])
+        observer.expect_nothing(QUIET_S)  # exactly one project.changed for the whole batch
+        time.sleep(0.1)
+
+        self.assertEqual(sender.call("edit.undo")["result"], {"applied": True, "description": "Make tracks"})
+        self.assertEqual(sender.call("project.get")["result"]["tracks"], [])
+        self.assertEqual(sender.call("edit.undo")["result"], {"applied": False})
+
+        # A failing entry rolls everything back, names its index and sends no notification.
+        for _ in range(2):  # both edit.undo calls above (edit.undo always notifies)
+            self.assertEqual(observer.recv_json()["params"]["cause"], "edit.undo")
+        failing = {"commands": [batch["commands"][0], {"method": "track.delete", "params": {"trackId": "nope"}}]}
+        error = sender.call("edit.batch", failing)["error"]
+        self.assertEqual(error["code"], -32007)
+        self.assertEqual(error["data"]["code"], "track_not_found")
+        self.assertEqual((error["data"]["index"], error["data"]["method"]), (1, "track.delete"))
+        self.assertEqual(sender.call("project.get")["result"]["tracks"], [])
+        observer.expect_nothing(QUIET_S)
+
+
     def test_ac3_mutating_notification_request_also_notifies(self) -> None:
         sender = self.connect()
         observer = self.observer()

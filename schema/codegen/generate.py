@@ -107,7 +107,13 @@ class ObjectType:
     description: str | None = None
 
 
-TypeRef = Scalar | ArrayType | EnumType | ObjectType
+@dataclass
+class JsonObject:
+    """Free-form JSON object (``{"type": "object", "additionalProperties": true}`` without ``properties``):
+    any object is accepted and kept as is. C++ ``nlohmann::json``, TypeScript ``object``."""
+
+
+TypeRef = Scalar | ArrayType | EnumType | ObjectType | JsonObject
 
 
 @dataclass
@@ -285,6 +291,12 @@ class Parser:
             t = EnumType(name, list(values), description)
             self._register(t, where)
             return t
+
+        if typ == "object" and "properties" not in node and node.get("additionalProperties") is True:
+            if named_only or "title" in node:
+                raise SchemaError(f"{where}: a free-form object (additionalProperties: true, no properties) "
+                                  "cannot be a named type")
+            return JsonObject()
 
         if typ == "object":
             props = node.get("properties", {})
@@ -465,6 +477,8 @@ def cpp_type(t: TypeRef) -> str:
         return {"string": "std::string", "number": "double", "integer": "std::int64_t", "boolean": "bool"}[t.kind]
     if isinstance(t, ArrayType):
         return f"std::vector<{cpp_type(t.item)}>"
+    if isinstance(t, JsonObject):
+        return "nlohmann::json"
     return t.name
 
 
@@ -551,6 +565,8 @@ def generate_cpp_header(model: Model) -> str:
                 ctype = cpp_type(f.type)
                 if f.required:
                     init = "{}" if isinstance(f.type, EnumType) or (isinstance(f.type, Scalar) and f.type.kind != "string") else ""
+                    if isinstance(f.type, JsonObject):
+                        init = " = nlohmann::json::object()"
                     out.append(f"    {ctype} {cpp_identifier(f.name)}{init};")
                 else:
                     out.append(f"    std::optional<{ctype}> {cpp_identifier(f.name)};")
@@ -691,6 +707,14 @@ def generate_cpp_source(model: Model) -> str:
         "    if (! j.is_boolean())",
         '        fail (where, "expected a boolean");',
         "    out = j.get<bool>();",
+        "}",
+        "",
+        "/** Free-form object: any JSON object, kept as is. */",
+        "[[maybe_unused]] void read (const json& j, json& out, const std::string& where)",
+        "{",
+        "    if (! j.is_object())",
+        '        fail (where, "expected an object");',
+        "    out = j;",
         "}",
         "",
     ]
@@ -860,6 +884,10 @@ class SampleWriter:
             return f"{t.name}::{cpp_identifier(t.values[self._next() % len(t.values)])}"
         if isinstance(t, ObjectType):
             return f"{'full' if full else 'minimal'}<{t.name}>()"
+        if isinstance(t, JsonObject):
+            if not full:
+                return "nlohmann::json::object()"
+            return f"nlohmann::json {{{{{cpp_string(label)}, {self._next()}}}}}"
         if not full:
             return "{}"
         items = ", ".join(self.value(t.item, label, full) for _ in range(2))
@@ -910,6 +938,8 @@ def ts_type(t: TypeRef) -> str:
     if isinstance(t, ArrayType):
         inner = ts_type(t.item)
         return f"readonly {inner}[]" if re.match(r"^[A-Za-z]+$", inner) else f"ReadonlyArray<{inner}>"
+    if isinstance(t, JsonObject):
+        return "object"
     return t.name
 
 

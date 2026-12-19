@@ -509,7 +509,9 @@ button:disabled {
   background-color: var(--color-lane);
   background-image:
     repeating-linear-gradient(to right, var(--color-grid) 0 1px, transparent 1px var(--grid-major)),
-    repeating-linear-gradient(to right, var(--color-grid-minor) 0 1px, transparent 1px var(--grid-minor));
+    repeating-linear-gradient(to right, var(--color-grid-minor) 0 1px, transparent 1px var(--grid-minor)),
+    repeating-linear-gradient(to right, var(--color-grid-fine) 0 1px, transparent 1px var(--grid-fine));
+  user-select: none;
 }
 
 .track:nth-child(even) .lane {
@@ -533,6 +535,55 @@ button:disabled {
 
 .clip[data-muted="true"] {
   opacity: 0.45;
+}
+
+/* Clip editing (T-028): selection outline, dimmed source while dragged, edge resize handles, ghosts */
+.clip {
+  cursor: grab;
+}
+
+.clip[data-selected="true"] {
+  border-color: var(--color-clip-selected);
+  box-shadow: inset 0 0 0 1px var(--color-clip-selected);
+}
+
+.clip[data-drag-source] {
+  opacity: 0.35;
+}
+
+.clip-resize-start,
+.clip-resize-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* At most a quarter of the clip each, so a narrow clip keeps a part in the middle that moves it. */
+  width: min(var(--size-clip-resize-handle), 25%);
+  cursor: ew-resize;
+}
+
+.clip-resize-start {
+  left: 0;
+}
+
+.clip-resize-end {
+  right: 0;
+}
+
+.clip-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.clip-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px dashed var(--color-clip-selected);
+  border-radius: var(--radius-sm);
+  background: var(--color-clip-ghost-body);
 }
 
 .clip-title {

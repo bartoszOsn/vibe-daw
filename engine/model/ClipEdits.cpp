@@ -159,4 +159,44 @@ tracktion::MidiClip::Ptr splitMidiClip (tracktion::MidiClip& clip, double beat)
 
     return insertCopy (state, *track, clip, splitTime, originalEnd, {});
 }
+
+std::vector<std::string> setMidiClipStart (tracktion::MidiClip& clip, double startBeats)
+{
+    auto* undoManager = &clip.edit.getUndoManager();
+    // The change in note coordinates. Notes are classified with the same tolerance as in splitMidiClip: a note
+    // starting within it of the new start is kept (at 0), and rebased starts are rounded like reported beats, so
+    // extending and trimming back restores the original note starts exactly.
+    constexpr double tolerance = clipOverlapTolerance;
+    const auto delta = startBeats - roundBeats (clipSpan (clip).start);
+
+    std::vector<std::string> removedIds;
+    std::vector<juce::ValueTree> removed;
+    std::vector<std::pair<tracktion::MidiNote*, double>> shifted;
+    for (const auto& listed : noteList (clip))
+    {
+        auto* note = findNote (clip, listed.id);
+        if (note == nullptr)
+            continue;
+        if (listed.start < delta - tolerance)
+        {
+            removedIds.push_back (listed.id);
+            removed.push_back (note->state);
+            continue;
+        }
+        const auto rebased = roundBeats (listed.start - delta);
+        shifted.emplace_back (note, rebased < tolerance ? 0.0 : rebased);
+    }
+
+    for (const auto& [note, start] : shifted)
+        if (start != note->getStartBeat().inBeats())
+            note->setStartAndLength (tracktion::BeatPosition::fromBeats (start), note->getLengthBeats(), undoManager);
+    auto& sequenceState = clip.getSequence().state;
+    for (auto& state : removed)
+        sequenceState.removeChild (state, undoManager);
+
+    auto position = clip.getPosition();
+    position.time = position.time.withStart (beatsToTime (clip.edit, startBeats));
+    clip.setPosition (position);
+    return removedIds;
+}
 } // namespace vibe::model

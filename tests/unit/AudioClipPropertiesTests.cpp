@@ -621,3 +621,76 @@ TEST_CASE ("T-022 after save as, live playback reads the audio files in the new 
     CHECK (waitFor ([&] { return readerFor (second, audioFile); }));
     call (dispatcher, "transport.stop");
 }
+
+TEST_CASE ("T-028 clip.setStart on an audio clip keeps the audio at its song position", "[audio-clip][set-start]")
+{
+    Fixture f;
+    const auto source = rampedSine(); // 0.25 s = 0.5 beat at 120 BPM
+    const auto clip = f.import (f.writeSource ("ramp.wav", source), 1);
+    const auto clipId = clip.at ("id");
+
+    // Trim: the left edge moves right by 0.25 beat (6000 samples); the end and the audio stay where they are.
+    const auto trimmed = f.run ("clip.setStart", {{"clipId", clipId}, {"start", 1.25}});
+    CHECK (trimmed.at ("removedNoteIds").empty());
+    CHECK (juce::exactlyEqual (number (trimmed.at ("clip").at ("start")), 1.25));
+    CHECK (juce::exactlyEqual (number (trimmed.at ("clip").at ("length")), 0.25));
+    CHECK (juce::exactlyEqual (number (trimmed.at ("clip").at ("offset")), 0.25));
+    // Beat 1 = sample 24000: silence until the new start, then source 6000..12000.
+    auto rendered = f.render (0.0, 1.0, "set-start-trim");
+    CHECK (peakOf (rendered, 0, 30000) < 1.0e-6f);
+    CHECK (maxDiffFromSource (rendered, 30000, source, 6000, 6000) < sampleTolerance);
+    CHECK (peakOf (rendered, 36000, rendered.getNumSamples() - 36000) < 1.0e-6f);
+
+    // Extend: back by 0.125 beat (3000 samples), revealing source 3000..6000 at its old song position.
+    const auto beforeExtend = f.projectJson();
+    const auto extended = f.run ("clip.setStart", {{"clipId", clipId}, {"start", 1.125}}).at ("clip");
+    CHECK (juce::exactlyEqual (number (extended.at ("start")), 1.125));
+    CHECK (juce::exactlyEqual (number (extended.at ("length")), 0.375));
+    CHECK (juce::exactlyEqual (number (extended.at ("offset")), 0.125));
+    rendered = f.render (0.0, 1.0, "set-start-extend");
+    CHECK (peakOf (rendered, 0, 27000) < 1.0e-6f);
+    CHECK (maxDiffFromSource (rendered, 27000, source, 3000, 9000) < sampleTolerance);
+
+    // One undo step.
+    f.run ("edit.undo", json::object());
+    CHECK (f.projectJson() == beforeExtend);
+    f.run ("edit.redo", json::object());
+
+    // The clip cannot start before the beginning of its file (beat 1 here).
+    const auto before = f.projectJson();
+    const auto steps = f.undoSteps();
+    const auto result = callExpectingError (f.dispatcher, "clip.setStart", {{"clipId", clipId}, {"start", 0.9}},
+                                            ErrorCode::invalidParams);
+    CHECK (result.error().data.at ("path") == "params.start");
+    CHECK (f.projectJson() == before);
+    CHECK (f.undoSteps() == steps);
+
+    // Extending exactly to the file start works (offset 0).
+    const auto full = f.run ("clip.setStart", {{"clipId", clipId}, {"start", 1}}).at ("clip");
+    CHECK (juce::exactlyEqual (number (full.at ("offset")), 0.0));
+    CHECK (juce::exactlyEqual (number (full.at ("length")), 0.5));
+}
+
+TEST_CASE ("T-028 clip.setStart handles audio fades like clip.resize", "[audio-clip][set-start]")
+{
+    Fixture f;
+    const auto file = f.writeSource ("ramp.wav", rampedSine());
+    const auto a = f.import (file, 0).at ("id");
+    const auto b = f.import (file, 0, f.audio2).at ("id");
+    for (const auto& id : {a, b})
+        f.run ("clip.setFades", {{"clipId", id}, {"fadeIn", 0.125}, {"fadeOut", 0.125}});
+
+    // Both clips become 0.125 beat long: a by its left edge, b by its right edge. The fades (0.25 beat in total) no
+    // longer fit and shrink proportionally in both cases.
+    const auto trimmed = f.run ("clip.setStart", {{"clipId", a}, {"start", 0.375}}).at ("clip");
+    const auto resized = f.run ("clip.resize", {{"clipId", b}, {"length", 0.125}}).at ("clip");
+    CHECK (juce::exactlyEqual (number (trimmed.at ("length")), 0.125));
+    CHECK (trimmed.at ("fadeIn") == resized.at ("fadeIn"));
+    CHECK (trimmed.at ("fadeOut") == resized.at ("fadeOut"));
+    CHECK (number (trimmed.at ("fadeIn")) + number (trimmed.at ("fadeOut")) <= 0.125 + 1.0e-9);
+
+    // Extending again: the stored fades fit and are reported unchanged, as after clip.resize back.
+    const auto extended = f.run ("clip.setStart", {{"clipId", a}, {"start", 0}}).at ("clip");
+    CHECK (juce::exactlyEqual (number (extended.at ("fadeIn")), 0.125));
+    CHECK (juce::exactlyEqual (number (extended.at ("fadeOut")), 0.125));
+}

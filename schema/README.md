@@ -58,6 +58,9 @@ added later as an additional optional field.
 `enum` (strings), `$ref` (relative file path, no fragments; `description` may sit next to it),
 `minimum`/`maximum` (number/integer fields, enforced when parsing), `title`, `description`,
 `default`/`examples` (documentation only — handlers apply defaults). Anything else is an error.
+A property `{"type": "object", "additionalProperties": true}` without `properties` (and without `title`) is a
+free-form object: any JSON object is accepted and kept as is (C++ `nlohmann::json`, TypeScript `object`);
+`edit.batch` uses it for the params and results of the commands it runs.
 
 Naming: params/result types are `<Command>Params` / `<Command>Result` (`project.get` →
 `ProjectGetParams`); inline nested objects and enums are `<Parent><Property>` unless they set `title`;

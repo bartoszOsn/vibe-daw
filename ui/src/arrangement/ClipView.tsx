@@ -1,5 +1,6 @@
 import type { Clip, Note } from "@vibe-daw/schema";
-import { type CSSProperties, memo } from "react";
+import { type CSSProperties, memo, useContext } from "react";
+import { ClipEditingContext } from "./useClipEditing";
 
 /** Smallest pitch range shown in a note preview, so a few notes do not fill the whole clip height. */
 const MIN_PREVIEW_PITCHES = 12;
@@ -49,6 +50,8 @@ function NotePreview({ notes, length }: { notes: readonly Note[]; length: number
  * A clip in its lane: positioned in CSS px from the song start (left = start x zoom, width = length x zoom),
  * coloured with Clip.color. MIDI clips show a note preview; audio clips a placeholder until waveforms exist.
  * Position and size are also exposed as data attributes (beats) for tests and tools.
+ * With a ClipEditingContext (T-028) the clip can be selected, dragged and resized by
+ * either edge.
  */
 export const ClipView = memo(function ClipView({
   clip,
@@ -65,11 +68,13 @@ export const ClipView = memo(function ClipView({
     // Clip colour is project data from the engine, not a theme value.
     "--clip-color": clip.color,
   } as CSSProperties;
+  const editing = useContext(ClipEditingContext);
+  const selected = editing?.selected.has(clip.id) ?? false;
   return (
     <div
       className="clip"
       role="img"
-      aria-label={`${clip.name} (${clip.kind} clip)`}
+      aria-label={`${clip.name} (${clip.kind} clip)${selected ? ", selected" : ""}`}
       title={clip.name}
       style={style}
       data-testid="clip"
@@ -78,6 +83,9 @@ export const ClipView = memo(function ClipView({
       data-start={clip.start}
       data-length={clip.length}
       data-muted={clip.muted}
+      data-selected={selected}
+      data-drag-source={editing?.dragged.has(clip.id) === true || undefined}
+      onPointerDown={editing === null ? undefined : (event) => editing.onClipPointerDown(event, clip)}
     >
       <div className="clip-title">{clip.name}</div>
       <div className="clip-body">
@@ -87,6 +95,22 @@ export const ClipView = memo(function ClipView({
           <span className="clip-audio-placeholder">Audio</span>
         )}
       </div>
+      {editing === null ? null : (
+        <>
+          <div
+            className="clip-resize-start"
+            data-clip-resize="start"
+            data-testid="clip-resize-start"
+            aria-hidden="true"
+          />
+          <div
+            className="clip-resize-end"
+            data-clip-resize="end"
+            data-testid="clip-resize-end"
+            aria-hidden="true"
+          />
+        </>
+      )}
     </div>
   );
 });

@@ -80,6 +80,23 @@ describe("MCP server against a headless engine", () => {
     expect(project.tracks).toContainEqual(created.track);
   });
 
+  it("T-028 batch_edit runs several commands as one undo step", async () => {
+    const before = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
+    const batch = (await call(mcp(), "batch_edit", {
+      label: "Rhythm section",
+      commands: [
+        { method: "track.create", params: { kind: "midi", name: "Drums" } },
+        { method: "track.create", params: { kind: "audio", name: "Loop" } },
+      ],
+    })) as { results: { track: Track }[] };
+    expect(batch.results.map((result) => result.track.name)).toEqual(["Drums", "Loop"]);
+    const after = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
+    expect(after.tracks).toHaveLength(before.tracks.length + 2);
+
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "Rhythm section" });
+    expect(await call(mcp(), "list_tracks")).toEqual(before);
+  });
+
   it("T-010 AC2 tools/list contains exactly the schema commands marked mcp: true", async () => {
     const { tools } = await mcp().client.listTools();
     const names = tools.map((tool) => tool.name).sort();

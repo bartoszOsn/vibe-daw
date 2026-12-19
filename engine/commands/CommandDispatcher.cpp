@@ -34,6 +34,9 @@ CommandError invalidParamsFromSchemaError (const std::string& what)
     return CommandError{ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}}};
 }
 
+/** Most commands one edit.batch may contain (T-028). */
+constexpr std::size_t maxBatchCommands = 256;
+
 /** T-024: refusal of a mutating command for a caller with AccessLevel::read. */
 CommandResult permissionDenied (std::string_view method)
 {
@@ -125,6 +128,13 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerRenderCommands (*this); // T-089
 
     registerAudioClipCommands (*this); // T-021
+
+    // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
+    [[maybe_unused]] const bool added = addHandler (
+        CommandSpec{std::string (schema::commands::EditBatch::name), schema::commands::EditBatch::undoable,
+                    ProjectRequirement::required, schema::commands::EditBatch::mutates},
+        [this] (CommandContext& context, const nlohmann::json& params) { return runBatch (context, params); });
+    jassert (added);
 }
 
 CommandDispatcher::~CommandDispatcher()
@@ -309,6 +319,79 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
     }
 
     return result;
+}
+
+nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohmann::json& params)
+{
+    // Runs inside edit.batch's own undo transaction (runInTransaction). Sub-commands call their handlers
+    // directly, without starting transactions, so everything they record is one undo step; any failure is
+    // rethrown, and runHandler() then rolls back the whole transaction.
+    const auto batch = params.get<schema::EditBatchParams>();
+
+    if (batch.commands.size() > maxBatchCommands)
+        throw CommandFailure (ErrorCode::limitExceeded,
+                              "params.commands: at most " + std::to_string (maxBatchCommands) +
+                                  " commands per batch, got " + std::to_string (batch.commands.size()),
+                              nlohmann::json{{"path", "params.commands"}, {"limit", maxBatchCommands}});
+
+    // Check every entry before running anything.
+    std::vector<const Entry*> entries;
+    entries.reserve (batch.commands.size());
+    for (std::size_t index = 0; index < batch.commands.size(); ++index)
+    {
+        const auto& method = batch.commands[index].method;
+        const auto path = "params.commands[" + std::to_string (index) + "].method";
+        const auto it = handlers.find (method);
+        if (it == handlers.end())
+            throw CommandFailure (ErrorCode::unknownCommand, path + ": unknown command " + method,
+                                  nlohmann::json{{"index", index}, {"method", method}, {"path", path}});
+
+        const auto& spec = it->second.spec;
+        if (!spec.undoable || spec.name == schema::commands::EditBatch::name)
+            throw CommandFailure (ErrorCode::invalidParams,
+                                  path + ": " + method +
+                                      " cannot be batched (only undoable commands other than edit.batch can)",
+                                  nlohmann::json{{"index", index}, {"method", method}, {"path", path}});
+        entries.push_back (&it->second);
+    }
+
+    auto& project = context.requireProject();
+    project.undoManager().setCurrentTransactionName (
+        juce::String (batch.label.value_or (std::string (schema::commands::EditBatch::name))));
+
+    schema::EditBatchResult result;
+    result.results.reserve (entries.size());
+    for (std::size_t index = 0; index < entries.size(); ++index)
+    {
+        const auto& entry = *entries[index];
+        const auto& subParams = batch.commands[index].params;
+        auto subResult = runHandler (entry, subParams.value_or (nlohmann::json::object()), {});
+
+        if (!subResult.ok())
+        {
+            const auto& error = subResult.error();
+            nlohmann::json data = nlohmann::json::object();
+            if (error.data.is_object())
+                data = error.data;
+            else if (!error.data.is_null())
+                data["details"] = error.data;
+            // A path inside the entry's params is reported relative to the batch params.
+            const auto prefix = "params.commands[" + std::to_string (index) + "].";
+            if (const auto path = data.find ("path"); path != data.end() && path->is_string())
+                *path = prefix + path->get<std::string>();
+            data["index"] = index;
+            data["method"] = entry.spec.name;
+            throw CommandFailure (
+                error.code, "commands[" + std::to_string (index) + "] (" + entry.spec.name + "): " + error.message,
+                std::move (data));
+        }
+
+        // Later commands must see the settled state, as they would between separate commands.
+        project.settlePendingChanges();
+        result.results.push_back (subResult.value());
+    }
+
+    return nlohmann::json (result);
 }
 
 CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann::json& params,

@@ -1,0 +1,40 @@
+{
+  "name": "clip.setStart",
+  "description": "Move only the left edge of a MIDI or audio clip (trim or extend its start, as dragging the clip's left edge in Ableton): the clip end stays where it is, so the length changes by the same amount, and the content keeps its song position. MIDI clips: every note, including notes hidden at or after the clip end, is shifted so it plays at the same song position; notes that would start before the new start (also a note that crosses it) are removed, as with clip.split. Audio clips: the offset into the file changes by the same amount; the clip cannot start before the beginning of its file (invalid_params, data.path = \"params.start\"); the fades keep their lengths and shrink proportionally if they no longer fit, as with clip.resize. Fails with clip_not_found for an unknown clipId, with invalid_params (data.path = \"params.start\") unless start < the clip end, and with clip_overlap (data.clipId = the clip in the way) if the longer clip would overlap the previous clip on the track. Setting the current start changes nothing and adds no undo step. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip.",
+        "type": "string"
+      },
+      "start": {
+        "description": "New start in beats from the song start; must be less than the clip end.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [2, 3.5]
+      }
+    },
+    "required": ["clipId", "start"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the change."
+      },
+      "removedNoteIds": {
+        "description": "Ids of the MIDI notes removed because they would start before the new start (empty for audio clips).",
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "required": ["clip", "removedNoteIds"],
+    "additionalProperties": false
+  }
+}

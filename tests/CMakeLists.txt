@@ -103,6 +103,9 @@ set_tests_properties("T-089 AC1 project.render over RPC matches renderToWav" PRO
 
 # T-024: engine-enforced access levels (dispatcher, JSON-RPC, connection policy).
 target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
+# T-028: edit.batch
+target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
+target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 
 # T-024 AC1: read-only connections against a real `vibe-engine --headless --port 0`, iterating schema/commands.
 add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"

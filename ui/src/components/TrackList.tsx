@@ -3,6 +3,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   memo,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import { ClipView } from "../arrangement/ClipView";
 import { type TrackDragHandlers, TrackHeader } from "../arrangement/TrackHeader";
+import { ClipEditingContext } from "../arrangement/useClipEditing";
 import type { NotesByClip } from "../arrangement/useClipNotes";
 import type { TrackEditActions, TrackEditing } from "../arrangement/useTrackEditing";
 
@@ -130,8 +132,14 @@ const Lane = memo(function Lane({
   notes: NotesByClip;
   pixelsPerBeat: number;
 }) {
+  const editing = useContext(ClipEditingContext);
   return (
-    <div className="lane" data-testid={`lane-${track.id}`}>
+    <div
+      className="lane"
+      data-testid={`lane-${track.id}`}
+      onPointerDown={editing === null ? undefined : (event) => editing.onLanePointerDown(event, track)}
+      onDoubleClick={editing === null ? undefined : (event) => editing.onLaneDoubleClick(event, track)}
+    >
       {track.clips.map((clip) => (
         <ClipView key={clip.id} clip={clip} notes={notes.get(clip.id)?.notes} pixelsPerBeat={pixelsPerBeat} />
       ))}

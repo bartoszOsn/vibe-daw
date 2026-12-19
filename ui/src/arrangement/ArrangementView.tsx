@@ -6,6 +6,9 @@
 // move the playhead, and the playhead line. They send transport.* commands; the playhead reads the
 // transport store, so playback does not re-render the arrangement.
 //
+// T-028 adds clip editing (useClipEditing): clips and lanes get their handlers through
+// ClipEditingContext, and dragged clips are previewed by ClipGhosts.
+//
 // Rendering: plain DOM in one native scroll container. The ruler row sticks to the top and the track
 // headers stick to the right, so lanes, clips and ruler share one coordinate system (x = beat * zoom from
 // the content's left edge) and stay aligned with the track rows. Lanes and clips are memoised, so a scroll
@@ -26,18 +29,21 @@ import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 import { useElementSize } from "../layout/useElementSize";
 import type { TransportStore } from "../transport/transportStore";
+import { ClipGhosts } from "./ClipGhosts";
 import { LoopStrip } from "./LoopStrip";
 import { Playhead } from "./Playhead";
 import { Ruler } from "./Ruler";
 import {
   anchoredScrollLeft,
   clampZoom,
+  editSnapStepBeats,
   gridSpacing,
   snapBeat,
   snapStepBeats,
   timelineBeats,
   zoomLimits,
 } from "./timeline";
+import { ClipEditingContext, useClipEditing } from "./useClipEditing";
 import { useClipNotes } from "./useClipNotes";
 import type { TrackEditing } from "./useTrackEditing";
 
@@ -179,6 +185,18 @@ export function ArrangementView({
   const { store: transportStore, refresh: refreshTransport } = transport;
   const snapStep = snapStepBeats(signature, pixelsPerBeat);
   const canEdit = status === "open" && project !== null;
+  const editSnapStep = editSnapStepBeats(signature, pixelsPerBeat);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const clipEditing = useClipEditing({
+    client,
+    project,
+    canEdit,
+    pixelsPerBeat,
+    snapStep: editSnapStep,
+    contentRef,
+    onSelectTrack: trackEditing.actions.select,
+    onError,
+  });
 
   const setPosition = useCallback(
     (beat: number): void => {
@@ -218,6 +236,7 @@ export function ArrangementView({
     "--timeline-width": `${String(timelineWidth)}px`,
     "--grid-major": `${String(grid.majorPx)}px`,
     "--grid-minor": `${String(grid.minorPx)}px`,
+    "--grid-fine": `${String(editSnapStep * pixelsPerBeat)}px`,
   } as CSSProperties;
 
   return (
@@ -226,6 +245,7 @@ export function ArrangementView({
       aria-label="Arrangement"
       data-testid="arrangement-view"
       data-pixels-per-beat={pixelsPerBeat}
+      data-snap-step={editSnapStep}
       ref={scrollRef}
       onScroll={(event) => {
         const left = event.currentTarget.scrollLeft;
@@ -240,7 +260,7 @@ export function ArrangementView({
         pointerClientX.current = null;
       }}
     >
-      <div className="arrangement-content" style={contentStyle}>
+      <div className="arrangement-content" style={contentStyle} ref={contentRef}>
         <div className="ruler-row">
           <LoopStrip
             loop={project?.loop ?? null}
@@ -274,16 +294,19 @@ export function ArrangementView({
           testId="playhead"
         />
 
-        <TrackList
-          tracks={project?.tracks ?? NO_TRACKS}
-          loaded={project !== null}
-          notes={notes}
-          pixelsPerBeat={pixelsPerBeat}
-          selectedTrackId={trackEditing.selectedTrackId}
-          renamingTrackId={trackEditing.renamingTrackId}
-          focusRequest={trackEditing.focusRequest}
-          actions={trackEditing.actions}
-        />
+        <ClipEditingContext.Provider value={clipEditing.value}>
+          <TrackList
+            tracks={project?.tracks ?? NO_TRACKS}
+            loaded={project !== null}
+            notes={notes}
+            pixelsPerBeat={pixelsPerBeat}
+            selectedTrackId={trackEditing.selectedTrackId}
+            renamingTrackId={trackEditing.renamingTrackId}
+            focusRequest={trackEditing.focusRequest}
+            actions={trackEditing.actions}
+          />
+        </ClipEditingContext.Provider>
+        <ClipGhosts ghosts={clipEditing.ghosts} />
 
         <div className="drop-row">
           <div className="lane-filler" />

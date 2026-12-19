@@ -315,15 +315,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Screenshot of a 4-track arrangement with MIDI clips attached to the report (reviewer check)
 
 ### T-028: Clip editing in the arrangement UI
-- Status: in_progress
+- Status: done
 - Depends: T-027, T-020
 - Attempts: 0/3
 - Milestone: M1
 - Description: Select clips (click, Shift/Ctrl multi-select), double-click empty MIDI lane creates a 1-bar clip, drag to move (grid snap, Alt disables snap), drag edges to resize, Delete, Ctrl+D duplicate, Ctrl+E split at the clicked position, drag a clip to another track. All via commands.
 - Acceptance:
-  - [ ] AC1: Each gesture results in the expected engine state in `project.get` (one Playwright test per gesture)
-  - [ ] AC2: Moving a clip with snap at 1/16 lands on a 0.25-beat multiple (Playwright)
-  - [ ] AC3: Each gesture is a single undo step: one `edit.undo` RPC restores the previous `project.get` (Playwright)
+  - [x] AC1: Each gesture results in the expected engine state in `project.get` (one Playwright test per gesture)
+  - [x] AC2: Moving a clip with snap at 1/16 lands on a 0.25-beat multiple (Playwright)
+  - [x] AC3: Each gesture is a single undo step: one `edit.undo` RPC restores the previous `project.get` (Playwright)
 
 ### T-029: Track headers UI
 - Status: done

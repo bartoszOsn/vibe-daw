@@ -60,6 +60,10 @@
   --color-clip-note: #e8e8e8;
   --color-clip-note-muted: #6a6a6a;
   --color-clip-hatch: #ffffff14;
+  --color-clip-selected: #ffffff;
+  --color-clip-ghost-body: #ffffff1f;
+  --color-grid-fine: #262626;
+  --size-clip-resize-handle: 6px;
 
   /* Transport overlays: playhead, loop brace */
   --color-playhead: #ffffff;

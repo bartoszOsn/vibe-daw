@@ -275,8 +275,68 @@ int main()
         self.assertIn('if (const auto it = j.find ("n"); it != j.end() && ! it->is_null())', source)
         self.assertIn("std::trunc (d) != d", source)
 
+    def test_free_form_object_property_is_raw_json(self) -> None:
+        # T-028 (edit.batch): {"type": "object", "additionalProperties": true} without properties keeps any object.
+        free = {"type": "object", "additionalProperties": True}
+        self.ws.add(
+            "commands/a.b.json",
+            command(
+                "a.b",
+                params={
+                    "type": "object",
+                    "properties": {"p": free, "q": free, "list": {"type": "array", "items": free}},
+                    "required": ["p"],
+                    "additionalProperties": False,
+                },
+            ),
+        )
+        model = self.ws.parse()
+        self.assertEqual([t.name for t in model.named if not isinstance(t, gen.EnumType)], ["ABParams", "ABResult"])
+        header = gen.generate_cpp_header(model)
+        self.assertIn("nlohmann::json p = nlohmann::json::object();", header)
+        self.assertIn("std::optional<nlohmann::json> q;", header)
+        self.assertIn("std::optional<std::vector<nlohmann::json>> list;", header)
+        ts = gen.generate_ts(model)
+        self.assertIn("p: object;", ts)
+        self.assertIn("list?: readonly object[];", ts)
+
+        main = """
+#include "vibe/schema/Commands.h"
+#include <cstdio>
+int main()
+{
+    const auto params = nlohmann::json::parse (R"({"p": {"x": [1, {"y": null}]}, "list": [{}, {"z": "s"}]})");
+    const auto parsed = params.get<vibe::schema::ABParams>();
+    if (nlohmann::json (parsed) != params)
+        return 1;
+    try
+    {
+        (void) nlohmann::json::parse (R"({"p": [1]})").get<vibe::schema::ABParams>();
+        return 2;
+    }
+    catch (const vibe::schema::SchemaError& error)
+    {
+        if (std::string (error.what()) != "ABParams.p: expected an object")
+        {
+            std::printf ("%s\\n", error.what());
+            return 3;
+        }
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            run = compile_and_run(model, main, Path(tmp))
+        if run is None:
+            self.skipTest("VIBE_CODEGEN_CXX / VIBE_CODEGEN_INCLUDES not set (set by CTest)")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
     def test_errors(self) -> None:
         cases = {
+            "cannot be a named type": (
+                "commands/x.y.json",
+                command("x.y", params={"type": "object", "properties": {"a": {"type": "object", "title": "T", "additionalProperties": True}}}),
+            ),
             "file name must be": ("commands/x.y.json", command("x.z")),
             "invalid command name": ("commands/Bad.json", command("Bad")),
             "unknown key": ("commands/x.y.json", command("x.y", extra=1)),

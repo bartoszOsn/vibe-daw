@@ -211,6 +211,27 @@ std::vector<UndoCase> undoCases()
              return setup;
          }()},
         {"clip.setOffset", {{"clipId", "$clip0"}, {"offset", 0.5}}, audioClipSetup()},
+        // T-028: left-edge trim/extend (notes rebased, a note before the new start removed; audio offset).
+        {"clip.setStart", {{"clipId", "$clip0"}, {"start", 1}}, clipWithNotesSetup()},
+        {"clip.setStart",
+         {{"clipId", "$clip0"}, {"start", 1.5}},
+         []
+         {
+             auto setup = clipWithNotesSetup();
+             setup.push_back ({"clip.move", {{"clipId", "$clip0"}, {"start", 4}}});
+             setup.push_back ({"clip.resize", {{"clipId", "$clip0"}, {"length", 2}}}); // hides the note at 2
+             return setup;
+         }()},
+        {"clip.setStart", {{"clipId", "$clip0"}, {"start", 0.5}}, audioClipSetup()},
+        {"clip.setStart",
+         {{"clipId", "$clip0"}, {"start", 0.25}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.setStart", {{"clipId", "$clip0"}, {"start", 1}}});
+             setup.push_back ({"clip.setFades", {{"clipId", "$clip0"}, {"fadeIn", 0.5}, {"fadeOut", 0.5}}});
+             return setup;
+         }()},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",
@@ -229,6 +250,14 @@ std::vector<UndoCase> undoCases()
         {"transport.setTimeSignature", {{"numerator", 7}, {"denominator", 8}}, clipWithNotesSetup()},
         {"transport.setLoop", {{"enabled", true}}, {}},
         {"transport.setLoop", {{"start", 3.5}, {"length", 0.25}}, {{"transport.setLoop", {{"enabled", true}}}}},
+        // T-028: several commands as one undo step.
+        {"edit.batch",
+         json{{"commands",
+               json::array (
+                   {json{{"method", "clip.move"}, {"params", json{{"clipId", "$clip0"}, {"start", 8}}}},
+                    json{{"method", "notes.transpose"}, {"params", json{{"clipId", "$clip0"}, {"semitones", 2}}}},
+                    json{{"method", "track.rename"}, {"params", json{{"trackId", "$track1"}, {"name", "B"}}}}})}},
+         clipWithNotesSetup()},
     };
 }
 

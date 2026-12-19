@@ -70,4 +70,10 @@ tracktion::WaveAudioClip::Ptr duplicateAudioClip (tracktion::WaveAudioClip& sour
     source (offset advanced by the first part's length) with the old fade-out (shortened to fit) and no fade-in.
     Returns the new clip, or nullptr if Tracktion refused. */
 tracktion::WaveAudioClip::Ptr splitAudioClip (tracktion::WaveAudioClip& clip, double beat);
+
+/** Moves the clip's start to the song position `startBeats` (before its end) while its end and the audio's song
+    position stay put: the offset into the source changes by the same amount (the caller checks it stays >= 0).
+    Stored fades are unchanged (Tracktion scales them down if they no longer fit, as after a resize). One position
+    change. */
+void setAudioClipStart (tracktion::WaveAudioClip& clip, double startBeats);
 } // namespace vibe::model
