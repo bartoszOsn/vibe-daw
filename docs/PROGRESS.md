@@ -19,13 +19,13 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 
 | # | Date | Question | Affects | Answer |
 |---|---|---|---|---|
-| Q1 | 2026-12-18 | Potwierdź wymagania niefunkcjonalne w PRD §8 (wydajność, autozapis, odporność na awarię wtyczki). | ADR-008 | open |
+| Q1 | 2026-12-18 | Potwierdź wymagania niefunkcjonalne w PRD §8 (wydajność, autozapis, odporność na awarię wtyczki). | ADR-008 | 2026-12-19: potwierdzone w całości (ADR-034) |
 | Q2 | 2026-12-18 | Repozytorium jest prywatne, więc minuty GitHub Actions są limitowane (darmowo 2000 min/mies.; macOS liczy się x10, Windows x2). Pełny build JUCE+Tracktion na macOS przy każdym pushu na develop zużyje limit po kilku zadaniach. Propozycja: Linux + Windows przy każdym pushu na develop, macOS tylko przy PR do main i ręcznie; T-003 AC2 sprawdzane ręcznym uruchomieniem na wszystkich 3 systemach. Alternatywy: repo publiczne (darmowe minuty bez limitu) albo macOS przy każdym pushu (płatne minuty). | T-003 | 2026-12-18: macOS tylko przy PR do main i ręcznie (ADR-014) |
-| Q3 | 2026-12-18 | Izolacja awarii wtyczek (VST3 w osobnym procesie) to istotna zmiana architektury. Propozycja: w MVP tylko autozapis + skanowanie wtyczek w osobnym procesie, pełna izolacja po MVP. Zgoda? | ADR-021, PRD §8 | open |
-| Q4 | 2026-12-18 | Czy zwykły użytkownik ma mieć w UI panel analizy („uszy”: głośność, widmo, opis)? Obecnie zaplanowane tylko dla agenta (MCP). | M3 | open |
-| Q5 | 2026-12-18 | Tymczasowe progi wydajności (T-051, build release): render offline ≥ 4× czasu rzeczywistego, 0 przerw w 30 s przy 16 ścieżkach. Czy to odpowiada „przeciętnemu laptopowi”? | T-051 | open |
+| Q3 | 2026-12-18 | Izolacja awarii wtyczek (VST3 w osobnym procesie) to istotna zmiana architektury. Propozycja: w MVP tylko autozapis + skanowanie wtyczek w osobnym procesie, pełna izolacja po MVP. Zgoda? | ADR-021, PRD §8 | 2026-12-19: zgoda (ADR-034) |
+| Q4 | 2026-12-18 | Czy zwykły użytkownik ma mieć w UI panel analizy („uszy”: głośność, widmo, opis)? Obecnie zaplanowane tylko dla agenta (MCP). | M3 | 2026-12-19: tylko jeśli tanie w implementacji (ADR-034) |
+| Q5 | 2026-12-18 | Tymczasowe progi wydajności (T-051, build release): render offline ≥ 4× czasu rzeczywistego, 0 przerw w 30 s przy 16 ścieżkach. Czy to odpowiada „przeciętnemu laptopowi”? | T-051 | 2026-12-19: tak, progi zostają (ADR-034) |
 | Q6 | 2026-12-18 | T-010 AC3 wymaga zalogowanej sesji Claude Code, a kontener agentów nie jest zalogowany. Wszystko inne działa (testy MCP, `claude mcp add` + `claude mcp list` = Connected). Propozycja: Bartek uruchamia instrukcję z `mcp-server/README.md` ręcznie na Windows (lub zmieniamy AC3 na: `claude mcp list` pokazuje Connected + test klienta MCP). | T-010 | 2026-12-18: zmienić AC3 na test automatyczny |
-| Q7 | 2026-12-19 | T-012 AC3: ręczne sprawdzenie aplikacji desktop na Windows (okno otwiera się, UI łączy się z silnikiem). Do pobrania jako artefakt CI (dodawany w osobnej poprawce). Nie blokuje `done`. | T-012 | |
+| Q7 | 2026-12-19 | T-012 AC3: ręczne sprawdzenie aplikacji desktop na Windows (okno otwiera się, UI łączy się z silnikiem). Do pobrania jako artefakt CI (dodawany w osobnej poprawce). Nie blokuje `done`. | T-012 | 2026-12-19: działa, ale okno otwiera się większe niż monitor (ucięty pasek tytułu) → T-093 |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |

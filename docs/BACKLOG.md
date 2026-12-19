@@ -458,6 +458,17 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: In headless mode `transport.get.audioOutput.isNull` is true and no system device is opened (integration test)
   - [ ] AC3: Manual check on Windows by PM: pressing Space in the app plays an audible synth clip; listed under "Questions for PM" (not blocking `done`)
 
+### T-093: Desktop window fits the screen on first launch
+- Status: todo
+- Depends: T-012
+- Attempts: 0/3
+- Milestone: M1
+- Description: PM manual check of T-012 (Q7, 2026-12-19): on Windows the app window opens larger than the monitor, so the title bar and part of the UI are cut off until the window is maximised with a keyboard shortcut. On first launch the window must fit inside the work area of the display it opens on (e.g. `juce::Desktop::getDisplays().getPrimaryDisplay()->userArea`, scaled for DPI), be centred, and never exceed it; a preferred default size is used when it fits. Keep a sensible minimum size. Remembering the last window position/size is out of scope.
+- Acceptance:
+  - [ ] AC1: A unit test of the window-bounds function: for display work areas 1280x720, 1366x768, 1920x1080 and 3840x2160 at scale 1.0, 1.25, 1.5 and 2.0, the resulting bounds lie fully inside the work area and the title bar is visible (Catch2)
+  - [ ] AC2: The Windows CI smoke test logs the window bounds and the display work area, and the bounds lie inside it (Actions run URL)
+  - [ ] AC3: PM re-checks on Windows that the window opens fully visible (listed under "Questions for PM", not blocking `done`)
+
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 
 ### T-038: Test VST3 plugins
