@@ -132,15 +132,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC3: Screenshot of the page attached to the report
 
 ### T-012: Desktop shell with WebView
-- Status: in_progress
+- Status: done
 - Depends: T-011, T-003
 - Attempts: 0/3
 - Milestone: M0
 - Description: `app/` JUCE application: window with a WebView (WebView2 on Windows, WKWebView on macOS) loading the built `ui/`, engine running in-process.
 - Acceptance:
-  - [ ] AC1: CI builds the app on Windows and macOS (Actions run URL)
-  - [ ] AC2: Windows CI job launches the app with `--smoke-test`, which loads the UI, receives `project.get` over the bridge and exits 0
-  - [ ] AC3: Manual check on Windows by PM listed under "Questions for PM" (not blocking `done`)
+  - [x] AC1: CI builds the app on Windows and macOS (Actions run URL)
+  - [x] AC2: Windows CI job launches the app with `--smoke-test`, which loads the UI, receives `project.get` over the bridge and exits 0
+  - [x] AC3: Manual check on Windows by PM listed under "Questions for PM" (not blocking `done`)
 
 ### T-013: Golden render comparison utility
 - Status: done
@@ -196,15 +196,15 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Rendering an empty MIDI clip produces silence (golden test)
 
 ### T-018: Per-process isolation of test temp and settings files
-- Status: in_progress
+- Status: done
 - Depends: T-007
 - Attempts: 0/3
 - Milestone: M0
 - Description: `tests/support/TestEngine.h` and other test helpers use shared temp/settings locations, so concurrent `vibe-tests` processes under `ctest -j` can collide (JUCE temp-file assertions seen in T-007 review). Give every test process its own directory (e.g. a unique temp root per process, used for Tracktion settings and temp files) and run the suite in parallel in CI.
 - Acceptance:
-  - [ ] AC1: `ctest --preset linux-debug -j8 --repeat until-fail:20` passes with no JUCE assertion (command output)
-  - [ ] AC2: No test writes outside the system temp directory (tester checks `$HOME` and the repo for new files after a full run)
-  - [ ] AC3: CI runs ctest with parallelism ≥ 2 (workflow file inspection + green run URL)
+  - [x] AC1: `ctest --preset linux-debug -j8 --repeat until-fail:20` passes with no JUCE assertion (command output)
+  - [x] AC2: No test writes outside the system temp directory (tester checks `$HOME` and the repo for new files after a full run)
+  - [x] AC3: CI runs ctest with parallelism ≥ 2 (workflow file inspection + green run URL)
 
 ## M1 — Arrangement (continued, planned in T-014)
 
