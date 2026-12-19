@@ -349,7 +349,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-031: Piano roll editing
 - Status: in_progress
 - Depends: T-030, T-019
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M1
 - Description: Draw mode (click adds a note of the grid length), select (click, box select, Ctrl+A), drag to move (time and pitch), drag right edge to resize, Delete, velocity lane editing, quantize button (Ctrl+U), arrow keys move by grid/semitone. All via `notes.*` commands. Also from the T-030 review: make clips focusable with Enter opening the piano roll, give the note area tabIndex and accessible labels for notes.
 - Acceptance:
