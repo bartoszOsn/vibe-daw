@@ -315,7 +315,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Screenshot of a 4-track arrangement with MIDI clips attached to the report (reviewer check)
 
 ### T-028: Clip editing in the arrangement UI
-- Status: todo
+- Status: in_progress
 - Depends: T-027, T-020
 - Attempts: 0/3
 - Milestone: M1
