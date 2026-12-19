@@ -380,7 +380,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Screenshot of audio and MIDI clips side by side attached to the report (reviewer check)
 
 ### T-034: Undo/redo and file operations in the UI
-- Status: todo
+- Status: in_progress
 - Depends: T-026, T-008
 - Attempts: 0/3
 - Milestone: M1
@@ -470,7 +470,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: PM re-checks on Windows that the window opens fully visible (listed under "Questions for PM", not blocking `done`)
 
 ### T-094: Audio clip fades follow tempo changes
-- Status: todo
+- Status: in_progress
 - Depends: T-022
 - Attempts: 0/3
 - Milestone: M1
