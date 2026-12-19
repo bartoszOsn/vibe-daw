@@ -201,7 +201,10 @@ TEST_CASE ("T-009 AC1 track.rename changes the name in project.get", "[commands]
     const auto b = createTrack (d, {{"kind", "audio"}});
 
     const auto renamed = call (d, "track.rename", {{"trackId", b}, {"name", "Vocals"}}).at ("track");
-    CHECK (renamed == json ({{"id", b}, {"name", "Vocals"}, {"kind", "audio"}, {"clips", json::array()}}));
+    CHECK (
+        renamed ==
+        json (
+            {{"id", b}, {"name", "Vocals"}, {"kind", "audio"}, {"clips", json::array()}, {"devices", json::array()}}));
     CHECK (tracks (d).at (1) == renamed);
     CHECK (tracks (d).at (0).at ("name") == "MIDI 1"); // others untouched
 
@@ -328,7 +331,8 @@ TEST_CASE ("T-009 AC2 track.delete is undoable and restores id, position and kin
 
     // After the redo, undo once more and check the restored track explicitly.
     call (d, "edit.undo");
-    CHECK (tracks (d).at (1) == json ({{"id", b}, {"name", "B"}, {"kind", "midi"}, {"clips", json::array()}}));
+    CHECK (tracks (d).at (1) ==
+           json ({{"id", b}, {"name", "B"}, {"kind", "midi"}, {"clips", json::array()}, {"devices", json::array()}}));
 }
 
 TEST_CASE ("T-009 AC2 track.rename is undoable", "[commands][tracks][undo]")
@@ -350,7 +354,9 @@ TEST_CASE ("T-009 AC2 track.rename to the current name changes nothing and adds 
 
     const auto before = projectJson (d);
     const auto renamed = call (d, "track.rename", {{"trackId", a}, {"name", "Lead"}}).at ("track");
-    CHECK (renamed == json ({{"id", a}, {"name", "Lead"}, {"kind", "midi"}, {"clips", json::array()}}));
+    CHECK (
+        renamed ==
+        json ({{"id", a}, {"name", "Lead"}, {"kind", "midi"}, {"clips", json::array()}, {"devices", json::array()}}));
     CHECK (projectJson (d) == before);
 
     // The next undo reverts the previous real rename, then the create; nothing else is in between.

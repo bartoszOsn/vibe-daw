@@ -1,6 +1,7 @@
 #include "vibe/EngineHost.h"
 
 #include "vibe/EngineInfo.h"
+#include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/NullAudioDevice.h"
 
 #include <cmath>
@@ -53,6 +54,9 @@ EngineHost::EngineHost (EngineHostOptions options)
     trackEngine = std::make_unique<tracktion::Engine> (
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
         std::make_unique<tracktion::UIBehaviour>(), std::make_unique<HeadlessEngineBehaviour>());
+
+    // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
+    trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();
 
     if (options.audioDevice == AudioDeviceMode::nullRealtime)
         openNullRealtimeDevice (options.sampleRate, options.bufferSize);

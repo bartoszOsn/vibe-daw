@@ -146,6 +146,11 @@ std::vector<UndoCase> undoCases()
          {{"clipId", "$clip0"}, {"notes", {{{"pitch", 72}, {"start", 1.5}, {"length", 0.5}, {"velocity", 30}}}}},
          clipWithNotesSetup()},
         {"notes.remove", {{"clipId", "$clip0"}, {"noteIds", {"$note1", "$note0"}}}, clipWithNotesSetup()},
+        // T-017: devices.
+        {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
+        {"device.addInstrument",
+         {{"trackId", "$track0"}, {"kind", "builtin"}, {"pluginId", "synth"}},
+         {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}}},
     };
 }
 

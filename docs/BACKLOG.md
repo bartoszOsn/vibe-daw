@@ -186,14 +186,14 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC2: Tempo change is undoable and reflected in `project.get` (Catch2)
 
 ### T-017: Built-in synth renders a MIDI clip
-- Status: in_progress
+- Status: done
 - Depends: T-013, T-015
 - Attempts: 0/3
 - Milestone: M1
 - Description: Command `device.addInstrument` with a built-in synth (Tracktion internal); render of a one-note clip matches a golden.
 - Acceptance:
-  - [ ] AC1: Rendering C4 for 1 bar through the default synth matches the golden file (golden test)
-  - [ ] AC2: Rendering an empty MIDI clip produces silence (golden test)
+  - [x] AC1: Rendering C4 for 1 bar through the default synth matches the golden file (golden test)
+  - [x] AC2: Rendering an empty MIDI clip produces silence (golden test)
 
 ### T-018: Per-process isolation of test temp and settings files
 - Status: in_progress

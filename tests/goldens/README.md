@@ -58,3 +58,5 @@ Git stores every version of these binary files. Render as little as the test nee
 |---|---|---|
 | `sine-440hz-mono-16bit.wav` | `T-013 golden: synthetic 440 Hz sine, mono 16-bit` | 960 samples of a 440 Hz sine at -6 dBFS, 48 kHz |
 | `empty-edit-50ms-stereo-16bit.wav` | `T-013 golden: offline render of an empty edit is silence` | 50 ms offline render of an empty edit, 48 kHz stereo |
+| `synth-c4-1bar-mono-16bit.wav` | `T-017 AC1 rendering C4 for 1 bar through the default synth matches the golden file` | Built-in synth (`device.addInstrument` defaults), C4 velocity 100 for one 4/4 bar at 120 BPM, plus 0.25 s release tail; 2.25 s, 48 kHz, block size 512, left channel of the stereo master (both channels are identical, checked by the test) |
+| `synth-empty-clip-1bar-mono-16bit.wav` | `T-017 AC2 rendering an empty MIDI clip through the synth produces silence (golden)` | Same project with an empty 1-bar clip: 2.25 s of digital silence, 48 kHz mono |

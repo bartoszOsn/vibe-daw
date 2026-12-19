@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 nearly done (T-012, T-018 left, both awaiting CI evidence); M1 started (T-090 done).
-- In progress: T-018, T-012
+- Phase: M0 nearly done (T-012, T-018 left, both awaiting CI evidence); M1 started (T-090, T-017 done).
+- In progress: T-018, T-012, T-016
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: verify T-018 and T-012 on CI (ADR-017), then M1 (T-016, T-089, T-017 …).
+- Next step: verify T-018 and T-012 on CI (ADR-017), then M1 (T-016 review, T-089, T-019, T-020 …).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -33,6 +33,8 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-017 done: device.addInstrument with a deterministic built-in synth (ADR-029).
+- 2026-12-19 — CI fixes: Windows-portable app UI test, null-device test waits for Tracktion MIDI rescan.
 - 2026-12-19 — T-090 done: real-time null audio device for headless playback (ADR-027).
 - 2026-12-19 — CI fix on develop: MSVC-portable json comparisons in tests, robust stdin-EOF check script.
 - 2026-12-18 — T-015 done: MIDI clip and note commands (ADR-026).

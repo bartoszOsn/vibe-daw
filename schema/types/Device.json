@@ -1,0 +1,25 @@
+{
+  "title": "Device",
+  "description": "A device (instrument or effect) in a track's device chain.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable device identifier, unique within the project. It stays the same when the project is saved and opened again.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "DeviceKind.json",
+      "description": "Where the device comes from (\"builtin\")."
+    },
+    "pluginId": {
+      "description": "Which device this is within its kind, e.g. \"synth\" for the built-in synth. Pass kind and pluginId to device.addInstrument to add the same device elsewhere.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name, e.g. \"Synth\".",
+      "type": "string"
+    }
+  },
+  "required": ["id", "kind", "pluginId", "name"],
+  "additionalProperties": false
+}

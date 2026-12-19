@@ -2,6 +2,7 @@
 
 #include "ClipCommands.h"
 #include "CoreCommands.h"
+#include "DeviceCommands.h"
 #include "ProjectFileCommands.h"
 #include "TrackCommands.h"
 
@@ -102,6 +103,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerProjectFileCommands (*this);
     registerTrackCommands (*this);
     registerClipCommands (*this);
+    registerDeviceCommands (*this);
 }
 
 CommandDispatcher::~CommandDispatcher()

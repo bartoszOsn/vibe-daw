@@ -19,8 +19,13 @@
       "description": "Clips on this track, ordered by start (ties by id). Clips on one track never overlap. Notes are not included; read them with notes.list {clipId}.",
       "type": "array",
       "items": { "$ref": "Clip.json" }
+    },
+    "devices": {
+      "description": "The track's devices in signal-flow order (instrument first), e.g. the instrument added with device.addInstrument. Empty for a new track.",
+      "type": "array",
+      "items": { "$ref": "Device.json" }
     }
   },
-  "required": ["id", "name", "kind", "clips"],
+  "required": ["id", "name", "kind", "clips", "devices"],
   "additionalProperties": false
 }

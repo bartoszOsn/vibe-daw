@@ -1,0 +1,42 @@
+{
+  "name": "device.addInstrument",
+  "description": "Put an instrument on a MIDI track so its MIDI clips make sound, and return the device. The instrument goes first in the track's device chain. A track has at most one instrument: if the track already has one, it is replaced (result.replacedDeviceId). Built-in instruments (kind \"builtin\"): \"synth\" = a simple polyphonic synth (sawtooth + sine through a low-pass filter, short attack, 150 ms release). Without kind and pluginId the built-in synth is added. Fails with track_not_found for an unknown trackId, with invalid_params (data.path = \"params.trackId\") if the track is an audio track, and with invalid_params (data.path = \"params.pluginId\") for an unknown pluginId. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the MIDI track (from project.get or track.list).",
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "../types/DeviceKind.json",
+        "description": "Where the instrument comes from. Default: \"builtin\"."
+      },
+      "pluginId": {
+        "description": "Which instrument of that kind. Built-in: \"synth\". Default: \"synth\".",
+        "type": "string",
+        "examples": ["synth"]
+      }
+    },
+    "required": ["trackId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "$ref": "../types/Device.json",
+        "description": "The added instrument (also listed in the track's devices in project.get)."
+      },
+      "replacedDeviceId": {
+        "description": "Id of the instrument that was removed because the track already had one; absent otherwise.",
+        "type": "string"
+      }
+    },
+    "required": ["device"],
+    "additionalProperties": false
+  }
+}
