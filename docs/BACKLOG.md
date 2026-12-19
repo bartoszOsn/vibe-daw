@@ -247,7 +247,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Import is undoable (Catch2)
 
 ### T-022: Audio clip properties
-- Status: todo
+- Status: in_progress
 - Depends: T-020, T-021
 - Attempts: 0/3
 - Milestone: M1
@@ -303,7 +303,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshots at both sizes attached to the report and reviewed for Ableton-like layout (reviewer check)
 
 ### T-027: Arrangement view
-- Status: todo
+- Status: in_progress
 - Depends: T-026, T-015, T-016
 - Attempts: 0/3
 - Milestone: M1
