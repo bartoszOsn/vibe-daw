@@ -79,6 +79,9 @@ def main() -> int:
         env = dict(os.environ)
         env["HOME"] = home
         env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
+        env["APPDATA"] = os.path.join(home, "AppData")
+        for name in ("TMPDIR", "TMP", "TEMP"):  # T-018: temp files stay in this folder too
+            env[name] = home
         env.pop("DISPLAY", None)  # prove no display is needed
 
         signals = [signal.SIGTERM] if os.name == "nt" else [signal.SIGTERM, signal.SIGINT]

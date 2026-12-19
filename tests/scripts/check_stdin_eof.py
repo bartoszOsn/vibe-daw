@@ -21,6 +21,8 @@ def main() -> int:
         env["HOME"] = home
         env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
         env["APPDATA"] = os.path.join(home, "AppData")
+        for name in ("TMPDIR", "TMP", "TEMP"):  # T-018: temp files stay in this folder too
+            env[name] = home
         env.pop("DISPLAY", None)
         proc = subprocess.Popen(
             [exe, "--headless", "--port", "0", "--exit-on-stdin-eof"],

@@ -2,6 +2,7 @@
 
 // Shared helpers for C++ tests that need a headless engine.
 
+#include "support/ProcessTempRoot.h"
 #include "vibe/EngineHost.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -15,13 +16,13 @@ inline void pumpMessageLoop (int milliseconds = 50)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
 }
 
-/** A temporary folder that is deleted (recursively) when this object goes out of scope. */
+/** A temporary folder that is deleted (recursively) when this object goes out of scope. It lives in this test
+    process's private temp root (ProcessTempRoot.h), so concurrent test processes never pick the same folder. */
 class TempDir final
 {
 public:
     TempDir()
-        : folder (juce::File::getSpecialLocation (juce::File::tempDirectory)
-                      .getNonexistentChildFile ("vibe-tests-", {}, false))
+        : folder (processTempRoot().getNonexistentChildFile ("tmp-", {}, false))
     {
         folder.createDirectory();
     }

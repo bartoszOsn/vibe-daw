@@ -12,6 +12,8 @@ add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.
 target_sources(vibe-tests PRIVATE unit/TrackCommandsTests.cpp)
 # T-015: MIDI clip and note commands.
 target_sources(vibe-tests PRIVATE unit/ClipCommandsTests.cpp)
+# T-018: per-process temp root (support/ProcessTempRoot) and its tests.
+target_sources(vibe-tests PRIVATE support/ProcessTempRoot.cpp unit/ProcessTempRootTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket

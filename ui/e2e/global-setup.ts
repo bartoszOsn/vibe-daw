@@ -30,6 +30,10 @@ function isolatedEnv(home: string): NodeJS.ProcessEnv {
     XDG_CONFIG_HOME: join(home, ".config"),
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
+    // T-018: the engine's temp files stay inside `home` too.
+    TMPDIR: home,
+    TMP: home,
+    TEMP: home,
   };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env, ...dirs };

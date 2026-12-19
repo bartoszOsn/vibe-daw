@@ -42,6 +42,9 @@ class Engine:
         env["HOME"] = self._home.name
         env["XDG_CONFIG_HOME"] = os.path.join(self._home.name, ".config")
         env["APPDATA"] = os.path.join(self._home.name, "AppData")
+        # T-018: the engine's temp files also stay in this per-process folder.
+        for name in ("TMPDIR", "TMP", "TEMP"):
+            env[name] = self._home.name
         env.pop("DISPLAY", None)
         self.proc = subprocess.Popen(
             [ENGINE_EXE, "--headless", "--port", "0"],
@@ -120,6 +123,15 @@ def non_loopback_ipv4_addresses() -> list[str]:
     return sorted(a for a in found if not a.startswith("127.") and a != "0.0.0.0")
 
 
+def registered(client: WebSocketClient) -> WebSocketClient:
+    """Completes one request on `client`. The handshake finishes on the client side before the server has
+    registered the connection for broadcasts, so a client that must observe a notification caused by another
+    client first does a round trip (seen under `ctest -j8` load, T-018)."""
+    if "result" not in client.call("project.get", timeout=10):
+        raise AssertionError("project.get failed")
+    return client
+
+
 class RpcServerTests(unittest.TestCase):
     engine: Engine
 
@@ -136,12 +148,21 @@ class RpcServerTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
+    def observer(self) -> WebSocketClient:
+        """A connected client that the server has registered for broadcasts (see registered())."""
+        return registered(self.connect())
+
     def setUp(self) -> None:
         # Every test starts from a fresh default project (project.changed notifications it causes are
         # drained by this temporary client only).
         client = self.engine.connect()
         try:
             self.assertIn("result", client.call("project.new", {}))
+            # The server sends the response before it broadcasts project.changed. Wait for that broadcast
+            # here, otherwise a client that the test connects next can still receive it (seen under
+            # `ctest -j8` load, T-018).
+            notification = client.recv_json()
+            self.assertEqual(notification.get("method"), "project.changed", notification)
         finally:
             client.close()
 
@@ -277,7 +298,7 @@ class RpcServerTests(unittest.TestCase):
 
     def test_ac3_mutating_command_notifies_all_clients(self) -> None:
         sender = self.connect()
-        others = [self.connect(), self.connect()]
+        others = [self.observer(), self.observer()]
 
         sender.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.new", "params": {"tempoBpm": 90}})
 
@@ -304,14 +325,14 @@ class RpcServerTests(unittest.TestCase):
 
     def test_ac3_reads_and_failures_do_not_notify(self) -> None:
         sender = self.connect()
-        observer = self.connect()
+        observer = self.observer()
         self.assertIn("result", sender.call("project.get"))
         self.assertIn("error", sender.call("project.new", {"tempoBpm": 5}))
         observer.expect_nothing(QUIET_S)
 
     def test_t009_track_create_notifies_and_track_not_found_maps_to_32007(self) -> None:
         sender = self.connect()
-        observer = self.connect()
+        observer = self.observer()
         response = sender.call("track.create", {"kind": "midi"})
         track = response["result"]["track"]
         self.assertEqual((track["name"], track["kind"]), ("MIDI 1", "midi"))
@@ -362,7 +383,7 @@ class RpcServerTests(unittest.TestCase):
 
     def test_ac3_mutating_notification_request_also_notifies(self) -> None:
         sender = self.connect()
-        observer = self.connect()
+        observer = self.observer()
         sender.send_json({"jsonrpc": "2.0", "method": "project.new", "params": {"tempoBpm": 100}})
         n = observer.recv_json()
         self.assertEqual(n["method"], "project.changed")
@@ -409,6 +430,7 @@ class StalledClientTests(unittest.TestCase):
     def test_stalled_client_does_not_block_others_and_sigterm_exits(self) -> None:
         stalled = self.engine.connect(receive_buffer=4096)
         self.addCleanup(stalled.close)
+        registered(stalled)
         worker = self.engine.connect()
         self.addCleanup(worker.close)
 
@@ -427,6 +449,7 @@ class StalledClientTests(unittest.TestCase):
         # in-flight data below would then take minutes.
         stalled = self.engine.connect()
         self.addCleanup(stalled.close)
+        registered(stalled)
         worker = self.engine.connect()
         self.addCleanup(worker.close)
 

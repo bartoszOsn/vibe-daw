@@ -34,6 +34,8 @@ export function isolatedEnv(home: string): Record<string, string> {
   env["HOME"] = home;
   env["XDG_CONFIG_HOME"] = join(home, ".config");
   env["APPDATA"] = join(home, "AppData");
+  // T-018: temp files of the spawned processes stay inside `home` too.
+  for (const name of ["TMPDIR", "TMP", "TEMP"]) env[name] = home;
   return env;
 }
 

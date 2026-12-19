@@ -145,8 +145,10 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ env.PRESET }}
 
+      # Tests run in parallel (T-018): each test process keeps its temp and settings files in its own
+      # folder (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
       - name: Test
-        run: ctest --preset ${{ env.PRESET }} --output-on-failure
+        run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4
 
       # UI end-to-end tests: Playwright (Chromium, version pinned by ui/package.json) against the
       # headless engine built above.
