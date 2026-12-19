@@ -26,6 +26,8 @@ target_sources(
           rpc/JsonRpc.cpp
           rpc/RpcServer.cpp
           rpc/WebSocketTransport.cpp)
+# T-016: transport (playback, tempo, time signature, loop).
+target_sources(vibe_engine_lib PRIVATE model/Transport.cpp commands/TransportCommands.cpp)
 
 # T-017: built-in synth and device commands.
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp commands/DeviceCommands.cpp)

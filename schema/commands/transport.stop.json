@@ -1,0 +1,15 @@
+{
+  "name": "transport.stop",
+  "description": "Stop playback and return the transport state; the playhead stays where playback stopped. Stopping while stopped changes nothing. Not undoable (playback is not project state).",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

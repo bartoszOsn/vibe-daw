@@ -48,7 +48,10 @@ struct EngineHostOptions
     with Tracktion's DeviceManager and opens it (T-090), so TransportControl plays in real time.
     Tracktion finishes parts of the set-up asynchronously on the message thread (DeviceManager::prepareToStart
     after the device starts, and a MIDI device rescan after tracks are created that reallocates playback
-    contexts and stops a transport started before it), so let the message loop run before starting playback.
+    contexts and stops a transport started before it), so let the message loop run before starting playback
+    on a raw TransportControl; the transport.* commands use model::PlaybackController, which restarts such a
+    transport. A beat is always a quarter note (EngineBehaviour::lengthOfOneBeatDependsOnTimeSignature() is
+    false), whatever the time signature.
 
     Requirements: JUCE must be initialised (juce::ScopedJuceInitialiser_GUI) and the host must be
     created, used and destroyed on the JUCE message thread. Edits created from engine() must be

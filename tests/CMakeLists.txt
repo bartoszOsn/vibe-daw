@@ -16,6 +16,8 @@ target_sources(vibe-tests PRIVATE unit/ClipCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE support/ProcessTempRoot.cpp unit/ProcessTempRootTests.cpp)
 # T-090: real-time null audio device.
 target_sources(vibe-tests PRIVATE unit/NullAudioDeviceTests.cpp)
+# T-016: transport commands.
+target_sources(vibe-tests PRIVATE unit/TransportCommandsTests.cpp)
 # T-012: desktop app logic that does not need a WebView (app/core).
 target_sources(vibe-tests PRIVATE unit/AppCoreTests.cpp)
 # T-017: device.addInstrument and the built-in synth (golden renders).
@@ -65,3 +67,10 @@ add_test(NAME "T-007 RPC server integration (AC1 AC2 AC3)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_rpc_server.py"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-007 RPC server integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 120)
+
+# T-016 AC1: transport over RPC against `vibe-engine --headless` (real-time null device): the position advances
+# while playing (timing tolerance) and not after stop; track.create during playback does not stop it.
+add_test(NAME "T-016 transport RPC integration (AC1)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_transport.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-016 transport RPC integration (AC1)" PROPERTIES TIMEOUT 120)

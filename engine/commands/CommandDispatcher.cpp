@@ -5,6 +5,7 @@
 #include "DeviceCommands.h"
 #include "ProjectFileCommands.h"
 #include "TrackCommands.h"
+#include "TransportCommands.h"
 
 namespace vibe::commands
 {
@@ -104,6 +105,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerTrackCommands (*this);
     registerClipCommands (*this);
     registerDeviceCommands (*this);
+    registerTransportCommands (*this);
 }
 
 CommandDispatcher::~CommandDispatcher()

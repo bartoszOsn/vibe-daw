@@ -4,12 +4,16 @@
   "type": "object",
   "properties": {
     "tempoBpm": {
-      "description": "Tempo in beats per minute.",
+      "description": "Tempo in beats (quarter notes) per minute.",
       "type": "number",
       "minimum": 20,
       "maximum": 999
     },
     "timeSignature": { "$ref": "TimeSignature.json" },
+    "loop": {
+      "$ref": "Loop.json",
+      "description": "Arrangement loop: range in beats and whether looping is on (set with transport.setLoop)."
+    },
     "tracks": {
       "description": "Tracks in arrangement order (top to bottom).",
       "type": "array",
@@ -24,6 +28,6 @@
       "type": "string"
     }
   },
-  "required": ["tempoBpm", "timeSignature", "tracks"],
+  "required": ["tempoBpm", "timeSignature", "loop", "tracks"],
   "additionalProperties": false
 }

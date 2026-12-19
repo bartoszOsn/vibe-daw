@@ -1,5 +1,7 @@
 #include "vibe/analysis/OfflineRender.h"
 
+#include "vibe/model/Project.h"
+
 #include <atomic>
 #include <memory>
 
@@ -49,7 +51,9 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
     if (destination.existsAsFile() && !destination.deleteFile())
         return failure ("Cannot overwrite " + destination.getFullPathName().toStdString());
 
-    // Rendering builds its own graph; it must not run while the Edit is attached to a device.
+    // Rendering builds its own graph; it must not run while the Edit is attached to a device. The freed
+    // playback context also tells a PlaybackController of this Edit that the stop is deliberate (it does not
+    // restart playback); project Edits use the overload below, which suspends the controller explicitly.
     auto& transport = edit.getTransport();
     transport.stop (false, true);
     transport.freePlaybackContext();
@@ -123,5 +127,14 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
     result.sampleRate = reader->sampleRate;
     result.numChannels = static_cast<int> (reader->numChannels);
     return result;
+}
+
+RenderResult renderToWav (model::Project& project, tracktion::TimeRange range, const juce::File& destination,
+                          const RenderOptions& options)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    const model::PlaybackController::ScopedSuspend suspendPlayback (project.playback());
+    return renderToWav (project.edit(), range, destination, options);
 }
 } // namespace vibe

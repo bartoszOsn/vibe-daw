@@ -5,6 +5,11 @@
 #include <cstdint>
 #include <string>
 
+namespace vibe::model
+{
+class Project;
+}
+
 namespace vibe
 {
 /** Settings for an offline render to WAV. */
@@ -48,5 +53,14 @@ struct RenderResult
       command execution during this call).
 */
 [[nodiscard]] RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range,
+                                        const juce::File& destination, const RenderOptions& options = {});
+
+/**
+    renderToWav() for the open project: suspends the project's PlaybackController for the duration of the render
+    (model::PlaybackController::ScopedSuspend), so playback cannot be restarted while the Edit is rendered.
+    Like an export in Ableton Live, a render stops playback: afterwards the transport is stopped, the play
+    request is cleared and the playhead stays where playback stopped. Use this overload for project Edits.
+*/
+[[nodiscard]] RenderResult renderToWav (model::Project& project, tracktion::TimeRange range,
                                         const juce::File& destination, const RenderOptions& options = {});
 } // namespace vibe

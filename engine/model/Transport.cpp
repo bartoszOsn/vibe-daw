@@ -1,0 +1,381 @@
+#include "vibe/model/Transport.h"
+
+#include "vibe/model/Clips.h"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <utility>
+
+namespace vibe::model
+{
+namespace
+{
+double roundForReport (double beats)
+{
+    // Multiply/divide by an exactly representable scale so e.g. 10.5 reads back as 10.5.
+    constexpr double scale = 1.0e9;
+    static_assert (scale * beatReportResolution == 1.0);
+    const auto rounded = std::round (beats * scale) / scale;
+    return rounded == 0.0 ? 0.0 : rounded; // no -0
+}
+
+double toBeats (tracktion::Edit& edit, tracktion::TimePosition time)
+{
+    return edit.tempoSequence.toBeats (time).inBeats();
+}
+
+tracktion::TimePosition toTime (tracktion::Edit& edit, double beats)
+{
+    return edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (beats));
+}
+
+/** The loop range in beats as stored by setLoop(), if the Edit has one (Edits from elsewhere may not). */
+std::optional<std::pair<double, double>> storedLoopBeats (tracktion::Edit& edit)
+{
+    const auto& state = edit.getTransport().state;
+    if (!state.hasProperty (loopStartProperty()) || !state.hasProperty (loopLengthProperty()))
+        return std::nullopt;
+    return std::pair{static_cast<double> (state[loopStartProperty()]),
+                     static_cast<double> (state[loopLengthProperty()])};
+}
+
+/** Runs `change` (a tempo or time signature change) while keeping everything that is placed in beats at its
+    beat position: clips and automation (Tracktion's EditTimecodeRemapperSnapshot, recorded in the UndoManager
+    via the clips' state) and the playhead (not project state, not recorded). The loop follows through
+    LoopTimeSync. */
+template <typename Change>
+void changeTempoMapKeepingBeats (tracktion::Edit& edit, Change&& change)
+{
+    const auto playheadBeats = toBeats (edit, playheadTime (edit));
+
+    tracktion::EditTimecodeRemapperSnapshot snapshot;
+    snapshot.savePreChangeState (edit);
+    change();
+    snapshot.remapEdit (edit); // also calls TempoSequence::updateTempoData()
+
+    syncLoopTimes (edit);
+    setPlayheadBeats (edit, playheadBeats);
+}
+} // namespace
+
+tracktion::TimePosition playheadTime (tracktion::Edit& edit)
+{
+    auto& transport = edit.getTransport();
+    if (transport.isPlaying())
+        if (auto* context = transport.getCurrentPlaybackContext())
+            return context->getPosition();
+
+    return transport.getPosition();
+}
+
+bool isActuallyPlaying (tracktion::Edit& edit)
+{
+    auto& transport = edit.getTransport();
+    if (!transport.isPlaying())
+        return false;
+
+    const auto* context = transport.getCurrentPlaybackContext();
+    return context != nullptr && (context->isPlaying() || context->isPlayPending());
+}
+
+schema::Loop loopOf (tracktion::Edit& edit)
+{
+    auto& transport = edit.getTransport();
+
+    schema::Loop loop;
+    loop.enabled = transport.looping.get();
+    if (const auto stored = storedLoopBeats (edit))
+    {
+        loop.start = stored->first;
+        loop.length = stored->second;
+    }
+    else
+    {
+        const auto range = transport.getLoopRange();
+        const auto start = toBeats (edit, range.getStart());
+        loop.start = roundForReport (start);
+        loop.length = roundForReport (toBeats (edit, range.getEnd()) - start);
+    }
+    loop.start = std::max (0.0, loop.start);
+    loop.length = std::max (0.0, loop.length);
+    return loop;
+}
+
+schema::TransportState transportStateOf (tracktion::Edit& edit)
+{
+    auto& transport = edit.getTransport();
+    const auto& tempoSequence = edit.tempoSequence;
+    const auto time = std::max (tracktion::TimePosition(), playheadTime (edit));
+
+    schema::TransportState state;
+    state.playing = isActuallyPlaying (edit);
+    state.position = std::max (0.0, roundForReport (toBeats (edit, time)));
+    state.positionSeconds = time.inSeconds();
+    state.tempoBpm = tempoSequence.getTempo (0)->getBpm();
+    const auto* timeSig = tempoSequence.getTimeSig (0);
+    state.timeSignature.numerator = timeSig->numerator.get();
+    state.timeSignature.denominator = timeSig->denominator.get();
+    state.loop = loopOf (edit);
+    return state;
+}
+
+void setLoop (tracktion::Edit& edit, const schema::Loop& loop)
+{
+    auto state = edit.getTransport().state;
+    auto* undoManager = &edit.getUndoManager();
+    state.setProperty (loopStartProperty(), loop.start, undoManager);
+    state.setProperty (loopLengthProperty(), loop.length, undoManager);
+    state.setProperty (tracktion::IDs::looping, loop.enabled, undoManager);
+    syncLoopTimes (edit);
+}
+
+void syncLoopTimes (tracktion::Edit& edit)
+{
+    const auto stored = storedLoopBeats (edit);
+    if (!stored)
+        return;
+
+    edit.tempoSequence.updateTempoData(); // a tempo change may not have been applied to the tempo map yet
+    const auto start = toTime (edit, stored->first);
+    const auto end = toTime (edit, stored->first + stored->second);
+    // Invalid Edits (e.g. a negative tempo in a file that project.open is about to reject) give no usable range.
+    if (!std::isfinite (start.inSeconds()) || !std::isfinite (end.inSeconds()) || end < start)
+        return;
+
+    const tracktion::TimeRange range (start, end);
+    auto& transport = edit.getTransport();
+    if (transport.getLoopRange() != range)
+        transport.setLoopRange (range); // not recorded: derived from the beats
+}
+
+const juce::Identifier& loopStartProperty()
+{
+    static const juce::Identifier id ("vibeLoopStart");
+    return id;
+}
+
+const juce::Identifier& loopLengthProperty()
+{
+    static const juce::Identifier id ("vibeLoopLength");
+    return id;
+}
+
+void setTempo (tracktion::Edit& edit, double bpm)
+{
+    auto* tempo = edit.tempoSequence.getTempo (0);
+    if (tempo->getBpm() == bpm)
+        return;
+
+    // Written to the state directly: TempoSetting::setBpm() clamps to Tracktion's UI range (max 300 BPM),
+    // while the schema (like Ableton Live) allows 20..999.
+    changeTempoMapKeepingBeats (edit,
+                                [&]
+                                {
+                                    tempo->state.setProperty (tracktion::IDs::bpm, bpm, &edit.getUndoManager());
+                                    edit.tempoSequence.updateTempoData();
+                                });
+}
+
+void setTimeSignature (tracktion::Edit& edit, int numerator, int denominator)
+{
+    auto* timeSig = edit.tempoSequence.getTimeSig (0);
+    if (timeSig->numerator.get() == numerator && timeSig->denominator.get() == denominator)
+        return;
+
+    // A beat is always a quarter note here, so this does not move anything; remap anyway so the invariant
+    // "beat positions never change" holds even if the tempo map depended on the time signature.
+    changeTempoMapKeepingBeats (edit,
+                                [&]
+                                {
+                                    timeSig->numerator = numerator;
+                                    timeSig->denominator = denominator;
+                                    edit.tempoSequence.updateTempoData();
+                                });
+}
+
+void setPlayheadBeats (tracktion::Edit& edit, double beats)
+{
+    edit.getTransport().setPosition (toTime (edit, std::max (0.0, beats)));
+}
+
+void initialiseDefaultLoop (tracktion::Edit& edit)
+{
+    auto state = edit.getTransport().state;
+    state.setProperty (loopStartProperty(), 0.0, nullptr);
+    state.setProperty (loopLengthProperty(), 16.0, nullptr);
+    state.setProperty (tracktion::IDs::looping, false, nullptr);
+    syncLoopTimes (edit);
+}
+
+LoopTimeSync::LoopTimeSync (tracktion::Edit& editToFollow)
+    : edit (editToFollow)
+    , tempoState (editToFollow.state.getChildWithName (tracktion::IDs::TEMPOSEQUENCE))
+    , transportState (editToFollow.getTransport().state)
+{
+    jassert (tempoState.isValid());
+    tempoState.addListener (this);
+    transportState.addListener (this);
+    syncLoopTimes (edit);
+}
+
+LoopTimeSync::~LoopTimeSync()
+{
+    tempoState.removeListener (this);
+    transportState.removeListener (this);
+}
+
+void LoopTimeSync::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
+{
+    if (tree == transportState && property != loopStartProperty() && property != loopLengthProperty())
+        return; // playhead updates etc.
+    syncLoopTimes (edit);
+}
+
+void LoopTimeSync::valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&)
+{
+    syncLoopTimes (edit);
+}
+
+void LoopTimeSync::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int)
+{
+    syncLoopTimes (edit);
+}
+
+} // namespace vibe::model
+
+namespace vibe::model
+{
+namespace
+{
+/** Poll interval of PlaybackController while playing. Tracktion's own transport timer runs at a similar rate. */
+constexpr int keepPlayingIntervalMs = 20;
+} // namespace
+
+PlaybackController::ScopedSuspend::ScopedSuspend (PlaybackController& controllerToSuspend)
+    : controller (controllerToSuspend)
+{
+    controller.stop();
+    ++controller.suspensions;
+}
+
+PlaybackController::ScopedSuspend::~ScopedSuspend()
+{
+    jassert (controller.suspensions > 0);
+    --controller.suspensions;
+}
+
+PlaybackController::PlaybackController (tracktion::Edit& editToControl)
+    : edit (editToControl)
+{
+}
+
+PlaybackController::~PlaybackController()
+{
+    stopTimer();
+    if (edit.getTransport().isPlaying())
+        edit.getTransport().stop (false, true);
+}
+
+void PlaybackController::play()
+{
+    if (isSuspended())
+        return; // engine code has the Edit detached from the device on purpose (e.g. an offline render)
+
+    playRequested = true;
+    failedRestarts = 0;
+    auto& transport = edit.getTransport();
+    if (!transport.isPlaying())
+    {
+        transport.ensureContextAllocated();
+        transport.play (false);
+    }
+    startTimer (keepPlayingIntervalMs);
+}
+
+void PlaybackController::stop()
+{
+    endPlayRequest();
+
+    auto& transport = edit.getTransport();
+    if (!transport.isPlaying())
+        return;
+
+    // TransportControl's stored position trails the play head by up to one of its timer ticks; keep the
+    // exact position where playback stopped.
+    const auto stoppedAt = playheadTime (edit);
+    transport.stop (false, false);
+    transport.setPosition (stoppedAt);
+}
+
+void PlaybackController::endPlayRequest()
+{
+    playRequested = false;
+    failedRestarts = 0;
+    stopTimer();
+}
+
+void PlaybackController::keepPlaying()
+{
+    if (!playRequested || isSuspended())
+        return;
+
+    if (isActuallyPlaying (edit))
+    {
+        failedRestarts = 0;
+        return;
+    }
+
+    auto& transport = edit.getTransport();
+
+    // Deliberate stops by engine code: rendering (Tracktion's Edit::ScopedRenderStatus frees the playback
+    // context, vibe::renderToWav does too) detaches the Edit from the device. Tracktion's own rebuilds
+    // (MIDI rescan, restartAllTransports) always leave a playback context behind, so a missing context means
+    // somebody wanted the Edit off the device: do not re-attach it.
+    if (edit.isRendering() || transport.getCurrentPlaybackContext() == nullptr)
+    {
+        endPlayRequest();
+        return;
+    }
+
+    // Tracktion stops at the end of the timeline; that is a real stop.
+    if (transport.getPosition() >= tracktion::Edit::getMaximumEditEnd() ||
+        playheadTime (edit) >= tracktion::Edit::getMaximumEditEnd())
+    {
+        endPlayRequest();
+        return;
+    }
+
+    // Tracktion refuses to start (performPlay() returns early, e.g. !edit.shouldPlay() or a loop shorter than
+    // 10 ms in an Edit from elsewhere): do not retry forever.
+    if (failedRestarts >= maxConsecutiveRestarts)
+    {
+        juce::Logger::writeToLog ("Vibe DAW: playback could not be restarted after " +
+                                  juce::String (maxConsecutiveRestarts) + " attempts; transport stopped");
+        endPlayRequest();
+        if (transport.isPlaying())
+            transport.stop (false, false);
+        return;
+    }
+
+    ++restarts;
+    ++failedRestarts;
+
+    // The play head stopped but Tracktion's transport timer may not have noticed yet; stop the transport the
+    // way that timer would (TransportControl::timerCallback()), so that play() starts it again. The position
+    // stays where Tracktion left it.
+    // Note: with the loop on, performPlay() jumps to the loop start if the position is within 0.1 s of the
+    // loop end, so a rebuild right before the loop end skips the loop tail (harmless).
+    if (transport.isPlaying())
+        transport.stop (false, false);
+    transport.ensureContextAllocated();
+    transport.play (false);
+
+    if (isActuallyPlaying (edit))
+        failedRestarts = 0;
+}
+void PlaybackController::timerCallback()
+{
+    keepPlaying();
+}
+} // namespace vibe::model

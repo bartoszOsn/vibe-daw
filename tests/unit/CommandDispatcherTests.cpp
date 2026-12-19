@@ -151,6 +151,19 @@ std::vector<UndoCase> undoCases()
         {"device.addInstrument",
          {{"trackId", "$track0"}, {"kind", "builtin"}, {"pluginId", "synth"}},
          {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}}},
+        // T-016: transport (project state only; play/stop/setPosition are not undoable).
+        {"transport.setTempo", {{"tempoBpm", 87.5}}, {}},
+        {"transport.setTempo",
+         {{"tempoBpm", 640}},
+         []
+         {
+             auto setup = clipWithNotesSetup();
+             setup.push_back ({"transport.setLoop", {{"enabled", true}, {"start", 2}, {"length", 6}}});
+             return setup;
+         }()},
+        {"transport.setTimeSignature", {{"numerator", 7}, {"denominator", 8}}, clipWithNotesSetup()},
+        {"transport.setLoop", {{"enabled", true}}, {}},
+        {"transport.setLoop", {{"start", 3.5}, {"length", 0.25}}, {{"transport.setLoop", {{"enabled", true}}}}},
     };
 }
 
@@ -214,10 +227,11 @@ TEST_CASE ("T-005 AC2 project.new then project.get returns an empty project at 1
     const auto created = call (dispatcher, "project.new");
     const auto project = call (dispatcher, "project.get");
 
-    const auto expected =
-        json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},"tracks":[]})");
+    const auto expected = json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
+            "loop":{"enabled":false,"start":0.0,"length":16.0},"tracks":[]})");
     CHECK (project == expected);
-    CHECK (project.dump() == R"({"tempoBpm":120.0,"timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
+    CHECK (project.dump() == R"({"loop":{"enabled":false,"length":16.0,"start":0.0},"tempoBpm":120.0,)"
+                             R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
     CHECK (created.at ("project") == project);
 
     // The typed result parses back into the schema type.

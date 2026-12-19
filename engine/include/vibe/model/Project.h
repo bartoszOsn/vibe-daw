@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/Transport.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -44,6 +45,9 @@ public:
 
     [[nodiscard]] juce::UndoManager& undoManager() noexcept { return trackEdit->getUndoManager(); }
 
+    /** Play/stop of this project's transport (T-016). */
+    [[nodiscard]] PlaybackController& playback() noexcept { return *playbackController; }
+
     /** Performs, synchronously, the follow-up changes Tracktion would otherwise make later from the message
         loop and record in the UndoManager on their own (so they would become a separate, unnamed undo step,
         or end up in whatever transaction is open when they run). Currently: TrackList's deferred
@@ -64,5 +68,7 @@ public:
 private:
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
+    std::unique_ptr<LoopTimeSync> loopTimeSync;             // destroyed before the Edit
+    std::unique_ptr<PlaybackController> playbackController; // destroyed before the Edit
 };
 } // namespace vibe::model

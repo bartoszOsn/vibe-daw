@@ -12,11 +12,14 @@ namespace vibe
 namespace
 {
 /** Never opens an audio/MIDI device on its own and never offers system audio devices; device setup is
-    explicit (EngineHost::openNullRealtimeDevice). */
+    explicit (EngineHost::openNullRealtimeDevice). A beat is always a quarter note. */
 struct HeadlessEngineBehaviour final : tracktion::EngineBehaviour
 {
     bool autoInitialiseDeviceManager() override { return false; }
     bool addSystemAudioIODeviceTypes() override { return false; }
+    // Commands count positions and tempo in quarter notes whatever the time signature (as Ableton Live does;
+    // ADR-021). Tracktion's default makes a beat the time signature's denominator (an eighth note in 6/8).
+    bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
 };
 
 /** Property storage that keeps settings in a caller-chosen folder (or the platform default). */

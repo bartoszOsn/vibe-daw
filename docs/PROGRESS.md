@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-017 done).
-- In progress: T-016
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017 done).
+- In progress: T-019
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: T-016 verification, then M1 (T-089, T-019, T-020, T-021 …).
+- Next step: T-019 review, T-020, T-089, T-021 …
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -34,6 +34,8 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-016 done: transport commands with real-time headless playback (ADR-030).
+- 2026-12-19 — T-007 test fix: stalled-client RPC tests faster (Windows CI timeouts).
 - 2026-12-19 — T-018 done: per-process test temp isolation; verified on CI (run 50427550102).
 - 2026-12-19 — T-012 done: desktop app with WebView (ADR-028); Windows build + smoke test, macOS build on CI. AC3 manual check → Q7.
 - 2026-12-19 — T-017 done: device.addInstrument with a deterministic built-in synth (ADR-029).

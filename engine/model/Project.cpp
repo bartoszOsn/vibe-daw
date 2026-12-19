@@ -18,7 +18,8 @@ std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const 
     auto edit = tracktion::Edit::createEdit (std::move (options));
 
     auto& tempoSequence = edit->tempoSequence;
-    tempoSequence.getTempo (0)->setBpm (settings.tempoBpm);
+    // Set on the state: TempoSetting::setBpm() clamps to Tracktion's UI range (<= 300 BPM); the schema allows 999.
+    tempoSequence.getTempo (0)->state.setProperty (tracktion::IDs::bpm, settings.tempoBpm, nullptr);
     auto* timeSig = tempoSequence.getTimeSig (0);
     timeSig->numerator = settings.timeSignatureNumerator;
     timeSig->denominator = settings.timeSignatureDenominator;
@@ -27,6 +28,9 @@ std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const 
     // initialises). Created inside an undo transaction it breaks undoing that transaction (JUCE asserts
     // in AddOrRemoveChildAction::undo), so materialise it now, outside the undo history.
     edit->getSceneList();
+
+    tempoSequence.updateTempoData();
+    initialiseDefaultLoop (*edit);
 
     auto project = std::make_unique<Project> (std::move (edit));
     project->settlePendingChanges();
@@ -60,6 +64,8 @@ void Project::settlePendingChanges()
 
 Project::Project (std::unique_ptr<tracktion::Edit> edit)
     : trackEdit (std::move (edit))
+    , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
+    , playbackController (std::make_unique<PlaybackController> (*trackEdit))
 {
 }
 
@@ -79,6 +85,8 @@ schema::Project Project::snapshot() const
     const auto* timeSig = tempoSequence.getTimeSig (0);
     result.timeSignature.numerator = timeSig->numerator.get();
     result.timeSignature.denominator = timeSig->denominator.get();
+
+    result.loop = loopOf (editRef);
 
     // Arrangement order. MIDI and audio tracks are both tracktion::AudioTrack; the kind is a track property.
     result.tracks = trackList (editRef);

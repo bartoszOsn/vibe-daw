@@ -1,0 +1,15 @@
+{
+  "name": "transport.play",
+  "description": "Start playback from the current playhead position (or, when the loop is enabled and the playhead is outside the loop, from the loop start) and return the transport state. Playing while already playing changes nothing. Not undoable (playback is not project state).",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}
