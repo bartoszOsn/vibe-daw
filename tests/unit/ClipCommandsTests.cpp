@@ -99,14 +99,14 @@ void requireUndoable (CommandDispatcher& dispatcher, std::string_view method, co
 
     const auto undo = call (dispatcher, "edit.undo");
     CHECK (undo.at ("applied") == true);
-    CHECK (undo.at ("description") == method);
+    CHECK (undo.at ("description").get<std::string>() == method);
     CHECK (fullState (dispatcher) == before);
     pumpMessageLoop();
     CHECK (fullState (dispatcher) == before);
 
     const auto redo = call (dispatcher, "edit.redo");
     CHECK (redo.at ("applied") == true);
-    CHECK (redo.at ("description") == method);
+    CHECK (redo.at ("description").get<std::string>() == method);
     CHECK (fullState (dispatcher) == after);
     pumpMessageLoop();
     CHECK (fullState (dispatcher) == after);
