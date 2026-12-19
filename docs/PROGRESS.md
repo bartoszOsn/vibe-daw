@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023 done).
-- In progress: T-093, T-091 (both waiting for Windows CI)
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091 done).
+- In progress: T-029, T-032
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: M1 UI tasks (T-029 track headers, T-032 transport bar, T-030/T-031 piano roll), T-094.
@@ -26,6 +26,8 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q5 | 2026-12-18 | Tymczasowe progi wydajności (T-051, build release): render offline ≥ 4× czasu rzeczywistego, 0 przerw w 30 s przy 16 ścieżkach. Czy to odpowiada „przeciętnemu laptopowi”? | T-051 | 2026-12-19: tak, progi zostają (ADR-034) |
 | Q6 | 2026-12-18 | T-010 AC3 wymaga zalogowanej sesji Claude Code, a kontener agentów nie jest zalogowany. Wszystko inne działa (testy MCP, `claude mcp add` + `claude mcp list` = Connected). Propozycja: Bartek uruchamia instrukcję z `mcp-server/README.md` ręcznie na Windows (lub zmieniamy AC3 na: `claude mcp list` pokazuje Connected + test klienta MCP). | T-010 | 2026-12-18: zmienić AC3 na test automatyczny |
 | Q7 | 2026-12-19 | T-012 AC3: ręczne sprawdzenie aplikacji desktop na Windows (okno otwiera się, UI łączy się z silnikiem). Do pobrania jako artefakt CI (dodawany w osobnej poprawce). Nie blokuje `done`. | T-012 | 2026-12-19: działa, ale okno otwiera się większe niż monitor (ucięty pasek tytułu) → T-093 |
+| Q8 | 2026-12-19 | T-093 AC3: pobierz nowy artefakt CI `VibeDAW-windows-debug` (develop) i sprawdź, czy okno otwiera się w całości widoczne (z paskiem tytułu). Nie blokuje `done`. | T-093 | |
+| Q9 | 2026-12-19 | T-091 AC3: w aplikacji desktop na Windows z prawdziwym wyjściem audio naciśnij Spację przy klipie z syntezatorem i potwierdź, że słychać dźwięk. Możliwe po scaleniu paska transportu (T-032) i nagłówków ścieżek; klip można też utworzyć przez MCP. Nie blokuje `done`. | T-091 | |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
@@ -34,6 +36,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-093 and T-091 done with Windows CI evidence (run 50509573456); PM checks listed as Q8/Q9.
 - 2026-12-19 — T-023 done: clip.getPeaks waveform query with peak cache (ADR-043).
 - 2026-12-19 — T-027 done: arrangement view with ruler, lanes, clips and zoom (ADR-041). Windows engine-shutdown assertion fixed (ADR-042).
 - 2026-12-19 — T-022 done: audio clip gain/fades/offset, proxy-free audio playback (ADR-040); follow-up T-094. Windows CI fixes for T-019/T-016 merged.

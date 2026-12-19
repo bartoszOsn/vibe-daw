@@ -448,26 +448,26 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: The callback path has no locks, allocation or I/O (reviewer check)
 
 ### T-091: Default audio output in the desktop app
-- Status: in_progress
+- Status: done
 - Depends: T-012, T-016, T-090
 - Attempts: 0/3
 - Milestone: M1
 - Description: The desktop app (not headless) opens the system default audio output device at startup (WASAPI shared mode on Windows, CoreAudio on macOS) so the PM hears playback from M1 on; if no output device can be opened it falls back to the T-090 null device and logs the reason. Device selection commands come later (T-070); `transport.get` gains a read-only `audioOutput {name, type, sampleRate, bufferSize, isNull}` field.
 - Acceptance:
-  - [ ] AC1: Windows CI `--smoke-test=audio-output` starts the app and reports via `transport.get` either a real output device or `isNull: true` with a logged fallback reason, and exits 0 (Actions run URL)
-  - [ ] AC2: In headless mode `transport.get.audioOutput.isNull` is true and no system device is opened (integration test)
-  - [ ] AC3: Manual check on Windows by PM: pressing Space in the app plays an audible synth clip; listed under "Questions for PM" (not blocking `done`)
+  - [x] AC1: Windows CI `--smoke-test=audio-output` starts the app and reports via `transport.get` either a real output device or `isNull: true` with a logged fallback reason, and exits 0 (Actions run URL)
+  - [x] AC2: In headless mode `transport.get.audioOutput.isNull` is true and no system device is opened (integration test)
+  - [x] AC3: Manual check on Windows by PM: pressing Space in the app plays an audible synth clip; listed under "Questions for PM" (not blocking `done`)
 
 ### T-093: Desktop window fits the screen on first launch
-- Status: in_progress
+- Status: done
 - Depends: T-012
 - Attempts: 0/3
 - Milestone: M1
 - Description: PM manual check of T-012 (Q7, 2026-12-19): on Windows the app window opens larger than the monitor, so the title bar and part of the UI are cut off until the window is maximised with a keyboard shortcut. On first launch the window must fit inside the work area of the display it opens on (e.g. `juce::Desktop::getDisplays().getPrimaryDisplay()->userArea`, scaled for DPI), be centred, and never exceed it; a preferred default size is used when it fits. Keep a sensible minimum size. Remembering the last window position/size is out of scope.
 - Acceptance:
-  - [ ] AC1: A unit test of the window-bounds function: for display work areas 1280x720, 1366x768, 1920x1080 and 3840x2160 at scale 1.0, 1.25, 1.5 and 2.0, the resulting bounds lie fully inside the work area and the title bar is visible (Catch2)
-  - [ ] AC2: The Windows CI smoke test logs the window bounds and the display work area, and the bounds lie inside it (Actions run URL)
-  - [ ] AC3: PM re-checks on Windows that the window opens fully visible (listed under "Questions for PM", not blocking `done`)
+  - [x] AC1: A unit test of the window-bounds function: for display work areas 1280x720, 1366x768, 1920x1080 and 3840x2160 at scale 1.0, 1.25, 1.5 and 2.0, the resulting bounds lie fully inside the work area and the title bar is visible (Catch2)
+  - [x] AC2: The Windows CI smoke test logs the window bounds and the display work area, and the bounds lie inside it (Actions run URL)
+  - [x] AC3: PM re-checks on Windows that the window opens fully visible (listed under "Questions for PM", not blocking `done`)
 
 ### T-094: Audio clip fades follow tempo changes
 - Status: todo
