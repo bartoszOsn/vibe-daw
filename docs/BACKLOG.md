@@ -213,7 +213,7 @@ command lives in `schema/commands/` with handler, undo test (if undoable) and RP
 from `mcp: true`; UI tasks only call existing commands and are verified with Playwright against a headless engine.
 
 ### T-019: Note editing commands
-- Status: todo
+- Status: in_progress
 - Depends: T-015
 - Attempts: 0/3
 - Milestone: M1
