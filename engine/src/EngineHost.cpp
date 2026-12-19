@@ -106,6 +106,17 @@ void EngineHost::initialiseDeviceManager()
     // No inputs (no live input yet), stereo output. Opens the stored (or a default) device; the caller then
     // selects the device explicitly, so stored device settings never decide which device is used.
     trackDeviceManager.initialise (0, 2);
+
+    // Build Tracktion's MIDI device list now instead of at the first periodic MIDI check. initialise() asks for a
+    // rescan in 5 ms but then restarts its MIDI check timer with the 4 s scan interval, so the first full MIDI
+    // device update (which rebuilds every playback context, stopping playback, and then once more because it
+    // picks the default MIDI input) used to run whenever something next asked for a rescan. Every new
+    // tracktion::AudioTrack asks for one (it disables its own track MIDI input device), so the first
+    // track.create while playing stopped the transport twice (PlaybackController restarted it; ~30 ms gaps on
+    // Linux, ~200 ms on Windows CI). Re-arming the 5 ms rescan here lets the update settle during the first
+    // message-loop iterations after start-up, before anything can play; later rescans that find the same devices
+    // return early and leave playback alone.
+    trackDeviceManager.rescanMidiDeviceList();
 }
 
 void EngineHost::openNullDevice (double sampleRate, int bufferSize)

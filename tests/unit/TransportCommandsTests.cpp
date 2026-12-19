@@ -530,8 +530,9 @@ TEST_CASE ("T-016 track.create during playback does not stop the transport", "[c
         const auto t0 = Clock::now();
         const auto p0 = call (dispatcher, "transport.get").at ("positionSeconds").get<double>();
 
-        // Tracks created while playing (the first ones trigger Tracktion's asynchronous MIDI device rescan,
-        // which rebuilds the playback context); the message loop runs between commands as in the RPC server.
+        // Tracks created while playing (each asks Tracktion for an asynchronous MIDI device rescan, which used to
+        // rebuild the playback context on the first track); the message loop runs between commands as in the RPC
+        // server.
         // `playing` is the real play-head state (it is false when the play head stops), and the position must
         // keep moving across each track's rebuilds.
         auto& edit = dispatcher.context().requireProject().edit();
@@ -565,6 +566,10 @@ TEST_CASE ("T-016 track.create during playback does not stop the transport", "[c
         CHECK (state.at ("playing") == true);
         CHECK (edit.getTransport().isPlaying());
         CHECK (vibe::model::isActuallyPlaying (edit));
+        // Tracktion's MIDI device list is built at start-up (EngineHost::initialiseDeviceManager), so the MIDI
+        // rescan a new track asks for finds no change and leaves the playback context alone: nothing stops
+        // playback here, so PlaybackController never needs to restart it.
+        CHECK (restarts == 0);
         // Restarts (if Tracktion stopped playback) cost at most a few blocks each.
         CHECK (advanced >= 0.9 * elapsed);
         CHECK (advanced <= 1.1 * elapsed);
