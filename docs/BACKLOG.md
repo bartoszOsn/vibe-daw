@@ -176,7 +176,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [x] AC2: Each mutating command is undoable (Catch2)
 
 ### T-016: Transport
-- Status: todo
+- Status: in_progress
 - Depends: T-005, T-006, T-090
 - Attempts: 0/3
 - Milestone: M1
@@ -186,7 +186,7 @@ Milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built
   - [ ] AC2: Tempo change is undoable and reflected in `project.get` (Catch2)
 
 ### T-017: Built-in synth renders a MIDI clip
-- Status: todo
+- Status: in_progress
 - Depends: T-013, T-015
 - Attempts: 0/3
 - Milestone: M1
