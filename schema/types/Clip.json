@@ -37,8 +37,26 @@
     "notesHash": {
       "description": "Opaque fingerprint of the clip's notes (MIDI clips): it changes whenever a note is added, removed or changed, and is identical whenever the notes are identical (also after undo). Clients can cache notes.list results per clip and refetch only when notesHash changes.",
       "type": "string"
+    },
+    "color": {
+      "description": "Display color as \"#RRGGBB\" (uppercase hex, e.g. \"#3FA9F5\"). New clips get a color from their track; change it with clip.update.",
+      "type": "string",
+      "examples": ["#3FA9F5"]
+    },
+    "muted": {
+      "description": "True if the clip is muted: it stays in the arrangement but does not play or render. Change it with clip.update.",
+      "type": "boolean"
     }
   },
-  "required": ["id", "trackId", "kind", "name", "start", "length"],
+  "required": [
+    "id",
+    "trackId",
+    "kind",
+    "name",
+    "start",
+    "length",
+    "color",
+    "muted"
+  ],
   "additionalProperties": false
 }

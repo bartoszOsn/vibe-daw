@@ -1,0 +1,43 @@
+{
+  "name": "clip.update",
+  "description": "Change a clip's name, color and/or mute state and return the updated clip. Omitted properties stay unchanged; if nothing changes, no undo step is added. A muted clip stays in the arrangement but does not play or render. Fails with clip_not_found for an unknown clipId and with invalid_params (data.path names the property) for a blank or too long name or a color that is not \"#RRGGBB\". Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip to change.",
+        "type": "string"
+      },
+      "name": {
+        "description": "New display name, 1 to 64 characters, not blank.",
+        "type": "string",
+        "examples": ["Chorus chords"]
+      },
+      "color": {
+        "description": "New color as \"#RRGGBB\" hex (case-insensitive; reported in uppercase).",
+        "type": "string",
+        "examples": ["#3FA9F5", "#ff8800"]
+      },
+      "muted": {
+        "description": "True to mute the clip, false to unmute it.",
+        "type": "boolean"
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the change."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

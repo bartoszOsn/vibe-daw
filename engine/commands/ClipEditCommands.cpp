@@ -1,0 +1,106 @@
+#include "ClipEditCommands.h"
+
+#include "ClipCommandSupport.h"
+
+#include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/ClipEdits.h"
+#include "vibe/model/Clips.h"
+
+#include <stdexcept>
+#include <string>
+
+namespace vibe::commands
+{
+namespace
+{
+namespace sc = vibe::schema::commands;
+using namespace clip_support;
+
+std::string beatText (double beats)
+{
+    return juce::String (beats, 6).trimCharactersAtEnd ("0").trimCharactersAtEnd (".").toStdString();
+}
+} // namespace
+
+void registerClipEditCommands (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::ClipDuplicate> (
+        [] (CommandContext& context, const schema::ClipDuplicateParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& source = requireClip (edit, params.clipId);
+            auto& current = requireTrackOf (source);
+            auto& target = params.trackId ? requireMidiTrack (edit, *params.trackId, "params.trackId") : current;
+
+            const auto reported = model::toSchemaClip (source);
+            const auto span = model::clipSpan (source);
+            const auto start = params.start.value_or (reported.start + reported.length);
+            requireFreeSpan (target, {start, start + (span.end - span.start)}, nullptr, "params.start");
+            requireRoomForClip (target);
+
+            const auto copy = model::duplicateMidiClip (source, target, start);
+            if (copy == nullptr)
+                throw std::runtime_error ("Tracktion did not create the copy");
+
+            return schema::ClipDuplicateResult{model::toSchemaClip (*copy)};
+        });
+
+    dispatcher.registerHandler<sc::ClipSplit> (
+        [] (CommandContext& context, const schema::ClipSplitParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireClip (edit, params.clipId);
+            auto& track = requireTrackOf (clip);
+
+            // Both parts must be longer than the overlap tolerance, so they are real clips.
+            const auto reported = model::toSchemaClip (clip);
+            const auto end = reported.start + reported.length;
+            if (!(params.beat > reported.start + model::clipOverlapTolerance &&
+                  params.beat < end - model::clipOverlapTolerance))
+                throw invalidParam ("params.beat", "must lie strictly inside the clip (between beat " +
+                                                       beatText (reported.start) + " and beat " + beatText (end) + ")");
+            requireRoomForClip (track);
+
+            const auto second = model::splitMidiClip (clip, params.beat);
+            if (second == nullptr)
+                throw std::runtime_error ("Tracktion did not create the second part");
+
+            return schema::ClipSplitResult{model::toSchemaClip (clip), model::toSchemaClip (*second)};
+        });
+
+    dispatcher.registerHandler<sc::ClipUpdate> (
+        [] (CommandContext& context, const schema::ClipUpdateParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireClip (edit, params.clipId);
+
+            // Validate everything first, so an invalid property changes nothing.
+            std::optional<juce::String> name;
+            if (params.name)
+            {
+                name = toJuceString (*params.name);
+                if (const auto problem = model::clipNameProblem (*name))
+                    throw invalidParam ("params.name", *problem);
+            }
+
+            std::optional<juce::Colour> colour;
+            if (params.color)
+            {
+                colour = model::parseClipColour (*params.color);
+                if (!colour)
+                    throw invalidParam ("params.color", "must be a color of the form \"#RRGGBB\" (hex digits)");
+            }
+
+            // Only real changes are applied, so an update to the current values adds no undo step.
+            if (name && *name != clip.getName())
+                clip.setName (*name);
+            // RGB only: project.get reports no alpha, so an alpha-only difference is no visible change.
+            if (colour && (colour->getARGB() & 0xFFFFFFu) != (clip.getColour().getARGB() & 0xFFFFFFu))
+                clip.setColour (*colour);
+            if (params.muted && *params.muted != clip.isMuted())
+                clip.setMuted (*params.muted);
+
+            return schema::ClipUpdateResult{model::toSchemaClip (clip)};
+        });
+}
+} // namespace vibe::commands

@@ -78,7 +78,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     project.tempoBpm = 120.0;
     project.timeSignature = {4, 4};
     project.loop = {true, 8.0, 4.0};
-    const schema::Clip clip{"c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff"};
+    const schema::Clip clip{"c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true};
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth"};
     project.tracks = {{"t1", "Drums", schema::TrackKind::midi, {clip}, {synth}},
                       {"t2", "Vocals", schema::TrackKind::audio, {}, {}}};
@@ -86,7 +86,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     const json j = project;
     CHECK (j == json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
         "loop":{"enabled":true,"start":8.0,"length":4.0},"tracks":[{"id":"t1","name":"Drums","kind":"midi","clips":[{"id":"c1","trackId":"t1","kind":"midi",
-        "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff"}],
+        "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff","color":"#3FA9F5","muted":true}],
         "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth"}]},
         {"id":"t2","name":"Vocals","kind":"audio","clips":[],"devices":[]}]})"));
     CHECK (roundTrip (project) == project);

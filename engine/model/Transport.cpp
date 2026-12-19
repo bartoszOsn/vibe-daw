@@ -11,15 +11,6 @@ namespace vibe::model
 {
 namespace
 {
-double roundForReport (double beats)
-{
-    // Multiply/divide by an exactly representable scale so e.g. 10.5 reads back as 10.5.
-    constexpr double scale = 1.0e9;
-    static_assert (scale * beatReportResolution == 1.0);
-    const auto rounded = std::round (beats * scale) / scale;
-    return rounded == 0.0 ? 0.0 : rounded; // no -0
-}
-
 double toBeats (tracktion::Edit& edit, tracktion::TimePosition time)
 {
     return edit.tempoSequence.toBeats (time).inBeats();
@@ -94,8 +85,8 @@ schema::Loop loopOf (tracktion::Edit& edit)
     {
         const auto range = transport.getLoopRange();
         const auto start = toBeats (edit, range.getStart());
-        loop.start = roundForReport (start);
-        loop.length = roundForReport (toBeats (edit, range.getEnd()) - start);
+        loop.start = roundBeats (start);
+        loop.length = roundBeats (toBeats (edit, range.getEnd()) - start);
     }
     loop.start = std::max (0.0, loop.start);
     loop.length = std::max (0.0, loop.length);
@@ -110,7 +101,7 @@ schema::TransportState transportStateOf (tracktion::Edit& edit)
 
     schema::TransportState state;
     state.playing = isActuallyPlaying (edit);
-    state.position = std::max (0.0, roundForReport (toBeats (edit, time)));
+    state.position = std::max (0.0, roundBeats (toBeats (edit, time)));
     state.positionSeconds = time.inSeconds();
     state.tempoBpm = tempoSequence.getTempo (0)->getBpm();
     const auto* timeSig = tempoSequence.getTimeSig (0);

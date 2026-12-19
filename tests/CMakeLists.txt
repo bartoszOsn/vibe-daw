@@ -14,6 +14,8 @@ target_sources(vibe-tests PRIVATE unit/TrackCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipCommandsTests.cpp)
 # T-019: note editing commands (notes.update, notes.quantize, notes.transpose).
 target_sources(vibe-tests PRIVATE unit/NoteEditCommandsTests.cpp)
+# T-020: clip editing commands.
+target_sources(vibe-tests PRIVATE unit/ClipEditCommandsTests.cpp)
 # T-018: per-process temp root (support/ProcessTempRoot) and its tests.
 target_sources(vibe-tests PRIVATE support/ProcessTempRoot.cpp unit/ProcessTempRootTests.cpp)
 # T-090: real-time null audio device.

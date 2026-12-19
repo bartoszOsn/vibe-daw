@@ -1,6 +1,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 
 #include "ClipCommands.h"
+#include "ClipEditCommands.h"
 #include "CoreCommands.h"
 #include "DeviceCommands.h"
 #include "ProjectFileCommands.h"
@@ -104,6 +105,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerProjectFileCommands (*this);
     registerTrackCommands (*this);
     registerClipCommands (*this);
+    registerClipEditCommands (*this);
     registerDeviceCommands (*this);
     registerTransportCommands (*this);
 }

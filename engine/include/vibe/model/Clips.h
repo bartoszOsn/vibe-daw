@@ -32,6 +32,12 @@ namespace vibe::model
 /** Clip positions are reported rounded to this many beats (1e-9 beat is far below one sample). */
 inline constexpr double beatReportResolution = 1.0e-9;
 
+/** `beats` rounded to beatReportResolution, the one rounding used for every reported beat value (clip
+    positions, loop/playhead positions, edited note positions). Computed as round(beats * 1e9) / 1e9: dividing
+    by the exact integer 1e9 (instead of multiplying by 1e-9) yields the double closest to the decimal value,
+    e.g. exactly 1.035 or 10.5. Never returns -0. */
+[[nodiscard]] double roundBeats (double beats);
+
 /** Tolerance in beats when checking whether two clips overlap (absorbs beat <-> seconds rounding). */
 inline constexpr double clipOverlapTolerance = 1.0e-6;
 
@@ -77,7 +83,7 @@ struct BeatSpan
 /** Why `name` cannot be a clip name (blank, too long), or nullopt. */
 [[nodiscard]] std::optional<std::string> clipNameProblem (const juce::String& name);
 
-/** The clip as reported by project.get (start/length rounded, noteCount, notesHash). */
+/** The clip as reported by project.get (start/length rounded, noteCount, notesHash, color, muted). */
 [[nodiscard]] schema::Clip toSchemaClip (tracktion::MidiClip& clip);
 
 /** MIDI clips of `track` as schema clips, ordered by start, then id. Other clip types are skipped. */

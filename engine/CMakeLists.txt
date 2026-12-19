@@ -29,6 +29,10 @@ target_sources(
 # T-016: transport (playback, tempo, time signature, loop).
 target_sources(vibe_engine_lib PRIVATE model/Transport.cpp commands/TransportCommands.cpp)
 
+# T-020: clip editing commands (duplicate, split, update); helpers shared by the clip commands.
+target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandSupport.cpp
+                                       commands/ClipEditCommands.cpp)
+
 # T-017: built-in synth and device commands.
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp commands/DeviceCommands.cpp)
 

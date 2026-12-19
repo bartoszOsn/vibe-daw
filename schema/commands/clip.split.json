@@ -1,0 +1,39 @@
+{
+  "name": "clip.split",
+  "description": "Split a MIDI clip in two at a song position and return both parts. The first part keeps the clip's id and ends at the split position; the second part is a new clip (new id, same name, color and mute state) from the split position to the old clip end. Notes starting before the split stay in the first part with their ids; a note that crosses the split is shortened so it ends at the split (it is not copied into the second part). Notes starting at or after the split move to the second part, with start times relative to its start and new ids n1, n2, ... in notes.list order. Fails with clip_not_found for an unknown clipId, with invalid_params (data.path = \"params.beat\") unless start < beat < start + length, and with limit_exceeded if the track is full. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip to split.",
+        "type": "string"
+      },
+      "beat": {
+        "description": "Split position in beats from the song start (not from the clip start); must lie strictly inside the clip.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [2, 8.5]
+      }
+    },
+    "required": ["clipId", "beat"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "first": {
+        "$ref": "../types/Clip.json",
+        "description": "The part before the split (same id as the original clip)."
+      },
+      "second": {
+        "$ref": "../types/Clip.json",
+        "description": "The new clip after the split."
+      }
+    },
+    "required": ["first", "second"],
+    "additionalProperties": false
+  }
+}

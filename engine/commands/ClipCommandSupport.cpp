@@ -1,0 +1,82 @@
+#include "ClipCommandSupport.h"
+
+#include "vibe/model/Tracks.h"
+
+#include <stdexcept>
+#include <string>
+
+namespace vibe::commands::clip_support
+{
+juce::String toJuceString (const std::string& text)
+{
+    return juce::String::fromUTF8 (text.data(), static_cast<int> (text.size()));
+}
+
+CommandFailure invalidParam (const std::string& path, const std::string& reason)
+{
+    return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
+}
+
+tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& path)
+{
+    auto* track = model::findTrack (edit, trackId);
+    if (track == nullptr)
+        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
+                              nlohmann::json{{"trackId", trackId}});
+
+    if (model::trackKind (*track) != schema::TrackKind::midi)
+        throw invalidParam (path, "track \"" + trackId + "\" is an audio track; MIDI clips can only be on MIDI tracks");
+
+    return *track;
+}
+
+tracktion::MidiClip& requireClip (tracktion::Edit& edit, const std::string& clipId)
+{
+    if (auto* clip = model::findMidiClip (edit, clipId))
+        return *clip;
+
+    throw CommandFailure (ErrorCode::clipNotFound, "No clip with id \"" + clipId + "\"",
+                          nlohmann::json{{"clipId", clipId}});
+}
+
+void requirePositive (double value, const std::string& path)
+{
+    if (!(value > 0.0))
+        throw invalidParam (path, "must be greater than 0");
+}
+
+void requireFreeSpan (tracktion::AudioTrack& track, const model::BeatSpan& span, const tracktion::Clip* ignore,
+                      const std::string& lengthPath)
+{
+    if (!model::fitsInEdit (track.edit, span))
+        throw invalidParam (lengthPath, "the clip would end after the maximum project length (48 hours)");
+
+    if (auto* other = model::findOverlappingClip (track, span, ignore))
+    {
+        const auto otherSpan = model::clipSpan (*other);
+        const auto trackId = track.itemID.toString().toStdString();
+        const auto otherId = other->itemID.toString().toStdString();
+        throw CommandFailure (ErrorCode::clipOverlap,
+                              "The clip would overlap clip \"" + otherId + "\" (beats " +
+                                  std::to_string (otherSpan.start) + " to " + std::to_string (otherSpan.end) +
+                                  ") on track \"" + trackId + "\"",
+                              nlohmann::json{{"trackId", trackId}, {"clipId", otherId}});
+    }
+}
+
+void requireRoomForClip (tracktion::AudioTrack& track)
+{
+    const auto limit = model::maxClipsPerTrack (track.edit);
+    if (track.getClips().size() >= limit)
+        throw CommandFailure (ErrorCode::limitExceeded,
+                              "The track already has the maximum number of clips (" + std::to_string (limit) + ")",
+                              nlohmann::json{{"what", "clips"}, {"limit", limit}});
+}
+
+tracktion::AudioTrack& requireTrackOf (tracktion::Clip& clip)
+{
+    if (auto* track = model::trackOf (clip))
+        return *track;
+    throw std::runtime_error ("The clip is not on an arrangement track");
+}
+} // namespace vibe::commands::clip_support

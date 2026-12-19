@@ -1,5 +1,7 @@
 #include "ClipCommands.h"
 
+#include "ClipCommandSupport.h"
+
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
@@ -18,65 +20,7 @@ namespace vibe::commands
 namespace
 {
 namespace sc = vibe::schema::commands;
-
-juce::String toJuceString (const std::string& text)
-{
-    return juce::String::fromUTF8 (text.data(), static_cast<int> (text.size()));
-}
-
-CommandFailure invalidParam (const std::string& path, const std::string& reason)
-{
-    return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
-}
-
-/** The track with this id; it must be a MIDI track (`path` names the parameter for the error). */
-tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& path)
-{
-    auto* track = model::findTrack (edit, trackId);
-    if (track == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}});
-
-    if (model::trackKind (*track) != schema::TrackKind::midi)
-        throw invalidParam (path, "track \"" + trackId + "\" is an audio track; MIDI clips can only be on MIDI tracks");
-
-    return *track;
-}
-
-tracktion::MidiClip& requireClip (tracktion::Edit& edit, const std::string& clipId)
-{
-    if (auto* clip = model::findMidiClip (edit, clipId))
-        return *clip;
-
-    throw CommandFailure (ErrorCode::clipNotFound, "No clip with id \"" + clipId + "\"",
-                          nlohmann::json{{"clipId", clipId}});
-}
-
-void requirePositive (double value, const std::string& path)
-{
-    if (!(value > 0.0))
-        throw invalidParam (path, "must be greater than 0");
-}
-
-/** Checks that `span` fits the Edit and does not overlap another clip on `track`. */
-void requireFreeSpan (tracktion::AudioTrack& track, const model::BeatSpan& span, const tracktion::Clip* ignore,
-                      const std::string& lengthPath)
-{
-    if (!model::fitsInEdit (track.edit, span))
-        throw invalidParam (lengthPath, "the clip would end after the maximum project length (48 hours)");
-
-    if (auto* other = model::findOverlappingClip (track, span, ignore))
-    {
-        const auto otherSpan = model::clipSpan (*other);
-        const auto trackId = track.itemID.toString().toStdString();
-        const auto otherId = other->itemID.toString().toStdString();
-        throw CommandFailure (ErrorCode::clipOverlap,
-                              "The clip would overlap clip \"" + otherId + "\" (beats " +
-                                  std::to_string (otherSpan.start) + " to " + std::to_string (otherSpan.end) +
-                                  ") on track \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}, {"clipId", otherId}});
-    }
-}
+using namespace clip_support;
 
 CommandFailure noteNotFound (const std::string& clipId, const std::string& noteId)
 {
@@ -130,28 +74,11 @@ std::vector<schema::Note> notesWithIds (tracktion::MidiClip& clip, const std::se
     return notes;
 }
 
-/** Rounds a beat value to model::beatReportResolution (1e-9). Dividing by the exact integer 1e9 (instead of
-    multiplying by 1e-9) yields the double closest to the decimal value, e.g. exactly 1.035. */
-double roundBeats (double beats)
-{
-    constexpr double stepsPerBeat = 1.0e9; // 1 / model::beatReportResolution
-    return std::round (beats * stepsPerBeat) / stepsPerBeat;
-}
-
-/** `value` moved by `strength` towards `target`, rounded with roundBeats(); unchanged if it does not move. */
+/** `value` moved by `strength` towards `target`, rounded with model::roundBeats(); unchanged if it does not move. */
 double moveTowards (double value, double target, double strength)
 {
     const auto delta = strength * (target - value);
-    return delta == 0.0 ? value : roundBeats (value + delta);
-}
-
-void requireRoomForClip (tracktion::AudioTrack& track)
-{
-    const auto limit = model::maxClipsPerTrack (track.edit);
-    if (track.getClips().size() >= limit)
-        throw CommandFailure (ErrorCode::limitExceeded,
-                              "The track already has the maximum number of clips (" + std::to_string (limit) + ")",
-                              nlohmann::json{{"what", "clips"}, {"limit", limit}});
+    return delta == 0.0 ? value : model::roundBeats (value + delta);
 }
 } // namespace
 
@@ -360,7 +287,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
             // also holds for grids that are not binary fractions (0.15 / 0.1 = 1.4999999999999998 -> 1.5 -> 2).
             const auto clipStart = model::toSchemaClip (clip).start;
             const auto nearestLine = [grid, clipStart] (double relative)
-            { return std::round (roundBeats ((clipStart + relative) / grid)) * grid - clipStart; };
+            { return std::round (model::roundBeats ((clipStart + relative) / grid)) * grid - clipStart; };
 
             auto* undoManager = &edit.getUndoManager();
             for (auto* note : selection.notes)
@@ -380,7 +307,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
                     const auto newEnd = moveTowards (end, endTarget, strength);
                     if (newEnd != end || newStart != start)
                     {
-                        const auto rounded = roundBeats (newEnd - newStart);
+                        const auto rounded = model::roundBeats (newEnd - newStart);
                         newLength = rounded > 0.0 ? rounded : length;
                     }
                 }

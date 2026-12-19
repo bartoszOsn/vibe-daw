@@ -224,15 +224,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `notes.quantize` with grid 1/16 and strength 1 moves a note at beat 1.07 to 1.0 and with strength 0.5 to 1.035 (Catch2)
 
 ### T-020: Clip editing commands
-- Status: in_progress
+- Status: done
 - Depends: T-015
 - Attempts: 0/3
 - Milestone: M1
 - Description: Commands `clip.duplicate` (copy to a position/track, default right after the source), `clip.split` (at a beat, notes divided between the two clips), `clip.update` (name, color, muted). All undoable, `mcp: true`.
 - Acceptance:
-  - [ ] AC1: Each command changes `project.get` and `notes.list` as specified in its schema (Catch2, one test per command)
-  - [ ] AC2: Splitting a 4-beat clip at beat 2 yields two clips of 2 beats whose notes together equal the original notes (a note crossing the split is shortened in the first clip and not duplicated) (Catch2)
-  - [ ] AC3: Each command is undoable (Catch2)
+  - [x] AC1: Each command changes `project.get` and `notes.list` as specified in its schema (Catch2, one test per command)
+  - [x] AC2: Splitting a 4-beat clip at beat 2 yields two clips of 2 beats whose notes together equal the original notes (a note crossing the split is shortened in the first clip and not duplicated) (Catch2)
+  - [x] AC3: Each command is undoable (Catch2)
 
 ### T-021: Audio file import into the project
 - Status: todo

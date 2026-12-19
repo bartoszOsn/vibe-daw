@@ -1,5 +1,6 @@
 #include "vibe/model/Clips.h"
 
+#include "vibe/model/ClipEdits.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -15,11 +16,6 @@ namespace
 juce::String toJuceString (std::string_view text)
 {
     return juce::String::fromUTF8 (text.data(), static_cast<int> (text.size()));
-}
-
-double roundForReport (double beats)
-{
-    return std::round (beats / beatReportResolution) * beatReportResolution;
 }
 
 /** The number in a note id "n<k>", or 0 if the id has another form. */
@@ -73,6 +69,14 @@ std::string notesHash (const std::vector<schema::Note>& notes)
     return buffer;
 }
 } // namespace
+
+double roundBeats (double beats)
+{
+    constexpr double stepsPerBeat = 1.0e9;
+    static_assert (stepsPerBeat * beatReportResolution == 1.0);
+    const auto rounded = std::round (beats * stepsPerBeat) / stepsPerBeat;
+    return rounded == 0.0 ? 0.0 : rounded; // no -0
+}
 
 const juce::Identifier& noteIdProperty()
 {
@@ -161,10 +165,12 @@ schema::Clip toSchemaClip (tracktion::MidiClip& clip)
         result.trackId = track->itemID.toString().toStdString();
     result.kind = schema::ClipKind::midi;
     result.name = clip.getName().toStdString();
-    result.start = roundForReport (span.start);
-    result.length = roundForReport (span.end - span.start);
+    result.start = roundBeats (span.start);
+    result.length = roundBeats (span.end - span.start);
     result.noteCount = static_cast<std::int64_t> (notes.size());
     result.notesHash = notesHash (notes);
+    result.color = clipColourString (clip);
+    result.muted = clip.isMuted();
     return result;
 }
 

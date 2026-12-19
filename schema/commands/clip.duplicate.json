@@ -1,0 +1,39 @@
+{
+  "name": "clip.duplicate",
+  "description": "Copy a MIDI clip (name, color, mute state, length and all notes) to a new position and return the copy, which gets a new clip id; its notes get new ids n1, n2, ... in notes.list order. By default the copy is placed right after the source on the same track (start = source start + source length). MIDI clips can only be copied to MIDI tracks (invalid_params, data.path = \"params.trackId\", otherwise). Fails with clip_not_found / track_not_found for unknown ids, with clip_overlap (data.clipId = the clip in the way) if the copy would overlap another clip on the target track (clips may touch), and with limit_exceeded if the track is full. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip to copy.",
+        "type": "string"
+      },
+      "start": {
+        "description": "Start of the copy in beats from the song start (>= 0). Default: the end of the source clip.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [4, 16]
+      },
+      "trackId": {
+        "description": "Id of the MIDI track to put the copy on. Default: the source clip's track.",
+        "type": "string"
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The new copy."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}
