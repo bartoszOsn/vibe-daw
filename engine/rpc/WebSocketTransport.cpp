@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <iterator>
@@ -28,6 +29,11 @@ constexpr std::uint16_t messageTooBig = 1009;
 constexpr std::uint16_t goingAway = 1001;
 constexpr std::uint16_t internalError = 1011;
 constexpr int bindAttempts = 10;
+
+/** Most bytes IXWebSocket's send buffer of one connection may hold before its sender thread stops
+    handing it messages (the rest waits in the bounded outbound queue). */
+constexpr std::size_t maxSocketBufferedBytes = 1024 * 1024;
+constexpr std::chrono::milliseconds socketDrainPollInterval{2};
 
 #ifdef _WIN32
 using NativeSocket = SOCKET;
@@ -151,12 +157,38 @@ struct OutboundClient
         wake.notify_all();
     }
 
-    /** Sender thread body. ix::WebSocket::sendText blocks until the peer has read enough data; closing
-        the socket (overflow, disconnect, stop()) makes it return. */
+    /** Waits until IXWebSocket's send buffer for this connection has room. False if the sender must exit
+        (stop requested or socket gone). Polls: IXWebSocket has no "buffer drained" callback, and the wait
+        only happens while the client is not keeping up. */
+    bool waitForSocketRoom()
+    {
+        for (;;)
+        {
+            {
+                const auto s = socket.lock();
+                if (s == nullptr)
+                    return false;
+                if (s->bufferedAmount() < maxSocketBufferedBytes)
+                    return true;
+            }
+            std::unique_lock lock (mutex);
+            if (wake.wait_for (lock, socketDrainPollInterval, [this] { return stopping; }))
+                return false;
+        }
+    }
+
+    /** Sender thread body. Server-side sends are non-blocking (local IXWebSocket patch, see
+        cmake/Dependencies.cmake): sendText only appends to the connection's send buffer and wakes its
+        network thread, which is the only thread that polls and writes the socket. A message is handed over
+        only while that buffer holds less than maxSocketBufferedBytes, so a client that does not read
+        makes this client's queue grow until it overflows. */
     void runSender()
     {
         for (;;)
         {
+            if (!waitForSocketRoom())
+                break;
+
             std::shared_ptr<const std::string> message;
             {
                 std::unique_lock lock (mutex);
@@ -384,8 +416,8 @@ struct WebSocketTransport::Impl
 
         if (overflowed)
         {
-            // close() does not wait for the peer: it marks the transport as closing, which also ends a
-            // sendText that is blocked in the sender thread.
+            // close() does not wait for the peer: it marks the transport as closing, which also ends the
+            // network thread's flush of data the client does not read.
             client.connection->closeOnce (policyViolation, "outbound queue limit exceeded (client is not reading)");
             return EnqueueResult::overflow;
         }
@@ -456,8 +488,8 @@ std::optional<std::string> WebSocketTransport::start()
 
 void WebSocketTransport::stop()
 {
-    // Stop the senders first and close every socket: a sender blocked on a client that does not read
-    // returns once its socket is closing, so neither the server's nor our joins below can hang.
+    // Stop the senders first and close every socket: a network thread flushing to a client that does not
+    // read returns once its socket is closing, so neither the server's nor our joins below can hang.
     for (const auto& client : impl->all())
     {
         client->requestStop();

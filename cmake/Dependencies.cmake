@@ -170,6 +170,45 @@ if(TARGET ixwebsocket)
   else()
     target_compile_options(ixwebsocket PRIVATE -w)
   endif()
+
+  # Local patch, applied to a copy in the build tree (the cached sources stay pristine): server-side
+  # connections must not use IXWebSocket's "blocking send". With it, sendText() called from another
+  # thread (engine/rpc's per-client sender threads) waits for socket writability itself while the
+  # connection's network thread waits for readability on the same socket. On Windows ix::poll() is
+  # WSAEventSelect-based, and WSAEventSelect replaces a socket's previous event selection: the sender's
+  # select/deselect cancels the network thread's FD_READ selection, which then waits forever (no timeout
+  # without pings) while the client's next request sits unread. Without blocking send, sendText() only
+  # appends to the connection's send buffer and wakes its network thread, the only thread that polls the
+  # socket; engine/rpc/WebSocketTransport.cpp bounds that buffer instead (bufferedAmount()).
+  set(_vibe_ix_transport_cpp "${_vibe_ixwebsocket_dir}/ixwebsocket/IXWebSocketTransport.cpp")
+  file(READ "${_vibe_ix_transport_cpp}" _vibe_ix_source)
+  set(_vibe_ix_blocking "_blockingSend = true;")
+  string(REPLACE "${_vibe_ix_blocking}" "" _vibe_ix_without "${_vibe_ix_source}")
+  string(LENGTH "${_vibe_ix_source}" _vibe_ix_len)
+  string(LENGTH "${_vibe_ix_without}" _vibe_ix_len_without)
+  string(LENGTH "${_vibe_ix_blocking}" _vibe_ix_len_blocking)
+  math(EXPR _vibe_ix_matches "(${_vibe_ix_len} - ${_vibe_ix_len_without}) / ${_vibe_ix_len_blocking}")
+  if(NOT _vibe_ix_matches EQUAL 1)
+    message(FATAL_ERROR "ixwebsocket: expected exactly one '${_vibe_ix_blocking}' in ${_vibe_ix_transport_cpp} "
+                        "(found ${_vibe_ix_matches}); update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "${_vibe_ix_blocking}" "_blockingSend = false; // Vibe DAW patch, see cmake/Dependencies.cmake"
+                 _vibe_ix_source "${_vibe_ix_source}")
+  set(_vibe_ix_patched_dir "${CMAKE_BINARY_DIR}/_vibe_patched/ixwebsocket")
+  file(WRITE "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp.tmp" "${_vibe_ix_source}")
+  file(COPY_FILE "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp.tmp"
+       "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp" ONLY_IF_DIFFERENT)
+  get_target_property(_vibe_ix_sources ixwebsocket SOURCES)
+  list(FIND _vibe_ix_sources "ixwebsocket/IXWebSocketTransport.cpp" _vibe_ix_index)
+  if(_vibe_ix_index EQUAL -1)
+    message(FATAL_ERROR "ixwebsocket: IXWebSocketTransport.cpp not found in the target's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  list(REMOVE_AT _vibe_ix_sources ${_vibe_ix_index})
+  list(APPEND _vibe_ix_sources "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp")
+  set_property(TARGET ixwebsocket PROPERTY SOURCES ${_vibe_ix_sources})
+  # The copy includes its neighbours with "IX...h".
+  target_include_directories(ixwebsocket PRIVATE "${_vibe_ixwebsocket_dir}/ixwebsocket")
 endif()
 
 # Microsoft WebView2 SDK (NuGet package Microsoft.Web.WebView2; BSD-3-Clause, GPLv3-compatible) for the

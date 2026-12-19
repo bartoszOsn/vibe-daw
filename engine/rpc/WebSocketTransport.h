@@ -22,9 +22,10 @@ struct TransportLimits
         the request queue. */
     std::size_t maxIncomingMessageBytes;
 
-    /** Bytes queued for one client and not yet handed to its socket. A client that does not read
-        (hung UI/MCP process, debugger breakpoint) is closed with 1008 when this is exceeded, and its
-        queue is dropped. One message is always accepted into an empty queue, whatever its size. */
+    /** Bytes queued for one client and not yet handed to IXWebSocket (which buffers at most ~1 MiB
+        more). A client that does not read (hung UI/MCP process, debugger breakpoint) is closed with 1008
+        when this is exceeded, and its queue is dropped. One message is always accepted into an empty
+        queue, whatever its size. */
     std::size_t maxOutgoingQueueBytes;
 };
 
@@ -37,7 +38,9 @@ struct TransportLimits
     messages close the connection with 1003, oversized ones with 1009.
 
     Sending never blocks the caller: every accepted client has a bounded outbound queue drained by its
-    own sender thread (IXWebSocket's server-side send blocks until the peer has read the data).
+    own sender thread into IXWebSocket's send buffer (at most ~1 MiB more), which only the connection's
+    network thread writes to the socket (on Windows, two threads polling one socket lose wake-ups; see
+    cmake/Dependencies.cmake).
 
     Threading: callbacks run on IXWebSocket's per-connection threads. send/broadcast/closeClient/
     clientCount are thread-safe. stop() (also called by the destructor) closes all connections and joins
