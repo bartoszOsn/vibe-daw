@@ -99,6 +99,8 @@ struct Fixture
     /** One MIDI track with a clip at `clipStart` (4 beats long) and the given notes (ids n1, n2, ...). */
     explicit Fixture (const json& notes, double clipStart = 0.0)
     {
+        // Pass json::array ({...}): with one element, json{note (...)} is that note object on MSVC, not an array.
+        REQUIRE (notes.is_array());
         call (dispatcher, "project.new");
         track = call (dispatcher, "track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
         clip = call (dispatcher, "clip.createMidi", {{"trackId", track}, {"start", clipStart}, {"length", 4}})
@@ -114,7 +116,7 @@ struct Fixture
 
 TEST_CASE ("T-019 AC1 notes.update changes pitch, start, length, velocity and mute of notes by id", "[commands][notes]")
 {
-    Fixture f (json{note (60, 0, 1, 100), note (64, 1, 1, 90), note (67, 2, 1, 80)});
+    Fixture f (json::array ({note (60, 0, 1, 100), note (64, 1, 1, 90), note (67, 2, 1, 80)}));
     auto& d = f.dispatcher;
     const auto hashBefore = call (d, "project.get").at ("tracks").at (0).at ("clips").at (0).at ("notesHash");
 
@@ -194,8 +196,8 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 {
     SECTION ("starts only: lengths are kept; halfway rounds to the later line; result in notes.list order")
     {
-        Fixture f (json{note (60, 1.07, 0.5, 100), note (62, 1.125, 0.3, 100), note (64, 2.0, 1, 100),
-                        note (65, 3.9, 1, 100), note (67, 0.6, 0.2, 100)});
+        Fixture f (json::array ({note (60, 1.07, 0.5, 100), note (62, 1.125, 0.3, 100), note (64, 2.0, 1, 100),
+                                 note (65, 3.9, 1, 100), note (67, 0.6, 0.2, 100)}));
         auto& d = f.dispatcher;
 
         const auto result = call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 0.25}});
@@ -210,7 +212,7 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 
     SECTION ("quantizeEnds snaps ends too; a note never collapses to zero length")
     {
-        Fixture f (json{note (60, 1.07, 0.9, 100), note (62, 2.0, 0.05, 100), note (64, 3.0, 0.6, 100)});
+        Fixture f (json::array ({note (60, 1.07, 0.9, 100), note (62, 2.0, 0.05, 100), note (64, 3.0, 0.6, 100)}));
         auto& d = f.dispatcher;
 
         call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 0.25}, {"quantizeEnds", true}});
@@ -222,7 +224,7 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 
     SECTION ("quantizeEnds with strength 0.5 moves start and end halfway")
     {
-        Fixture f (json{note (60, 1.07, 0.9, 100)});
+        Fixture f (json::array ({note (60, 1.07, 0.9, 100)}));
         auto& d = f.dispatcher;
 
         call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 0.25}, {"strength", 0.5}, {"quantizeEnds", true}});
@@ -233,7 +235,7 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 
     SECTION ("only the listed notes move; omitted noteIds = all notes, empty list = none")
     {
-        Fixture f (json{note (60, 0.1, 1, 100), note (62, 1.1, 1, 100), note (64, 2.1, 1, 100)});
+        Fixture f (json::array ({note (60, 0.1, 1, 100), note (62, 1.1, 1, 100), note (64, 2.1, 1, 100)}));
         auto& d = f.dispatcher;
 
         CHECK (call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 1}, {"noteIds", {"n3", "n1", "n3"}}}) ==
@@ -257,7 +259,7 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 
     SECTION ("the grid is on the song timeline; starts never move before the clip start")
     {
-        Fixture f (json{note (60, 0.0, 1, 100), note (62, 0.5, 1, 100), note (64, 1.0, 1, 100)}, 0.1);
+        Fixture f (json::array ({note (60, 0.0, 1, 100), note (62, 0.5, 1, 100), note (64, 1.0, 1, 100)}), 0.1);
         auto& d = f.dispatcher;
 
         call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 0.25}});
@@ -270,7 +272,7 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 
     SECTION ("invalid parameters and unknown ids change nothing")
     {
-        Fixture f (json{note (60, 1.07, 1, 100)});
+        Fixture f (json::array ({note (60, 1.07, 1, 100)}));
         auto& d = f.dispatcher;
         const auto state = fullState (d);
 
@@ -300,7 +302,7 @@ TEST_CASE ("T-019 AC1 notes.quantize snaps note starts and optionally ends to a 
 TEST_CASE ("T-019 AC1 notes.transpose shifts pitches by semitones and rejects results outside 0..127",
            "[commands][notes]")
 {
-    Fixture f (json{note (60, 0, 1, 100), note (64, 1, 1, 100), note (115, 2, 1, 100)});
+    Fixture f (json::array ({note (60, 0, 1, 100), note (64, 1, 1, 100), note (115, 2, 1, 100)}));
     auto& d = f.dispatcher;
 
     CHECK (call (d, "notes.transpose", {{"clipId", f.clip}, {"semitones", 12}}) == json::parse (R"({"notes":[
@@ -362,7 +364,7 @@ TEST_CASE ("T-019 AC1 notes.transpose shifts pitches by semitones and rejects re
 TEST_CASE ("T-019 AC2 each note editing command followed by edit.undo restores notes.list and project.get",
            "[commands][notes][undo]")
 {
-    Fixture f (json{note (60, 0.1, 1, 90), note (62, 1.07, 0.9, 90), note (64, 2.3, 1, 90)}, 2.0);
+    Fixture f (json::array ({note (60, 0.1, 1, 90), note (62, 1.07, 0.9, 90), note (64, 2.3, 1, 90)}), 2.0);
     auto& d = f.dispatcher;
 
     // Runs the command, checks one undo step that restores notes.list and project.get byte-for-byte, and that
@@ -439,7 +441,7 @@ TEST_CASE ("T-019 AC3 notes.quantize grid 1/16 moves 1.07 to 1.0 at strength 1 a
     {
         DYNAMIC_SECTION ("clip at beat " << clipStart)
         {
-            Fixture f (json{note (60, 1.07, 0.5, 100)}, clipStart);
+            Fixture f (json::array ({note (60, 1.07, 0.5, 100)}), clipStart);
             auto& d = f.dispatcher;
             constexpr double sixteenth = 0.25; // 1/16 note in beats (quarter notes)
 
@@ -468,8 +470,9 @@ TEST_CASE ("T-019 AC1 notes.quantize halfway between grid lines rounds to the la
         {
             SECTION ("grid 0.1: 0.15 -> 0.2, 0.35 -> 0.4, 0.95 -> 1.0 (0.15 / 0.1 == 1.4999999999999998 in doubles)")
             {
-                Fixture f (json{note (60, 0.15, 0.2, 100), note (62, 0.35, 0.3, 100), note (64, 0.95, 0.5, 100)},
-                           clipStart);
+                Fixture f (
+                    json::array ({note (60, 0.15, 0.2, 100), note (62, 0.35, 0.3, 100), note (64, 0.95, 0.5, 100)}),
+                    clipStart);
                 auto& d = f.dispatcher;
                 call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 0.1}});
                 CHECK (noteById (d, f.clip, "n1").at ("start") == 0.2);
@@ -485,8 +488,9 @@ TEST_CASE ("T-019 AC1 notes.quantize halfway between grid lines rounds to the la
             }
             SECTION ("grid 1/3 (1/8 triplets): 0.5 -> 2/3, 1.5 -> 5/3, 0.4 -> 1/3")
             {
-                Fixture f (json{note (60, 0.5, 0.25, 100), note (62, 1.5, 0.25, 100), note (64, 0.4, 0.25, 100)},
-                           clipStart);
+                Fixture f (
+                    json::array ({note (60, 0.5, 0.25, 100), note (62, 1.5, 0.25, 100), note (64, 0.4, 0.25, 100)}),
+                    clipStart);
                 auto& d = f.dispatcher;
                 call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 1.0 / 3.0}});
                 CHECK (noteById (d, f.clip, "n1").at ("start") == 0.666666667); // rounded to 1e-9
@@ -499,7 +503,7 @@ TEST_CASE ("T-019 AC1 notes.quantize halfway between grid lines rounds to the la
 
 TEST_CASE ("T-019 AC1 notes.quantize accepts grid up to 64 beats", "[commands][notes]")
 {
-    Fixture f (json{note (60, 1.0, 0.5, 100)});
+    Fixture f (json::array ({note (60, 1.0, 0.5, 100)}));
     auto& d = f.dispatcher;
     call (d, "notes.quantize", {{"clipId", f.clip}, {"grid", 64}});
     CHECK (noteById (d, f.clip, "n1").at ("start") == 0.0);
