@@ -459,7 +459,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Manual check on Windows by PM: pressing Space in the app plays an audible synth clip; listed under "Questions for PM" (not blocking `done`)
 
 ### T-093: Desktop window fits the screen on first launch
-- Status: todo
+- Status: in_progress
 - Depends: T-012
 - Attempts: 0/3
 - Milestone: M1
