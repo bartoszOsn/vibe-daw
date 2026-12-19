@@ -1,6 +1,6 @@
 {
   "name": "project.save",
-  "description": "Save the open project as a project folder `<name>.vibe/` (Edit file, audio/ folder and a vibe.json manifest). Without `path`, saves to the folder the project was last saved to or opened from (error no_path if there is none). With `path`, saves there and makes it the project's folder (\"save as\"). Not undoable; the undo history is kept. Sends project.changed because the project's path can change.",
+  "description": "Save the open project as a project folder `<name>.vibe/` (Edit file, audio/ folder and a vibe.json manifest). Without `path`, saves to the folder the project was last saved to or opened from (error no_path if there is none). With `path`, saves there and makes it the project's folder (\"save as\"). Audio files used by the project (clip.importAudio) are copied into the target folder's audio/ folder, so the saved folder is self-contained. Not undoable; the undo history is kept. Sends project.changed because the project's path can change.",
   "undoable": false,
   "mutates": true,
   "mcp": true,

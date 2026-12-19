@@ -1,5 +1,6 @@
 #include "vibe/model/Clips.h"
 
+#include "vibe/model/AudioFiles.h"
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/Tracks.h"
 
@@ -180,6 +181,8 @@ std::vector<schema::Clip> clipList (tracktion::AudioTrack& track)
     for (auto* clip : track.getClips())
         if (auto* midiClip = dynamic_cast<tracktion::MidiClip*> (clip))
             result.push_back (toSchemaClip (*midiClip));
+        else if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (clip))
+            result.push_back (toSchemaClip (*audioClip));
 
     std::sort (result.begin(), result.end(), [] (const schema::Clip& a, const schema::Clip& b)
                { return std::tie (a.start, a.id) < std::tie (b.start, b.id); });

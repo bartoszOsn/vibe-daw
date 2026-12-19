@@ -82,6 +82,8 @@ enum class PathRules
     Anything else fails with invalidPath: an unrelated folder is never written into, and "save as" over a
     different (complete) Vibe project is refused so its files never mix with this project's.
     The manifest is written before the Edit file, so an interrupted first save stays recognisable as ours.
+    When `folder` is not the project's current audio root (save as, or the first save of a never-saved project),
+    the imported audio files are copied into `folder/audio/` first (copyAudioStore, AudioFiles.h).
     Does not touch the undo history. */
 [[nodiscard]] std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, const juce::File& folder);
 

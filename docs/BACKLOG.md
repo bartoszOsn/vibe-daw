@@ -235,16 +235,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Each command is undoable (Catch2)
 
 ### T-021: Audio file import into the project
-- Status: in_progress
+- Status: done
 - Depends: T-008, T-009, T-013
 - Attempts: 0/3
 - Milestone: M1
 - Description: Command `clip.importAudio {trackId, filePath, start}` creating an audio clip on an audio track. The file (WAV, AIFF, FLAC) is copied once into the project's `audio/` folder under a content hash name (ARCHITECTURE §6), so identical files are stored once. `project.save` to a new path ("save as") copies the referenced audio (closes the ADR-020 consequence). Undoable (undo removes the clip; the stored file may stay).
 - Acceptance:
-  - [ ] AC1: Importing a 1 s 440 Hz WAV at beat 4 creates a clip with the source length in beats at 120 BPM (2 beats) and an offline render matches a golden (golden test)
-  - [ ] AC2: Importing the same file twice stores exactly one file in `audio/`; an unsupported or missing file returns `invalid_params`/`not_found` and changes nothing (Catch2)
-  - [ ] AC3: Save-as to a new folder, then open from it after deleting the source file, renders identically (Catch2 + golden)
-  - [ ] AC4: Import is undoable (Catch2)
+  - [x] AC1: Importing a 1 s 440 Hz WAV at beat 4 creates a clip with the source length in beats at 120 BPM (2 beats) and an offline render matches a golden (golden test)
+  - [x] AC2: Importing the same file twice stores exactly one file in `audio/`; an unsupported or missing file returns `invalid_params`/`not_found` and changes nothing (Catch2)
+  - [x] AC3: Save-as to a new folder, then open from it after deleting the source file, renders identically (Catch2 + golden)
+  - [x] AC4: Import is undoable (Catch2)
 
 ### T-022: Audio clip properties
 - Status: todo

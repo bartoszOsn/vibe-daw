@@ -1,5 +1,6 @@
 #include "vibe/model/ProjectFile.h"
 
+#include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 
 #include "vibe/Version.h"
@@ -243,6 +244,11 @@ std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, 
         return failure (ProjectFileError::ioError,
                         "Cannot create audio folder: " + created.getErrorMessage().toStdString(), audioFolder);
 
+    // "Save as" and the first save of a never-saved project: bring the imported audio along (T-021), before the
+    // Edit file that references it is written.
+    if (const auto problem = copyAudioStore (project.audioRoot(), folder))
+        return failure (ProjectFileError::ioError, problem->message, juce::File (problem->path));
+
     auto& edit = project.edit();
     edit.flushState(); // plugin and track state into the ValueTree; not recorded in the undo history
 
@@ -260,8 +266,7 @@ std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, 
     if (xml == nullptr || !writeAtomically (editFile, [&xml] (const juce::File& f) { return xml->writeTo (f); }))
         return failure (ProjectFileError::ioError, "Cannot write the Edit file", editFile);
 
-    project.setFolder (folder);
-    edit.editFileRetriever = [editFile] { return editFile; }; // relative audio paths resolve in this folder
+    project.setFolder (folder); // relative audio paths now resolve in this folder
     return std::monostate{};
 }
 
@@ -323,12 +328,12 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
     assignMissingNoteIds (*edit);
 
     auto project = std::make_unique<Project> (std::move (edit));
+    project->setFolder (folder); // before anything reads clips: relative audio paths resolve in this folder
     project->settlePendingChanges();
     project->undoManager().clearUndoHistory();
     if (const auto problem = checkLoadedProject (*project); !problem.empty())
         return failure (ProjectFileError::invalidProject, "Corrupt project: " + problem, editFile);
 
-    project->setFolder (folder);
     return project;
 }
 } // namespace vibe::model

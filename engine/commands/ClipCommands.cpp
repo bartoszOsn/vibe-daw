@@ -3,6 +3,7 @@
 #include "ClipCommandSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
 
@@ -114,7 +115,11 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipDeleteParams& params)
         {
             auto& edit = context.requireProject().edit();
-            const tracktion::Clip::Ptr clip = &requireClip (edit, params.clipId); // alive until done
+            // Any clip kind: MIDI, or audio (T-021).
+            tracktion::Clip* found = model::findAudioClip (edit, params.clipId);
+            if (found == nullptr)
+                found = &requireClip (edit, params.clipId);
+            const tracktion::Clip::Ptr clip = found; // alive until done
             clip->removeFromParent();
             return schema::ClipDeleteResult{params.clipId};
         });

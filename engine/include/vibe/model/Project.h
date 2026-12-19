@@ -63,9 +63,32 @@ public:
     /** The project folder (`<name>.vibe`) this project was last saved to or opened from; an invalid
         File (juce::File{}) if it has never been saved. See ProjectFile.h. */
     [[nodiscard]] const juce::File& folder() const noexcept { return projectFolder; }
-    void setFolder (const juce::File& newFolder) { projectFolder = newFolder; }
+
+    /** Makes `newFolder` the project's folder. Also points the Edit's file retriever at the folder's Edit file, so
+        relative audio source paths (`audio/<hash>.wav`, AudioFiles.h) resolve inside `newFolder`. */
+    void setFolder (const juce::File& newFolder);
+
+    /** The folder that relative audio source paths of this project resolve against: folder() once the project
+        has been saved or opened, otherwise a private staging folder in the system temp directory (created on
+        first use by the audio store, deleted with this Project). Its `audio/` subfolder holds the imported
+        audio files (T-021, ADR in DECISIONS.md). */
+    [[nodiscard]] juce::File audioRoot() const;
 
 private:
+    /** Deletes the staging folder (if it was created) when the Project is destroyed, after the Edit. */
+    struct StagingFolder final
+    {
+        StagingFolder();
+        ~StagingFolder();
+        StagingFolder (const StagingFolder&) = delete;
+        StagingFolder& operator= (const StagingFolder&) = delete;
+
+        juce::File path;
+    };
+
+    void pointEditAt (const juce::File& root);
+
+    StagingFolder stagingFolder; // declared first: destroyed after the Edit has released its files
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
     std::unique_ptr<LoopTimeSync> loopTimeSync;             // destroyed before the Edit

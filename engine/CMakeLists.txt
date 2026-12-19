@@ -39,6 +39,10 @@ target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp 
 # T-089: offline project render command (project.render).
 target_sources(vibe_engine_lib PRIVATE commands/RenderCommands.cpp)
 
+# T-021: audio file import (content-addressed audio store, clip.importAudio). juce_cryptography for SHA-256.
+target_sources(vibe_engine_lib PRIVATE model/AudioFiles.cpp commands/AudioClipCommands.cpp)
+target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
+
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
                          "${CMAKE_CURRENT_BINARY_DIR}/generated")

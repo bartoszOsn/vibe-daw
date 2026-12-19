@@ -1,3 +1,4 @@
+#include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
 #include "vibe/commands/CommandDispatcher.h"
 
@@ -114,6 +115,19 @@ std::vector<std::pair<std::string, json>> clipWithNotesSetup()
                 {{"pitch", 64}, {"start", 2}, {"length", 1}}}}}}};
 }
 
+/** T-021: a 1 s 440 Hz WAV in this test process's temp root, written on first use. */
+std::string importFixturePath()
+{
+    static const auto file = []
+    {
+        const auto wav = vibe::test::processTempRoot().getChildFile ("undo-case-sine.wav");
+        if (!vibe::test::writeSineWav (wav))
+            throw std::runtime_error ("cannot write the WAV fixture");
+        return wav;
+    }();
+    return file.getFullPathName().toStdString();
+}
+
 std::vector<UndoCase> undoCases()
 {
     return {
@@ -163,6 +177,14 @@ std::vector<UndoCase> undoCases()
         {"clip.update",
          {{"clipId", "$clip0"}, {"name", "Hook"}, {"color", "#FF0000"}, {"muted", true}},
          clipWithNotesSetup()},
+        // T-021: audio import.
+        {"clip.importAudio",
+         {{"trackId", "$track0"}, {"filePath", importFixturePath()}, {"start", 4}},
+         {{"track.create", {{"kind", "audio"}}}}},
+        {"clip.delete",
+         {{"clipId", "$clip0"}},
+         {{"track.create", {{"kind", "audio"}}},
+          {"clip.importAudio", {{"trackId", "$track0"}, {"filePath", importFixturePath()}, {"start", 0}}}}},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",

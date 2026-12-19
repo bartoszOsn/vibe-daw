@@ -13,7 +13,7 @@
     },
     "kind": {
       "$ref": "ClipKind.json",
-      "description": "Clip type; \"midi\" for clips created with clip.createMidi."
+      "description": "Clip type: \"midi\" for clips created with clip.createMidi, \"audio\" for clips created with clip.importAudio."
     },
     "name": {
       "description": "Display name.",
@@ -30,12 +30,12 @@
       "minimum": 0
     },
     "noteCount": {
-      "description": "Number of notes in the clip (MIDI clips), including notes that lie beyond the clip end.",
+      "description": "Number of notes in the clip (MIDI clips only), including notes that lie beyond the clip end.",
       "type": "integer",
       "minimum": 0
     },
     "notesHash": {
-      "description": "Opaque fingerprint of the clip's notes (MIDI clips): it changes whenever a note is added, removed or changed, and is identical whenever the notes are identical (also after undo). Clients can cache notes.list results per clip and refetch only when notesHash changes.",
+      "description": "Opaque fingerprint of the clip's notes (MIDI clips only): it changes whenever a note is added, removed or changed, and is identical whenever the notes are identical (also after undo). Clients can cache notes.list results per clip and refetch only when notesHash changes.",
       "type": "string"
     },
     "color": {
@@ -46,6 +46,11 @@
     "muted": {
       "description": "True if the clip is muted: it stays in the arrangement but does not play or render. Change it with clip.update.",
       "type": "boolean"
+    },
+    "audioFile": {
+      "description": "Audio clips only: the audio file the clip plays, relative to the project folder (audio/<SHA-256 of the content>.<wav|aiff|flac>, a copy made by clip.importAudio).",
+      "type": "string",
+      "examples": ["audio/1f0e3dad99908345f7439f8ffabdffc4a2a96e1c4ea0b0e1f5a8a2a9c4d0e1f2.wav"]
     }
   },
   "required": [

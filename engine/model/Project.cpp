@@ -1,6 +1,7 @@
 #include "vibe/model/Project.h"
 
 #include "vibe/model/Clips.h"
+#include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
 namespace vibe::model
@@ -62,11 +63,42 @@ void Project::settlePendingChanges()
     trackEdit->dispatchPendingUpdatesSynchronously();
 }
 
+Project::StagingFolder::StagingFolder()
+    : path (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                .getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
+{
+}
+
+Project::StagingFolder::~StagingFolder()
+{
+    // Only ever our own private folder (a fresh UUID name), never a project folder.
+    if (path.isDirectory())
+        path.deleteRecursively();
+}
+
 Project::Project (std::unique_ptr<tracktion::Edit> edit)
     : trackEdit (std::move (edit))
     , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))
 {
+    pointEditAt (stagingFolder.path);
+}
+
+void Project::setFolder (const juce::File& newFolder)
+{
+    projectFolder = newFolder;
+    pointEditAt (audioRoot());
+}
+
+juce::File Project::audioRoot() const
+{
+    return projectFolder != juce::File{} ? projectFolder : stagingFolder.path;
+}
+
+void Project::pointEditAt (const juce::File& root)
+{
+    // Tracktion's default filePathResolver resolves a relative clip source path as a sibling of this file.
+    trackEdit->editFileRetriever = [editFile = root.getChildFile (projectFiles::editFileName)] { return editFile; };
 }
 
 Project::~Project()

@@ -1,6 +1,6 @@
 {
   "title": "ClipKind",
-  "description": "Clip type: \"midi\" clips hold notes and live on MIDI tracks. (Audio clips will be added later as \"audio\".)",
+  "description": "Clip type: \"midi\" clips hold notes and live on MIDI tracks; \"audio\" clips play an audio file (imported with clip.importAudio) and live on audio tracks.",
   "type": "string",
-  "enum": ["midi"]
+  "enum": ["midi", "audio"]
 }

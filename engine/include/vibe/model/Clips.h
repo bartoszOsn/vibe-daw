@@ -86,7 +86,7 @@ struct BeatSpan
 /** The clip as reported by project.get (start/length rounded, noteCount, notesHash, color, muted). */
 [[nodiscard]] schema::Clip toSchemaClip (tracktion::MidiClip& clip);
 
-/** MIDI clips of `track` as schema clips, ordered by start, then id. Other clip types are skipped. */
+/** MIDI and audio clips of `track` as schema clips, ordered by start, then id. Other clip types are skipped. */
 [[nodiscard]] std::vector<schema::Clip> clipList (tracktion::AudioTrack& track);
 
 /** Creates an empty MIDI clip on `track` covering `span`. Returns nullptr if Tracktion refused. */
