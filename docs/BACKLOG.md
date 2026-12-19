@@ -436,16 +436,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: `project.get` and the undo history are unchanged after a render, and the command is listed as an MCP tool (Catch2 + Vitest)
 
 ### T-090: Real-time null audio device for headless playback
-- Status: in_progress
+- Status: done
 - Depends: T-006
 - Attempts: 0/3
 - Milestone: M1
 - Description: ADR-012 leaves live playback without a device open. In headless mode (`--headless`) and in tests the engine uses a null audio device: no hardware, output discarded, its own high-priority thread calling the audio callback with the configured buffer size (default 48 kHz / 256 samples) paced by a monotonic clock, so transport, meters and recording run at real-time rate. Tracktion's DeviceManager uses it via a custom `juce::AudioIODeviceType`. An overrun counter (callback took longer than its buffer period) is exposed internally for T-051. The audio thread rules apply (no allocation/locks/logging/I/O in the callback).
 - Acceptance:
-  - [ ] AC1: With no audio hardware (Linux CI container), playing a test edit through Tracktion's `TransportControl` for 3 s wall-clock advances the position by 3.0 s ± 3 % (Catch2 with timing tolerance)
-  - [ ] AC2: Callback count × buffer size over 3 s equals 3 s × sample rate ± 3 %, at 44.1 and 48 kHz (Catch2)
-  - [ ] AC3: Closing the device joins its thread within 500 ms; the device can be reopened afterwards and runs again (Catch2)
-  - [ ] AC4: The callback path has no locks, allocation or I/O (reviewer check)
+  - [x] AC1: With no audio hardware (Linux CI container), playing a test edit through Tracktion's `TransportControl` for 3 s wall-clock advances the position by 3.0 s ± 3 % (Catch2 with timing tolerance)
+  - [x] AC2: Callback count × buffer size over 3 s equals 3 s × sample rate ± 3 %, at 44.1 and 48 kHz (Catch2)
+  - [x] AC3: Closing the device joins its thread within 500 ms; the device can be reopened afterwards and runs again (Catch2)
+  - [x] AC4: The callback path has no locks, allocation or I/O (reviewer check)
 
 ### T-091: Default audio output in the desktop app
 - Status: todo

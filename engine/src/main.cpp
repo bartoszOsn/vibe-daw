@@ -1,6 +1,7 @@
 // vibe-engine: console entry point.
-//   --headless  run the engine without window or audio device until SIGINT/SIGTERM, serving the
-//               command layer as JSON-RPC 2.0 over WebSocket on 127.0.0.1 (engine/rpc)
+//   --headless  run the engine without window or audio hardware until SIGINT/SIGTERM (playback runs in
+//               real time on the null audio device, T-090), serving the command layer as JSON-RPC 2.0 over WebSocket on
+//               127.0.0.1 (engine/rpc)
 //   --port N    RPC port (default 7653); 0 picks a free port. The actual port is printed on stdout as a
 //               line "VIBE_RPC_PORT=<port>" once the server accepts connections.
 //   --exit-on-stdin-eof  (with --headless) also shut down cleanly when stdin reaches end-of-file, so a
@@ -108,7 +109,15 @@ int runHeadless (int port, bool exitOnStdinEof)
     const juce::ScopedJuceInitialiser_GUI juceInit;
 
     {
-        vibe::EngineHost host;
+        vibe::EngineHostOptions hostOptions;
+        hostOptions.audioDevice = vibe::AudioDeviceMode::nullRealtime; // 48 kHz / 256 samples
+        vibe::EngineHost host (hostOptions);
+        if (!host.audioDeviceError().empty())
+        {
+            std::cerr << "vibe-engine: cannot open the null audio device: " << host.audioDeviceError() << std::endl;
+            return 1;
+        }
+
         vibe::commands::CommandDispatcher dispatcher (host.engine());
         // Start with an empty project (like opening a new set), created through the command layer.
         if (const auto created = dispatcher.dispatch ("project.new"); !created.ok())
@@ -134,8 +143,9 @@ int runHeadless (int port, bool exitOnStdinEof)
             std::thread (watchStdinUntilEof).detach();
         }
 
-        std::cout << "vibe-engine " << vibe::versionString() << ": headless engine running (no window, no audio device)"
-                  << std::endl;
+        std::cout << "vibe-engine " << vibe::versionString()
+                  << ": headless engine running (no window, null audio device " << hostOptions.sampleRate << " Hz / "
+                  << hostOptions.bufferSize << " samples)" << std::endl;
         // Machine-readable line for tests and the MCP server (port discovery with --port 0).
         std::cout << "VIBE_RPC_PORT=" << server.port() << std::endl;
 
@@ -154,7 +164,7 @@ int runHeadless (int port, bool exitOnStdinEof)
 void printUsage()
 {
     std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof]] [--version] [--help]\n"
-                 "  --headless  run the engine without window or audio device (stop with SIGINT/SIGTERM)\n"
+                 "  --headless  run the engine without window or audio hardware (stop with SIGINT/SIGTERM)\n"
                  "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
                  "  --port N    RPC port (default "
               << vibe::rpc::defaultRpcPort

@@ -1,15 +1,21 @@
 #include "vibe/EngineHost.h"
 
 #include "vibe/EngineInfo.h"
+#include "vibe/audio/NullAudioDevice.h"
+
+#include <cmath>
+#include <string>
 
 namespace vibe
 {
 namespace
 {
-/** Never opens an audio/MIDI device on its own; device setup is explicit (later tasks). */
+/** Never opens an audio/MIDI device on its own and never offers system audio devices; device setup is
+    explicit (EngineHost::openNullRealtimeDevice). */
 struct HeadlessEngineBehaviour final : tracktion::EngineBehaviour
 {
     bool autoInitialiseDeviceManager() override { return false; }
+    bool addSystemAudioIODeviceTypes() override { return false; }
 };
 
 /** Property storage that keeps settings in a caller-chosen folder (or the platform default). */
@@ -47,6 +53,57 @@ EngineHost::EngineHost (EngineHostOptions options)
     trackEngine = std::make_unique<tracktion::Engine> (
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
         std::make_unique<tracktion::UIBehaviour>(), std::make_unique<HeadlessEngineBehaviour>());
+
+    if (options.audioDevice == AudioDeviceMode::nullRealtime)
+        openNullRealtimeDevice (options.sampleRate, options.bufferSize);
+}
+
+void EngineHost::openNullRealtimeDevice (double sampleRate, int bufferSize)
+{
+    auto& trackDeviceManager = trackEngine->getDeviceManager();
+    auto& audioDeviceManager = trackDeviceManager.deviceManager;
+
+    // Let the AudioDeviceManager create its (here: no) system types first, so ours is added to the list
+    // instead of suppressing it.
+    audioDeviceManager.getAvailableDeviceTypes();
+    audioDeviceManager.addAudioDeviceType (std::make_unique<audio::NullRealtimeAudioIODeviceType>());
+
+    // No inputs (no live input yet), stereo output. Stored device settings are overridden below.
+    trackDeviceManager.initialise (0, 2);
+
+    audioDeviceManager.setCurrentAudioDeviceType (audio::nullDeviceTypeName, true);
+
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.outputDeviceName = audio::nullDeviceName;
+    setup.inputDeviceName = {};
+    setup.sampleRate = sampleRate;
+    setup.bufferSize = bufferSize;
+    setup.useDefaultInputChannels = false;
+    setup.inputChannels.clear();
+    setup.useDefaultOutputChannels = false;
+    setup.outputChannels.clear();
+    setup.outputChannels.setRange (0, 2, true);
+
+    const auto error = audioDeviceManager.setAudioDeviceSetup (setup, true);
+    deviceError = error.toStdString();
+
+    if (auto* device = nullAudioDevice(); deviceError.empty())
+    {
+        if (device == nullptr)
+            deviceError = "the null audio device did not open";
+        else if (std::abs (device->getCurrentSampleRate() - sampleRate) > 1.0e-6 ||
+                 device->getCurrentBufferSizeSamples() != bufferSize)
+            deviceError = "unsupported null device setup " + std::to_string (sampleRate) + " Hz / " +
+                          std::to_string (bufferSize) + " samples";
+    }
+
+    if (deviceError.empty())
+        deviceMode = AudioDeviceMode::nullRealtime;
+}
+
+audio::NullRealtimeAudioIODevice* EngineHost::nullAudioDevice() noexcept
+{
+    return audio::asNullRealtimeDevice (trackEngine->getDeviceManager().deviceManager.getCurrentAudioDevice());
 }
 
 EngineHost::~EngineHost()

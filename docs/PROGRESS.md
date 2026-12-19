@@ -5,12 +5,12 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 
 ## Current state
 <!-- current-state:start -->
-- Updated: 2026-12-18
-- Phase: M0 in progress (13/15 M0 tasks done; backlog 92 tasks).
-- In progress: T-018
+- Updated: 2026-12-19
+- Phase: M0 nearly done (T-012, T-018 left, both awaiting CI evidence); M1 started (T-090 done).
+- In progress: T-018, T-012
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: T-018 (CI verification after merge), T-012 (desktop shell), then M1 (T-090, T-016, T-089 …).
+- Next step: verify T-018 and T-012 on CI (ADR-017), then M1 (T-016, T-089, T-017 …).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -33,6 +33,8 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-090 done: real-time null audio device for headless playback (ADR-027).
+- 2026-12-19 — CI fix on develop: MSVC-portable json comparisons in tests, robust stdin-EOF check script.
 - 2026-12-18 — T-015 done: MIDI clip and note commands (ADR-026).
 - 2026-12-18 — T-010 done: MCP server with tools generated from the schema (ADR-025); AC3 per PM decision Q6 (ADR-023).
 - 2026-12-18 — T-011 done: browser UI skeleton with Playwright e2e against a headless engine (ADR-024).
