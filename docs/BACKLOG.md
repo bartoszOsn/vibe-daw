@@ -235,7 +235,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Each command is undoable (Catch2)
 
 ### T-021: Audio file import into the project
-- Status: todo
+- Status: in_progress
 - Depends: T-008, T-009, T-013
 - Attempts: 0/3
 - Milestone: M1
@@ -270,7 +270,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: A second call for the same file does not re-read it (cache hit counter in a Catch2 test)
 
 ### T-024: Engine-enforced permission levels
-- Status: todo
+- Status: in_progress
 - Depends: T-007, T-010
 - Attempts: 0/3
 - Milestone: M1
