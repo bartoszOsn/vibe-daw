@@ -10,7 +10,7 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 - In progress: T-031
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: finish M1 (T-031, T-033, T-034, T-035, T-025, T-036, T-037, T-094, T-095), then STOP: PM tests M1 manually before M2 starts.
+- Next step: finish M1 (T-031, T-033, T-034, T-035, T-025, T-036, T-037, T-094, T-095), then give the PM the build + feature checklist and continue with M2 without waiting (PM decision 2026-12-19).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
