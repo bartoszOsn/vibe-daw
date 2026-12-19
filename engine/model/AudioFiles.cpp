@@ -1,5 +1,6 @@
 #include "vibe/model/AudioFiles.h"
 
+#include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
@@ -233,6 +234,11 @@ schema::Clip toSchemaClip (tracktion::WaveAudioClip& clip)
     result.color = clipColourString (clip);
     result.muted = clip.isMuted();
     result.audioFile = clip.state.getProperty (tracktion::IDs::source).toString().toStdString();
+    result.gainDb = clipGainDb (clip);
+    const auto fades = fadeBeats (clip);
+    result.fadeIn = roundBeats (fades.in);
+    result.fadeOut = roundBeats (fades.out);
+    result.offset = roundBeats (offsetBeats (clip));
     return result;
 }
 } // namespace vibe::model

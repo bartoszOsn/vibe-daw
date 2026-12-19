@@ -41,6 +41,8 @@ target_sources(vibe_engine_lib PRIVATE commands/RenderCommands.cpp)
 
 # T-021: audio file import (content-addressed audio store, clip.importAudio). juce_cryptography for SHA-256.
 target_sources(vibe_engine_lib PRIVATE model/AudioFiles.cpp commands/AudioClipCommands.cpp)
+# T-022: audio clip properties (gain, fades, offset) and audio clip duplicate/split.
+target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
 target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
 
 target_include_directories(

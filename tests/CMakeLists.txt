@@ -31,6 +31,8 @@ target_sources(vibe-tests PRIVATE unit/RenderCommandsTests.cpp)
 
 # T-021: audio file import (golden renders; fixtures generated in temp folders).
 target_sources(vibe-tests PRIVATE unit/AudioImportTests.cpp)
+# T-022: audio clip properties.
+target_sources(vibe-tests PRIVATE unit/AudioClipPropertiesTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket

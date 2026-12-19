@@ -133,40 +133,27 @@ void checkSineGolden (Fixture& f, const juce::String& name)
 
     // Independent of the golden: the mono file plays identically on both channels, is silent before 2 s and from
     // 3 s on, and in between it is the source sine (440 Hz, 0.5 amplitude) at the level of a centre-panned mono
-    // source (Tracktion's default -3 dB pan law). Observed Tracktion wave playback (recorded in the golden): the
-    // audio is 2 samples late (Lagrange resampler latency, even at the file's own sample rate) and fades in over
-    // the first ~300 samples of the clip, so the sample-exact comparison covers the clip without its first and
-    // last 10 ms and accepts a latency of at most 2 samples.
+    // source (Tracktion's default -3 dB pan law), sample-exact: no latency and no onset glitch (T-022: audio clips
+    // play their file directly, see EngineHost.cpp; before, Tracktion's proxy WaveNode played 2 samples late).
     const auto clipStart = static_cast<int> (std::llround (0.1 * renderRate));
     const auto clipEnd = clipStart + static_cast<int> (renderRate);
-    const auto edge = static_cast<int> (std::llround (0.01 * renderRate));
     const auto source = vibe::test::sineBuffer (1.0, 440.0, renderRate, 1);
     const auto centreGain = juce::Decibels::decibelsToGain (-3.0f);
 
     float peakOutside = 0.0f;
+    float maxDiff = 0.0f;
     for (int i = 0; i < stereo.getNumSamples(); ++i)
     {
         REQUIRE (juce::exactlyEqual (stereo.getSample (0, i), stereo.getSample (1, i)));
         if (i < clipStart || i >= clipEnd)
             peakOutside = std::max (peakOutside, std::abs (stereo.getSample (0, i)));
+        else
+            maxDiff = std::max (maxDiff,
+                                std::abs (stereo.getSample (0, i) - centreGain * source.getSample (0, i - clipStart)));
     }
     CHECK (peakOutside < 1.0e-4f);
-
-    const auto maxDiffAtLatency = [&] (int latency)
-    {
-        float maxDiff = 0.0f;
-        for (int i = clipStart + edge; i < clipEnd - edge; ++i)
-            maxDiff = std::max (maxDiff, std::abs (stereo.getSample (0, i) -
-                                                   centreGain * source.getSample (0, i - clipStart - latency)));
-        return maxDiff;
-    };
-    int latency = 0;
-    for (int candidate = 1; candidate <= 2; ++candidate)
-        if (maxDiffAtLatency (candidate) < maxDiffAtLatency (latency))
-            latency = candidate;
-    INFO ("latency " << latency << " samples");
     // 16-bit source and render: a few LSB of quantisation (1 LSB = 3.05e-5); one sample off would be ~0.02.
-    CHECK (maxDiffAtLatency (latency) < 2.0e-4f);
+    CHECK (maxDiff < 2.0e-4f);
 
     juce::AudioBuffer<float> mono (1, stereo.getNumSamples());
     mono.copyFrom (0, 0, stereo, 0, 0, stereo.getNumSamples());

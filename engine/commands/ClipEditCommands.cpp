@@ -3,6 +3,7 @@
 #include "ClipCommandSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/Clips.h"
 
@@ -28,9 +29,9 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipDuplicateParams& params)
         {
             auto& edit = context.requireProject().edit();
-            auto& source = requireClip (edit, params.clipId);
+            auto& source = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             auto& current = requireTrackOf (source);
-            auto& target = params.trackId ? requireMidiTrack (edit, *params.trackId, "params.trackId") : current;
+            auto& target = params.trackId ? requireTrackFor (source, *params.trackId, "params.trackId") : current;
 
             const auto reported = model::toSchemaClip (source);
             const auto span = model::clipSpan (source);
@@ -38,7 +39,11 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
             requireFreeSpan (target, {start, start + (span.end - span.start)}, nullptr, "params.start");
             requireRoomForClip (target);
 
-            const auto copy = model::duplicateMidiClip (source, target, start);
+            tracktion::Clip::Ptr copy;
+            if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&source))
+                copy = model::duplicateAudioClip (*audioClip, target, start);
+            else
+                copy = model::duplicateMidiClip (dynamic_cast<tracktion::MidiClip&> (source), target, start);
             if (copy == nullptr)
                 throw std::runtime_error ("Tracktion did not create the copy");
 
@@ -49,7 +54,7 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipSplitParams& params)
         {
             auto& edit = context.requireProject().edit();
-            auto& clip = requireClip (edit, params.clipId);
+            auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             auto& track = requireTrackOf (clip);
 
             // Both parts must be longer than the overlap tolerance, so they are real clips.
@@ -61,7 +66,11 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
                                                        beatText (reported.start) + " and beat " + beatText (end) + ")");
             requireRoomForClip (track);
 
-            const auto second = model::splitMidiClip (clip, params.beat);
+            tracktion::Clip::Ptr second;
+            if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip))
+                second = model::splitAudioClip (*audioClip, params.beat);
+            else
+                second = model::splitMidiClip (dynamic_cast<tracktion::MidiClip&> (clip), params.beat);
             if (second == nullptr)
                 throw std::runtime_error ("Tracktion did not create the second part");
 
@@ -72,7 +81,7 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipUpdateParams& params)
         {
             auto& edit = context.requireProject().edit();
-            auto& clip = requireClip (edit, params.clipId);
+            auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
 
             // Validate everything first, so an invalid property changes nothing.
             std::optional<juce::String> name;

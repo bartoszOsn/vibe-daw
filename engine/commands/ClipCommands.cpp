@@ -3,6 +3,7 @@
 #include "ClipCommandSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
@@ -116,10 +117,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             // Any clip kind: MIDI, or audio (T-021).
-            tracktion::Clip* found = model::findAudioClip (edit, params.clipId);
-            if (found == nullptr)
-                found = &requireClip (edit, params.clipId);
-            const tracktion::Clip::Ptr clip = found; // alive until done
+            const tracktion::Clip::Ptr clip = &requireAnyClip (edit, params.clipId); // alive until done
             clip->removeFromParent();
             return schema::ClipDeleteResult{params.clipId};
         });
@@ -128,12 +126,12 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipMoveParams& params)
         {
             auto& edit = context.requireProject().edit();
-            auto& clip = requireClip (edit, params.clipId);
+            auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             auto* current = model::trackOf (clip);
             if (current == nullptr)
                 throw std::runtime_error ("The clip is not on an arrangement track");
 
-            auto& target = params.trackId ? requireMidiTrack (edit, *params.trackId, "params.trackId") : *current;
+            auto& target = params.trackId ? requireTrackFor (clip, *params.trackId, "params.trackId") : *current;
 
             const auto reported = model::toSchemaClip (clip);
             const auto start = params.start.value_or (reported.start);
@@ -153,7 +151,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipResizeParams& params)
         {
             auto& edit = context.requireProject().edit();
-            auto& clip = requireClip (edit, params.clipId);
+            auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             requirePositive (params.length, "params.length");
 
             const auto reported = model::toSchemaClip (clip);
@@ -166,6 +164,9 @@ void registerClipCommands (CommandDispatcher& dispatcher)
 
             const auto span = model::clipSpan (clip);
             requireFreeSpan (*track, {span.start, span.start + params.length}, &clip, "params.length");
+            if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip);
+                audioClip != nullptr && params.length > reported.length)
+                requireWithinSource (clip, model::offsetBeats (*audioClip), params.length, "params.length");
 
             model::resizeClip (clip, params.length);
             return schema::ClipResizeResult{model::toSchemaClip (clip)};

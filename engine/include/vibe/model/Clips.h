@@ -60,6 +60,9 @@ struct BeatSpan
 /** The MIDI clip on an arrangement track with this id (EditItemID as string), or nullptr. */
 [[nodiscard]] tracktion::MidiClip* findMidiClip (tracktion::Edit& edit, std::string_view clipId);
 
+/** The MIDI or audio clip on an arrangement track with this id, or nullptr. */
+[[nodiscard]] tracktion::Clip* findClip (tracktion::Edit& edit, std::string_view clipId);
+
 /** The arrangement track holding `clip`, or nullptr. */
 [[nodiscard]] tracktion::AudioTrack* trackOf (tracktion::Clip& clip);
 
@@ -86,6 +89,9 @@ struct BeatSpan
 /** The clip as reported by project.get (start/length rounded, noteCount, notesHash, color, muted). */
 [[nodiscard]] schema::Clip toSchemaClip (tracktion::MidiClip& clip);
 
+/** `clip` as reported by project.get, whatever its kind (MIDI or audio; see the overloads). */
+[[nodiscard]] schema::Clip toSchemaClip (tracktion::Clip& clip);
+
 /** MIDI and audio clips of `track` as schema clips, ordered by start, then id. Other clip types are skipped. */
 [[nodiscard]] std::vector<schema::Clip> clipList (tracktion::AudioTrack& track);
 
@@ -93,10 +99,10 @@ struct BeatSpan
 tracktion::MidiClip::Ptr insertMidiClip (tracktion::AudioTrack& track, const juce::String& name, const BeatSpan& span);
 
 /** Moves `clip` to `span.start` (keeping its length and content) on `target` (may be its current track). */
-void moveClip (tracktion::MidiClip& clip, tracktion::AudioTrack& target, double startBeats);
+void moveClip (tracktion::Clip& clip, tracktion::AudioTrack& target, double startBeats);
 
 /** Sets the clip end to start + lengthBeats; content stays where it is. */
-void resizeClip (tracktion::MidiClip& clip, double lengthBeats);
+void resizeClip (tracktion::Clip& clip, double lengthBeats);
 
 /** Notes of `clip` ordered by start, then pitch, then id. */
 [[nodiscard]] std::vector<schema::Note> noteList (tracktion::MidiClip& clip);

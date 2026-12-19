@@ -78,9 +78,11 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     project.tempoBpm = 120.0;
     project.timeSignature = {4, 4};
     project.loop = {true, 8.0, 4.0};
-    const schema::Clip clip{"c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}};
-    const schema::Clip take{"c2",      "t2",  schema::ClipKind::audio, "Take", 0.0, 2.0, {}, {},
-                            "#FF0000", false, "audio/ab.wav"};
+    const schema::Clip clip{
+        "c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}, {}, {}, {}, {}};
+    const schema::Clip take{
+        "c2",      "t2",  schema::ClipKind::audio, "Take", 0.0, 2.0, {},  {},
+        "#FF0000", false, "audio/ab.wav",          -6.0,   1.0, 0.5, 0.25}; // T-022: gain, fades, offset
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth"};
     project.tracks = {{"t1", "Drums", schema::TrackKind::midi, {clip}, {synth}},
                       {"t2", "Vocals", schema::TrackKind::audio, {take}, {}}};
@@ -91,7 +93,8 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff","color":"#3FA9F5","muted":true}],
         "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth"}]},
         {"id":"t2","name":"Vocals","kind":"audio","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
-        "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav"}],"devices":[]}]})"));
+        "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
+        "fadeOut":0.5,"offset":0.25}],"devices":[]}]})"));
     CHECK (roundTrip (project) == project);
 
     schema::ProjectNewResult result{project};

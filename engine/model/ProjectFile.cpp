@@ -1,5 +1,7 @@
 #include "vibe/model/ProjectFile.h"
 
+#include "vibe/model/AudioClipEdits.h"
+
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 
@@ -326,6 +328,8 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
 
     // Notes from Edits not written by Vibe have no note ids (Clips.h); give them one before the first query.
     assignMissingNoteIds (*edit);
+    // Audio clips saved before T-022 (or by other hosts) may allow proxies; play them directly, like new clips.
+    useDirectAudioPlayback (*edit);
 
     auto project = std::make_unique<Project> (std::move (edit));
     project->setFolder (folder); // before anything reads clips: relative audio paths resolve in this folder

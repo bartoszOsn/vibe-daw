@@ -105,6 +105,21 @@ tracktion::MidiClip* findMidiClip (tracktion::Edit& edit, std::string_view clipI
     return nullptr;
 }
 
+tracktion::Clip* findClip (tracktion::Edit& edit, std::string_view clipId)
+{
+    const auto wanted = toJuceString (clipId);
+    if (wanted.isEmpty())
+        return nullptr;
+
+    for (auto* track : arrangementTracks (edit))
+        for (auto* clip : track->getClips())
+            if (clip->itemID.toString() == wanted && (dynamic_cast<tracktion::MidiClip*> (clip) != nullptr ||
+                                                      dynamic_cast<tracktion::WaveAudioClip*> (clip) != nullptr))
+                return clip;
+
+    return nullptr;
+}
+
 tracktion::AudioTrack* trackOf (tracktion::Clip& clip)
 {
     return dynamic_cast<tracktion::AudioTrack*> (clip.getClipTrack());
@@ -175,6 +190,13 @@ schema::Clip toSchemaClip (tracktion::MidiClip& clip)
     return result;
 }
 
+schema::Clip toSchemaClip (tracktion::Clip& clip)
+{
+    if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip))
+        return toSchemaClip (*audioClip);
+    return toSchemaClip (dynamic_cast<tracktion::MidiClip&> (clip)); // findClip() returns only these two kinds
+}
+
 std::vector<schema::Clip> clipList (tracktion::AudioTrack& track)
 {
     std::vector<schema::Clip> result;
@@ -196,7 +218,7 @@ tracktion::MidiClip::Ptr insertMidiClip (tracktion::AudioTrack& track, const juc
     return tracktion::insertMIDIClip (track, name, range);
 }
 
-void moveClip (tracktion::MidiClip& clip, tracktion::AudioTrack& target, double startBeats)
+void moveClip (tracktion::Clip& clip, tracktion::AudioTrack& target, double startBeats)
 {
     const tracktion::Clip::Ptr keepAlive (&clip);
     const auto span = clipSpan (clip);
@@ -210,7 +232,7 @@ void moveClip (tracktion::MidiClip& clip, tracktion::AudioTrack& target, double 
         target.addClip (keepAlive);
 }
 
-void resizeClip (tracktion::MidiClip& clip, double lengthBeats)
+void resizeClip (tracktion::Clip& clip, double lengthBeats)
 {
     const auto span = clipSpan (clip);
     auto position = clip.getPosition();

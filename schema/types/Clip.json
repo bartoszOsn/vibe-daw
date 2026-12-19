@@ -51,6 +51,25 @@
       "description": "Audio clips only: the audio file the clip plays, relative to the project folder (audio/<SHA-256 of the content>.<wav|aiff|flac>, a copy made by clip.importAudio).",
       "type": "string",
       "examples": ["audio/1f0e3dad99908345f7439f8ffabdffc4a2a96e1c4ea0b0e1f5a8a2a9c4d0e1f2.wav"]
+    },
+    "gainDb": {
+      "description": "Audio clips only: clip gain in dB (0 = unchanged level, -70..24). Change it with clip.setGain.",
+      "type": "number"
+    },
+    "fadeIn": {
+      "description": "Audio clips only: length of the linear fade-in at the clip start, in beats (0 = none). Change it with clip.setFades.",
+      "type": "number",
+      "minimum": 0
+    },
+    "fadeOut": {
+      "description": "Audio clips only: length of the linear fade-out at the clip end, in beats (0 = none). Change it with clip.setFades.",
+      "type": "number",
+      "minimum": 0
+    },
+    "offset": {
+      "description": "Audio clips only: position in the audio file, in beats, that plays at the clip start (0 = the file's beginning; > 0 means the start of the file is trimmed). Change it with clip.setOffset.",
+      "type": "number",
+      "minimum": 0
     }
   },
   "required": [

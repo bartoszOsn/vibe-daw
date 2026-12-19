@@ -26,6 +26,18 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
     // Commands count positions and tempo in quarter notes whatever the time signature (as Ableton Live does;
     // ADR-021). Tracktion's default makes a beat the time signature's denominator (an eighth note in 6/8).
     bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
+    // New audio clips play their file directly (IDs::proxyAllowed = false). With proxies allowed, Tracktion
+    // v3.2.0 builds a WaveNode for the clip, whose Lagrange resampler runs even at 1:1 and is not latency
+    // compensated (output 2 samples late), and whose file position rounds negative times towards zero (the
+    // block in which the clip starts is resampled at a ratio != 1: an audible ~6 ms onset glitch). Without a
+    // proxy the clip gets a WaveNodeRealTime, which compensates the resampler latency: sample-exact at 1:1
+    // (T-022, ADR in DECISIONS.md). Edits opened from disk get the same flag (model::useDirectAudioPlayback).
+    ClipDefaults getClipDefaults() override
+    {
+        ClipDefaults defaults;
+        defaults.useProxyFile = false;
+        return defaults;
+    }
 
 private:
     const bool systemAudioDevices;

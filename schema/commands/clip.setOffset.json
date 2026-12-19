@@ -1,0 +1,35 @@
+{
+  "name": "clip.setOffset",
+  "description": "Set which part of its audio file an audio clip plays: offset is the position in the file, in beats, that plays at the clip start (0 = the beginning of the file; e.g. 1 skips the first beat of the file). The clip keeps its start; it keeps its length too unless that would play past the end of the file, in which case the clip is shortened to end with the file (the result shows the new length). Fails with clip_not_found for an unknown clipId, with invalid_params (data.path = \"params.clipId\") for a MIDI clip, and with invalid_params (data.path = \"params.offset\") unless the offset lies before the end of the file. Setting the current offset changes nothing and adds no undo step. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the audio clip.",
+        "type": "string"
+      },
+      "offset": {
+        "description": "Position in the audio file in beats (>= 0, less than the file length) that plays at the clip start.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 1.5]
+      }
+    },
+    "required": ["clipId", "offset"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the change."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

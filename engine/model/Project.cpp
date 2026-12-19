@@ -86,8 +86,22 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
 
 void Project::setFolder (const juce::File& newFolder)
 {
+    const auto oldRoot = audioRoot();
     projectFolder = newFolder;
     pointEditAt (audioRoot());
+
+    // Audio clips cache their resolved source file (tracktion::Clip::getCurrentSourceFile(), set when the clip is
+    // initialised), and live playback nodes open it when the graph is built. Re-resolve the files and rebuild the
+    // graph, so a running transport reads the copies in the new folder (first save, save-as) instead of the old or
+    // staging folder (T-022).
+    if (audioRoot() != oldRoot)
+    {
+        for (auto* track : arrangementTracks (*trackEdit))
+            for (auto* clip : track->getClips())
+                if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (clip))
+                    audioClip->sourceMediaChanged();
+        trackEdit->restartPlayback();
+    }
 }
 
 juce::File Project::audioRoot() const

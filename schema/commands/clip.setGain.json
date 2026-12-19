@@ -1,0 +1,36 @@
+{
+  "name": "clip.setGain",
+  "description": "Set the gain of an audio clip in dB and return the clip. 0 dB plays the file at its own level, -6 dB at about half the amplitude; the range is -70 to +24 dB. Setting the current gain changes nothing and adds no undo step. Fails with clip_not_found for an unknown clipId and with invalid_params (data.path = \"params.clipId\") for a MIDI clip. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the audio clip.",
+        "type": "string"
+      },
+      "gainDb": {
+        "description": "New clip gain in dB, -70 to 24.",
+        "type": "number",
+        "minimum": -70,
+        "maximum": 24,
+        "examples": [-6, 3]
+      }
+    },
+    "required": ["clipId", "gainDb"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the change."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

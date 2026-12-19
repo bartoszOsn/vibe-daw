@@ -101,6 +101,7 @@ tracktion::WaveAudioClip::Ptr insertAudioClip (tracktion::AudioTrack& track, con
 /** Song range in beats that an audio clip of `lengthSeconds` starting at `startBeats` would cover. */
 [[nodiscard]] BeatSpan audioClipSpan (tracktion::Edit& edit, double startBeats, double lengthSeconds);
 
-/** The clip as reported by project.get (kind audio, start/length rounded, color, muted, audioFile). */
+/** The clip as reported by project.get (kind audio, start/length rounded, color, muted, audioFile, gainDb,
+    fadeIn/fadeOut/offset in beats rounded with roundBeats()). */
 [[nodiscard]] schema::Clip toSchemaClip (tracktion::WaveAudioClip& clip);
 } // namespace vibe::model

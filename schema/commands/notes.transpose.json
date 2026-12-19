@@ -1,6 +1,6 @@
 {
   "name": "notes.transpose",
-  "description": "Transpose notes of a MIDI clip by a number of semitones (positive = up). If any note would leave the MIDI range 0..127 nothing changes and the command fails with invalid_params (data.path = \"params.semitones\", data.noteId = the first such note in notes.list order); notes are never clamped. Unknown clip: clip_not_found; unknown note id: note_not_found (data.noteId). One undo step; transposing by 0 or no notes adds no undo step.",
+  "description": "Transpose notes of a MIDI clip by a number of semitones (positive = up). If any note would leave the MIDI range 0..127 nothing changes and the command fails with invalid_params (data.path = \"params.semitones\", data.noteId = the first such note in notes.list order); notes are never clamped. Unknown clip: clip_not_found; unknown note id: note_not_found (data.noteId). One undo step; transposing by 0 or no notes adds no undo step. An audio clip id fails with invalid_params (data.path = \"params.clipId\").",
   "undoable": true,
   "mutates": true,
   "mcp": true,

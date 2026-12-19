@@ -1,0 +1,73 @@
+#pragma once
+
+#include "vibe/model/Clips.h"
+
+#include <tracktion_engine/tracktion_engine.h>
+
+#include <optional>
+
+namespace vibe::model
+{
+/**
+    Audio clip properties and edits (T-022): gain, fades, source offset, duplicate and split.
+
+    Units: commands use beats. Tracktion stores an audio clip's offset into its source and its fade lengths in
+    seconds; they are converted with the tempo at the clip (the project has a single tempo), reported rounded with
+    roundBeats(). Gain is stored in dB (Tracktion IDs::gain, played through the clip's LiveClipLevel).
+
+    Like the helpers in Clips.h, mutating functions record their changes in the Edit's UndoManager and do not
+    validate their arguments (command handlers do). Message thread only.
+*/
+
+/** Range of clip.setGain in dB (Tracktion itself accepts -100..+24). */
+inline constexpr double minClipGainDb = -70.0;
+inline constexpr double maxClipGainDb = 24.0;
+
+/** Marks every audio clip of `edit` to play its file directly (no proxy file), without recording undo actions.
+    New clips get this from the engine's clip defaults (EngineHost); this covers Edits loaded from disk. With a
+    proxy, Tracktion v3.2.0 plays audio 2 samples late with an onset glitch (see EngineHost.cpp). */
+void useDirectAudioPlayback (tracktion::Edit& edit);
+
+/** The clip gain in dB (0 if never set). */
+[[nodiscard]] double clipGainDb (const tracktion::WaveAudioClip& clip);
+
+/** Sets the clip gain in dB (caller checks the range). */
+void setClipGainDb (tracktion::WaveAudioClip& clip, double gainDb);
+
+/** Beats per second at the clip's start (the factor between the clip's seconds-based values and beats). */
+[[nodiscard]] double beatsPerSecondAt (tracktion::Clip& clip);
+
+/** Length of the clip's source file in seconds, or nullopt if the file cannot be read. */
+[[nodiscard]] std::optional<double> sourceLengthSeconds (tracktion::WaveAudioClip& clip);
+
+/** Offset of the clip start into its source, in beats (unrounded). */
+[[nodiscard]] double offsetBeats (tracktion::WaveAudioClip& clip);
+
+/** Sets the offset into the source to `beats` and, if `newLengthBeats` is given, the clip length. One position
+    change. */
+void setOffset (tracktion::WaveAudioClip& clip, double beats, std::optional<double> newLengthBeats);
+
+/** Fade lengths in beats as they play (Tracktion scales stored fades down proportionally if they do not fit the
+    clip), unrounded. */
+struct FadeBeats
+{
+    double in = 0.0;
+    double out = 0.0;
+};
+[[nodiscard]] FadeBeats fadeBeats (tracktion::WaveAudioClip& clip);
+
+/** Stores the fade lengths (beats; the caller checks in + out <= clip length). The fade curve stays Tracktion's
+    default (linear). */
+void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades);
+
+/** Copies `source` (state: file, offset, gain, fades, name, colour, mute) onto `target` (an audio track, may be
+    the source's own track) starting at `startBeats`, keeping its length. Returns nullptr if Tracktion refused. */
+tracktion::WaveAudioClip::Ptr duplicateAudioClip (tracktion::WaveAudioClip& source, tracktion::AudioTrack& target,
+                                                  double startBeats);
+
+/** Splits `clip` at the song position `beat` (strictly inside the clip): `clip` ends at `beat` and keeps its
+    fade-in (shortened to fit) without fade-out; a new clip from `beat` to the old end plays the rest of the same
+    source (offset advanced by the first part's length) with the old fade-out (shortened to fit) and no fade-in.
+    Returns the new clip, or nullptr if Tracktion refused. */
+tracktion::WaveAudioClip::Ptr splitAudioClip (tracktion::WaveAudioClip& clip, double beat);
+} // namespace vibe::model

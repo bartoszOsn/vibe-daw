@@ -128,6 +128,14 @@ std::string importFixturePath()
     return file.getFullPathName().toStdString();
 }
 
+/** T-022: two audio tracks; the first has the 1 s WAV fixture imported at beat 0 (2 beats at 120 BPM). */
+std::vector<std::pair<std::string, json>> audioClipSetup()
+{
+    return {{"track.create", {{"kind", "audio"}}},
+            {"track.create", {{"kind", "audio"}}},
+            {"clip.importAudio", {{"trackId", "$track0"}, {"filePath", importFixturePath()}, {"start", 0}}}};
+}
+
 std::vector<UndoCase> undoCases()
 {
     return {
@@ -185,6 +193,24 @@ std::vector<UndoCase> undoCases()
          {{"clipId", "$clip0"}},
          {{"track.create", {{"kind", "audio"}}},
           {"clip.importAudio", {{"trackId", "$track0"}, {"filePath", importFixturePath()}, {"start", 0}}}}},
+        // T-022: audio clip edits and properties (AC4).
+        {"clip.move", {{"clipId", "$clip0"}, {"start", 6}}, audioClipSetup()},
+        {"clip.move", {{"clipId", "$clip0"}, {"trackId", "$track1"}}, audioClipSetup()},
+        {"clip.resize", {{"clipId", "$clip0"}, {"length", 1.25}}, audioClipSetup()},
+        {"clip.split", {{"clipId", "$clip0"}, {"beat", 1}}, audioClipSetup()},
+        {"clip.duplicate", {{"clipId", "$clip0"}}, audioClipSetup()},
+        {"clip.update", {{"clipId", "$clip0"}, {"name", "Take 2"}, {"muted", true}}, audioClipSetup()},
+        {"clip.setGain", {{"clipId", "$clip0"}, {"gainDb", -6}}, audioClipSetup()},
+        {"clip.setFades", {{"clipId", "$clip0"}, {"fadeIn", 0.5}, {"fadeOut", 0.25}}, audioClipSetup()},
+        {"clip.setFades",
+         {{"clipId", "$clip0"}, {"fadeOut", 0}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.setFades", {{"clipId", "$clip0"}, {"fadeIn", 1}, {"fadeOut", 1}}});
+             return setup;
+         }()},
+        {"clip.setOffset", {{"clipId", "$clip0"}, {"offset", 0.5}}, audioClipSetup()},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",

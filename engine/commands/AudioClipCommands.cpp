@@ -3,10 +3,12 @@
 #include "ClipCommandSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -36,20 +38,6 @@ const std::string filePathParam = "params.filePath";
     throw CommandFailure (ErrorCode::ioError, failure.message, nlohmann::json{{"path", failure.path}});
 }
 
-tracktion::AudioTrack& requireAudioTrack (tracktion::Edit& edit, const std::string& trackId)
-{
-    auto* track = model::findTrack (edit, trackId);
-    if (track == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}});
-
-    if (model::trackKind (*track) != schema::TrackKind::audio)
-        throw invalidParam ("params.trackId",
-                            "track \"" + trackId + "\" is a MIDI track; audio clips can only be on audio tracks");
-
-    return *track;
-}
-
 juce::File requireAbsoluteFile (const std::string& path)
 {
     if (path.empty() || path.find ('\0') != std::string::npos)
@@ -74,7 +62,7 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
         {
             auto& project = context.requireProject();
             auto& edit = project.edit();
-            auto& track = requireAudioTrack (edit, params.trackId);
+            auto& track = requireAudioTrack (edit, params.trackId, "params.trackId");
             const auto source = requireAbsoluteFile (params.filePath);
 
             // Validate everything before anything is written: the header gives the length for the overlap check.
@@ -100,6 +88,75 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
                 throw std::runtime_error ("Tracktion did not create the audio clip");
 
             return schema::ClipImportAudioResult{model::toSchemaClip (*clip)};
+        });
+
+    // T-022: audio clip properties. Each validates first and records nothing if the value does not change.
+    dispatcher.registerHandler<sc::ClipSetGain> (
+        [] (CommandContext& context, const schema::ClipSetGainParams& params)
+        {
+            auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            // -70..24 dB is enforced by the schema; checked again so the model never sees another value.
+            if (!(params.gainDb >= model::minClipGainDb && params.gainDb <= model::maxClipGainDb))
+                throw invalidParam ("params.gainDb", "must be between -70 and 24 dB");
+
+            if (params.gainDb != model::clipGainDb (clip))
+                model::setClipGainDb (clip, params.gainDb);
+            return schema::ClipSetGainResult{model::toSchemaClip (clip)};
+        });
+
+    dispatcher.registerHandler<sc::ClipSetFades> (
+        [] (CommandContext& context, const schema::ClipSetFadesParams& params)
+        {
+            auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            const auto reported = model::toSchemaClip (clip);
+            const auto current = model::fadeBeats (clip);
+
+            model::FadeBeats fades = current;
+            if (params.fadeIn)
+                fades.in = *params.fadeIn;
+            if (params.fadeOut)
+                fades.out = *params.fadeOut;
+            if (!(fades.in >= 0.0) || !(fades.out >= 0.0)) // schema minimum; also rejects NaN
+                throw invalidParam (params.fadeIn && !(fades.in >= 0.0) ? "params.fadeIn" : "params.fadeOut",
+                                    "must be >= 0");
+            if (fades.in + fades.out > reported.length + model::clipOverlapTolerance)
+                throw invalidParam (params.fadeOut ? "params.fadeOut" : "params.fadeIn",
+                                    "fade-in (" + std::to_string (fades.in) + ") + fade-out (" +
+                                        std::to_string (fades.out) + ") is longer than the clip (" +
+                                        std::to_string (reported.length) + " beats)");
+
+            const bool inChanged = params.fadeIn && *params.fadeIn != *reported.fadeIn;
+            const bool outChanged = params.fadeOut && *params.fadeOut != *reported.fadeOut;
+            if (inChanged || outChanged)
+                model::setFades (clip, {inChanged ? fades.in : current.in, outChanged ? fades.out : current.out});
+            return schema::ClipSetFadesResult{model::toSchemaClip (clip)};
+        });
+
+    dispatcher.registerHandler<sc::ClipSetOffset> (
+        [] (CommandContext& context, const schema::ClipSetOffsetParams& params)
+        {
+            auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            const auto reported = model::toSchemaClip (clip);
+            if (!(params.offset >= 0.0))
+                throw invalidParam ("params.offset", "must be >= 0");
+            if (params.offset == *reported.offset)
+                return schema::ClipSetOffsetResult{reported}; // no change, no undo step
+
+            // The clip keeps its length unless it would then play past the end of the file.
+            std::optional<double> newLength;
+            if (const auto sourceSeconds = model::sourceLengthSeconds (clip))
+            {
+                const auto sourceBeats = *sourceSeconds * model::beatsPerSecondAt (clip);
+                if (!(params.offset < sourceBeats - model::clipOverlapTolerance))
+                    throw invalidParam ("params.offset", "must be less than the length of the audio file (" +
+                                                             std::to_string (sourceBeats) + " beats)");
+                const auto span = model::clipSpan (clip);
+                if (params.offset + (span.end - span.start) > sourceBeats)
+                    newLength = sourceBeats - params.offset;
+            }
+
+            model::setOffset (clip, params.offset, newLength);
+            return schema::ClipSetOffsetResult{model::toSchemaClip (clip)};
         });
 }
 } // namespace vibe::commands

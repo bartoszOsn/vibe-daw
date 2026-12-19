@@ -1,5 +1,7 @@
 #include "ClipCommandSupport.h"
 
+#include "vibe/model/AudioClipEdits.h"
+#include "vibe/model/AudioFiles.h"
 #include "vibe/model/Tracks.h"
 
 #include <stdexcept>
@@ -30,13 +32,67 @@ tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::strin
     return *track;
 }
 
-tracktion::MidiClip& requireClip (tracktion::Edit& edit, const std::string& clipId)
+tracktion::Clip& requireAnyClip (tracktion::Edit& edit, const std::string& clipId)
 {
-    if (auto* clip = model::findMidiClip (edit, clipId))
+    if (auto* clip = model::findClip (edit, clipId))
         return *clip;
 
     throw CommandFailure (ErrorCode::clipNotFound, "No clip with id \"" + clipId + "\"",
                           nlohmann::json{{"clipId", clipId}});
+}
+
+tracktion::MidiClip& requireClip (tracktion::Edit& edit, const std::string& clipId)
+{
+    if (auto* clip = dynamic_cast<tracktion::MidiClip*> (&requireAnyClip (edit, clipId)))
+        return *clip;
+
+    throw invalidParam ("params.clipId",
+                        "clip \"" + clipId + "\" is an audio clip; this command works on MIDI clips only");
+}
+
+tracktion::WaveAudioClip& requireAudioClip (tracktion::Edit& edit, const std::string& clipId)
+{
+    if (auto* clip = dynamic_cast<tracktion::WaveAudioClip*> (&requireAnyClip (edit, clipId)))
+        return *clip;
+
+    throw invalidParam ("params.clipId",
+                        "clip \"" + clipId + "\" is a MIDI clip; this command works on audio clips only");
+}
+
+tracktion::AudioTrack& requireAudioTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& path)
+{
+    auto* track = model::findTrack (edit, trackId);
+    if (track == nullptr)
+        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
+                              nlohmann::json{{"trackId", trackId}});
+
+    if (model::trackKind (*track) != schema::TrackKind::audio)
+        throw invalidParam (path, "track \"" + trackId + "\" is a MIDI track; audio clips can only be on audio tracks");
+
+    return *track;
+}
+
+tracktion::AudioTrack& requireTrackFor (tracktion::Clip& clip, const std::string& trackId, const std::string& path)
+{
+    if (dynamic_cast<tracktion::WaveAudioClip*> (&clip) != nullptr)
+        return requireAudioTrack (clip.edit, trackId, path);
+    return requireMidiTrack (clip.edit, trackId, path);
+}
+
+void requireWithinSource (tracktion::Clip& clip, double offsetBeats, double lengthBeats, const std::string& path)
+{
+    auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip);
+    if (audioClip == nullptr)
+        return;
+    const auto sourceSeconds = model::sourceLengthSeconds (*audioClip);
+    if (!sourceSeconds)
+        return; // missing file: nothing to check against (it plays silence anyway)
+
+    const auto sourceBeats = *sourceSeconds * model::beatsPerSecondAt (*audioClip);
+    if (offsetBeats + lengthBeats > sourceBeats + model::clipOverlapTolerance)
+        throw invalidParam (path, "the clip would play past the end of its audio file (offset " +
+                                      std::to_string (offsetBeats) + " + length " + std::to_string (lengthBeats) +
+                                      " beats > file length " + std::to_string (sourceBeats) + " beats)");
 }
 
 void requirePositive (double value, const std::string& path)

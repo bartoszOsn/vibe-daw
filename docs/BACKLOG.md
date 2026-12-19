@@ -247,16 +247,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Import is undoable (Catch2)
 
 ### T-022: Audio clip properties
-- Status: in_progress
+- Status: done
 - Depends: T-020, T-021
 - Attempts: 0/3
 - Milestone: M1
 - Description: `clip.move`, `clip.resize`, `clip.split`, `clip.duplicate` and `clip.update` (name, color, muted) work on audio clips, and MIDI-only commands (`notes.*`) return `invalid_params` instead of `clip_not_found` for an audio clip id (T-021 review); new commands `clip.setGain` (dB), `clip.setFades` (fade-in/out length in beats) and `clip.setOffset` (start offset into the source, i.e. trimming the start). Undoable. Also investigate the T-021 finding that Tracktion plays audio clips 2 samples late with a ~6 ms resampler start-up glitch even at the source sample rate (tests/goldens/README.md); fix or compensate if feasible, otherwise record why in an ADR. After save-as, make sure live playback reads audio from the new folder (rebuild the playback graph).
 - Acceptance:
-  - [ ] AC1: Clip gain -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
-  - [ ] AC2: A 1-beat fade-in renders a ramp: the first sample is 0 and the RMS of the first quarter of the fade is below the RMS of the last quarter (golden test)
-  - [ ] AC3: Offset and split on an audio clip render the expected part of the source (golden test)
-  - [ ] AC4: Each new command is undoable (Catch2)
+  - [x] AC1: Clip gain -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [x] AC2: A 1-beat fade-in renders a ramp: the first sample is 0 and the RMS of the first quarter of the fade is below the RMS of the last quarter (golden test)
+  - [x] AC3: Offset and split on an audio clip render the expected part of the source (golden test)
+  - [x] AC4: Each new command is undoable (Catch2)
 
 ### T-023: Audio waveform peaks query
 - Status: todo
@@ -384,7 +384,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Depends: T-026, T-008
 - Attempts: 0/3
 - Milestone: M1
-- Description: Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) and Edit menu calling `edit.undo`/`edit.redo`; File menu New/Open/Save/Save As (path prompt in browser mode, native dialog through the T-035 bridge in the app); window/page title shows project name and an unsaved-changes marker (engine exposes `dirty` in `project.get`).
+- Description: Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) and Edit menu calling `edit.undo`/`edit.redo`; File menu New/Open/Save/Save As (path prompt in browser mode, native dialog through the T-035 bridge in the app); window/page title shows project name and an unsaved-changes marker (engine exposes `dirty` in `project.get`). Note from T-022: `project.open` writes `proxyAllowed = 0` on legacy audio clips without undo; this must not leave `dirty: true` after open.
 - Acceptance:
   - [ ] AC1: Create track, Ctrl+Z, Ctrl+Shift+Z leaves exactly the states before/after in `track.list` (Playwright)
   - [ ] AC2: Save As to a temp path, New, Open restores the project (`project.get` equal apart from path) (Playwright)
@@ -468,6 +468,17 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC1: A unit test of the window-bounds function: for display work areas 1280x720, 1366x768, 1920x1080 and 3840x2160 at scale 1.0, 1.25, 1.5 and 2.0, the resulting bounds lie fully inside the work area and the title bar is visible (Catch2)
   - [ ] AC2: The Windows CI smoke test logs the window bounds and the display work area, and the bounds lie inside it (Actions run URL)
   - [ ] AC3: PM re-checks on Windows that the window opens fully visible (listed under "Questions for PM", not blocking `done`)
+
+### T-094: Audio clip fades follow tempo changes
+- Status: todo
+- Depends: T-022
+- Attempts: 0/3
+- Milestone: M1
+- Description: Follow-up from T-022 review. `clip.setFades` takes beats but Tracktion stores fade lengths in seconds, converted at the clip-start tempo, so a later tempo change alters the fade length in beats. Keep fades stable in beats across `transport.setTempo` (re-derive seconds on tempo change, or store beats in the model and convert on sync). Also make `clip.setOffset` reject a remaining length below the minimum clip length that `clip.split` uses (today ~1e-6 beats is accepted).
+- Acceptance:
+  - [ ] AC1: Set a 1-beat fade-in at 120 BPM, change tempo to 60 BPM: `project.get` still reports fadeIn 1 beat and the render ramps over 1 beat (Catch2)
+  - [ ] AC2: `clip.setOffset` leaving less than the minimum clip length returns `invalid_params` (Catch2)
+  - [ ] AC3: Tempo change + fade change is undoable step by step (Catch2)
 
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 
