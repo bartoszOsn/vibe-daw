@@ -292,15 +292,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: CI runs the check (workflow file inspection + green run URL)
 
 ### T-026: UI layout and theme
-- Status: in_progress
+- Status: done
 - Depends: T-011
 - Attempts: 0/3
 - Milestone: M1
 - Description: Ableton-like dark layout: transport bar on top, browser sidebar on the left, arrangement in the centre, detail panel (piano roll / devices) at the bottom; panels resizable and collapsible; design tokens (colors, spacing, fonts) in one place.
 - Acceptance:
-  - [ ] AC1: Playwright test finds the four regions by test id at 1280×800 and 1920×1080 with no overlap (bounding boxes)
-  - [ ] AC2: Dragging the splitter changes the detail panel height and the value survives a reload (Playwright)
-  - [ ] AC3: Screenshots at both sizes attached to the report and reviewed for Ableton-like layout (reviewer check)
+  - [x] AC1: Playwright test finds the four regions by test id at 1280×800 and 1920×1080 with no overlap (bounding boxes)
+  - [x] AC2: Dragging the splitter changes the detail panel height and the value survives a reload (Playwright)
+  - [x] AC3: Screenshots at both sizes attached to the report and reviewed for Ableton-like layout (reviewer check)
 
 ### T-027: Arrangement view
 - Status: todo

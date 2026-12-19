@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021 done).
-- In progress: T-093, T-026, T-091
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026 done).
+- In progress: T-093, T-091 (both waiting for Windows CI)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: T-089 re-review and verification; T-021, T-024 in development; then T-025, T-026 …
+- Next step: M1 UI tasks (T-027 arrangement, T-029 track headers, T-032 transport bar, T-030/T-031 piano roll), T-022.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -34,6 +34,9 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-026 done: Ableton-like dark layout with resizable panels and design tokens (ADR-038).
+- 2026-12-19 — T-091 merged (system audio output, ADR-039), waiting for Windows CI evidence.
+- 2026-12-19 — T-086 unblocked (PM answered Q1/Q3).
 - 2026-12-19 — T-021 done: audio file import with a content-addressed store (ADR-037).
 - 2026-12-19 — T-024 done: engine-enforced read/full access per connection, MCP --read-only (ADR-036).
 - 2026-12-19 — T-089 done: project.render offline render command (ADR-035).

@@ -1,0 +1,77 @@
+/*
+ * Design tokens: the single place for colours, spacing, fonts and fixed sizes of the UI.
+ * Components and styles.css use only these custom properties (no literal colours elsewhere).
+ * Resizable panel sizes are not tokens: they live in src/layout/layoutState.ts and are persisted.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces (Ableton-like dark theme, darkest = background) */
+  --color-bg: #1b1b1b;
+  --color-surface: #2b2b2b;
+  --color-surface-raised: #363636;
+  --color-surface-sunken: #232323;
+  --color-lcd: #151515;
+  --color-lane: #242424;
+  --color-lane-alt: #222222;
+  --color-grid: #2f2f2f;
+  --color-border: #111111;
+  --color-border-control: #4a4a4a;
+  --color-border-lcd: #3a3a3a;
+  --color-splitter: #111111;
+  --color-splitter-hover: #ff9f43;
+
+  /* Text */
+  --color-text: #d8d8d8;
+  --color-text-strong: #ffffff;
+  --color-text-dim: #8a8a8a;
+  --color-text-on-accent: #1b1b1b;
+
+  /* Accent and status */
+  --color-accent: #ff9f43;
+  --color-accent-2: #ff6f61;
+  --color-ok: #57d16a;
+  --color-warn: #f5c542;
+  --color-bad: #ef5350;
+
+  /* Track kinds and track colour palette (index derived from the track id) */
+  --color-kind-midi: #8c9eff;
+  --color-kind-audio: #7bd389;
+  --track-palette-0: #ff9f43;
+  --track-palette-1: #f5d547;
+  --track-palette-2: #7bd389;
+  --track-palette-3: #4fc3d9;
+  --track-palette-4: #8c9eff;
+  --track-palette-5: #e57fd8;
+  --track-palette-6: #ff6f61;
+  --track-palette-7: #b5e655;
+
+  /* Spacing scale */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+
+  /* Radii */
+  --radius-sm: 3px;
+  --radius-pill: 8px;
+
+  /* Typography */
+  --font-family: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-size-xs: 10px;
+  --font-size-sm: 11px;
+  --font-size-md: 12px;
+  --font-weight-medium: 500;
+  --font-weight-bold: 600;
+
+  /* Fixed sizes */
+  --size-panel-header: 26px;
+  --size-collapsed-strip: 26px;
+  --size-ruler: 24px;
+  --size-track-header: 220px;
+  --size-track-height: 44px;
+  --size-bar-width: 64px;
+}
