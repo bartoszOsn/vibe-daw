@@ -369,7 +369,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Dragging the loop brace from bar 1 to bar 3 sets the loop range 0–8 beats in `transport.get` (Playwright)
 
 ### T-033: Audio clips in the UI
-- Status: todo
+- Status: in_progress
 - Depends: T-027, T-022, T-023
 - Attempts: 0/3
 - Milestone: M1
