@@ -28,6 +28,16 @@ const INSTRUCTIONS =
   "state-changing tools are undoable with undo_edit unless their description says otherwise. " +
   "Use get_project to see the current project (tempo, time signature, tracks).";
 
+const READ_ONLY_INSTRUCTIONS =
+  "Reads the Vibe DAW music production app (Arrangement View) in read-only mode: the user allowed " +
+  "questions and analysis only, so there are no tools that change the project, files, devices or transport. " +
+  "Use get_project to see the current project (tempo, time signature, tracks).";
+
+export interface McpServerOptions {
+  /** T-024 `--read-only`: describes the server as read-only (the tool list is filtered by buildTools). */
+  readOnly?: boolean;
+}
+
 function errorResult(payload: Record<string, unknown>): CallToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: payload }, null, 2) }] };
 }
@@ -73,13 +83,17 @@ export async function callTool(
   return { content };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-deprecated -- low-level Server on purpose, see top of file
-export function createMcpServer(engine: CommandTransport, tools: ToolDefinition[] = buildTools()): Server {
+export function createMcpServer(
+  engine: CommandTransport,
+  tools: ToolDefinition[] = buildTools(),
+  options: McpServerOptions = {},
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- low-level Server on purpose, see top of file
+): Server {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   // eslint-disable-next-line @typescript-eslint/no-deprecated -- low-level Server on purpose, see top of file
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
+    { capabilities: { tools: {} }, instructions: options.readOnly === true ? READ_ONLY_INSTRUCTIONS : INSTRUCTIONS },
   );
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({

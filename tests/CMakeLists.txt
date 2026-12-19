@@ -90,3 +90,12 @@ add_test(NAME "T-089 AC1 project.render over RPC matches renderToWav"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_render.py"
                  $<TARGET_FILE:vibe-engine> $<TARGET_FILE:vibe-render-reference>)
 set_tests_properties("T-089 AC1 project.render over RPC matches renderToWav" PROPERTIES TIMEOUT 120)
+
+# T-024: engine-enforced access levels (dispatcher, JSON-RPC, connection policy).
+target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
+
+# T-024 AC1: read-only connections against a real `vibe-engine --headless --port 0`, iterating schema/commands.
+add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_permissions.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-024 read-only RPC connections integration (AC1 AC3)" PROPERTIES TIMEOUT 120)

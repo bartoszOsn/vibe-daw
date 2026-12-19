@@ -251,7 +251,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Depends: T-020, T-021
 - Attempts: 0/3
 - Milestone: M1
-- Description: `clip.move`, `clip.resize`, `clip.split`, `clip.duplicate` work on audio clips; new commands `clip.setGain` (dB), `clip.setFades` (fade-in/out length in beats) and `clip.setOffset` (start offset into the source, i.e. trimming the start). Undoable.
+- Description: `clip.move`, `clip.resize`, `clip.split`, `clip.duplicate` and `clip.update` (name, color, muted) work on audio clips, and MIDI-only commands (`notes.*`) return `invalid_params` instead of `clip_not_found` for an audio clip id (T-021 review); new commands `clip.setGain` (dB), `clip.setFades` (fade-in/out length in beats) and `clip.setOffset` (start offset into the source, i.e. trimming the start). Undoable. Also investigate the T-021 finding that Tracktion plays audio clips 2 samples late with a ~6 ms resampler start-up glitch even at the source sample rate (tests/goldens/README.md); fix or compensate if feasible, otherwise record why in an ADR. After save-as, make sure live playback reads audio from the new folder (rebuild the playback graph).
 - Acceptance:
   - [ ] AC1: Clip gain -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
   - [ ] AC2: A 1-beat fade-in renders a ramp: the first sample is 0 and the RMS of the first quarter of the fade is below the RMS of the last quarter (golden test)
@@ -270,15 +270,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: A second call for the same file does not re-read it (cache hit counter in a Catch2 test)
 
 ### T-024: Engine-enforced permission levels
-- Status: in_progress
+- Status: done
 - Depends: T-007, T-010
 - Attempts: 0/3
 - Milestone: M1
 - Description: PRD §3 autonomy levels. Each RPC connection has an access level `full` or `read` (chosen at connect time, e.g. query parameter); the engine rejects commands with `mutates: true` on `read` connections with error `permission_denied`. Which commands are `mutates: true` follows the ADR-021 `mutates` rule (anything that changes the project, writes files at a caller-chosen path, changes engine settings or devices, or controls transport or recording). The MCP server gets `--read-only`, which connects with `read` and lists only non-mutating tools.
 - Acceptance:
-  - [ ] AC1: On a `read` connection every `mutates: true` command in the schema returns `permission_denied` and `project.get` is unchanged; queries succeed (integration test iterating the schema)
-  - [ ] AC2: MCP server with `--read-only`: `tools/list` contains only `mutates: false` tools, and a raw `track.create` sent by a test client on that connection is still refused by the engine (Vitest)
-  - [ ] AC3: Default access stays `full`, existing RPC/MCP tests pass unchanged (full test suite)
+  - [x] AC1: On a `read` connection every `mutates: true` command in the schema returns `permission_denied` and `project.get` is unchanged; queries succeed (integration test iterating the schema)
+  - [x] AC2: MCP server with `--read-only`: `tools/list` contains only `mutates: false` tools, and a raw `track.create` sent by a test client on that connection is still refused by the engine (Vitest)
+  - [x] AC3: Default access stays `full`, existing RPC/MCP tests pass unchanged (full test suite)
 
 ### T-025: UI-to-MCP parity check
 - Status: todo

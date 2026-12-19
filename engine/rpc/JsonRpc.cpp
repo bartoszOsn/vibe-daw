@@ -33,7 +33,7 @@ bool isValidId (const json& id) noexcept
     return id.is_string() || id.is_number() || id.is_null();
 }
 
-JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& dispatcher)
+JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& dispatcher, commands::AccessLevel access)
 {
     JsonRpcOutcome outcome;
 
@@ -87,7 +87,7 @@ JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& d
     const auto method = methodIt->get<std::string>();
     const json params = paramsIt != request.end() ? *paramsIt : json (nullptr);
 
-    const auto result = dispatcher.dispatch (method, params);
+    const auto result = dispatcher.dispatch (method, params, access);
     outcome.method = method;
     outcome.projectChanged = result.ok() && dispatcher.isMutating (method);
 
@@ -139,6 +139,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::noteNotFound;
     case commands::ErrorCode::clipOverlap:
         return errorCodes::clipOverlap;
+    case commands::ErrorCode::permissionDenied: // T-024
+        return errorCodes::permissionDenied;
     }
     return errorCodes::internalError;
 }
@@ -148,11 +150,12 @@ std::string serialize (const nlohmann::json& value)
     return value.dump (-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher) noexcept
+JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
+                                     commands::AccessLevel access) noexcept
 {
     try
     {
-        return process (message, dispatcher);
+        return process (message, dispatcher, access);
     }
     catch (...)
     {

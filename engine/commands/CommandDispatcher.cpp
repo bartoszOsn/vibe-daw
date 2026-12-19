@@ -32,6 +32,16 @@ CommandError invalidParamsFromSchemaError (const std::string& what)
 
     return CommandError{ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}}};
 }
+
+/** T-024: refusal of a mutating command for a caller with AccessLevel::read. */
+CommandResult permissionDenied (std::string_view method)
+{
+    return CommandResult::failure (ErrorCode::permissionDenied,
+                                   "Permission denied: " + std::string (method) +
+                                       " changes the project or engine state and this connection has read-only "
+                                       "access",
+                                   nlohmann::json{{"method", std::string (method)}});
+}
 } // namespace
 
 std::string_view toString (ErrorCode code) noexcept
@@ -66,6 +76,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "note_not_found";
     case ErrorCode::clipOverlap:
         return "clip_overlap";
+    case ErrorCode::permissionDenied: // T-024
+        return "permission_denied";
     }
     return "internal_error";
 }
@@ -158,7 +170,8 @@ std::vector<std::string> CommandDispatcher::registeredCommands() const
     return names;
 }
 
-CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohmann::json& params) noexcept
+CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohmann::json& params,
+                                           AccessLevel access) noexcept
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
@@ -167,13 +180,21 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
         const auto it = handlers.find (method);
         if (it == handlers.end())
         {
-            if (schema::findCommand (method) != nullptr)
+            if (const auto* info = schema::findCommand (method); info != nullptr)
+            {
+                if (access == AccessLevel::read && info->mutates)
+                    return permissionDenied (method);
                 return CommandResult::failure (ErrorCode::notImplemented,
                                                "Command is not implemented yet: " + std::string (method));
+            }
 
             return CommandResult::failure (ErrorCode::unknownCommand, "Unknown command: " + std::string (method),
                                            nlohmann::json{{"method", std::string (method)}});
         }
+
+        // T-024: checked before params and project, so a read-only caller learns nothing but the refusal.
+        if (access == AccessLevel::read && it->second.spec.mutates)
+            return permissionDenied (method);
 
         if (!params.is_null() && !params.is_object())
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",

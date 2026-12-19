@@ -113,6 +113,8 @@ struct Connection
 
     std::weak_ptr<ix::WebSocket> socket;
     std::atomic<bool> closing{false};
+    /** T-024: set from the request URI when the connection is accepted; read-only until then. */
+    std::atomic<commands::AccessLevel> access{commands::AccessLevel::read};
 
     /** Starts the closing handshake unless this transport already started one for this connection. */
     void closeOnce (std::uint16_t code, const std::string& reason)
@@ -285,6 +287,14 @@ struct WebSocketTransport::Impl
                         connection->closeOnce (policyViolation, "origin not allowed");
                         return;
                     }
+                    const auto access = accessLevelFromRequestUri (message->openInfo.uri);
+                    if (!access.has_value())
+                    {
+                        connection->closeOnce (policyViolation,
+                                               "invalid access level: use no query, ?access=full or ?access=read");
+                        return;
+                    }
+                    connection->access = *access;
 
                     accept (id, connection);
                     return;
@@ -304,7 +314,7 @@ struct WebSocketTransport::Impl
                         connection->closeOnce (messageTooBig, "message too big");
                         return;
                     }
-                    if (callbacks.onMessage && !callbacks.onMessage (id, message->str))
+                    if (callbacks.onMessage && !callbacks.onMessage (id, connection->access.load(), message->str))
                         connection->closeOnce (policyViolation, "too many pending requests");
                     return;
                 }

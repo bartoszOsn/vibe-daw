@@ -33,6 +33,21 @@ claude mcp add vibe-daw -- node "$PWD/mcp-server/dist/main.js" --spawn-engine "$
 claude mcp add vibe-daw -e VIBE_ENGINE_URL=ws://127.0.0.1:7653 -- node "$PWD/mcp-server/dist/main.js"
 ```
 
+**Read-only mode** (PRD §3 "only answer questions"): add `--read-only` to either option. The server then
+connects to the engine with read access (`ws://127.0.0.1:7653/?access=read`) and lists only the tools
+that change nothing (queries and analysis, `mutates: false` in the schema). The engine itself enforces this:
+on a read connection every command with `mutates: true` fails with `permission_denied` (JSON-RPC `-32012`),
+even if a client sends it directly, so the agent cannot change the project, write files, touch devices or
+start the transport. A second server name lets you keep both modes side by side:
+
+```sh
+claude mcp add vibe-daw-readonly -e VIBE_ENGINE_URL=ws://127.0.0.1:7653 -- node "$PWD/mcp-server/dist/main.js" --read-only
+```
+
+Use read-only mode with an engine that is already running (the desktop app, Option B): `--read-only` together
+with `--spawn-engine` works, but the spawned engine starts with an empty project and `project.open` is a
+mutating command, so there is nothing to look at.
+
 Add `--scope user` to make it available in every project. Check it with:
 
 ```sh
@@ -51,6 +66,7 @@ On Windows use the engine path `build\windows-debug\bin\vibe-engine.exe` (or you
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `--engine-url <url>` / `VIBE_ENGINE_URL`      | Engine WebSocket URL (default `ws://127.0.0.1:7653`). The flag wins.                                      |
 | `--spawn-engine <path>` / `VIBE_SPAWN_ENGINE` | Start `<path> --headless --port 0 --exit-on-stdin-eof`, read its `VIBE_RPC_PORT=` line and connect to it. |
+| `--read-only`                                 | Connect with read access (`?access=read`) and list only `mutates: false` tools (see above).               |
 
 The server connects to the engine lazily on the first tool call and reconnects on the next call after the
 connection was lost, so it starts (and lists its tools) even when the engine is not running yet. A call that

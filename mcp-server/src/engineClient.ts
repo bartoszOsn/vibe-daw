@@ -8,6 +8,29 @@ import type { CommandName, CommandParams, CommandResult } from "@vibe-daw/schema
 
 export const DEFAULT_ENGINE_URL = "ws://127.0.0.1:7653";
 
+/**
+ * Access level of the engine connection (T-024). The engine enforces it: on a `read` connection every
+ * command with `mutates: true` fails with `permission_denied`.
+ */
+export type EngineAccess = "full" | "read";
+
+/**
+ * The URL to connect with for an access level: `read` sets the query parameter `access=read` (replacing
+ * any `access` already in the URL, so read-only can never be widened by the URL); `full` leaves the URL
+ * as given (the engine's default is full access).
+ */
+export function engineUrlForAccess(url: string, access: EngineAccess): string {
+  if (access === "full") return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`invalid engine URL: ${url}`);
+  }
+  parsed.searchParams.set("access", "read");
+  return parsed.toString();
+}
+
 /** The engine answered with a JSON-RPC error object. */
 export class EngineRpcError extends Error {
   /** JSON-RPC error code (-32xxx, see ADR-018). */
@@ -70,6 +93,8 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 55_000;
 export interface EngineClientOptions {
   /** WebSocket URL of the engine, e.g. ws://127.0.0.1:7653. */
   url: string;
+  /** Access level requested when connecting (default "full"). */
+  access?: EngineAccess;
   /** Time limit for opening the connection (ms). Default 5000. */
   connectTimeoutMs?: number;
   /** Time limit for one request (ms). Default DEFAULT_REQUEST_TIMEOUT_MS (55000). */
@@ -89,7 +114,9 @@ interface Pending {
 }
 
 export class EngineClient {
+  /** The URL actually connected to (includes `?access=read` for read access). */
   readonly url: string;
+  readonly access: EngineAccess;
   private readonly connectTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private socket: WebSocket | undefined;
@@ -100,7 +127,8 @@ export class EngineClient {
   private closed = false;
 
   constructor(options: EngineClientOptions) {
-    this.url = options.url;
+    this.access = options.access ?? "full";
+    this.url = engineUrlForAccess(options.url, this.access);
     this.connectTimeoutMs = options.connectTimeoutMs ?? 5000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   }

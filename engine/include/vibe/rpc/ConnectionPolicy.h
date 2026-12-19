@@ -1,5 +1,8 @@
 #pragma once
 
+#include "vibe/commands/AccessLevel.h"
+
+#include <optional>
 #include <string_view>
 
 namespace vibe::rpc
@@ -32,4 +35,16 @@ namespace vibe::rpc
 
 /** `host` is the Host header value; `hasHost` is false when the header was absent (always rejected). */
 [[nodiscard]] bool isAllowedHost (bool hasHost, std::string_view host) noexcept;
+
+/**
+    T-024: the access level a client asks for in the query of its WebSocket request URI (the request-target
+    of the handshake, e.g. "/?access=read").
+
+    - no query, or an empty one: AccessLevel::full (the default, unchanged for existing clients);
+    - exactly one `access=full` or `access=read`: that level;
+    - anything else returns nullopt and the connection is refused (close 1008): an unknown value
+      (`access=READ`, `access=`), a repeated `access`, or any other query parameter. A misspelt request for
+      read access therefore never silently becomes full access.
+*/
+[[nodiscard]] std::optional<commands::AccessLevel> accessLevelFromRequestUri (std::string_view uri) noexcept;
 } // namespace vibe::rpc

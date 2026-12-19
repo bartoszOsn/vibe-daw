@@ -33,6 +33,12 @@ succeeds the RPC server broadcasts `project.changed` (see below). Every undoable
 `mutates: true`; non-undoable commands that change state (`project.new`, `edit.undo`, `edit.redo`) set it
 too. Queries (`project.get`) set `mutates: false`.
 
+`mutates` is also the permission flag (T-024): a client that connects with `?access=read`
+(`ws://127.0.0.1:7653/?access=read`) can run only `mutates: false` commands; every other command fails with
+`permission_denied` (-32012, `data.method`). Rule (ADR-021): `mutates: true` if the command changes the
+project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
+transport or recording. Writing engine-owned temp/cache files does not count.
+
 ## Notification file
 
 Notifications are JSON-RPC 2.0 notifications (no `id`) that the engine sends to every connected client.

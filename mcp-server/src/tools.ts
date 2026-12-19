@@ -47,12 +47,21 @@ function isObjectSchema(schema: JsonSchema): schema is JsonSchema & { type: "obj
   return schema["type"] === "object";
 }
 
+export interface BuildToolsOptions {
+  /** T-024 `--read-only`: only commands with `mutates: false` become tools. */
+  readOnly?: boolean;
+}
+
 /** Builds the tool list from command metadata; throws on non-object params or name collisions. */
-export function buildTools(commands: readonly CommandInfo[] = Object.values(commandRegistry)): ToolDefinition[] {
+export function buildTools(
+  commands: readonly CommandInfo[] = Object.values(commandRegistry),
+  options: BuildToolsOptions = {},
+): ToolDefinition[] {
   const tools: ToolDefinition[] = [];
   const byName = new Map<string, string>();
   for (const info of commands) {
     if (!info.mcp) continue;
+    if (options.readOnly === true && info.mutates) continue;
     const name = toolNameForCommand(info.name);
     const previous = byName.get(name);
     if (previous !== undefined) {

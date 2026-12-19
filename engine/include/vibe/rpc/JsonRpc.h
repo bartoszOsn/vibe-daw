@@ -40,6 +40,7 @@ namespace vibe::rpc
     | -32009 | dispatcher `note_not_found`                                           |
     | -32010 | dispatcher `limit_exceeded`                                           |
     | -32011 | dispatcher `clip_overlap`                                             |
+    | -32012 | dispatcher `permission_denied` (T-024, read-only connection)          |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */
@@ -61,6 +62,7 @@ inline constexpr int clipNotFound = -32008;
 inline constexpr int noteNotFound = -32009;
 inline constexpr int limitExceeded = -32010;
 inline constexpr int clipOverlap = -32011;
+inline constexpr int permissionDenied = -32012; // T-024
 } // namespace errorCodes
 
 /** JSON-RPC error code of a dispatcher error code (see table above). */
@@ -78,9 +80,10 @@ struct JsonRpcOutcome
 };
 
 /** Parses one JSON-RPC message, runs the command and builds the response. Never throws.
-    Message thread only (calls CommandDispatcher::dispatch). */
-[[nodiscard]] JsonRpcOutcome handleJsonRpcMessage (std::string_view message,
-                                                   commands::CommandDispatcher& dispatcher) noexcept;
+    `access` is the sending connection's access level (T-024): on a read connection mutating commands fail
+    with `permission_denied` (-32012). Message thread only (calls CommandDispatcher::dispatch). */
+[[nodiscard]] JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
+                                                   commands::AccessLevel access = commands::AccessLevel::full) noexcept;
 
 /**
     Builds the `project.changed` notification (schema/notifications/project.changed.json) after `cause`

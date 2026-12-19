@@ -1,0 +1,221 @@
+// T-024: engine-enforced access levels (full / read) in the dispatcher, the JSON-RPC layer and the
+// connection policy. The end-to-end check over WebSocket is tests/rpc/test_permissions.py.
+
+#include "support/TestEngine.h"
+#include "vibe/commands/CommandDispatcher.h"
+#include "vibe/rpc/ConnectionPolicy.h"
+#include "vibe/rpc/JsonRpc.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <set>
+#include <string>
+
+using nlohmann::json;
+using vibe::commands::AccessLevel;
+using vibe::commands::CommandContext;
+using vibe::commands::CommandDispatcher;
+using vibe::commands::CommandResult;
+using vibe::commands::CommandSpec;
+using vibe::commands::ErrorCode;
+using vibe::commands::ProjectRequirement;
+namespace rpc = vibe::rpc;
+
+namespace
+{
+json call (CommandDispatcher& dispatcher, std::string_view method, const json& params = json::object(),
+           AccessLevel access = AccessLevel::full)
+{
+    const auto result = dispatcher.dispatch (method, params, access);
+    INFO (std::string (method) << " -> " << result.toJson().dump());
+    REQUIRE (result.ok());
+    return result.value();
+}
+
+/** A project with a MIDI track, a clip and a note, so every query has something to report. */
+std::string makeProject (CommandDispatcher& dispatcher)
+{
+    call (dispatcher, "project.new");
+    const auto track = call (dispatcher, "track.create", json{{"kind", "midi"}});
+    vibe::test::pumpMessageLoop();
+    const auto clip = call (dispatcher, "clip.createMidi",
+                            json{{"trackId", track.at ("track").at ("id")}, {"start", 0}, {"length", 4}});
+    vibe::test::pumpMessageLoop();
+    call (dispatcher, "notes.add",
+          json{{"clipId", clip.at ("clip").at ("id")},
+               {"notes", json::array ({json{{"pitch", 60}, {"start", 0}, {"length", 1}, {"velocity", 100}}})}});
+    vibe::test::pumpMessageLoop();
+    return clip.at ("clip").at ("id").get<std::string>();
+}
+
+/** Params that make each query succeed (queries must work on read connections). */
+json queryParams (const std::string& method, const std::string& clipId)
+{
+    if (method == "notes.list")
+        return json{{"clipId", clipId}};
+    return json::object();
+}
+} // namespace
+
+TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[commands][access][schema]")
+{
+    // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
+    // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
+    const std::set<std::string> queries{"notes.list", "project.get", "track.list", "transport.get"};
+
+    for (const auto& info : vibe::schema::commandRegistry)
+    {
+        const std::string name (info.name);
+        INFO (name);
+        CHECK (info.mutates == (queries.count (name) == 0));
+    }
+}
+
+TEST_CASE ("T-024 AC1 read access: every mutates:true schema command returns permission_denied, project unchanged",
+           "[commands][access]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const auto clipId = makeProject (dispatcher);
+    const auto before = call (dispatcher, "project.get").dump();
+
+    int refused = 0;
+    for (const auto& info : vibe::schema::commandRegistry)
+    {
+        if (!info.mutates)
+            continue;
+        const std::string method (info.name);
+
+        // Both empty params and params that would be valid for a full connection are refused.
+        for (const auto& params : {json::object(), queryParams (method, clipId)})
+        {
+            const auto result = dispatcher.dispatch (method, params, AccessLevel::read);
+            INFO (method << " -> " << result.toJson().dump());
+            REQUIRE_FALSE (result.ok());
+            CHECK (result.error().code == ErrorCode::permissionDenied);
+            CHECK (result.error().data.at ("method").get<std::string>() == method);
+        }
+        ++refused;
+        vibe::test::pumpMessageLoop (5);
+    }
+    CHECK (refused > 0);
+    CHECK (call (dispatcher, "project.get").dump() == before);
+    CHECK (dispatcher.context().project()->undoManager().canUndo()); // full access history untouched
+}
+
+TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const auto clipId = makeProject (dispatcher);
+
+    int queries = 0;
+    for (const auto& info : vibe::schema::commandRegistry)
+    {
+        if (info.mutates)
+            continue;
+        const std::string method (info.name);
+        const auto full = call (dispatcher, method, queryParams (method, clipId));
+        const auto read = call (dispatcher, method, queryParams (method, clipId), AccessLevel::read);
+        if (method != "transport.get") // positionSeconds may move with the real-time device
+            CHECK (read == full);
+        ++queries;
+    }
+    CHECK (queries >= 4);
+}
+
+TEST_CASE ("T-024 read access applies to custom commands by their mutates flag", "[commands][access]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+
+    int mutatingCalls = 0;
+    REQUIRE (dispatcher.registerCustomCommand (CommandSpec{"test.mutate", false, ProjectRequirement::none, true},
+                                               [&] (CommandContext&, const json&)
+                                               {
+                                                   ++mutatingCalls;
+                                                   return json::object();
+                                               }));
+    REQUIRE (dispatcher.registerCustomCommand (CommandSpec{"test.query", false, ProjectRequirement::none, false},
+                                               [] (CommandContext&, const json&) { return json{{"ok", true}}; }));
+
+    const auto refused = dispatcher.dispatch ("test.mutate", nullptr, AccessLevel::read);
+    REQUIRE_FALSE (refused.ok());
+    CHECK (refused.error().code == ErrorCode::permissionDenied);
+    CHECK (mutatingCalls == 0);
+
+    CHECK (dispatcher.dispatch ("test.query", nullptr, AccessLevel::read).ok());
+
+    // An unknown command stays unknown_command on a read connection.
+    const auto unknown = dispatcher.dispatch ("no.suchCommand", nullptr, AccessLevel::read);
+    REQUIRE_FALSE (unknown.ok());
+    CHECK (unknown.error().code == ErrorCode::unknownCommand);
+}
+
+TEST_CASE ("T-024 AC3 default access is full", "[commands][access]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    REQUIRE (dispatcher.dispatch ("project.new").ok());
+    CHECK (dispatcher.dispatch ("track.create", json{{"kind", "audio"}}).ok());
+    vibe::test::pumpMessageLoop();
+    CHECK (rpc::accessLevelFromRequestUri ("/") == AccessLevel::full);
+    CHECK (rpc::accessLevelFromRequestUri ("") == AccessLevel::full);
+}
+
+TEST_CASE ("T-024 permission_denied over JSON-RPC is -32012 with data.method", "[rpc][access]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    REQUIRE (dispatcher.dispatch ("project.new").ok());
+    const auto before = dispatcher.dispatch ("project.get").value().dump();
+
+    const auto request =
+        json{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "track.create"}, {"params", {{"kind", "midi"}}}}.dump();
+    const auto outcome = rpc::handleJsonRpcMessage (request, dispatcher, AccessLevel::read);
+    REQUIRE (outcome.response.has_value());
+    CHECK_FALSE (outcome.projectChanged);
+
+    const auto response = json::parse (*outcome.response);
+    INFO (response.dump());
+    CHECK (response.at ("id") == 3);
+    CHECK (response.at ("error").at ("code") == rpc::errorCodes::permissionDenied);
+    CHECK (rpc::errorCodes::permissionDenied == -32012);
+    CHECK (response.at ("error").at ("data").at ("code").get<std::string>() == "permission_denied");
+    CHECK (response.at ("error").at ("data").at ("method").get<std::string>() == "track.create");
+
+    // A JSON-RPC notification (no id) is refused silently.
+    const auto notification =
+        json{{"jsonrpc", "2.0"}, {"method", "track.create"}, {"params", {{"kind", "midi"}}}}.dump();
+    const auto silent = rpc::handleJsonRpcMessage (notification, dispatcher, AccessLevel::read);
+    CHECK_FALSE (silent.response.has_value());
+    CHECK_FALSE (silent.projectChanged);
+
+    CHECK (dispatcher.dispatch ("project.get").value().dump() == before);
+    CHECK (vibe::commands::toString (ErrorCode::permissionDenied) == "permission_denied");
+}
+
+TEST_CASE ("T-024 access level from the WebSocket request URI", "[rpc][access][security]")
+{
+    using rpc::accessLevelFromRequestUri;
+
+    CHECK (accessLevelFromRequestUri ("/") == AccessLevel::full);
+    CHECK (accessLevelFromRequestUri ("/?") == AccessLevel::full);
+    CHECK (accessLevelFromRequestUri ("/?access=full") == AccessLevel::full);
+    CHECK (accessLevelFromRequestUri ("/?access=read") == AccessLevel::read);
+    CHECK (accessLevelFromRequestUri ("?access=read") == AccessLevel::read);
+    CHECK (accessLevelFromRequestUri ("/rpc?access=read") == AccessLevel::read);
+    CHECK (accessLevelFromRequestUri ("/?access=read&") == AccessLevel::read);
+    CHECK (accessLevelFromRequestUri ("/?&access=read") == AccessLevel::read);
+    CHECK (accessLevelFromRequestUri ("/?access=read#frag") == AccessLevel::read);
+
+    // Never silently upgraded to full: anything unexpected is refused.
+    for (const auto* uri :
+         {"/?access=READ", "/?access=Read", "/?access=", "/?access", "/?access=readonly", "/?access=read&access=read",
+          "/?access=read&access=full", "/?access=full&access=read", "/?acess=read", "/?Access=read", "/?access%3Dread",
+          "/?mode=read", "/?access=%72ead", "/?access=read&x=1", "/?access= read"})
+    {
+        INFO (uri);
+        CHECK_FALSE (accessLevelFromRequestUri (uri).has_value());
+    }
+}

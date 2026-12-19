@@ -50,6 +50,9 @@ struct RpcServerOptions
     - After every successful command whose schema has `mutates: true`, a `project.changed` notification
       (schema/notifications/project.changed.json) is sent to all connected clients, after the response to
       the client that sent the command.
+    - Access levels (T-024): a client picks `full` (default) or `read` with the query of its WebSocket URL
+      (`ws://127.0.0.1:7653/?access=read`); an invalid query closes it with 1008. On a read connection every
+      `mutates: true` command fails with `permission_denied` (-32012); it still receives project.changed.
 
     Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
@@ -84,12 +87,13 @@ private:
     struct PendingRequest
     {
         std::uint64_t client;
+        commands::AccessLevel access;
         std::string message;
     };
 
     void handleAsyncUpdate() override;
     /** Network thread: queues a request; false if the client exceeded its pending-request limits. */
-    bool enqueue (std::uint64_t client, std::string message);
+    bool enqueue (std::uint64_t client, commands::AccessLevel access, std::string message);
     void processQueue();
 
     commands::CommandDispatcher& dispatcher;

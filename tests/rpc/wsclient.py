@@ -41,16 +41,18 @@ class WebSocketClient:
         timeout: float = 10.0,
         host_header: str | None = None,
         receive_buffer: int | None = None,
+        path: str = "/",
     ) -> None:
         """``host_header`` overrides the Host header (default "host:port"); ``receive_buffer`` sets
-        SO_RCVBUF (a small value makes a client that never reads stall the server quickly)."""
+        SO_RCVBUF (a small value makes a client that never reads stall the server quickly); ``path`` is the
+        request-target, e.g. "/?access=read" (T-024)."""
         self.sock = socket.create_connection((host, port), timeout=timeout)
         if receive_buffer is not None:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, receive_buffer)
         self._buffer = b""
         key = base64.b64encode(os.urandom(16)).decode()
         lines = [
-            "GET / HTTP/1.1",
+            f"GET {path} HTTP/1.1",
             f"Host: {host_header if host_header is not None else f'{host}:{port}'}",
             "Upgrade: websocket",
             "Connection: Upgrade",

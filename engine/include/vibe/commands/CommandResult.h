@@ -26,6 +26,9 @@ enum class ErrorCode
     clipNotFound,   ///< "clip_not_found": no clip has the given id (data.clipId)
     noteNotFound,   ///< "note_not_found": the clip has no note with the given id (data.clipId, data.noteId)
     clipOverlap,    ///< "clip_overlap": a clip would overlap another clip on its track (data.trackId, data.clipId)
+
+    // T-024: per-connection access levels (vibe/commands/AccessLevel.h).
+    permissionDenied, ///< "permission_denied": a mutating command on a read-only connection (data.method)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

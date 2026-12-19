@@ -10,7 +10,13 @@
 // restart (and its result), so exactly one new engine is spawned.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
-import { EngineClient, EngineConnectionError, EngineExitedError, EngineTimeoutError } from "./engineClient.js";
+import {
+  EngineClient,
+  EngineConnectionError,
+  EngineExitedError,
+  EngineTimeoutError,
+  type EngineAccess,
+} from "./engineClient.js";
 import type { CommandTransport } from "./server.js";
 
 const ENGINE_STARTUP_TIMEOUT_MS = 60_000;
@@ -90,6 +96,7 @@ function timeout(ms: number): Promise<undefined> {
 export class SpawnedEngine implements CommandTransport {
   private readonly path: string;
   private readonly log: (message: string) => void;
+  private readonly access: EngineAccess;
   private current: (StartedEngine & { client: EngineClient }) | undefined;
   /** Set when the current engine exited; `reported` = a tool call already returned engine_exited for it. */
   private exit: (ExitInfo & { reported: boolean }) | undefined;
@@ -97,9 +104,10 @@ export class SpawnedEngine implements CommandTransport {
   private restarting: Promise<void> | undefined;
   private closed = false;
 
-  constructor(path: string, log: (message: string) => void) {
+  constructor(path: string, log: (message: string) => void, access: EngineAccess = "full") {
     this.path = path;
     this.log = log;
+    this.access = access;
   }
 
   get url(): string | undefined {
@@ -114,7 +122,7 @@ export class SpawnedEngine implements CommandTransport {
       started.child.kill();
       throw new EngineConnectionError("engine client is closed");
     }
-    const current = { ...started, client: new EngineClient({ url: started.url }) };
+    const current = { ...started, client: new EngineClient({ url: started.url, access: this.access }) };
     this.current = current;
     this.exit = undefined;
     this.log(`started engine ${this.path} (pid ${started.child.pid}) at ${started.url}`);

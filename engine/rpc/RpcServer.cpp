@@ -32,8 +32,8 @@ std::optional<std::string> RpcServer::start()
 
     auto newTransport = std::make_unique<WebSocketTransport> (
         loopbackHost, options.port, TransportLimits{options.maxIncomingMessageBytes, options.maxOutgoingQueueBytes},
-        WebSocketTransport::Callbacks{[this] (ClientId client, std::string message)
-                                      { return enqueue (client, std::move (message)); }});
+        WebSocketTransport::Callbacks{[this] (ClientId client, commands::AccessLevel access, std::string message)
+                                      { return enqueue (client, access, std::move (message)); }});
 
     if (auto error = newTransport->start())
         return "cannot listen on " + std::string (loopbackHost) + ":" + std::to_string (options.port) + ": " + *error;
@@ -65,7 +65,7 @@ std::size_t RpcServer::clientCount() const
     return transport != nullptr ? transport->clientCount() : 0;
 }
 
-bool RpcServer::enqueue (std::uint64_t client, std::string message)
+bool RpcServer::enqueue (std::uint64_t client, commands::AccessLevel access, std::string message)
 {
     {
         const std::lock_guard lock (queueMutex);
@@ -80,7 +80,7 @@ bool RpcServer::enqueue (std::uint64_t client, std::string message)
 
         ++totals.count;
         totals.bytes += message.size();
-        queue.push_back (PendingRequest{client, std::move (message)});
+        queue.push_back (PendingRequest{client, access, std::move (message)});
     }
     triggerAsyncUpdate();
     return true;
@@ -120,7 +120,7 @@ void RpcServer::processQueue()
             }
         }
 
-        auto outcome = handleJsonRpcMessage (request->message, dispatcher);
+        auto outcome = handleJsonRpcMessage (request->message, dispatcher, request->access);
 
         // stop() may have been called by a command (e.g. a future shutdown command) or from a nested loop.
         if (transport == nullptr)

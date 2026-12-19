@@ -189,4 +189,40 @@ bool isAllowedHost (bool hasHost, std::string_view host) noexcept
         return false; // allocation failure
     }
 }
+
+std::optional<commands::AccessLevel> accessLevelFromRequestUri (std::string_view uri) noexcept
+{
+    const auto question = uri.find ('?');
+    if (question == std::string_view::npos)
+        return commands::AccessLevel::full;
+
+    auto query = uri.substr (question + 1);
+    if (const auto hash = query.find ('#'); hash != std::string_view::npos)
+        query = query.substr (0, hash);
+
+    std::optional<commands::AccessLevel> requested;
+    while (!query.empty())
+    {
+        const auto ampersand = query.find ('&');
+        const auto pair = query.substr (0, ampersand);
+        query = ampersand == std::string_view::npos ? std::string_view() : query.substr (ampersand + 1);
+
+        if (pair.empty())
+            continue; // "?&" or a trailing "&"
+
+        const auto equals = pair.find ('=');
+        if (equals == std::string_view::npos || pair.substr (0, equals) != "access" || requested.has_value())
+            return std::nullopt; // unknown parameter, "access" without a value, or a repeated "access"
+
+        const auto value = pair.substr (equals + 1);
+        if (value == "full")
+            requested = commands::AccessLevel::full;
+        else if (value == "read")
+            requested = commands::AccessLevel::read;
+        else
+            return std::nullopt;
+    }
+
+    return requested.value_or (commands::AccessLevel::full);
+}
 } // namespace vibe::rpc

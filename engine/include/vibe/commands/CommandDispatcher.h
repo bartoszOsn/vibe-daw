@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/CommandResult.h"
 #include "vibe/model/Project.h"
 #include "vibe/schema/Commands.h"
@@ -92,8 +93,11 @@ public:
     CommandDispatcher (const CommandDispatcher&) = delete;
     CommandDispatcher& operator= (const CommandDispatcher&) = delete;
 
-    /** Runs a command. `params` may be null (treated as {}) or an object. Never throws. */
-    [[nodiscard]] CommandResult dispatch (std::string_view method, const nlohmann::json& params = nullptr) noexcept;
+    /** Runs a command. `params` may be null (treated as {}) or an object. Never throws.
+        With `access` = AccessLevel::read, a command whose spec `mutates` (schema flag, implied by undoable)
+        is refused with `permission_denied` (data.method) before its params are even parsed (T-024). */
+    [[nodiscard]] CommandResult dispatch (std::string_view method, const nlohmann::json& params = nullptr,
+                                          AccessLevel access = AccessLevel::full) noexcept;
 
     /** Registers the handler of schema command `Cmd` (a vibe::schema::commands:: trait). Params are parsed
         strictly with the generated from_json (errors become invalid_params); the result is serialized with
