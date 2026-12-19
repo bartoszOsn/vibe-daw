@@ -259,7 +259,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Each new command is undoable (Catch2)
 
 ### T-023: Audio waveform peaks query
-- Status: todo
+- Status: in_progress
 - Depends: T-021
 - Attempts: 0/3
 - Milestone: M1
