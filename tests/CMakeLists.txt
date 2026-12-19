@@ -16,9 +16,11 @@ target_sources(vibe-tests PRIVATE unit/ClipCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE support/ProcessTempRoot.cpp unit/ProcessTempRootTests.cpp)
 # T-090: real-time null audio device.
 target_sources(vibe-tests PRIVATE unit/NullAudioDeviceTests.cpp)
+# T-012: desktop app logic that does not need a WebView (app/core).
+target_sources(vibe-tests PRIVATE unit/AppCoreTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
-target_link_libraries(vibe-tests PRIVATE vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
+target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
                                          juce::juce_recommended_warning_flags)
 target_compile_definitions(vibe-tests PRIVATE VIBE_EXPECTED_VERSION="${PROJECT_VERSION}"
                                               VIBE_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/goldens")

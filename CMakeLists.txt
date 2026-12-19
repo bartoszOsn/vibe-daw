@@ -40,6 +40,17 @@ endif()
 
 option(VIBE_BUILD_TESTS "Build the C++ unit tests (Catch2)" ON)
 
+# Desktop app (app/): JUCE window + WebView (WebView2 on Windows, WKWebView on macOS). On by default on
+# Windows and macOS. On Linux it is opt-in because the JUCE WebView there needs the WebKitGTK and GTK 3
+# development packages (libwebkit2gtk-4.1-dev, libgtk-3-dev), which the Linux CI job does not install.
+# Turning it on also compiles JUCE's WebBrowserComponent into the engine library (JUCE_WEB_BROWSER=1).
+if(WIN32 OR APPLE)
+  set(_vibe_build_app_default ON)
+else()
+  set(_vibe_build_app_default OFF)
+endif()
+option(VIBE_BUILD_APP "Build the desktop app (app/)" ${_vibe_build_app_default})
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Dependencies)
 
@@ -47,6 +58,7 @@ enable_testing()
 
 add_subdirectory(schema)
 add_subdirectory(engine)
+add_subdirectory(app)
 
 if(VIBE_BUILD_TESTS)
   add_subdirectory(tests)

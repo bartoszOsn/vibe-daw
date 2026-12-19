@@ -27,6 +27,21 @@ build/linux-debug/bin/vibe-engine --version
 Presets for Windows (`windows-debug`/`windows-release`, Visual Studio 2022) and macOS
 (`macos-debug`/`macos-release`, Ninja) are in `CMakePresets.json`.
 
+## Desktop app
+
+`app/` builds the desktop app ("Vibe DAW": a window with the UI in WebView2 on Windows / WKWebView on macOS and
+the engine in-process). It is built by default on Windows and macOS; on Linux pass `-DVIBE_BUILD_APP=ON`
+(needs `libwebkit2gtk-4.1-dev libgtk-3-dev`). Build the UI first; the build copies `ui/dist` into the app:
+
+```sh
+pnpm install && pnpm --filter ui build
+cmake --preset windows-debug && cmake --build --preset windows-debug
+"build/windows-debug/app/VibeDAW_artefacts/Debug/Vibe DAW.exe" --smoke-test   # exits 0 when the UI loaded the project
+```
+
+The engine listens on ws://127.0.0.1:7653 (another free port if that one is taken; `--port N` to choose), so the
+MCP server can drive the open app. On Windows, CMake downloads the pinned Microsoft.Web.WebView2 SDK from nuget.org.
+
 ## How development works
 
 Development is driven by Claude Code agents:

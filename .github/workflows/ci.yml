@@ -65,14 +65,13 @@ jobs:
         if: runner.os != 'Linux'
         run: python -m pip install ninja==1.13.0
 
-      # Schema codegen + TypeScript type check (platform independent, so Linux only).
+      # Node + pnpm: TypeScript checks and tests on Linux; the UI build for the desktop app on Windows/macOS.
       - uses: pnpm/action-setup@v6
-        if: runner.os == 'Linux'
       - uses: actions/setup-node@v7
-        if: runner.os == 'Linux'
         with:
           node-version: 22
           cache: pnpm
+      # Schema codegen + TypeScript type check (platform independent, so Linux only).
       - name: Type check (pnpm -r typecheck)
         if: runner.os == 'Linux'
         run: |
@@ -80,6 +79,14 @@ jobs:
           pnpm -r typecheck
           pnpm --filter ui lint
           pnpm --filter ui format:check
+
+      # The desktop app (app/, built by default on Windows and macOS) bundles the built UI: the Build step copies
+      # ui/dist into the app (target VibeDAW_ui), so the UI must be built first.
+      - name: Build UI for the desktop app
+        if: runner.os != 'Linux'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter ui build
 
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
@@ -149,6 +156,28 @@ jobs:
       # folder (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
       - name: Test
         run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4
+
+      # T-012 AC1: the desktop app and its bundled UI exist after the build.
+      - name: Check desktop app build (T-012 AC1)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          artefacts="build/$PRESET/app/VibeDAW_artefacts/Debug"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            app="$artefacts/Vibe DAW.exe"; ui="$artefacts/ui"
+          else
+            app="$artefacts/Vibe DAW.app/Contents/MacOS/Vibe DAW"; ui="$artefacts/Vibe DAW.app/Contents/Resources/ui"
+          fi
+          ls -l "$app" "$ui/index.html"
+          echo "VIBE_APP=$app" >> "$GITHUB_ENV"
+
+      # T-012 AC2: the app opens its window, loads the UI in WebView2 and exits 0 once the UI has received
+      # project.get from the in-process engine over the WebSocket bridge (exit 1 after 60 s otherwise).
+      - name: Desktop app smoke test (T-012 AC2)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$VIBE_APP" --smoke-test --smoke-test-timeout 60
 
       # UI end-to-end tests: Playwright (Chromium, version pinned by ui/package.json) against the
       # headless engine built above.

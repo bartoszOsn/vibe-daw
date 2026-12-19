@@ -50,10 +50,21 @@ target_link_libraries(
           ixwebsocket::ixwebsocket
   PUBLIC juce::juce_recommended_config_flags vibe::schema)
 
+# JUCE's WebBrowserComponent only when the desktop app is built (VIBE_BUILD_APP): JUCE modules are
+# compiled once, into this library, so the app and the engine share one configuration.
+if(VIBE_BUILD_APP)
+  set(_vibe_web_browser_definitions JUCE_WEB_BROWSER=1)
+  if(WIN32)
+    list(APPEND _vibe_web_browser_definitions JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+  endif()
+else()
+  set(_vibe_web_browser_definitions JUCE_WEB_BROWSER=0)
+endif()
+
 target_compile_definitions(
   vibe_engine_lib
   PUBLIC JUCE_DISABLE_JUCE_VERSION_PRINTING=1
-         JUCE_WEB_BROWSER=0
+         ${_vibe_web_browser_definitions}
          JUCE_USE_CURL=0
          JUCE_STRICT_REFCOUNTEDPOINTER=1
          JUCE_MODAL_LOOPS_PERMITTED=1
@@ -86,6 +97,17 @@ endif()
 
 if(APPLE)
   target_compile_options(vibe_engine_lib PRIVATE -fno-aligned-allocation)
+endif()
+
+# WebView headers/libraries for JUCE's WebBrowserComponent (compiled into this library, used by app/).
+if(VIBE_BUILD_APP)
+  if(WIN32)
+    # WebView2 SDK headers + WebView2LoaderStatic.lib (cmake/Dependencies.cmake).
+    target_link_libraries(vibe_engine_lib PRIVATE juce::juce_webview2)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # WebKitGTK + GTK 3 headers only; JUCE loads the libraries at run time.
+    target_link_libraries(vibe_engine_lib PRIVATE juce::pkgconfig_JUCE_BROWSER_LINUX_DEPS)
+  endif()
 endif()
 
 # Console executable.

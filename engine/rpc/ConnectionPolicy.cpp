@@ -14,11 +14,6 @@ bool startsWith (std::string_view text, std::string_view prefix) noexcept
     return text.substr (0, prefix.size()) == prefix;
 }
 
-bool endsWith (std::string_view text, std::string_view suffix) noexcept
-{
-    return text.size() >= suffix.size() && text.substr (text.size() - suffix.size()) == suffix;
-}
-
 /** Dotted-quad IPv4 address whose first octet is 127 (strict: four decimal octets 0..255). */
 bool isLoopbackIPv4 (std::string_view address) noexcept
 {
@@ -66,20 +61,6 @@ bool isPort (std::string_view port) noexcept
     return port.size() <= 5 && std::all_of (port.begin(), port.end(), [] (char c) { return c >= '0' && c <= '9'; });
 }
 
-/** "*.localhost" label syntax: letters, digits, '-' and '.' (no empty labels). */
-bool isLocalhostSubdomain (std::string_view host) noexcept
-{
-    constexpr std::string_view suffix = ".localhost";
-    if (!endsWith (host, suffix) || host.size() == suffix.size())
-        return false;
-
-    const auto labels = host.substr (0, host.size() - suffix.size());
-    if (labels.front() == '.' || labels.back() == '.' || labels.find ("..") != std::string_view::npos)
-        return false;
-
-    return std::all_of (labels.begin(), labels.end(), [] (char c)
-                        { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'; });
-}
 } // namespace
 
 bool isLoopbackAddress (std::string_view address) noexcept
@@ -102,10 +83,18 @@ bool isAllowedOrigin (bool hasOrigin, std::string_view origin) noexcept
     try
     {
         const auto lower = toLower (origin);
+
+        // The desktop app's WebView (app/, JUCE WebBrowserComponent resource provider): WebView2 on Windows
+        // serves the UI from https://juce.backend, WKWebView (macOS) and WebKitGTK (Linux) from juce://juce.backend.
+        if (lower == "https://juce.backend" || lower == "juce://juce.backend")
+            return true;
+
         std::string_view rest (lower);
 
+        // http: the Vite dev/preview server and Playwright's preview server (any loopback port).
+        // ws: non-browser WebSocket libraries (e.g. IXWebSocket) that send "ws://host:port"; browsers never do.
         bool knownScheme = false;
-        for (const std::string_view scheme : {"http://", "https://", "ws://", "wss://"})
+        for (const std::string_view scheme : {"http://", "ws://"})
         {
             if (startsWith (rest, scheme))
             {
@@ -147,7 +136,7 @@ bool isAllowedOrigin (bool hasOrigin, std::string_view origin) noexcept
         if (!isPort (port))
             return false;
 
-        return host == "localhost" || host == "127.0.0.1" || host == "[::1]" || isLocalhostSubdomain (host);
+        return host == "localhost" || host == "127.0.0.1" || host == "[::1]";
     }
     catch (...)
     {

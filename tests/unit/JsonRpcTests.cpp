@@ -241,10 +241,8 @@ TEST_CASE ("T-007 AC2 origin policy", "[rpc][security]")
 {
     CHECK (rpc::isAllowedOrigin (false, {})); // non-browser clients send no Origin
 
-    for (const auto* origin :
-         {"http://localhost", "http://localhost:5173", "https://localhost:1", "http://127.0.0.1",
-          "http://127.0.0.1:7653", "http://[::1]:3000", "https://vibe.localhost", "http://ui.vibe.localhost:8080",
-          "HTTP://LOCALHOST:5173", "ws://127.0.0.1:7653", "wss://localhost"})
+    for (const auto* origin : {"http://localhost", "http://localhost:5173", "http://127.0.0.1", "http://127.0.0.1:7653",
+                               "http://[::1]:3000", "HTTP://LOCALHOST:5173", "ws://127.0.0.1:7653", "ws://localhost"})
     {
         INFO (origin);
         CHECK (rpc::isAllowedOrigin (true, origin));
@@ -253,6 +251,28 @@ TEST_CASE ("T-007 AC2 origin policy", "[rpc][security]")
                                "http://evil.example#localhost", "http://user@localhost", "http://localhost/path",
                                "http://localhost:abc", "ftp://localhost", "ws://evil.example", "http://127.0.0.2",
                                "http://.localhost", "http://a..localhost", "http://[::1", "http://evil_localhost"})
+    {
+        INFO (origin);
+        CHECK_FALSE (rpc::isAllowedOrigin (true, origin));
+    }
+}
+
+TEST_CASE ("T-012 origin policy is narrowed to the desktop WebView and loopback dev servers", "[rpc][security]")
+{
+    // The desktop app's WebView origins (JUCE WebBrowserComponent resource provider).
+    for (const auto* origin : {"https://juce.backend", "juce://juce.backend", "HTTPS://JUCE.BACKEND"})
+    {
+        INFO (origin);
+        CHECK (rpc::isAllowedOrigin (true, origin));
+    }
+
+    // No longer accepted: TLS localhost origins, *.localhost names, and anything that only resembles the
+    // WebView origin.
+    for (const auto* origin :
+         {"https://localhost", "https://localhost:1", "https://127.0.0.1:5173", "wss://localhost",
+          "wss://127.0.0.1:7653", "https://vibe.localhost", "http://ui.vibe.localhost:8080", "http://juce.backend",
+          "https://juce.backend:443", "https://juce.backend/", "https://juce.backend.evil.example",
+          "https://evil.juce.backend", "juce://evil.example", "juce://juce.backend:1", "juce://localhost"})
     {
         INFO (origin);
         CHECK_FALSE (rpc::isAllowedOrigin (true, origin));

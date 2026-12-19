@@ -11,14 +11,17 @@ namespace vibe::rpc
     in depth every accepted connection is checked again:
 
     - Remote address: must be loopback (IPv4 127.0.0.0/8, IPv6 ::1, IPv4-mapped ::ffff:127.x.x.x).
-    - HTTP Origin header (set by browsers, never by scripts/MCP): absent is allowed (non-browser clients);
-      otherwise the scheme must be http, https, ws or wss (some WebSocket client libraries, e.g.
-      IXWebSocket, send "ws://host:port"; browsers never do) and the host must be localhost, a
-      *.localhost name, 127.0.0.1 or [::1] (any port). Everything else, including the opaque origin "null" (file://
-   pages, sandboxed iframes), is rejected, so a web page opened in the user's browser cannot drive the engine
-      (cross-site WebSocket hijacking).
-      TODO(T-011): restrict browser origins to the app's own origin(s) (WebView / dev server) once they are
-      fixed; until then any localhost origin on any port is accepted.
+    - HTTP Origin header (set by browsers, never by scripts/MCP): absent is allowed (non-browser clients).
+      Otherwise only these origins are accepted (T-012, see docs/DECISIONS.md):
+        - the desktop app's WebView: https://juce.backend (WebView2, Windows) and juce://juce.backend
+          (WKWebView on macOS, WebKitGTK on Linux), the origins of JUCE's WebBrowserComponent resource provider;
+        - http://localhost, http://127.0.0.1 or http://[::1] on any port: the Vite dev/preview server and the
+          Playwright tests, which serve the UI from a free loopback port;
+        - ws://localhost|127.0.0.1|[::1] on any port: some non-browser WebSocket libraries (e.g. IXWebSocket)
+          send "ws://host:port" (browsers never do).
+      Everything else is rejected, including https/wss localhost origins, *.localhost names and the opaque
+      origin "null" (file:// pages, sandboxed iframes), so a web page opened in the user's browser cannot
+      drive the engine (cross-site WebSocket hijacking).
     - HTTP Host header: must be 127.0.0.1, localhost or [::1], optionally with a port (defence in depth
       against DNS rebinding; the Origin check already covers browsers).
 */

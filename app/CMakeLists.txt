@@ -1,0 +1,50 @@
+# Desktop app (docs/ARCHITECTURE.md §1): JUCE window + WebView hosting ui/, engine in-process.
+#
+# vibe_app_core: platform-independent shell logic (command line, serving the built UI to the WebView). Built on
+# every platform and unit-tested by vibe-tests (tests/unit/AppCoreTests.cpp), also where the app is not built.
+add_library(vibe_app_core STATIC core/AppOptions.cpp core/UiResources.cpp)
+add_library(vibe::app_core ALIAS vibe_app_core)
+target_include_directories(vibe_app_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(vibe_app_core PUBLIC vibe::engine PRIVATE juce::juce_recommended_warning_flags)
+set_target_properties(vibe_app_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(NOT VIBE_BUILD_APP)
+  return()
+endif()
+
+# The app executable: "Vibe DAW.exe" (Windows), "Vibe DAW.app" (macOS), "Vibe DAW" (Linux) in
+# <build>/app/VibeDAW_artefacts/<config>/.
+juce_add_gui_app(
+  VibeDAW
+  PRODUCT_NAME "Vibe DAW"
+  VERSION "${PROJECT_VERSION}"
+  COMPANY_NAME "Vibe DAW"
+  BUNDLE_ID "dev.vibedaw.VibeDAW"
+  NEEDS_WEB_BROWSER TRUE)
+target_sources(VibeDAW PRIVATE src/Main.cpp)
+# JUCE modules (incl. juce_gui_extra with JUCE_WEB_BROWSER=1) are compiled into vibe::engine; do not link
+# juce:: module targets here, or they would be compiled a second time.
+target_link_libraries(VibeDAW PRIVATE vibe::app_core vibe::engine juce::juce_recommended_warning_flags)
+
+# The built UI (ui/dist, `pnpm --filter ui build`) is copied into the app: next to the executable in ui/
+# (Windows, Linux) or into Contents/Resources/ui (macOS). Runs on every build so a rebuilt UI is always picked
+# up; a missing UI is only a warning (the app then shows a page explaining how to build it).
+set(VIBE_UI_DIST_DIR "${PROJECT_SOURCE_DIR}/ui/dist" CACHE PATH "Built UI copied into the desktop app")
+if(APPLE)
+  set(_vibe_ui_destination "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Resources/ui")
+else()
+  set(_vibe_ui_destination "$<TARGET_FILE_DIR:VibeDAW>/ui")
+endif()
+set(_vibe_license_args)
+if(WIN32 AND VIBE_WEBVIEW2_LICENSE_FILE)
+  # BSD-3-Clause requires the notice to travel with the binary (WebView2LoaderStatic.lib is linked in).
+  set(_vibe_license_args -DLICENSE_SOURCE=${VIBE_WEBVIEW2_LICENSE_FILE}
+                         -DLICENSE_DESTINATION=$<TARGET_FILE_DIR:VibeDAW>/licenses/WebView2-SDK-LICENSE.txt)
+endif()
+add_custom_target(
+  VibeDAW_ui ALL
+  COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${VIBE_UI_DIST_DIR}" "-DDESTINATION=${_vibe_ui_destination}"
+          ${_vibe_license_args} -P "${CMAKE_CURRENT_SOURCE_DIR}/CopyUi.cmake"
+  COMMENT "Copying the built UI into the desktop app"
+  VERBATIM)
+add_dependencies(VibeDAW_ui VibeDAW)

@@ -2,6 +2,7 @@
 // (re)connect, then the snapshots carried by project.changed notifications (re-fetched when absent).
 import type { Project } from "@vibe-daw/schema";
 import { useEffect, useState } from "react";
+import { notifyShell } from "../shell/nativeShell";
 import { type ConnectionStatus, EngineClient, RpcError } from "./rpcClient";
 
 export interface EngineProjectState {
@@ -40,6 +41,7 @@ export function useEngineProject(url: string): EngineProjectState {
           if (!active) return;
           setProject(snapshot);
           setError(null);
+          notifyShell({ type: "projectLoaded", trackCount: snapshot.tracks.length });
         },
         (reason: unknown) => {
           if (!active) return;
@@ -47,13 +49,16 @@ export function useEngineProject(url: string): EngineProjectState {
             setProject(null);
             setError(null);
           } else if (client.connectionStatus === "open") {
-            setError(reason instanceof Error ? reason.message : String(reason));
+            const message = reason instanceof Error ? reason.message : String(reason);
+            setError(message);
+            notifyShell({ type: "error", message: `project.get failed: ${message}` });
           }
         },
       );
     };
     const offStatus = client.onStatus((next) => {
       setStatus(next);
+      notifyShell({ type: "connectionStatus", status: next });
       if (next === "open") refresh();
     });
     const offChanged = client.onNotification("project.changed", (params) => {

@@ -249,11 +249,12 @@ class RpcServerTests(unittest.TestCase):
                 self.fail(f"WebSocket handshake via non-loopback address {address} succeeded")
 
     def test_ac2_origin_policy(self) -> None:
-        for origin in ("http://localhost:5173", "http://127.0.0.1:8080", "https://vibe.localhost", None):
+        # T-012: https://juce.backend / juce://juce.backend are the desktop app's WebView origins.
+        for origin in ("http://localhost:5173", "http://127.0.0.1:8080", "https://juce.backend", "juce://juce.backend", None):
             with self.subTest(origin=origin):
                 self.assertIn("result", self.connect(origin).call("project.get"))
 
-        for origin in ("http://evil.example", "null", "http://localhost.evil.example", "file://"):
+        for origin in ("http://evil.example", "null", "http://localhost.evil.example", "file://", "https://vibe.localhost"):
             with self.subTest(origin=origin):
                 client = self.connect(origin)
                 client.send_json({"jsonrpc": "2.0", "id": 1, "method": "project.get"})

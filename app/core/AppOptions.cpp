@@ -1,0 +1,113 @@
+#include "vibe/app/AppOptions.h"
+
+#include "vibe/rpc/RpcServer.h"
+
+#include <charconv>
+#include <string_view>
+
+namespace vibe::app
+{
+namespace
+{
+std::optional<int> parseInt (const juce::String& text, int minimum, int maximum)
+{
+    const auto utf8 = text.toStdString();
+    int value = 0;
+    const auto* end = utf8.data() + utf8.size();
+    const auto [ptr, ec] = std::from_chars (utf8.data(), end, value);
+    if (utf8.empty() || ec != std::errc() || ptr != end || value < minimum || value > maximum)
+        return std::nullopt;
+    return value;
+}
+} // namespace
+
+AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
+{
+    AppOptionsParseResult result;
+
+    try
+    {
+        AppOptions options;
+
+        for (int i = 0; i < arguments.size(); ++i)
+        {
+            const auto& arg = arguments[i];
+            const auto hasValue = i + 1 < arguments.size();
+
+            if (arg == "--smoke-test")
+            {
+                options.smokeTest = true;
+            }
+            else if (arg == "--smoke-test-timeout")
+            {
+                const auto seconds = hasValue ? parseInt (arguments[i + 1], 1, 3600) : std::nullopt;
+                if (!seconds.has_value())
+                {
+                    result.error = "--smoke-test-timeout needs a number of seconds between 1 and 3600";
+                    return result;
+                }
+                options.smokeTestTimeoutSeconds = *seconds;
+                ++i;
+            }
+            else if (arg == "--port")
+            {
+                const auto port = hasValue ? parseInt (arguments[i + 1], 0, 65535) : std::nullopt;
+                if (!port.has_value())
+                {
+                    result.error = "--port needs a number between 0 and 65535";
+                    return result;
+                }
+                options.port = *port;
+                ++i;
+            }
+            else if (arg == "--ui-dir")
+            {
+                if (!hasValue || !juce::File::isAbsolutePath (arguments[i + 1]))
+                {
+                    result.error = "--ui-dir needs an absolute path";
+                    return result;
+                }
+                options.uiDirectory = juce::File (arguments[i + 1]);
+                ++i;
+            }
+            else if (arg == "--help" || arg == "-h")
+            {
+                options.showHelp = true;
+            }
+            else if (arg == "--version" || arg == "-v")
+            {
+                options.showVersion = true;
+            }
+            else
+            {
+                // E.g. macOS "-psn_0_12345" from Finder or "-NSDocumentRevisionsDebugMode YES" from Xcode.
+                result.ignored.push_back (arg.toStdString());
+            }
+        }
+
+        result.options = options;
+    }
+    catch (...)
+    {
+        result.options.reset();
+        result.error = "out of memory while parsing the command line";
+    }
+
+    return result;
+}
+
+std::string appUsage()
+{
+    return "Usage: VibeDAW [--port N] [--ui-dir PATH] [--smoke-test [--smoke-test-timeout S]] [--version] [--help]\n"
+           "  --port N      engine RPC port (default " +
+           std::to_string (rpc::defaultRpcPort) +
+           ", a free port if it is taken; 0 = any free port)\n"
+           "  --ui-dir PATH load the UI from this folder (absolute; default: the UI bundled with the app)\n"
+           "  --smoke-test  open the UI, wait until it has loaded the project from the engine over the\n"
+           "                WebSocket bridge, then exit 0 (exit 1 on timeout or error; default port: any free port)\n"
+           "  --smoke-test-timeout S  seconds before --smoke-test fails (default " +
+           std::to_string (defaultSmokeTestTimeoutSeconds) +
+           ")\n"
+           "  --version     print version information\n";
+}
+} // namespace vibe::app
