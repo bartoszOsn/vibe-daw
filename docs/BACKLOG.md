@@ -336,7 +336,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A track renamed via RPC updates the header within 500 ms (Playwright)
 
 ### T-030: Piano roll view
-- Status: todo
+- Status: in_progress
 - Depends: T-027
 - Attempts: 0/3
 - Milestone: M1
