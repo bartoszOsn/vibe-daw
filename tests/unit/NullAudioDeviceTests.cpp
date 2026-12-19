@@ -86,6 +86,55 @@ void pumpUntil (Clock::time_point from, double seconds)
     while (secondsBetween (from, Clock::now()) < seconds)
         vibe::test::pumpMessageLoop (10);
 }
+
+/** Counts Tracktion DeviceManager change messages. The DeviceManager sends one after every MIDI or wave
+    device-list update, and each such update releases and rebuilds all playback contexts, which stops their
+    play heads (EditPlaybackContext::clearNodes), so a playing transport stops on its next timer tick. */
+class DeviceListUpdates final : public juce::ChangeListener
+{
+public:
+    explicit DeviceListUpdates (tracktion::DeviceManager& deviceManagerToWatch)
+        : deviceManager (deviceManagerToWatch)
+    {
+        deviceManager.addChangeListener (this);
+    }
+
+    ~DeviceListUpdates() override { deviceManager.removeChangeListener (this); }
+
+    DeviceListUpdates (const DeviceListUpdates&) = delete;
+    DeviceListUpdates& operator= (const DeviceListUpdates&) = delete;
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { ++count; }
+
+    [[nodiscard]] int get() const noexcept { return count; }
+
+    /** Runs the message loop until no device-list update has arrived during `quietSlices` consecutive
+        10 ms dispatch slices, or `timeoutSeconds` have passed. Slices, not wall-clock time: a slow MIDI scan
+        (CoreMIDI on CI took 0.6 s) blocks the message thread inside one slice, and its change message (and a
+        chained rescan, e.g. checkDefaultDevicesAreValid -> setDefaultMidiInDevice) arrives in the next one.
+        Returns false on timeout. */
+    bool waitUntilSettled (int quietSlices, double timeoutSeconds)
+    {
+        const auto start = Clock::now();
+        int quiet = 0;
+
+        while (quiet < quietSlices)
+        {
+            if (secondsBetween (start, Clock::now()) > timeoutSeconds)
+                return false;
+
+            const auto before = count;
+            vibe::test::pumpMessageLoop (10);
+            quiet = count == before ? quiet + 1 : 0;
+        }
+
+        return true;
+    }
+
+private:
+    tracktion::DeviceManager& deviceManager;
+    int count = 0;
+};
 } // namespace
 
 TEST_CASE ("T-090 AC2 callback count x buffer size over 3 s equals 3 s x sample rate +-3%", "[audio][realtime]")
@@ -219,42 +268,76 @@ TEST_CASE ("T-090 AC1 TransportControl playback on the null device advances 3.0 
     CHECK (sameRate (host.engine().getDeviceManager().getSampleRate(), 48000.0));
 
     {
+        DeviceListUpdates deviceListUpdates (host.engine().getDeviceManager());
         auto edit = tracktion::Edit::createSingleTrackEdit (host.engine());
-        // Tracktion finishes some set-up asynchronously on the message thread (DeviceManager::prepareToStart
-        // after the device starts; a MIDI device rescan after a track is created, which reallocates the
-        // playback contexts and would stop a transport started before it). Let it settle before playing,
-        // as the headless engine does between creating the project and the first RPC request.
-        vibe::test::pumpMessageLoop (200);
-
         auto& transport = edit->getTransport();
-        transport.ensureContextAllocated();
-        transport.play (false);
 
-        const auto warmUpStart = Clock::now();
-        pumpUntil (warmUpStart, 0.3); // warm-up, not measured
-        REQUIRE (transport.isPlaying());
-        auto* context = transport.getCurrentPlaybackContext();
-        REQUIRE (context != nullptr);
+        // Tracktion finishes some set-up asynchronously on the message thread: DeviceManager::prepareToStart
+        // after the device starts, and a MIDI device rescan after a track is created (its virtual MIDI input
+        // is enabled), which may chain into a second rescan. Each rescan that changes the device lists
+        // rebuilds the playback contexts and stops a transport started before it (ADR-027). How long this
+        // takes depends on the platform (CoreMIDI scans are slow), so wait until the device lists have
+        // settled instead of for a fixed time. Should a device-list update still land in the warm-up or the
+        // measurement window, that attempt does not measure the null device and is repeated (bounded).
+        constexpr int maxAttempts = 3;
+        bool measured = false;
 
-        const auto t0 = Clock::now();
-        const auto p0 = context->getPosition().inSeconds();
-        pumpUntil (t0, 3.0);
-        const auto p1 = context->getPosition().inSeconds();
-        const auto t1 = Clock::now();
+        for (int attempt = 1; attempt <= maxAttempts && !measured; ++attempt)
+        {
+            CAPTURE (attempt);
+            REQUIRE (deviceListUpdates.waitUntilSettled (50, 20.0));
+            const auto updatesBefore = deviceListUpdates.get();
 
-        const auto elapsed = secondsBetween (t0, t1);
-        const auto advanced = p1 - p0;
-        std::ostringstream measurement;
-        measurement << "wall " << elapsed << " s, position advanced " << advanced << " s, overruns "
-                    << device->getOverrunCount() << ", resyncs " << device->getResyncCount() << ", realtime "
-                    << device->hasRealtimePriority();
-        INFO (measurement.str());
-        std::cout << "T-090 measurement: " << measurement.str() << std::endl;
-        CHECK (std::abs (elapsed - 3.0) < 0.03 * 3.0);
-        CHECK (std::abs (advanced - 3.0) <= 0.03 * 3.0);
-        CHECK (std::abs (advanced - elapsed) <= 0.03 * elapsed);
+            transport.ensureContextAllocated();
+            transport.play (false);
 
-        transport.stop (false, true);
+            const auto warmUpStart = Clock::now();
+            pumpUntil (warmUpStart, 0.3); // warm-up, not measured
+            auto* context = transport.getCurrentPlaybackContext();
+
+            if (deviceListUpdates.get() != updatesBefore)
+            {
+                std::cout << "T-090 attempt " << attempt << ": device lists changed during warm-up, retrying"
+                          << std::endl;
+                transport.stop (false, true);
+                continue;
+            }
+
+            REQUIRE (transport.isPlaying());
+            REQUIRE (context != nullptr);
+
+            const auto t0 = Clock::now();
+            const auto p0 = context->getPosition().inSeconds();
+            pumpUntil (t0, 3.0);
+            const auto p1 = context->getPosition().inSeconds();
+            const auto t1 = Clock::now();
+            const auto stillPlaying = transport.isPlaying();
+            transport.stop (false, true);
+
+            if (deviceListUpdates.get() != updatesBefore)
+            {
+                std::cout << "T-090 attempt " << attempt << ": device lists changed during measurement, retrying"
+                          << std::endl;
+                continue;
+            }
+
+            measured = true;
+            CHECK (stillPlaying);
+
+            const auto elapsed = secondsBetween (t0, t1);
+            const auto advanced = p1 - p0;
+            std::ostringstream measurement;
+            measurement << "wall " << elapsed << " s, position advanced " << advanced << " s, overruns "
+                        << device->getOverrunCount() << ", resyncs " << device->getResyncCount() << ", realtime "
+                        << device->hasRealtimePriority();
+            INFO (measurement.str());
+            std::cout << "T-090 measurement: " << measurement.str() << std::endl;
+            CHECK (std::abs (elapsed - 3.0) < 0.03 * 3.0);
+            CHECK (std::abs (advanced - 3.0) <= 0.03 * 3.0);
+            CHECK (std::abs (advanced - elapsed) <= 0.03 * elapsed);
+        }
+
+        REQUIRE (measured);
     }
 }
 

@@ -143,8 +143,10 @@ TEST_CASE ("T-012 app serves the built UI to the WebView by request path", "[app
         REQUIRE (svg.has_value());
         CHECK (svg->mimeType == "image/svg+xml");
 
-        CHECK (uiMimeTypeFor (juce::File ("/x/a.WOFF2")) == "font/woff2");
-        CHECK (uiMimeTypeFor (juce::File ("/x/a.unknown")) == "application/octet-stream");
+        // getChildFile, not juce::File ("/x/..."): a rooted path without a drive is not absolute on Windows and
+        // trips a JUCE assertion there.
+        CHECK (uiMimeTypeFor (ui.temp.file ("a.WOFF2")) == "font/woff2");
+        CHECK (uiMimeTypeFor (ui.temp.file ("a.unknown")) == "application/octet-stream");
     }
 
     SECTION ("nothing outside the UI folder, no directories, no missing files")
