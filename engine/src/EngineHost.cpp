@@ -4,8 +4,16 @@
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/NullAudioDevice.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace vibe
 {
@@ -243,9 +251,72 @@ audio::NullRealtimeAudioIODevice* EngineHost::nullAudioDevice() noexcept
     return audio::asNullRealtimeDevice (trackEngine->getDeviceManager().deviceManager.getCurrentAudioDevice());
 }
 
+int EngineHost::stopBackgroundJobThreads (int timeoutMilliseconds)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    // Once stopped, the threads are gone: the stop jobs below would never run.
+    if (std::exchange (backgroundJobThreadsStopped, true))
+        return 0;
+
+    auto& backgroundJobs = trackEngine->getBackgroundJobs();
+    // The first thing tracktion::Engine's destructor does with the pool too (it waits up to 35 s).
+    backgroundJobs.stopAndDeleteAllRunningJobs();
+
+    auto& pool = backgroundJobs.getPool();
+    const auto numThreads = static_cast<std::size_t> (pool.getNumThreads());
+
+    struct StoppedThreads
+    {
+        std::mutex mutex;
+        std::condition_variable allStopped;
+        std::vector<juce::Thread*> threads;
+    };
+    const auto stopped = std::make_shared<StoppedThreads>();
+
+    // A pool thread checks threadShouldExit() after every job and leaves its loop when it is set, so each pool
+    // thread runs exactly one of these jobs and then exits: numThreads jobs stop every thread.
+    for (std::size_t i = 0; i < numThreads; ++i)
+    {
+        pool.addJob (
+            [stopped]
+            {
+                auto* thread = juce::Thread::getCurrentThread();
+                thread->signalThreadShouldExit();
+
+                const std::scoped_lock lock (stopped->mutex);
+                stopped->threads.push_back (thread);
+                stopped->allStopped.notify_all();
+            });
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (timeoutMilliseconds);
+    std::vector<juce::Thread*> threads;
+    {
+        std::unique_lock lock (stopped->mutex);
+        stopped->allStopped.wait_until (lock, deadline, [&] { return stopped->threads.size() == numThreads; });
+        threads = stopped->threads;
+    }
+
+    if (threads.size() != numThreads)
+        pool.removeAllJobs (true, 0); // Drop the stop jobs no thread took; the engine's destructor takes over.
+
+    // The juce::Thread objects live as long as the pool. A thread is "running" until it has left run() and
+    // released its handle; waiting here is what the pool's destructor would only do for 500 ms.
+    for (auto* thread : threads)
+    {
+        const auto remaining =
+            std::chrono::duration_cast<std::chrono::milliseconds> (deadline - std::chrono::steady_clock::now()).count();
+        thread->waitForThreadToExit (static_cast<int> (std::max<std::int64_t> (remaining, 0)));
+    }
+
+    return static_cast<int> (threads.size());
+}
+
 EngineHost::~EngineHost()
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    stopBackgroundJobThreads();
     trackEngine.reset();
 }
 } // namespace vibe

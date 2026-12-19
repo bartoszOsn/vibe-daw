@@ -26,6 +26,8 @@ target_sources(vibe-tests PRIVATE unit/TransportCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AppCoreTests.cpp)
 # T-017: device.addInstrument and the built-in synth (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceCommandsTests.cpp)
+# EngineHost shutdown stops Tracktion's background job threads (Windows CI thread-stop timeout).
+target_sources(vibe-tests PRIVATE unit/EngineShutdownTests.cpp)
 # T-089: project.render (offline render command).
 target_sources(vibe-tests PRIVATE unit/RenderCommandsTests.cpp)
 

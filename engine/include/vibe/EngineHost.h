@@ -103,6 +103,19 @@ public:
         open. Call on the message thread. */
     [[nodiscard]] audio::NullRealtimeAudioIODevice* nullAudioDevice() noexcept;
 
+    /** Stops the worker threads of the engine's background job pool (tracktion::BackgroundJobManager) and waits
+        for them to exit, so that destroying the engine does not have to. Running jobs are stopped and pending
+        ones deleted first, as tracktion::Engine's destructor does; no background job runs afterwards, so call
+        it only when the engine is about to be destroyed (the destructor does) and after every Edit of the
+        engine has been destroyed. Call on the message thread. Returns the number of pool threads stopped by
+        this call (0 if they were already stopped). If a job ignores the stop request for
+        `timeoutMilliseconds`, it gives up and leaves the remaining threads to the engine's destructor.
+
+        Why: juce::ThreadPool's destructor gives each of its threads only 500 ms to exit after asking it to and
+        otherwise kills it (jassertfalse in juce_Thread.cpp). On a busy machine an idle pool thread can wait
+        longer than that to be scheduled (Windows CI), which aborted tests while their engine was destroyed. */
+    int stopBackgroundJobThreads (int timeoutMilliseconds = 30000);
+
 private:
     void openSystemDevice (const EngineHostOptions& options);
     /** Registers the null device type and initialises Tracktion's DeviceManager (0 inputs, 2 outputs). */
@@ -117,5 +130,6 @@ private:
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;
     std::string fallbackReason;
+    bool backgroundJobThreadsStopped = false;
 };
 } // namespace vibe

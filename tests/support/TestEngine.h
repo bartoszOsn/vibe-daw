@@ -56,6 +56,7 @@ public:
     TestEngine& operator= (const TestEngine&) = delete;
 
     [[nodiscard]] tracktion::Engine& engine() noexcept { return host.engine(); }
+    [[nodiscard]] EngineHost& engineHost() noexcept { return host; }
     [[nodiscard]] const TempDir& tempDir() const noexcept { return scratch; }
 
 private:
