@@ -326,7 +326,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Each gesture is a single undo step: one `edit.undo` RPC restores the previous `project.get` (Playwright)
 
 ### T-029: Track headers UI
-- Status: todo
+- Status: in_progress
 - Depends: T-027
 - Attempts: 0/3
 - Milestone: M1
@@ -358,7 +358,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Velocity lane drag sets velocity to the value under the pointer ±2 (Playwright)
 
 ### T-032: Transport bar UI
-- Status: todo
+- Status: in_progress
 - Depends: T-026, T-027, T-016
 - Attempts: 0/3
 - Milestone: M1
