@@ -42,6 +42,22 @@ cmake --preset windows-debug && cmake --build --preset windows-debug
 The engine listens on ws://127.0.0.1:7653 (another free port if that one is taken; `--port N` to choose), so the
 MCP server can drive the open app. On Windows, CMake downloads the pinned Microsoft.Web.WebView2 SDK from nuget.org.
 
+### Running a CI build (no compiler needed)
+
+Every CI run on Windows uploads the app it built and smoke-tested as the artifact `VibeDAW-windows-debug`
+(kept for 14 days; runs with macOS also upload `VibeDAW-macos-debug`).
+
+1. On GitHub open **Actions → CI**, pick a green run (e.g. the latest on `develop`) and download
+   `VibeDAW-windows-debug` from the **Artifacts** section at the bottom of the run page.
+2. Unzip it to any folder (keep `Vibe DAW.exe` next to its `ui` folder) and double-click `Vibe DAW.exe`.
+3. Requirements: Windows 10/11 x64 with the Microsoft Edge WebView2 Runtime (preinstalled on current Windows
+   10/11; otherwise install the "Evergreen" runtime from Microsoft). No Visual C++ redistributable is needed.
+4. It is an unsigned Debug build, so Windows SmartScreen may show "Windows protected your PC": click
+   **More info → Run anyway**. Debug builds are slower than release builds.
+
+macOS: unzip the artifact, then unzip `Vibe DAW.app.zip`. The app is unsigned, so Gatekeeper blocks a
+double-click; right-click the app → **Open** (or run `xattr -dr com.apple.quarantine "Vibe DAW.app"`).
+
 ## How development works
 
 Development is driven by Claude Code agents:
