@@ -67,6 +67,15 @@ export function App({ engineUrl }: { engineUrl: string }) {
 
   // MIDI clip shown in the detail panel's piano roll (T-030): view state, opened by double-clicking a clip.
   const [openClipId, setOpenClipId] = useState<string | null>(null);
+  // Incremented when a clip is opened with the keyboard, so the piano roll takes the focus (T-031).
+  const [pianoRollFocusRequest, setPianoRollFocusRequest] = useState(0);
+  // The last request the note editor acted on: each request focuses it once, not every later mount.
+  const handledPianoRollFocusRequest = useRef(0);
+  const takePianoRollFocusRequest = useCallback((): boolean => {
+    if (pianoRollFocusRequest === handledPianoRollFocusRequest.current) return false;
+    handledPianoRollFocusRequest.current = pianoRollFocusRequest;
+    return true;
+  }, [pianoRollFocusRequest]);
   // A new or opened project replaces every clip, and its clip ids may repeat the old ones: close the clip.
   useEffect(
     () =>
@@ -146,6 +155,19 @@ export function App({ engineUrl }: { engineUrl: string }) {
             setOpenClipId(clipId);
             if (layout.detailCollapsed) updateLayout({ detailCollapsed: false });
           }}
+          onKeyDown={(event) => {
+            // Enter on a focused MIDI clip opens it in the piano roll, like a double-click (T-031).
+            if (event.key !== "Enter" || event.defaultPrevented || event.repeat) return;
+            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            const clip = event.target instanceof HTMLElement ? event.target : null;
+            if (clip?.dataset["clipKind"] !== "midi") return;
+            const clipId = clip.dataset["clipId"];
+            if (clipId === undefined) return;
+            event.preventDefault();
+            setOpenClipId(clipId);
+            setPianoRollFocusRequest((value) => value + 1);
+            if (layout.detailCollapsed) updateLayout({ detailCollapsed: false });
+          }}
         >
           <ArrangementView
             client={client}
@@ -210,6 +232,8 @@ export function App({ engineUrl }: { engineUrl: string }) {
                 project={project}
                 clipId={openClipId}
                 onClose={() => setOpenClipId(null)}
+                onError={showCommandError}
+                takeFocusRequest={takePianoRollFocusRequest}
               />
             )}
           </DetailPanel>

@@ -1,4 +1,5 @@
-// Piano roll (T-030): the notes of one MIDI clip in the detail panel, read-only (editing is T-031).
+// Piano roll (T-030): the notes of one MIDI clip in the detail panel. Editing (T-031) lives in
+// useNoteEditing.ts: selection and draw mode are view state, every edit is one notes.* command.
 // Piano keyboard with note names on the left, bars.beats ruler on top, one row per MIDI pitch (127 at the
 // top), notes shaded by velocity. Horizontal zoom (px/beat) and vertical zoom (row height) are view-only
 // state like the arrangement's zoom (ADR-041); scrolling is native. On opening, the clip's bars fill the
@@ -7,7 +8,7 @@
 // Coordinates: x = (song beat - range.start) * pixelsPerBeat from the left edge of the note area, where
 // range.start is the bar line at or before the clip start; y = (127 - pitch) * rowHeight. The ruler shows
 // song bars.beats, as in the arrangement. Everything shown comes from the engine (project snapshot and
-// notes.list); nothing here changes the project.
+// notes.list), plus the local preview of an edit being dragged.
 import type { Clip, Note, Project, TimeSignature } from "@vibe-daw/schema";
 import {
   type CSSProperties,
@@ -45,12 +46,16 @@ import {
   rowHeightLimits,
   stepRowHeight,
 } from "./pianoRollMath";
+import { type SelectionBox, useNoteEditing } from "./useNoteEditing";
 import { useOpenClipNotes } from "./useOpenClipNotes";
+import { VelocityLane } from "./VelocityLane";
 import "./pianoRoll.css";
 
 /** Fixed sizes in CSS px, shared with the CSS through custom properties set on the root element. */
 const KEYS_WIDTH = 56;
 const RULER_HEIGHT = 20;
+/** Height of the velocity lane under the note area (border-box; the bars use its measured inner height). */
+const VELOCITY_LANE_HEIGHT = 48;
 /** Row height from which every key is labelled; below it only the C keys are. */
 const LABEL_ALL_KEYS_ROW_PX = 16;
 /** Smallest distance between two sixteenth-note grid lines. */
@@ -121,20 +126,39 @@ const Rows = memo(function Rows() {
   );
 });
 
+/** Clip-relative beats for labels, e.g. 1.5 -> "1.5", 0.333333 -> "0.333". */
+function formatBeats(beats: number): string {
+  return String(Math.round(beats * 1000) / 1000);
+}
+
+function noteLabel(note: Note, selected: boolean): string {
+  const length = formatBeats(note.length);
+  return [
+    noteName(note.pitch),
+    `start beat ${formatBeats(note.start)}`,
+    `length ${length} ${length === "1" ? "beat" : "beats"}`,
+    `velocity ${String(note.velocity)}`,
+    ...(note.muted ? ["muted"] : []),
+    ...(selected ? ["selected"] : []),
+  ].join(", ");
+}
+
 const Notes = memo(function Notes({
   notes,
+  selected,
   offsetBeats,
   pixelsPerBeat,
   rowHeight,
 }: {
   notes: readonly Note[];
+  selected: ReadonlySet<string>;
   /** Song beat of the clip start minus the first shown beat. */
   offsetBeats: number;
   pixelsPerBeat: number;
   rowHeight: number;
 }) {
   return (
-    <>
+    <div className="pianoroll-notes" role="listbox" aria-multiselectable="true" aria-label="Notes">
       {notes.map((note) => {
         const style = {
           left: `${String((offsetBeats + note.start) * pixelsPerBeat)}px`,
@@ -143,11 +167,15 @@ const Notes = memo(function Notes({
           height: `${String(rowHeight)}px`,
           "--note-velocity": String(note.velocity / 127),
         } as CSSProperties;
+        const isSelected = selected.has(note.id);
         return (
           <div
             key={note.id}
             className="pianoroll-note"
             style={style}
+            role="option"
+            aria-selected={isSelected}
+            aria-label={noteLabel(note, isSelected)}
             title={`${noteName(note.pitch)} · velocity ${String(note.velocity)}${note.muted ? " · muted" : ""}`}
             data-testid="pianoroll-note"
             data-note-id={note.id}
@@ -156,12 +184,30 @@ const Notes = memo(function Notes({
             data-length={note.length}
             data-velocity={note.velocity}
             data-muted={note.muted}
-          />
+            data-selected={isSelected}
+          >
+            <div className="pianoroll-note-edge" data-testid="pianoroll-note-edge" />
+          </div>
         );
       })}
-    </>
+    </div>
   );
 });
+
+function SelectionRect({ box }: { box: SelectionBox }) {
+  return (
+    <div
+      className="pianoroll-selection-box"
+      data-testid="pianoroll-selection-box"
+      style={{
+        left: `${String(box.left)}px`,
+        top: `${String(box.top)}px`,
+        width: `${String(box.width)}px`,
+        height: `${String(box.height)}px`,
+      }}
+    />
+  );
+}
 
 /** Bars.beats ruler over the note area; only the marks in the visible range are rendered. */
 function PianoRollRuler({
@@ -259,21 +305,31 @@ function PianoRollToolbar({
 }
 
 function PianoRollEditor({
+  client,
   clip,
   notes,
+  notesRequestedAt,
   signature,
   error,
   onRetry,
   onClose,
+  onError,
+  takeFocusRequest,
 }: {
+  client: EngineClient;
   clip: Clip;
   /** The clip's notes, or null while they are loading. */
   notes: readonly Note[] | null;
+  /** Edit sequence number taken when the request for `notes` was sent (useOpenClipNotes). */
+  notesRequestedAt: number;
   signature: TimeSignature;
   /** Why loading the notes failed, or null. */
   error: string | null;
   onRetry: () => void;
   onClose: () => void;
+  onError: (message: string) => void;
+  /** True once per keyboard open of a clip: the note editor then takes the focus. */
+  takeFocusRequest: () => boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(scrollRef);
@@ -303,6 +359,12 @@ function PianoRollEditor({
 
   const noteList = notes ?? [];
   const range = clipBeatRange(clip, noteList, signature);
+
+  // Opening a clip with the keyboard moves the focus into the note editor.
+  // Each request is handled once (the owner remembers it), so a later mount does not steal the focus.
+  useEffect(() => {
+    if (takeFocusRequest()) scrollRef.current?.focus({ preventScroll: true });
+  }, [takeFocusRequest]);
 
   // On opening (once the notes are known): fit the clip's bars to the width and scroll to its notes.
   useLayoutEffect(() => {
@@ -413,6 +475,20 @@ function PianoRollEditor({
   const grid = gridSpacing(signature, pixelsPerBeat);
   const sixteenthPx = (beatsPerTick(signature) / 4) * pixelsPerBeat;
   const finePx = sixteenthPx >= MIN_FINE_LINE_PX ? sixteenthPx : grid.minorPx;
+  // Grid step for drawing, snapping, arrow keys and quantize: the finest grid line drawn at this zoom.
+  const snapStep = finePx / pixelsPerBeat;
+  const editing = useNoteEditing({
+    client,
+    clip,
+    notes,
+    notesRequestedAt,
+    snapStep,
+    pixelsPerBeat,
+    rowHeight,
+    rangeStart: range.start,
+    onError,
+    editorRef: scrollRef,
+  });
   const clipStartX = (clip.start - range.start) * pixelsPerBeat;
   const clipEndX = clipStartX + clip.length * pixelsPerBeat;
 
@@ -432,6 +508,26 @@ function PianoRollEditor({
   return (
     <>
       <PianoRollToolbar clip={clip} noteCount={notes?.length ?? null} onClose={onClose}>
+        <div className="pianoroll-tools" role="group" aria-label="Note editing">
+          <button
+            type="button"
+            aria-pressed={editing.mode === "draw"}
+            title="Draw mode: click adds a note of the grid length (B)"
+            data-testid="pianoroll-draw"
+            onClick={() => editing.setMode(editing.mode === "draw" ? "select" : "draw")}
+          >
+            Draw
+          </button>
+          <button
+            type="button"
+            title="Quantize the selected notes, or all notes, to the grid (Ctrl+U)"
+            data-testid="pianoroll-quantize"
+            disabled={notes === null || notes.length === 0}
+            onClick={editing.quantize}
+          >
+            Quantize
+          </button>
+        </div>
         <div className="pianoroll-zoom" role="group" aria-label="Piano roll zoom">
           <button
             type="button"
@@ -484,6 +580,14 @@ function PianoRollEditor({
         data-row-height={rowHeight}
         data-range-start={range.start}
         data-opened={view.opened}
+        data-snap-step={snapStep}
+        data-mode={editing.mode}
+        tabIndex={0}
+        role="group"
+        aria-label="Note editor"
+        aria-roledescription="piano roll"
+        aria-keyshortcuts="Delete Control+A Control+U ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown Escape B"
+        onKeyDown={editing.onKeyDown}
         onScroll={(event) => {
           if (pendingScroll.current !== null) return; // a zoom offset is about to be applied
           setScrollLeft(event.currentTarget.scrollLeft);
@@ -502,24 +606,50 @@ function PianoRollEditor({
           </div>
           <div className="pianoroll-body">
             <Keyboard rowHeight={rowHeight} />
-            <div className="pianoroll-grid" data-testid="pianoroll-grid">
+            <div
+              className="pianoroll-grid"
+              data-testid="pianoroll-grid"
+              data-mode={editing.mode}
+              onPointerDown={editing.onGridPointerDown}
+              onPointerMove={editing.onPointerMove}
+              onPointerUp={editing.onPointerUp}
+              onPointerCancel={editing.onPointerCancel}
+            >
               <Rows />
               <div className="pianoroll-gridlines" aria-hidden="true" />
               <div className="pianoroll-outside" style={{ left: 0, width: `${String(clipStartX)}px` }} />
               <div className="pianoroll-outside" style={{ left: `${String(clipEndX)}px`, right: 0 }} />
               <Notes
-                notes={noteList}
+                notes={editing.displayNotes}
+                selected={editing.selected}
                 offsetBeats={clip.start - range.start}
                 pixelsPerBeat={pixelsPerBeat}
                 rowHeight={rowHeight}
               />
+              {editing.box === null ? null : <SelectionRect box={editing.box} />}
             </div>
           </div>
         </div>
       </div>
+      <VelocityLane
+        notes={editing.displayNotes}
+        selected={editing.selected}
+        offsetBeats={clip.start - range.start}
+        pixelsPerBeat={pixelsPerBeat}
+        scrollLeft={scrollLeft}
+        height={VELOCITY_LANE_HEIGHT}
+        keysWidth={KEYS_WIDTH}
+        timelineWidth={timelineWidth}
+        onPointerDown={editing.onVelocityPointerDown}
+        onPointerMove={editing.onPointerMove}
+        onPointerUp={editing.onPointerUp}
+        onPointerCancel={editing.onPointerCancel}
+      />
     </>
   );
 }
+
+const noFocusRequest = (): boolean => false;
 
 /** The detail panel's clip view: the piano roll of the MIDI clip `clipId`, or a hint if it is gone. */
 export function PianoRoll({
@@ -528,15 +658,21 @@ export function PianoRoll({
   project,
   clipId,
   onClose,
+  onError,
+  takeFocusRequest = noFocusRequest,
 }: {
   client: EngineClient;
   status: ConnectionStatus;
   project: Project | null;
   clipId: string;
   onClose: () => void;
+  /** Shows a failed edit command. */
+  onError: (message: string) => void;
+  /** Returns true once per keyboard open of a clip; the note editor then takes the focus. */
+  takeFocusRequest?: () => boolean;
 }) {
   const clip = findClip(project, clipId);
-  const { notes, error, retry } = useOpenClipNotes(client, status, clip);
+  const { notes, error, requestedAt, retry } = useOpenClipNotes(client, status, clip);
   const signature = project?.timeSignature ?? DEFAULT_SIGNATURE;
   return (
     <section
@@ -554,12 +690,16 @@ export function PianoRoll({
       ) : (
         <PianoRollEditor
           key={clip.id}
+          client={client}
           clip={clip}
           notes={notes}
+          notesRequestedAt={requestedAt}
           signature={signature}
           error={error}
           onRetry={retry}
           onClose={onClose}
+          onError={onError}
+          takeFocusRequest={takeFocusRequest}
         />
       )}
     </section>

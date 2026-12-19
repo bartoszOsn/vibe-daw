@@ -76,6 +76,8 @@ export const ClipView = memo(function ClipView({
       role="img"
       aria-label={`${clip.name} (${clip.kind} clip)${selected ? ", selected" : ""}`}
       title={clip.name}
+      // Focusable so Enter can open a MIDI clip in the piano roll (handled in App, T-031).
+      tabIndex={0}
       style={style}
       data-testid="clip"
       data-clip-id={clip.id}

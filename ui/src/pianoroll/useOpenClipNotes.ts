@@ -5,11 +5,14 @@
 import type { Clip, Note } from "@vibe-daw/schema";
 import { useCallback, useEffect, useState } from "react";
 import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
+import { nextEditSequence } from "./editSequence";
 
 interface Loaded {
   clipId: string;
   notes: readonly Note[] | null;
   error: string | null;
+  /** Edit sequence number taken when the request for `notes` was sent (0 without notes). */
+  requestedAt: number;
 }
 
 export interface OpenClipNotes {
@@ -17,6 +20,8 @@ export interface OpenClipNotes {
   notes: readonly Note[] | null;
   /** Message of the last failed notes.list for this clip, or null; cleared by the next successful reply. */
   error: string | null;
+  /** Edit sequence number (editSequence.ts) taken when the request for `notes` was sent; 0 without notes. */
+  requestedAt: number;
   /** Requests the notes again (after an error). */
   retry: () => void;
 }
@@ -34,13 +39,16 @@ export function useOpenClipNotes(
   useEffect(() => {
     if (clipId === null || status !== "open") return;
     let active = true;
-    const request = () => client.call("notes.list", { clipId });
+    const request = () => {
+      const requestedAt = nextEditSequence();
+      return client.call("notes.list", { clipId }).then(({ notes }) => ({ notes, requestedAt }));
+    };
     request()
       // One retry covers a transient failure; after that the error is shown with a retry button.
       .catch(request)
       .then(
-        ({ notes }) => {
-          if (active) setLoaded({ clipId, notes, error: null });
+        ({ notes, requestedAt }) => {
+          if (active) setLoaded({ clipId, notes, error: null, requestedAt });
         },
         (reason: unknown) => {
           if (!active) return;
@@ -49,7 +57,7 @@ export function useOpenClipNotes(
           setLoaded((previous) =>
             previous !== null && previous.clipId === clipId && previous.notes !== null
               ? { ...previous, error: message }
-              : { clipId, notes: null, error: message },
+              : { clipId, notes: null, error: message, requestedAt: 0 },
           );
         },
       );
@@ -60,5 +68,10 @@ export function useOpenClipNotes(
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const current = loaded !== null && loaded.clipId === clipId ? loaded : null;
-  return { notes: current?.notes ?? null, error: current?.error ?? null, retry };
+  return {
+    notes: current?.notes ?? null,
+    error: current?.error ?? null,
+    requestedAt: current?.requestedAt ?? 0,
+    retry,
+  };
 }

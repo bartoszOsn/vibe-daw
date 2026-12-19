@@ -261,3 +261,108 @@
   color: var(--color-bad);
   font-size: var(--font-size-sm);
 }
+
+/* Editing (T-031). */
+.pianoroll-tools {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.pianoroll-tools button[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+
+.pianoroll-scroll:focus {
+  outline: none;
+}
+
+.pianoroll-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.pianoroll-grid {
+  touch-action: none;
+  user-select: none;
+}
+
+.pianoroll-grid[data-mode="draw"] {
+  cursor: crosshair;
+}
+
+.pianoroll-note {
+  cursor: move;
+}
+
+.pianoroll-note[data-selected="true"] {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+/* Right edge grip: dragging it resizes the note. */
+.pianoroll-note-edge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(6px, 33%);
+  cursor: ew-resize;
+}
+
+.pianoroll-selection-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+}
+
+.pianoroll-velocity {
+  display: flex;
+  flex: none;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.pianoroll-velocity-label {
+  flex: none;
+  padding: var(--space-2);
+  border-right: 1px solid var(--color-border);
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+}
+
+.pianoroll-velocity-view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pianoroll-velocity-lane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  touch-action: none;
+  user-select: none;
+  cursor: ns-resize;
+}
+
+.pianoroll-velocity-bar {
+  position: absolute;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--color-pr-note-high);
+  background: color-mix(
+    in srgb,
+    var(--color-pr-note-high) calc(var(--note-velocity) * 100%),
+    var(--color-pr-note-low)
+  );
+}
+
+.pianoroll-velocity-bar[data-selected="true"] {
+  background: var(--color-accent);
+}

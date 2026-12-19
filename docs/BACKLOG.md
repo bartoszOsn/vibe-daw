@@ -347,15 +347,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-031: Piano roll editing
-- Status: in_progress
+- Status: done
 - Depends: T-030, T-019
 - Attempts: 1/3
 - Milestone: M1
 - Description: Draw mode (click adds a note of the grid length), select (click, box select, Ctrl+A), drag to move (time and pitch), drag right edge to resize, Delete, velocity lane editing, quantize button (Ctrl+U), arrow keys move by grid/semitone. All via `notes.*` commands. Also from the T-030 review: make clips focusable with Enter opening the piano roll, give the note area tabIndex and accessible labels for notes.
 - Acceptance:
-  - [ ] AC1: Each edit gesture produces the expected `notes.list` result (Playwright, one test per gesture)
-  - [ ] AC2: Moving 3 selected notes up one octave is a single undo step (Playwright + `edit.undo`)
-  - [ ] AC3: Velocity lane drag sets velocity to the value under the pointer ±2 (Playwright)
+  - [x] AC1: Each edit gesture produces the expected `notes.list` result (Playwright, one test per gesture)
+  - [x] AC2: Moving 3 selected notes up one octave is a single undo step (Playwright + `edit.undo`)
+  - [x] AC3: Velocity lane drag sets velocity to the value under the pointer ±2 (Playwright)
 
 ### T-032: Transport bar UI
 - Status: done
