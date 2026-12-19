@@ -424,7 +424,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: `tests/ai/README.md` documents how to run scenarios locally (file inspection)
 
 ### T-089: Offline project render command
-- Status: todo
+- Status: in_progress
 - Depends: T-006, T-007, T-016
 - Attempts: 0/3
 - Milestone: M1
