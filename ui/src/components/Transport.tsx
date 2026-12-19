@@ -1,29 +1,307 @@
-import type { Project } from "@vibe-daw/schema";
+// Transport bar (T-032): tempo and time signature fields, play/stop (also Space), loop toggle and the
+// playhead position in bars.beats.sixteenths. Tempo, time signature and loop come from the project
+// snapshot, play state and position from the transport store (transport.get polling); every change is an
+// engine command, so the fields show what the engine reports once the command is done.
+import type { CommandParams, Project, TimeSignature, TransportState } from "@vibe-daw/schema";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { EngineClient } from "../engine/rpcClient";
+import { isEditableTarget } from "../keyboard/isEditableTarget";
+import {
+  formatBarsBeatsSixteenths,
+  formatTempo,
+  formatTimeSignature,
+  parseTempo,
+  parseTimeSignature,
+  tempoLimits,
+} from "../transport/transportFormat";
+import { type TransportStore, useTransportValue } from "../transport/transportStore";
 
-// Placeholder: playback commands do not exist yet, so the buttons are disabled.
-export function Transport({ project }: { project: Project | null }) {
-  const tempo = project === null ? "—" : project.tempoBpm.toFixed(2);
-  const signature =
-    project === null ? "—" : `${project.timeSignature.numerator}/${project.timeSignature.denominator}`;
+/** Transport commands the bar sends; each returns the new TransportState. */
+type TransportCommand =
+  | "transport.play"
+  | "transport.stop"
+  | "transport.setTempo"
+  | "transport.setTimeSignature"
+  | "transport.setLoop";
+
+const DEFAULT_SIGNATURE: TimeSignature = { numerator: 4, denominator: 4 };
+
+function isSpace(event: KeyboardEvent): boolean {
+  return event.code === "Space" || event.key === " ";
+}
+
+/** What a field sends: the text to show until the engine answers, and the command's outcome. */
+interface Commit {
+  /** The entry as the engine will report it (e.g. "128.50" for "128.5"). */
+  shown: string;
+  /** Resolves with the engine's value from the command result, or null if the command failed. */
+  done: Promise<string | null>;
+}
+
+/**
+ * A text field that shows the engine's value and sends an edit on Enter or when it loses focus. Escape
+ * or an invalid entry restores the engine's value. Only text the user typed is a draft; a field that has
+ * focus but was not edited keeps showing the engine's live value and sends nothing on blur, so it never
+ * reverts a change made by another client (the AI agent). After a commit the sent value stays visible
+ * until the engine's new value arrives (no flicker back to the old value); it is never a second source of
+ * truth.
+ */
+function CommitField({
+  label,
+  value,
+  revision,
+  disabled,
+  className,
+  width,
+  title,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  /**
+   * The engine snapshot `value` comes from (the project object; a new one arrives with every
+   * project.changed). A sent value is shown only until the next snapshot, which compares snapshots
+   * rather than values: an undo right after the commit can bring the old value back before the UI ever
+   * rendered the new one.
+   */
+  revision: object | null;
+  disabled: boolean;
+  className: string;
+  width: number;
+  title: string;
+  /** Called with the typed text; returns null for invalid text (nothing is sent). */
+  onCommit: (text: string) => Commit | null;
+}) {
+  // The user's typed text; null while the field is not edited.
+  const [draft, setDraft] = useState<string | null>(null);
+  // A sent value, shown while the snapshot is still `base` (the one at the time of the commit).
+  const [pending, setPending] = useState<{ shown: string; base: object | null; value: string } | null>(null);
+  // Set by Escape so the blur that follows discards the draft instead of sending it.
+  const cancelled = useRef(false);
+  // A newer snapshot reports the engine's value, so the sent value is done. Adjusting state while
+  // rendering, as React recommends.
+  if (pending !== null && pending.base !== revision) setPending(null);
+  const shownPending = pending !== null && pending.base === revision ? pending.shown : null;
+  return (
+    <input
+      type="text"
+      className={`lcd lcd-input ${className}`}
+      aria-label={label}
+      title={title}
+      size={width}
+      spellCheck={false}
+      autoComplete="off"
+      disabled={disabled}
+      value={draft ?? shownPending ?? value}
+      onFocus={(event) => {
+        cancelled.current = false;
+        event.currentTarget.select();
+      }}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={() => {
+        setDraft(null);
+        if (cancelled.current || draft === null) return;
+        const commit = onCommit(draft);
+        if (commit === null || commit.shown === value) return;
+        const entry = { shown: commit.shown, base: revision, value };
+        setPending(entry);
+        void commit.done.then((result) => {
+          // Failed, or the engine kept its value (no project.changed follows): stop showing the sent
+          // value. Otherwise the next snapshot replaces it as soon as project.changed arrives.
+          if (result === null || result === entry.value)
+            setPending((current) => (current === entry ? null : current));
+        });
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          cancelled.current = true;
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
+function PositionDisplay({ store, signature }: { store: TransportStore; signature: TimeSignature }) {
+  const position = useTransportValue(store, (state) => state?.position ?? null);
+  return (
+    <div
+      className="lcd lcd-position"
+      role="timer"
+      aria-label="Position"
+      title="Playhead position (bars.beats.sixteenths)"
+      data-testid="position-display"
+      data-position={position ?? ""}
+    >
+      <span className="lcd-value">
+        {position === null ? "—" : formatBarsBeatsSixteenths(position, signature)}
+      </span>
+    </div>
+  );
+}
+
+export function Transport({
+  client,
+  project,
+  store,
+  refresh,
+  onError,
+}: {
+  client: EngineClient;
+  project: Project | null;
+  store: TransportStore;
+  /** Polls the transport state at once (after a command changed it). */
+  refresh: () => void;
+  onError: (message: string) => void;
+}) {
+  const playing = useTransportValue(store, (state) => state?.playing ?? false);
+  const enabled = project !== null;
+  const signature = project?.timeSignature ?? DEFAULT_SIGNATURE;
+  const loopEnabled = project?.loop.enabled ?? false;
+
+  /** Sends a transport command; resolves with the new state, or null after reporting a failure. */
+  const run = useCallback(
+    <N extends TransportCommand>(
+      method: N,
+      params: CommandParams<N>,
+      what: string,
+    ): Promise<TransportState | null> =>
+      client.call(method, params).then(
+        (state) => {
+          store.set(state);
+          refresh(); // polls fast at once if playback started
+          return state;
+        },
+        (reason: unknown) => {
+          onError(`Could not ${what}: ${reason instanceof Error ? reason.message : String(reason)}`);
+          refresh();
+          return null;
+        },
+      ),
+    [client, store, refresh, onError],
+  );
+
+  const togglePlay = useCallback((): void => {
+    if (store.getSnapshot()?.playing === true) void run("transport.stop", {}, "stop playback");
+    else void run("transport.play", {}, "start playback");
+  }, [run, store]);
+
+  // The loop state the last Loop click asked for, until its command is answered. A second click before
+  // the project snapshot (or even the first command's result) arrives toggles from this value, so two
+  // quick clicks switch looping on and off again instead of sending "on" twice.
+  const loopRequested = useRef<boolean | null>(null);
+  const toggleLoop = useCallback((): void => {
+    const current = loopRequested.current ?? store.getSnapshot()?.loop.enabled ?? loopEnabled;
+    const next = !current;
+    loopRequested.current = next;
+    void run("transport.setLoop", { enabled: next }, "switch the loop").then(() => {
+      if (loopRequested.current === next) loopRequested.current = null;
+    });
+  }, [run, store, loopEnabled]);
+
+  // Space toggles playback anywhere except while typing. Handled on keydown and its default prevented on
+  // keyup too, so a focused button is not also clicked and a scroll container does not scroll.
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!isSpace(event) || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      if (isEditableTarget(event.target)) return;
+      event.preventDefault();
+      if (!event.repeat) togglePlay();
+    };
+    const onKeyUp = (event: KeyboardEvent): void => {
+      if (isSpace(event) && !isEditableTarget(event.target)) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [enabled, togglePlay]);
+
   return (
     <div className="transport" role="group" aria-label="Transport">
-      <div className="lcd" aria-label="Tempo">
-        <span className="lcd-value">{tempo}</span>
-        <span className="lcd-unit">BPM</span>
-      </div>
-      <div className="lcd" aria-label="Time signature">
-        <span className="lcd-value">{signature}</span>
-      </div>
-      <button type="button" className="transport-button" aria-label="Play" disabled>
+      <CommitField
+        label="Tempo"
+        className="lcd-tempo"
+        width={6}
+        title={`Tempo in BPM (${String(tempoLimits.min)}–${String(tempoLimits.max)})`}
+        disabled={!enabled}
+        revision={project}
+        value={project === null ? "—" : formatTempo(project.tempoBpm)}
+        onCommit={(text) => {
+          const tempoBpm = parseTempo(text);
+          if (tempoBpm === null) return null;
+          return {
+            shown: formatTempo(tempoBpm),
+            done: run("transport.setTempo", { tempoBpm }, "set the tempo").then((state) =>
+              state === null ? null : formatTempo(state.tempoBpm),
+            ),
+          };
+        }}
+      />
+      <span className="lcd-unit">BPM</span>
+      <CommitField
+        label="Time signature"
+        className="lcd-signature"
+        width={4}
+        title="Time signature, e.g. 4/4, 3/4 or 6/8"
+        disabled={!enabled}
+        revision={project}
+        value={project === null ? "—" : formatTimeSignature(project.timeSignature)}
+        onCommit={(text) => {
+          const parsed = parseTimeSignature(text);
+          if (parsed === null) return null;
+          return {
+            shown: formatTimeSignature(parsed),
+            done: run("transport.setTimeSignature", parsed, "set the time signature").then((state) =>
+              state === null ? null : formatTimeSignature(state.timeSignature),
+            ),
+          };
+        }}
+      />
+      <button
+        type="button"
+        className="transport-button transport-play"
+        aria-label="Play"
+        aria-pressed={playing}
+        title="Play (Space)"
+        disabled={!enabled}
+        onClick={() => void run("transport.play", {}, "start playback")}
+      >
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M4 2.5v11l9-5.5z" />
         </svg>
       </button>
-      <button type="button" className="transport-button" aria-label="Stop" disabled>
+      <button
+        type="button"
+        className="transport-button"
+        aria-label="Stop"
+        title="Stop (Space)"
+        disabled={!enabled}
+        onClick={() => void run("transport.stop", {}, "stop playback")}
+      >
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <rect x="3.5" y="3.5" width="9" height="9" />
         </svg>
       </button>
+      <button
+        type="button"
+        className="transport-button transport-loop"
+        aria-label="Loop"
+        aria-pressed={loopEnabled}
+        title="Loop on/off"
+        disabled={!enabled}
+        onClick={toggleLoop}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4 5h7l-2-2M12 11H5l2 2" />
+        </svg>
+      </button>
+      <PositionDisplay store={store} signature={signature} />
     </div>
   );
 }

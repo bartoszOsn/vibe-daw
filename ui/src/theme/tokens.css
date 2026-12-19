@@ -61,6 +61,12 @@
   --color-clip-note-muted: #6a6a6a;
   --color-clip-hatch: #ffffff14;
 
+  /* Transport overlays: playhead, loop brace */
+  --color-playhead: #ffffff;
+  --color-loop-on: #ff9f43;
+  --color-loop-off: #5a5a5a;
+  --color-loop-strip: #202020;
+
   /* Spacing scale */
   --space-1: 2px;
   --space-2: 4px;
@@ -86,6 +92,9 @@
   --size-panel-header: 26px;
   --size-collapsed-strip: 26px;
   --size-ruler: 24px;
+  --size-loop-strip: 12px;
+  --size-loop-grip: 6px;
+  --size-playhead-marker: 5px;
   --size-track-header: 220px;
   --size-track-height: 44px;
   --size-ruler-tick: 6px;

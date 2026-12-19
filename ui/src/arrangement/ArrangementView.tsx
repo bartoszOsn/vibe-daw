@@ -2,6 +2,10 @@
 // zoom and scroll, vertical scroll. Everything shown comes from the engine (project.get / project.changed
 // and notes.list); zoom and scroll positions are view-only state and never reach the engine.
 //
+// T-032 adds the transport overlays: the loop strip above the ruler (loop brace), click on the ruler to
+// move the playhead, and the playhead line. They send transport.* commands; the playhead reads the
+// transport store, so playback does not re-render the arrangement.
+//
 // Rendering: plain DOM in one native scroll container. The ruler row sticks to the top and the track
 // headers stick to the right, so lanes, clips and ruler share one coordinate system (x = beat * zoom from
 // the content's left edge) and stay aligned with the track rows. Lanes and clips are memoised, so a scroll
@@ -19,9 +23,21 @@ import {
 } from "react";
 import { TrackList } from "../components/TrackList";
 import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
+import { isEditableTarget } from "../keyboard/isEditableTarget";
 import { useElementSize } from "../layout/useElementSize";
+import type { TransportStore } from "../transport/transportStore";
+import { LoopStrip } from "./LoopStrip";
+import { Playhead } from "./Playhead";
 import { Ruler } from "./Ruler";
-import { anchoredScrollLeft, clampZoom, gridSpacing, timelineBeats, zoomLimits } from "./timeline";
+import {
+  anchoredScrollLeft,
+  clampZoom,
+  gridSpacing,
+  snapBeat,
+  snapStepBeats,
+  timelineBeats,
+  zoomLimits,
+} from "./timeline";
 import { useClipNotes } from "./useClipNotes";
 import type { TrackEditing } from "./useTrackEditing";
 
@@ -43,16 +59,13 @@ function songEndBeats(project: Project | null): number {
   return end;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
 export function ArrangementView({
   client,
   status,
   project,
   trackEditing,
+  transport,
+  onError,
   children,
 }: {
   client: EngineClient;
@@ -60,6 +73,10 @@ export function ArrangementView({
   project: Project | null;
   /** Selection, rename and track commands for the track headers (T-029). */
   trackEditing: TrackEditing;
+  /** Transport state store and its immediate refresh (after a transport command). */
+  transport: { store: TransportStore; refresh: () => void };
+  /** Shows a failed command. */
+  onError: (message: string) => void;
   /** Content of the header column under the last track (the add-track buttons). */
   children: ReactNode;
 }) {
@@ -159,6 +176,41 @@ export function ArrangementView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [zoomBy]);
 
+  const { store: transportStore, refresh: refreshTransport } = transport;
+  const snapStep = snapStepBeats(signature, pixelsPerBeat);
+  const canEdit = status === "open" && project !== null;
+
+  const setPosition = useCallback(
+    (beat: number): void => {
+      client.call("transport.setPosition", { position: snapBeat(beat, snapStep) }).then(
+        (state) => {
+          transportStore.set(state);
+          refreshTransport();
+        },
+        (reason: unknown) =>
+          onError(
+            `Could not move the playhead: ${reason instanceof Error ? reason.message : String(reason)}`,
+          ),
+      );
+    },
+    [client, snapStep, transportStore, refreshTransport, onError],
+  );
+
+  const setLoop = useCallback(
+    (range: { start: number; length: number }): Promise<boolean> =>
+      client.call("transport.setLoop", range).then(
+        (state) => {
+          transportStore.set(state);
+          return true;
+        },
+        (reason: unknown) => {
+          onError(`Could not set the loop: ${reason instanceof Error ? reason.message : String(reason)}`);
+          return false;
+        },
+      ),
+    [client, transportStore, onError],
+  );
+
   const beats = timelineBeats(songEndBeats(project), signature, pixelsPerBeat, scrollLeft, viewWidth);
   const timelineWidth = Math.max(beats * pixelsPerBeat, viewWidth);
   const grid = gridSpacing(signature, pixelsPerBeat);
@@ -190,15 +242,37 @@ export function ArrangementView({
     >
       <div className="arrangement-content" style={contentStyle}>
         <div className="ruler-row">
+          <LoopStrip
+            loop={project?.loop ?? null}
+            pixelsPerBeat={pixelsPerBeat}
+            snapStep={snapStep}
+            disabled={!canEdit}
+            onSetLoop={setLoop}
+          />
           <Ruler
             signature={signature}
             tempoBpm={tempoBpm}
             pixelsPerBeat={pixelsPerBeat}
             scrollLeft={scrollLeft}
             viewWidth={viewWidth}
-          />
+            onPressBeat={canEdit ? setPosition : undefined}
+          >
+            <Playhead
+              store={transportStore}
+              pixelsPerBeat={pixelsPerBeat}
+              className="ruler-playhead"
+              testId="ruler-playhead"
+            />
+          </Ruler>
           <div className="ruler-corner">{project === null ? "No project" : (project.name ?? "Untitled")}</div>
         </div>
+
+        <Playhead
+          store={transportStore}
+          pixelsPerBeat={pixelsPerBeat}
+          className="playhead"
+          testId="playhead"
+        />
 
         <TrackList
           tracks={project?.tracks ?? NO_TRACKS}

@@ -252,6 +252,41 @@ button:disabled {
   font-size: var(--font-size-xs);
 }
 
+/* Editable LCD fields (tempo, time signature): the engine's value, edited in place. */
+.lcd-input {
+  min-width: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent);
+  text-align: right;
+}
+
+.lcd-input:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  color: var(--color-text-strong);
+}
+
+.lcd-input:disabled {
+  color: var(--color-text-dim);
+}
+
+.lcd-position {
+  justify-content: center;
+  min-width: 72px;
+}
+
+.transport-button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.transport-loop svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
 .transport-button {
   display: grid;
   place-items: center;
@@ -304,6 +339,7 @@ button:disabled {
 }
 
 .arrangement-content {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: calc(var(--timeline-width) + var(--size-track-header));
@@ -322,14 +358,18 @@ button:disabled {
   top: 0;
   z-index: 3;
   flex: none;
-  height: var(--size-ruler);
+  grid-template-rows: var(--size-loop-strip) var(--size-ruler);
+  height: calc(var(--size-loop-strip) + var(--size-ruler));
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
 }
 
 .ruler {
+  grid-row: 2;
+  grid-column: 1;
   position: relative;
   overflow: hidden;
+  cursor: pointer;
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-dim);
@@ -361,6 +401,8 @@ button:disabled {
 }
 
 .ruler-corner {
+  grid-row: 1 / span 2;
+  grid-column: 2;
   position: sticky;
   right: 0;
   z-index: 1;
@@ -371,6 +413,83 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* T-032: loop strip with the loop brace (above the ruler) and the playhead */
+.loop-strip {
+  grid-row: 1;
+  grid-column: 1;
+  position: relative;
+  overflow: hidden;
+  background: var(--color-loop-strip);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.loop-brace {
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  background: var(--color-loop-off);
+  border-radius: var(--radius-sm);
+}
+
+.loop-brace[data-enabled="true"] {
+  background: var(--color-loop-on);
+}
+
+.loop-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--size-loop-grip);
+  background: inherit;
+  cursor: ew-resize;
+}
+
+.loop-grip-start {
+  left: calc(-1 * var(--size-loop-grip));
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  clip-path: polygon(100% 0, 100% 100%, 0 50%);
+}
+
+.loop-grip-end {
+  right: calc(-1 * var(--size-loop-grip));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.playhead,
+.ruler-playhead {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Under the sticky ruler row (z 3) and track headers (z 2), over lanes and clips. */
+.playhead {
+  bottom: 0;
+  z-index: 1;
+  width: 1px;
+  background: var(--color-playhead);
+}
+
+.ruler-playhead {
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--color-playhead);
+}
+
+.ruler-playhead::before {
+  position: absolute;
+  bottom: 0;
+  left: calc(-1 * var(--size-playhead-marker) - 0.5px);
+  border: var(--size-playhead-marker) solid transparent;
+  border-bottom-color: var(--color-playhead);
+  border-top-width: 0;
+  content: "";
 }
 
 .tracks {

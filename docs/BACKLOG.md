@@ -358,15 +358,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Velocity lane drag sets velocity to the value under the pointer ±2 (Playwright)
 
 ### T-032: Transport bar UI
-- Status: in_progress
+- Status: done
 - Depends: T-026, T-027, T-016
 - Attempts: 0/3
 - Milestone: M1
 - Description: Play/stop (Space), position display (bars.beats.sixteenths), editable tempo and time signature fields, loop toggle and loop brace in the ruler, playhead in the arrangement during playback (polls `transport.get` or a transport notification at ≥ 20 Hz), click on ruler sets the position.
 - Acceptance:
-  - [ ] AC1: Pressing Space starts playback (engine `transport.get` reports playing) and the playhead x increases over 1 s; Space again stops it (Playwright with headless engine)
-  - [ ] AC2: Typing 100 in the tempo field sets `project.get.tempoBpm` to 100 (Playwright)
-  - [ ] AC3: Dragging the loop brace from bar 1 to bar 3 sets the loop range 0–8 beats in `transport.get` (Playwright)
+  - [x] AC1: Pressing Space starts playback (engine `transport.get` reports playing) and the playhead x increases over 1 s; Space again stops it (Playwright with headless engine)
+  - [x] AC2: Typing 100 in the tempo field sets `project.get.tempoBpm` to 100 (Playwright)
+  - [x] AC3: Dragging the loop brace from bar 1 to bar 3 sets the loop range 0–8 beats in `transport.get` (Playwright)
 
 ### T-033: Audio clips in the UI
 - Status: todo
@@ -479,6 +479,17 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC1: Set a 1-beat fade-in at 120 BPM, change tempo to 60 BPM: `project.get` still reports fadeIn 1 beat and the render ramps over 1 beat (Catch2)
   - [ ] AC2: `clip.setOffset` leaving less than the minimum clip length returns `invalid_params` (Catch2)
   - [ ] AC3: Tempo change + fade change is undoable step by step (Catch2)
+
+### T-095: Transport and track header interaction polish
+- Status: todo
+- Depends: T-032, T-029
+- Attempts: 0/3
+- Milestone: M1
+- Description: Follow-ups from T-029/T-032 reviews. (1) Move the loop by dragging the brace body with Alt held (plain drag in the strip still draws a new range, as T-032 AC3 requires). (2) Space must activate a focused context-menu item instead of toggling playback (skip targets inside `[role="menu"]`). (3) Loop button uses the newest of project and transport-store state so a click right after an agent toggle is not a no-op. (4) T-029 minors: clear the header focus request once applied; ignore key repeat for Ctrl+T/Ctrl+Shift+T; recompute the drag source index at drop; focusable fallback in a context menu with all items disabled; clear rename state on disconnect.
+- Acceptance:
+  - [ ] AC1: Alt+dragging the loop brace from bar 1 to bar 2 moves a 0–16 loop to 4–20 in `transport.get` (Playwright)
+  - [ ] AC2: With a track context menu open and an item focused, Space activates the item and `transport.get.playing` stays false (Playwright)
+  - [ ] AC3: Holding Ctrl+T (key repeat) adds exactly one track (Playwright)
 
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 

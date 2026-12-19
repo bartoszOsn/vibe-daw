@@ -1,9 +1,12 @@
 import type { TimeSignature } from "@vibe-daw/schema";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { formatSeconds, rulerMarks } from "./timeline";
 
 /**
  * Bars.beats ruler over the lanes. Only the marks in the visible range [scrollLeft, scrollLeft + viewWidth]
- * are rendered, so its cost does not grow with the song length or zoom.
+ * are rendered, so its cost does not grow with the song length or zoom. A primary-button press calls
+ * `onPressBeat` with the beat under the pointer (T-032: click sets the playhead position); `children` are
+ * drawn over the marks (the playhead marker).
  */
 export function Ruler({
   signature,
@@ -11,12 +14,16 @@ export function Ruler({
   pixelsPerBeat,
   scrollLeft,
   viewWidth,
+  onPressBeat,
+  children,
 }: {
   signature: TimeSignature;
   tempoBpm: number;
   pixelsPerBeat: number;
   scrollLeft: number;
   viewWidth: number;
+  onPressBeat?: ((beat: number) => void) | undefined;
+  children?: ReactNode;
 }) {
   const marks = rulerMarks(signature, pixelsPerBeat, scrollLeft, scrollLeft + viewWidth);
   return (
@@ -27,6 +34,12 @@ export function Ruler({
       aria-label="Timeline ruler"
       data-pixels-per-beat={pixelsPerBeat}
       data-time-signature={`${String(signature.numerator)}/${String(signature.denominator)}`}
+      title={onPressBeat === undefined ? undefined : "Click to move the playhead"}
+      onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
+        if (onPressBeat === undefined || event.button !== 0) return;
+        const left = event.currentTarget.getBoundingClientRect().left;
+        onPressBeat(Math.max(0, (event.clientX - left) / pixelsPerBeat));
+      }}
     >
       {marks.map((mark) =>
         mark.tick === 1 ? (
@@ -54,6 +67,7 @@ export function Ruler({
           </span>
         ),
       )}
+      {children}
     </div>
   );
 }

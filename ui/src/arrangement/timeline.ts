@@ -138,3 +138,17 @@ export function formatSeconds(beat: number, tempoBpm: number): string {
   const rest = seconds - minutes * 60;
   return `${String(minutes)}:${rest.toFixed(3).padStart(6, "0")}`;
 }
+
+/**
+ * Snap step in beats for mouse edits on the timeline (ruler clicks, loop brace): the finest grid line
+ * drawn at this zoom, i.e. one tick when ticks are visible, else one bar or a group of bars.
+ */
+export function snapStepBeats(signature: TimeSignature, pixelsPerBeat: number): number {
+  return gridSpacing(signature, pixelsPerBeat).minorPx / pixelsPerBeat;
+}
+
+/** `beat` rounded to the nearest multiple of `step` (never negative). */
+export function snapBeat(beat: number, step: number): number {
+  if (step <= 0) return Math.max(0, beat);
+  return Math.max(0, Math.round(beat / step) * step);
+}

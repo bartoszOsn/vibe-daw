@@ -1,5 +1,5 @@
 import type { Project } from "@vibe-daw/schema";
-import { type CSSProperties, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useRef, useState } from "react";
 import { ArrangementView } from "./arrangement/ArrangementView";
 import { type TrackEditing, useTrackEditing } from "./arrangement/useTrackEditing";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
@@ -11,6 +11,7 @@ import { useEngineProject } from "./engine/useEngineProject";
 import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
 import { useElementSize } from "./layout/useElementSize";
+import { useTransportStore } from "./transport/transportStore";
 
 const { browserWidth: browserLimits, detailHeight: detailLimits } = layoutLimits;
 /** Track list while no project is loaded; one constant so memoised consumers keep their props. */
@@ -48,6 +49,8 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const [commandError, setCommandError] = useState<string | null>(null);
   const connected = status === "open";
   const canEdit = connected && project !== null;
+  const transport = useTransportStore(client, status);
+  const showCommandError = useCallback((text: string) => setCommandError(text), []);
 
   // Track commands from the header column, buttons, menu and shortcuts. The project is not changed here:
   // every change arrives through project.changed like any other change.
@@ -89,7 +92,13 @@ export function App({ engineUrl }: { engineUrl: string }) {
           <span className="brand-mark" aria-hidden="true" />
           Vibe DAW
         </div>
-        <Transport project={project} />
+        <Transport
+          client={client}
+          project={canEdit ? project : null}
+          store={transport.store}
+          refresh={transport.refresh}
+          onError={showCommandError}
+        />
         <div className="topbar-spacer" />
         <ConnectionIndicator status={status} url={engineUrl} />
       </header>
@@ -115,7 +124,14 @@ export function App({ engineUrl }: { engineUrl: string }) {
           />
         )}
         <div className="center" ref={centerRef}>
-          <ArrangementView client={client} status={status} project={project} trackEditing={trackEditing}>
+          <ArrangementView
+            client={client}
+            status={status}
+            project={project}
+            trackEditing={trackEditing}
+            transport={transport}
+            onError={showCommandError}
+          >
             <div
               className="add-buttons"
               role="group"

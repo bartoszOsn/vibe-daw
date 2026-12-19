@@ -147,7 +147,9 @@ test("T-027 AC3 changing the time signature to 3/4 via RPC relabels the ruler (b
 
   await agent.call("transport.setTimeSignature", { numerator: 3, denominator: 4 });
   await expect(page.getByTestId("ruler")).toHaveAttribute("data-time-signature", "3/4");
-  await expect(page.getByRole("group", { name: "Transport" }).getByLabel("Time signature")).toHaveText("3/4");
+  await expect(page.getByRole("group", { name: "Transport" }).getByLabel("Time signature")).toHaveValue(
+    "3/4",
+  );
   await expect(rulerBar(page, 2)).toHaveText("2");
   await expect(rulerBar(page, 2)).toHaveAttribute("data-beat", "3");
   await expect(rulerBar(page, 3)).toHaveAttribute("data-beat", "6");

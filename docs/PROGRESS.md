@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029 done).
-- In progress: T-032
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032 done).
+- In progress: T-030
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: M1 UI tasks ( T-032 transport bar, T-030/T-031 piano roll), T-094.
@@ -36,6 +36,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-032 done: transport bar, loop strip, playhead (ADR-045); follow-up T-095.
 - 2026-12-19 — T-029 done: track headers with add/rename/delete/reorder (ADR-044).
 - 2026-12-19 — T-093 and T-091 done with Windows CI evidence (run 50509573456); PM checks listed as Q8/Q9.
 - 2026-12-19 — T-023 done: clip.getPeaks waveform query with peak cache (ADR-043).

@@ -5,6 +5,7 @@
 import type { Track, TrackKind } from "@vibe-daw/schema";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
+import { isEditableTarget } from "../keyboard/isEditableTarget";
 
 /** Where a context menu was opened and for which track (null = the empty part of the header column). */
 export interface TrackMenuState {
@@ -143,8 +144,7 @@ export function useTrackEditing({
       if (event.defaultPrevented) return;
       const kind = shortcutKind(event);
       if (kind === null) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || target.tagName === "INPUT")) return;
+      if (isEditableTarget(event.target)) return;
       event.preventDefault();
       actions.add(kind);
     };
