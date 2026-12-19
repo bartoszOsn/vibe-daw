@@ -181,6 +181,15 @@ jobs:
         shell: bash
         run: timeout 180 "$VIBE_APP" --smoke-test --smoke-test-timeout 60
 
+      # T-091 AC1: the app opens the default audio output (WASAPI shared mode) or, without one (GitHub runners
+      # usually have no audio device), falls back to the null device and logs why; after the UI has loaded,
+      # transport.get must report that output ("VibeDAW: audio output {...}") and the app exits 0.
+      - name: Desktop app audio output smoke test (T-091 AC1)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$VIBE_APP" --smoke-test=audio-output --smoke-test-timeout 60
+
       # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
       # Windows: a folder with "Vibe DAW.exe", the bundled UI (ui/), third-party notices (licenses/) and the
       # GPLv3 LICENSE. The Debug build links the C runtime statically (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd) and

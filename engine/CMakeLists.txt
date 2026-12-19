@@ -88,6 +88,13 @@ target_compile_definitions(
          JUCE_PLUGINHOST_AU=1
          JUCE_PLUGINHOST_LADSPA=0
          JUCE_JACK=0
+         # System audio device types offered to the desktop app (T-091, AudioDeviceMode::system): WASAPI
+         # (shared mode is the default type) on Windows, CoreAudio on macOS (always on), ALSA on Linux.
+         # DirectSound and ASIO are off: WASAPI covers Windows output and ASIO needs the Steinberg SDK.
+         JUCE_WASAPI=1
+         JUCE_DIRECTSOUND=0
+         JUCE_ASIO=0
+         JUCE_ALSA=1
          TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
          TRACKTION_LOG_DEVICES=0
          # Debug: route jassert failures through juce::Logger so the test binary can turn them

@@ -1,0 +1,31 @@
+{
+  "title": "AudioOutput",
+  "description": "The audio output device the engine plays through (read-only; device selection comes later). The desktop app opens the system default output (WASAPI shared mode on Windows, CoreAudio on macOS) and falls back to the real-time null device when none can be opened; the headless engine always uses the null device.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "Device name, e.g. \"Speakers (Realtek Audio)\". Empty when no device is open (offline-only engine).",
+      "type": "string"
+    },
+    "type": {
+      "description": "Device type (driver), e.g. \"Windows Audio\" (WASAPI shared), \"CoreAudio\", \"ALSA\", or \"Vibe Null\" for the null device. Empty when no device is open.",
+      "type": "string"
+    },
+    "sampleRate": {
+      "description": "Sample rate in Hz; 0 when no device is open.",
+      "type": "number",
+      "minimum": 0
+    },
+    "bufferSize": {
+      "description": "Buffer size in samples; 0 when no device is open.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "isNull": {
+      "description": "True when nothing is audible: the real-time null device (no hardware, output discarded) or no device at all.",
+      "type": "boolean"
+    }
+  },
+  "required": ["name", "type", "sampleRate", "bufferSize", "isNull"],
+  "additionalProperties": false
+}

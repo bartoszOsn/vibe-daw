@@ -248,13 +248,14 @@ private:
 
 TEST_CASE ("T-016 transport.get reports the default transport state of a new project", "[commands][transport]")
 {
-    vibe::test::TestEngine testEngine;
+    vibe::test::TestEngine testEngine; // no audio device: audioOutput is empty and null (T-091)
     CommandDispatcher dispatcher (testEngine.engine());
     call (dispatcher, "project.new", {{"tempoBpm", 90.0}, {"timeSignature", {{"numerator", 3}, {"denominator", 4}}}});
 
     const auto state = call (dispatcher, "transport.get");
     CHECK (state == json::parse (R"({"playing":false,"position":0.0,"positionSeconds":0.0,"tempoBpm":90.0,
-        "timeSignature":{"numerator":3,"denominator":4},"loop":{"enabled":false,"start":0.0,"length":16.0}})"));
+        "timeSignature":{"numerator":3,"denominator":4},"loop":{"enabled":false,"start":0.0,"length":16.0},
+        "audioOutput":{"name":"","type":"","sampleRate":0.0,"bufferSize":0,"isNull":true}})"));
     CHECK (call (dispatcher, "project.get").at ("loop") == state.at ("loop"));
 }
 

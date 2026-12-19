@@ -105,6 +105,23 @@ class TransportTests(unittest.TestCase):
         self.assert_advanced(start, end)
         self.result("transport.stop")
 
+    def test_t091_ac2_headless_engine_reports_the_null_audio_output(self) -> None:
+        # vibe-engine --headless never registers or opens a system audio device (T-091 AC2): the only device is
+        # the real-time null device at 48 kHz / 256 samples.
+        state = self.result("transport.get")
+        self.assertEqual(
+            state["audioOutput"],
+            {
+                "name": "Null Output (real-time)",
+                "type": "Vibe Null",
+                "sampleRate": 48000,
+                "bufferSize": 256,
+                "isNull": True,
+            },
+        )
+        # Every transport command reports it.
+        self.assertTrue(self.result("transport.setPosition", {"position": 0})["audioOutput"]["isNull"])
+
     def test_play_and_stop_broadcast_project_changed_and_are_not_undoable(self) -> None:
         observer = registered(self.engine.connect())
         self.addCleanup(observer.close)

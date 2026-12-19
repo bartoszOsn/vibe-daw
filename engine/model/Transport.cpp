@@ -1,5 +1,6 @@
 #include "vibe/model/Transport.h"
 
+#include "vibe/audio/NullAudioDevice.h"
 #include "vibe/model/Clips.h"
 
 #include <algorithm>
@@ -93,6 +94,26 @@ schema::Loop loopOf (tracktion::Edit& edit)
     return loop;
 }
 
+schema::AudioOutput audioOutputOf (tracktion::Engine& engine)
+{
+    auto& audioDeviceManager = engine.getDeviceManager().deviceManager;
+
+    schema::AudioOutput output;
+    output.isNull = true;
+    output.sampleRate = 0.0;
+    output.bufferSize = 0;
+
+    if (auto* device = audioDeviceManager.getCurrentAudioDevice())
+    {
+        output.name = device->getName().toStdString();
+        output.type = device->getTypeName().toStdString();
+        output.sampleRate = device->getCurrentSampleRate();
+        output.bufferSize = std::max (0, device->getCurrentBufferSizeSamples());
+        output.isNull = audio::asNullRealtimeDevice (device) != nullptr;
+    }
+    return output;
+}
+
 schema::TransportState transportStateOf (tracktion::Edit& edit)
 {
     auto& transport = edit.getTransport();
@@ -108,6 +129,7 @@ schema::TransportState transportStateOf (tracktion::Edit& edit)
     state.timeSignature.numerator = timeSig->numerator.get();
     state.timeSignature.denominator = timeSig->denominator.get();
     state.loop = loopOf (edit);
+    state.audioOutput = audioOutputOf (edit.engine);
     return state;
 }
 

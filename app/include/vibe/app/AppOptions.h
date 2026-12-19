@@ -11,12 +11,23 @@ namespace vibe::app
 /** Default time the desktop app's --smoke-test waits for the UI before it fails. */
 inline constexpr int defaultSmokeTestTimeoutSeconds = 60;
 
+/** What --smoke-test checks. */
+enum class SmokeTestKind
+{
+    /** --smoke-test (or --smoke-test=ui): the UI loaded the project over the WebSocket bridge. */
+    ui,
+    /** --smoke-test=audio-output: as `ui`, then transport.get must report the opened audio output: a real device,
+        or the null device (isNull) with a logged fallback reason (T-091). */
+    audioOutput,
+};
+
 /** Command line of the desktop app (app/). */
 struct AppOptions
 {
-    /** --smoke-test: load the UI, wait until it has received a project.get response over the WebSocket bridge,
-        then exit 0; exit 1 after the timeout. */
+    /** --smoke-test[=ui|audio-output]: load the UI, wait until it has received a project.get response over the
+        WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or after the timeout. */
     bool smokeTest = false;
+    SmokeTestKind smokeTestKind = SmokeTestKind::ui;
     /** --smoke-test-timeout SECONDS (1..3600). */
     int smokeTestTimeoutSeconds = defaultSmokeTestTimeoutSeconds;
     /** --port N (0..65535; 0 = any free port). Absent: the default RPC port, or a free port with --smoke-test. */

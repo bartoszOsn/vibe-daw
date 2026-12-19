@@ -34,9 +34,21 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
             const auto& arg = arguments[i];
             const auto hasValue = i + 1 < arguments.size();
 
-            if (arg == "--smoke-test")
+            if (arg == "--smoke-test" || arg == "--smoke-test=ui")
             {
                 options.smokeTest = true;
+                options.smokeTestKind = SmokeTestKind::ui;
+            }
+            else if (arg == "--smoke-test=audio-output")
+            {
+                options.smokeTest = true;
+                options.smokeTestKind = SmokeTestKind::audioOutput;
+            }
+            else if (arg.startsWith ("--smoke-test="))
+            {
+                result.error = "unknown smoke test '" + arg.fromFirstOccurrenceOf ("=", false, false).toStdString() +
+                               "' (expected ui or audio-output)";
+                return result;
             }
             else if (arg == "--smoke-test-timeout")
             {
@@ -98,13 +110,17 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
 
 std::string appUsage()
 {
-    return "Usage: VibeDAW [--port N] [--ui-dir PATH] [--smoke-test [--smoke-test-timeout S]] [--version] [--help]\n"
+    return "Usage: VibeDAW [--port N] [--ui-dir PATH] [--smoke-test[=ui|audio-output] [--smoke-test-timeout S]]\n"
+           "              [--version] [--help]\n"
            "  --port N      engine RPC port (default " +
            std::to_string (rpc::defaultRpcPort) +
            ", a free port if it is taken; 0 = any free port)\n"
            "  --ui-dir PATH load the UI from this folder (absolute; default: the UI bundled with the app)\n"
            "  --smoke-test  open the UI, wait until it has loaded the project from the engine over the\n"
            "                WebSocket bridge, then exit 0 (exit 1 on timeout or error; default port: any free port)\n"
+           "  --smoke-test=audio-output  as --smoke-test, then log the audio output reported by transport.get\n"
+           "                (\"VibeDAW: audio output {...}\") and exit 0 if it is a real device or the null device\n"
+           "                after a logged fallback\n"
            "  --smoke-test-timeout S  seconds before --smoke-test fails (default " +
            std::to_string (defaultSmokeTestTimeoutSeconds) +
            ")\n"

@@ -10,6 +10,7 @@
 #include "vibe/EngineHost.h"
 #include "vibe/EngineInfo.h"
 #include "vibe/app/AppOptions.h"
+#include "vibe/app/AudioOutputCheck.h"
 #include "vibe/app/UiResources.h"
 #include "vibe/app/WindowBounds.h"
 #include "vibe/commands/CommandDispatcher.h"
@@ -275,7 +276,10 @@ private:
         EngineHostOptions hostOptions;
         if (scratchDirectory != juce::File())
             hostOptions.settingsDirectory = scratchDirectory.getChildFile ("settings");
+        // The system's default output (WASAPI shared / CoreAudio / ALSA); the null device if it cannot be opened.
+        hostOptions.audioDevice = AudioDeviceMode::system;
         host = std::make_unique<EngineHost> (hostOptions);
+        logAudioDevice();
         dispatcher = std::make_unique<commands::CommandDispatcher> (host->engine());
 
         // Start with an empty project (like opening a new set), created through the command layer.
@@ -303,6 +307,54 @@ private:
         // Machine-readable, like vibe-engine --headless.
         std::cout << "VIBE_RPC_PORT=" << server->port() << std::endl;
         return true;
+    }
+
+    void logAudioDevice()
+    {
+        const auto& reason = host->audioDeviceFallbackReason();
+        if (!reason.empty())
+            log ("no system audio output, falling back to the null device (nothing is audible): " +
+                 juce::String (reason));
+        if (!host->audioDeviceError().empty())
+            std::cerr << "VibeDAW: error: no audio device could be opened: " << host->audioDeviceError() << std::endl;
+
+        if (auto* device = host->engine().getDeviceManager().deviceManager.getCurrentAudioDevice())
+            log ("audio device: '" + device->getName() + "' (" + device->getTypeName() + ", " +
+                 juce::String (device->getCurrentSampleRate()) + " Hz, " +
+                 juce::String (device->getCurrentBufferSizeSamples()) + " samples)");
+    }
+
+    /** --smoke-test=audio-output: asks the engine for transport.get (in-process, through the command layer) and
+        checks the reported audio output. */
+    void finishAudioOutputSmokeTest()
+    {
+        const auto state = dispatcher->dispatch ("transport.get");
+        if (!state.ok())
+        {
+            fail ("smoke test: transport.get failed: " + juce::String (state.toJson().dump()));
+            return;
+        }
+
+        AudioOutputCheck check;
+        try
+        {
+            const auto& audioOutput = state.value().at ("audioOutput");
+            log ("audio output " + juce::String (audioOutput.dump()));
+            check = checkAudioOutput (audioOutput.get<schema::AudioOutput>(), host->audioDeviceFallbackReason());
+        }
+        catch (const std::exception& e)
+        {
+            check = {false, std::string ("transport.get has no valid audioOutput: ") + e.what()};
+        }
+
+        if (!check.passed)
+        {
+            fail ("smoke test: " + juce::String (check.message));
+            return;
+        }
+        log ("smoke test: " + juce::String (check.message));
+        log ("smoke test passed");
+        finish (0);
     }
 
     std::unique_ptr<juce::Component> createBrowser()
@@ -379,6 +431,11 @@ private:
                 if (!placement.fits())
                 {
                     fail ("smoke test: the window does not fit inside the work area: " + placement.describe());
+                    return;
+                }
+                if (options.smokeTestKind == SmokeTestKind::audioOutput)
+                {
+                    finishAudioOutputSmokeTest();
                     return;
                 }
                 log ("smoke test passed");

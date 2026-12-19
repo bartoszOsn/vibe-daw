@@ -11,15 +11,24 @@ namespace vibe
 {
 namespace
 {
-/** Never opens an audio/MIDI device on its own and never offers system audio devices; device setup is
-    explicit (EngineHost::openNullRealtimeDevice). A beat is always a quarter note. */
-struct HeadlessEngineBehaviour final : tracktion::EngineBehaviour
+/** Never opens an audio/MIDI device on its own; device setup is explicit (EngineHost). System audio device types
+    are offered only to AudioDeviceMode::system; otherwise the engine never touches audio hardware. A beat is
+    always a quarter note. */
+struct VibeEngineBehaviour final : tracktion::EngineBehaviour
 {
+    explicit VibeEngineBehaviour (bool offerSystemAudioDevices)
+        : systemAudioDevices (offerSystemAudioDevices)
+    {
+    }
+
     bool autoInitialiseDeviceManager() override { return false; }
-    bool addSystemAudioIODeviceTypes() override { return false; }
+    bool addSystemAudioIODeviceTypes() override { return systemAudioDevices; }
     // Commands count positions and tempo in quarter notes whatever the time signature (as Ableton Live does;
     // ADR-021). Tracktion's default makes a beat the time signature's denominator (an eighth note in 6/8).
     bool lengthOfOneBeatDependsOnTimeSignature() override { return false; }
+
+private:
+    const bool systemAudioDevices;
 };
 
 /** Property storage that keeps settings in a caller-chosen folder (or the platform default). */
@@ -50,33 +59,58 @@ private:
 };
 } // namespace
 
+const char* defaultSystemAudioDeviceType() noexcept
+{
+#if JUCE_WINDOWS
+    return "Windows Audio"; // WASAPI shared mode
+#elif JUCE_MAC
+    return "CoreAudio";
+#else
+    return "ALSA";
+#endif
+}
+
 EngineHost::EngineHost (EngineHostOptions options)
+    : headless (options.audioDevice != AudioDeviceMode::system)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
     trackEngine = std::make_unique<tracktion::Engine> (
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
-        std::make_unique<tracktion::UIBehaviour>(), std::make_unique<HeadlessEngineBehaviour>());
+        std::make_unique<tracktion::UIBehaviour>(), std::make_unique<VibeEngineBehaviour> (!headless));
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();
 
     if (options.audioDevice == AudioDeviceMode::nullRealtime)
-        openNullRealtimeDevice (options.sampleRate, options.bufferSize);
+    {
+        initialiseDeviceManager();
+        openNullDevice (options.sampleRate, options.bufferSize);
+    }
+    else if (options.audioDevice == AudioDeviceMode::system)
+    {
+        openSystemDevice (options);
+    }
 }
 
-void EngineHost::openNullRealtimeDevice (double sampleRate, int bufferSize)
+void EngineHost::initialiseDeviceManager()
 {
     auto& trackDeviceManager = trackEngine->getDeviceManager();
     auto& audioDeviceManager = trackDeviceManager.deviceManager;
 
-    // Let the AudioDeviceManager create its (here: no) system types first, so ours is added to the list
-    // instead of suppressing it.
+    // Let the AudioDeviceManager create the system types first (none unless AudioDeviceMode::system), so ours is
+    // added to the list instead of suppressing them.
     audioDeviceManager.getAvailableDeviceTypes();
     audioDeviceManager.addAudioDeviceType (std::make_unique<audio::NullRealtimeAudioIODeviceType>());
 
-    // No inputs (no live input yet), stereo output. Stored device settings are overridden below.
+    // No inputs (no live input yet), stereo output. Opens the stored (or a default) device; the caller then
+    // selects the device explicitly, so stored device settings never decide which device is used.
     trackDeviceManager.initialise (0, 2);
+}
+
+void EngineHost::openNullDevice (double sampleRate, int bufferSize)
+{
+    auto& audioDeviceManager = trackEngine->getDeviceManager().deviceManager;
 
     audioDeviceManager.setCurrentAudioDeviceType (audio::nullDeviceTypeName, true);
 
@@ -105,7 +139,80 @@ void EngineHost::openNullRealtimeDevice (double sampleRate, int bufferSize)
     }
 
     if (deviceError.empty())
+    {
         deviceMode = AudioDeviceMode::nullRealtime;
+    }
+    else
+    {
+        // Do not leave a device running with a setup the caller did not ask for (T-090 review minor).
+        audioDeviceManager.closeAudioDevice();
+        deviceMode = AudioDeviceMode::none;
+    }
+}
+
+void EngineHost::openSystemDevice (const EngineHostOptions& options)
+{
+    initialiseDeviceManager();
+
+    const auto typeName = options.systemDeviceType.empty() ? juce::String (defaultSystemAudioDeviceType())
+                                                           : juce::String (options.systemDeviceType);
+
+    fallbackReason = openDefaultSystemOutput (typeName);
+    if (fallbackReason.empty())
+    {
+        deviceMode = AudioDeviceMode::system;
+        return;
+    }
+
+    trackEngine->getDeviceManager().deviceManager.closeAudioDevice();
+    openNullDevice (options.sampleRate, options.bufferSize);
+}
+
+std::string EngineHost::openDefaultSystemOutput (const juce::String& typeName)
+{
+    auto& audioDeviceManager = trackEngine->getDeviceManager().deviceManager;
+
+    juce::AudioIODeviceType* type = nullptr;
+    for (auto* candidate : audioDeviceManager.getAvailableDeviceTypes())
+        if (candidate->getTypeName() == typeName && typeName != audio::nullDeviceTypeName)
+            type = candidate;
+
+    if (type == nullptr)
+        return "audio device type '" + typeName.toStdString() + "' is not available";
+
+    type->scanForDevices();
+    const auto outputs = type->getDeviceNames (false);
+    if (outputs.isEmpty())
+        return "no " + typeName.toStdString() + " output device found";
+
+    const auto defaultIndex = type->getDefaultDeviceIndex (false);
+    const auto outputName = outputs[juce::isPositiveAndBelow (defaultIndex, outputs.size()) ? defaultIndex : 0];
+
+    // DeviceManager::initialise opened the stored device (e.g. "Vibe Null" after an earlier fallback). Close it
+    // first: switching types with a device open makes JUCE sleep 1.5 s on the message thread (T-091 review).
+    audioDeviceManager.closeAudioDevice();
+    audioDeviceManager.setCurrentAudioDeviceType (typeName, true);
+
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    setup.outputDeviceName = outputName;
+    setup.inputDeviceName = {};
+    setup.sampleRate = 0.0; // the device's default
+    setup.bufferSize = 0;   // the device's default
+    setup.useDefaultInputChannels = false;
+    setup.inputChannels.clear();
+    setup.useDefaultOutputChannels = true; // the first two outputs (DeviceManager::initialise (0, 2))
+
+    const auto description = "'" + outputName.toStdString() + "' (" + typeName.toStdString() + ")";
+    if (const auto error = audioDeviceManager.setAudioDeviceSetup (setup, true); error.isNotEmpty())
+        return "cannot open " + description + ": " + error.toStdString();
+
+    auto* device = audioDeviceManager.getCurrentAudioDevice();
+    if (device == nullptr || !device->isOpen() || audio::asNullRealtimeDevice (device) != nullptr)
+        return description + " did not open";
+    if (device->getActiveOutputChannels().isZero())
+        return description + " opened without output channels";
+
+    return {};
 }
 
 audio::NullRealtimeAudioIODevice* EngineHost::nullAudioDevice() noexcept

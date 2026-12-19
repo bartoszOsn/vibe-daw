@@ -42,6 +42,12 @@ cmake --preset windows-debug && cmake --build --preset windows-debug
 The engine listens on ws://127.0.0.1:7653 (another free port if that one is taken; `--port N` to choose), so the
 MCP server can drive the open app. On Windows, CMake downloads the pinned Microsoft.Web.WebView2 SDK from nuget.org.
 
+Sound: the app plays through the system's default output device (WASAPI shared mode on Windows, CoreAudio on
+macOS, ALSA on Linux). If none can be opened it logs why and falls back to a silent null device;
+`transport.get` reports the device as `audioOutput` (`isNull: true` = nothing is audible).
+`--smoke-test=audio-output` logs that device (`VibeDAW: audio output {...}`) after the UI has loaded.
+The headless engine (`vibe-engine --headless`) never opens an audio device.
+
 ### Running a CI build (no compiler needed)
 
 Every CI run on Windows uploads the app it built and smoke-tested as the artifact `VibeDAW-windows-debug`

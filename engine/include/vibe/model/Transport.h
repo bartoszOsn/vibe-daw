@@ -32,6 +32,10 @@ inline constexpr double minLoopLengthBeats = 0.25;
 /** The loop as reported by project.get / transport.get (beats, rounded). */
 [[nodiscard]] schema::Loop loopOf (tracktion::Edit& edit);
 
+/** The engine's current audio output device (transport.get audioOutput, T-091). No device open: empty name and
+    type, 0 Hz / 0 samples, isNull true. */
+[[nodiscard]] schema::AudioOutput audioOutputOf (tracktion::Engine& engine);
+
 /** Full transport state as returned by transport.get. `playing` is isActuallyPlaying(). */
 [[nodiscard]] schema::TransportState transportStateOf (tracktion::Edit& edit);
 

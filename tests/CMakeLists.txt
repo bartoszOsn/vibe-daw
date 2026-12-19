@@ -79,6 +79,7 @@ set_tests_properties("T-007 RPC server integration (AC1 AC2 AC3)" PROPERTIES TIM
 
 # T-016 AC1: transport over RPC against `vibe-engine --headless` (real-time null device): the position advances
 # while playing (timing tolerance) and not after stop; track.create during playback does not stop it.
+# T-091 AC2: transport.get reports the null audio output (no system device in headless mode).
 add_test(NAME "T-016 transport RPC integration (AC1)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_transport.py"
                  $<TARGET_FILE:vibe-engine>)
@@ -102,3 +103,6 @@ add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_permissions.py"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-024 read-only RPC connections integration (AC1 AC3)" PROPERTIES TIMEOUT 120)
+
+# T-091: default audio output (AudioDeviceMode::system, null fallback, transport.get audioOutput).
+target_sources(vibe-tests PRIVATE unit/AudioOutputTests.cpp)

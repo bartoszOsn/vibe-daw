@@ -20,7 +20,16 @@ enum class AudioDeviceMode
     /** The real-time null device (vibe::audio::NullRealtimeAudioIODevice): no hardware, output discarded,
         transport runs at real-time rate. Used by `vibe-engine --headless` and playback tests. */
     nullRealtime,
+    /** The system's default audio output (desktop app, T-091): WASAPI shared mode ("Windows Audio") on Windows,
+        CoreAudio on macOS, ALSA on Linux; no inputs. If it cannot be opened the host falls back to the real-time
+        null device and reports why in EngineHost::audioDeviceFallbackReason(). Only this mode registers the
+        system audio device types; the other modes never touch audio hardware. */
+    system,
 };
+
+/** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
+    "CoreAudio" or "ALSA"). */
+[[nodiscard]] const char* defaultSystemAudioDeviceType() noexcept;
 
 /** Options for constructing an EngineHost. */
 struct EngineHostOptions
@@ -34,16 +43,21 @@ struct EngineHostOptions
 
     /** Audio device to open at construction. */
     AudioDeviceMode audioDevice = AudioDeviceMode::none;
-    /** Sample rate and buffer size for AudioDeviceMode::nullRealtime. */
+    /** Sample rate and buffer size for AudioDeviceMode::nullRealtime and the null fallback of
+        AudioDeviceMode::system (a system device uses its own defaults). */
     double sampleRate = 48000.0;
     int bufferSize = 256;
+    /** AudioDeviceMode::system: the device type to open; empty = defaultSystemAudioDeviceType(). Tests set an
+        unknown type to exercise the fallback. */
+    std::string systemDeviceType;
 };
 
 /**
     Owns the tracktion::Engine for the lifetime of the process (or of a test).
 
-    Headless behaviour: no system audio device is ever opened and no UI is shown, so the engine works on
-    machines without an audio device or display (CI, tests). Offline rendering (vibe::renderToWav) works
+    Headless behaviour (every mode except AudioDeviceMode::system): no system audio device type is registered,
+    so no system audio device is ever opened, and no UI is shown, so the engine works on machines without an
+    audio device or display (CI, tests). Offline rendering (vibe::renderToWav) works
     without a device. With AudioDeviceMode::nullRealtime the host registers the real-time null device type
     with Tracktion's DeviceManager and opens it (T-090), so TransportControl plays in real time.
     Tracktion finishes parts of the set-up asynchronously on the message thread (DeviceManager::prepareToStart
@@ -68,23 +82,40 @@ public:
 
     [[nodiscard]] tracktion::Engine& engine() noexcept { return *trackEngine; }
 
-    /** True when the engine never opens a system audio device. Always true for now. */
-    [[nodiscard]] bool isHeadless() const noexcept { return true; }
+    /** True when the engine never opens a system audio device (every mode except AudioDeviceMode::system). */
+    [[nodiscard]] bool isHeadless() const noexcept { return headless; }
 
+    /** The device opened at startup (the mode is chosen once, in the constructor): AudioDeviceMode::system for
+        a system device, nullRealtime for the null device (also after a system-device fallback), none if no
+        device was opened. It is not updated if the device later disappears (e.g. headphones unplugged); query
+        the AudioDeviceManager for the current device. */
     [[nodiscard]] AudioDeviceMode audioDeviceMode() const noexcept { return deviceMode; }
 
-    /** Why the requested audio device could not be opened; empty on success. */
+    /** Why no audio device could be opened at all (for AudioDeviceMode::system: not even the null fallback);
+        empty on success. */
     [[nodiscard]] const std::string& audioDeviceError() const noexcept { return deviceError; }
+
+    /** AudioDeviceMode::system only: why the system output could not be opened, so the host fell back to the
+        null device; empty if the system output is open. */
+    [[nodiscard]] const std::string& audioDeviceFallbackReason() const noexcept { return fallbackReason; }
 
     /** The open real-time null device (its overrun/callback counters are for T-051), or nullptr if none is
         open. Call on the message thread. */
     [[nodiscard]] audio::NullRealtimeAudioIODevice* nullAudioDevice() noexcept;
 
 private:
-    void openNullRealtimeDevice (double sampleRate, int bufferSize);
+    void openSystemDevice (const EngineHostOptions& options);
+    /** Registers the null device type and initialises Tracktion's DeviceManager (0 inputs, 2 outputs). */
+    void initialiseDeviceManager();
+    /** Opens the null device that initialiseDeviceManager() registered; sets deviceMode or deviceError. */
+    void openNullDevice (double sampleRate, int bufferSize);
+    /** Opens the default output of the given system device type; returns the reason on failure. */
+    [[nodiscard]] std::string openDefaultSystemOutput (const juce::String& typeName);
 
     std::unique_ptr<tracktion::Engine> trackEngine;
+    bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;
+    std::string fallbackReason;
 };
 } // namespace vibe

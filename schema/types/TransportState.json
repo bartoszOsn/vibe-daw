@@ -1,6 +1,6 @@
 {
   "title": "TransportState",
-  "description": "State of the transport (playback): play state, playhead position, tempo, time signature and loop. Returned by transport.get and every transport.* command.",
+  "description": "State of the transport (playback): play state, playhead position, tempo, time signature, loop and the audio output it plays through. Returned by transport.get and every transport.* command.",
   "type": "object",
   "properties": {
     "playing": {
@@ -30,8 +30,12 @@
     "loop": {
       "$ref": "Loop.json",
       "description": "Loop range and whether looping is on; same as project.get loop."
+    },
+    "audioOutput": {
+      "$ref": "AudioOutput.json",
+      "description": "The audio output device (read-only)."
     }
   },
-  "required": ["playing", "position", "positionSeconds", "tempoBpm", "timeSignature", "loop"],
+  "required": ["playing", "position", "positionSeconds", "tempoBpm", "timeSignature", "loop", "audioOutput"],
   "additionalProperties": false
 }
