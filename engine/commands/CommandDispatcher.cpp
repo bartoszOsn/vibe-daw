@@ -5,6 +5,7 @@
 #include "CoreCommands.h"
 #include "DeviceCommands.h"
 #include "ProjectFileCommands.h"
+#include "RenderCommands.h"
 #include "TrackCommands.h"
 #include "TransportCommands.h"
 
@@ -108,6 +109,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerClipEditCommands (*this);
     registerDeviceCommands (*this);
     registerTransportCommands (*this);
+    registerRenderCommands (*this); // T-089
 }
 
 CommandDispatcher::~CommandDispatcher()

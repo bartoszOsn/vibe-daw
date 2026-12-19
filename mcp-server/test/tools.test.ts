@@ -12,6 +12,7 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("clip.createMidi")).toBe("create_midi_clip");
     expect(toolNameForCommand("mixerChannel.list")).toBe("list_mixer_channels");
     expect(toolNameForCommand("analysis.list")).toBe("list_analysis");
+    expect(toolNameForCommand("project.render")).toBe("render_project"); // T-089
   });
 
   it("rejects command names that are not <noun>.<verb>", () => {

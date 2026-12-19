@@ -1,5 +1,6 @@
 // Integration tests: real headless engine + real MCP server process (dist/main.js) + SDK MCP client.
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { commandRegistry } from "@vibe-daw/schema";
@@ -164,6 +165,45 @@ describe("MCP server with --spawn-engine", () => {
       expect(tracks.map((t) => t.name)).toEqual(["MIDI 1"]);
     } finally {
       await session.close();
+    }
+  });
+});
+
+describe("T-089 render_project", () => {
+  it("T-089 AC4 render_project is listed as an MCP tool, writes a WAV and leaves the project unchanged", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-render-"));
+    try {
+      const { tools } = await session.client.listTools();
+      const tool = tools.find((t) => t.name === "render_project");
+      expect(tool, "render_project tool").toBeDefined();
+      expect(tool?.description).toBe(commandRegistry["project.render"].description);
+      expect(tool?.annotations?.readOnlyHint).toBe(false);
+
+      await call(session, "create_track", { kind: "midi" });
+      const before = await call(session, "get_project");
+      const path = join(dir, "mix.wav");
+      const result = (await call(session, "render_project", { path, start: 0, end: 4 })) as {
+        path: string;
+        lengthSamples: number;
+        sampleRate: number;
+        peakDb: number;
+      };
+      expect(result).toEqual({ path, lengthSamples: 96000, sampleRate: 48000, peakDb: -200 });
+      expect(statSync(path).size).toBeGreaterThan(96000 * 2 * 4);
+      expect(await call(session, "get_project")).toEqual(before);
+
+      const relative = (await session.client.callTool({
+        name: "render_project",
+        arguments: { path: "mix.wav" },
+      })) as CallToolResult;
+      expect(relative.isError).toBe(true);
+      expect(JSON.parse(textOf(relative))).toMatchObject({
+        error: { code: "invalid_params", data: { path: "params.path" } },
+      });
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

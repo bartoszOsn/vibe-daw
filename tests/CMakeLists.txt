@@ -26,6 +26,8 @@ target_sources(vibe-tests PRIVATE unit/TransportCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AppCoreTests.cpp)
 # T-017: device.addInstrument and the built-in synth (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceCommandsTests.cpp)
+# T-089: project.render (offline render command).
+target_sources(vibe-tests PRIVATE unit/RenderCommandsTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
@@ -78,3 +80,13 @@ add_test(NAME "T-016 transport RPC integration (AC1)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_transport.py"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-016 transport RPC integration (AC1)" PROPERTIES TIMEOUT 120)
+
+# T-089 AC1: project.render over RPC against `vibe-engine --headless` matches vibe::renderToWav of the same Edit.
+# vibe-render-reference opens the project the test saved and renders it with the library function directly.
+add_executable(vibe-render-reference tools/RenderReference.cpp)
+target_link_libraries(vibe-render-reference PRIVATE vibe::engine juce::juce_recommended_warning_flags)
+set_target_properties(vibe-render-reference PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+add_test(NAME "T-089 AC1 project.render over RPC matches renderToWav"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_render.py"
+                 $<TARGET_FILE:vibe-engine> $<TARGET_FILE:vibe-render-reference>)
+set_tests_properties("T-089 AC1 project.render over RPC matches renderToWav" PROPERTIES TIMEOUT 120)

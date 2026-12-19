@@ -1,0 +1,66 @@
+{
+  "name": "project.render",
+  "description": "Render the master output offline (faster than real time) to a 32-bit float stereo WAV file and return its length and peak level. The range is in beats (quarter notes): by default the whole song (0 to the end of the last clip; an empty project has no song and returns invalid_params, so pass start/end instead), `range: \"loop\"` renders the arrangement loop range (also when looping is off), and `start` + `end` render a custom range (omit `range` then). The file is written atomically (temporary file in the same folder, then renamed); an existing file at `path` is replaced; on any error nothing is written. Like an export, rendering stops playback. Not undoable; the project and its undo history are unchanged.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of the WAV file to write, ending in .wav, e.g. /home/me/renders/mix.wav. `~` is not expanded; on Windows use X:\\... or a UNC path. The folder must exist (io_error with data.path = the folder otherwise); an existing folder at this path is refused (invalid_params).",
+        "type": "string"
+      },
+      "range": {
+        "title": "RenderRange",
+        "description": "Which part of the arrangement to render: \"song\" (default; 0 to the end of the last clip) or \"loop\" (the transport loop range). Not allowed together with start/end.",
+        "enum": ["song", "loop"]
+      },
+      "start": {
+        "description": "Custom range start in beats (quarter notes) from the song start; requires `end`.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 16]
+      },
+      "end": {
+        "description": "Custom range end in beats (quarter notes), greater than `start`; requires `start`.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [4, 32]
+      },
+      "sampleRate": {
+        "description": "Sample rate of the file in Hz: 44100 or 48000. Default 48000.",
+        "type": "integer",
+        "minimum": 44100,
+        "maximum": 48000,
+        "examples": [48000, 44100]
+      }
+    },
+    "required": ["path"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of the WAV file that was written.",
+        "type": "string"
+      },
+      "lengthSamples": {
+        "description": "Length of the file in sample frames (per channel): round((end - start) in seconds * sampleRate).",
+        "type": "integer",
+        "minimum": 1
+      },
+      "sampleRate": {
+        "description": "Sample rate of the file in Hz.",
+        "type": "integer"
+      },
+      "peakDb": {
+        "description": "Highest absolute sample value of both channels in dBFS (0 = full scale; can be above 0 because the file is floating point). Silence reports -200.",
+        "type": "number"
+      }
+    },
+    "required": ["path", "lengthSamples", "sampleRate", "peakDb"],
+    "additionalProperties": false
+  }
+}

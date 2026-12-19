@@ -424,16 +424,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: `tests/ai/README.md` documents how to run scenarios locally (file inspection)
 
 ### T-089: Offline project render command
-- Status: in_progress
+- Status: done
 - Depends: T-006, T-007, T-016
 - Attempts: 0/3
 - Milestone: M1
 - Description: Command `project.render {path, range?: song|loop|{start, end}, sampleRate?: 44100|48000}` rendering the master offline (ADR-012 `renderToWav`) to a 32-bit float stereo WAV at an absolute caller-chosen path; returns `{path, lengthSamples, sampleRate, peakDb}`. Range defaults to `song` (0 to end of the last clip); `loop` uses the T-016 loop range; ranges in beats. Not undoable, `mutates: true` (writes a file at a caller-chosen path, ADR-021 `mutates` rule), `mcp: true`. Used by the scripted MCP scenarios (T-036, T-057), T-072 and later by `export.audio` (T-083).
 - Acceptance:
-  - [ ] AC1: Rendering a one-note synth project via RPC writes a WAV identical (within 1e-6 per sample) to `vibe::renderToWav` of the same edit (integration test)
-  - [ ] AC2: Range `{start: 0, end: 4}` at 120 BPM / 48 kHz yields exactly 96000 samples ±1; range `loop` yields the loop length ±1 sample (Catch2)
-  - [ ] AC3: A relative path, a path in a missing directory or an existing directory returns a structured error (`invalid_params` / `io_error` with data.path) and writes nothing (Catch2)
-  - [ ] AC4: `project.get` and the undo history are unchanged after a render, and the command is listed as an MCP tool (Catch2 + Vitest)
+  - [x] AC1: Rendering a one-note synth project via RPC writes a WAV identical (within 1e-6 per sample) to `vibe::renderToWav` of the same edit (integration test)
+  - [x] AC2: Range `{start: 0, end: 4}` at 120 BPM / 48 kHz yields exactly 96000 samples ±1; range `loop` yields the loop length ±1 sample (Catch2)
+  - [x] AC3: A relative path, a path in a missing directory or an existing directory returns a structured error (`invalid_params` / `io_error` with data.path) and writes nothing (Catch2)
+  - [x] AC4: `project.get` and the undo history are unchanged after a render, and the command is listed as an MCP tool (Catch2 + Vitest)
 
 ### T-090: Real-time null audio device for headless playback
 - Status: done

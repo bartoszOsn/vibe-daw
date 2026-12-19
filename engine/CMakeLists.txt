@@ -36,6 +36,9 @@ target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandS
 # T-017: built-in synth and device commands.
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp commands/DeviceCommands.cpp)
 
+# T-089: offline project render command (project.render).
+target_sources(vibe_engine_lib PRIVATE commands/RenderCommands.cpp)
+
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
                          "${CMAKE_CURRENT_BINARY_DIR}/generated")
