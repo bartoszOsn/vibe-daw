@@ -5,9 +5,11 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
+#include "vibe/model/AudioPeaks.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -20,6 +22,10 @@ namespace sc = vibe::schema::commands;
 using namespace clip_support;
 
 const std::string filePathParam = "params.filePath";
+
+/** clip.getPeaks limits: pointsPerBeat in (0, maxPointsPerBeat], at most maxPeakPoints buckets per call. */
+constexpr double maxPointsPerBeat = 1024.0;
+constexpr std::int64_t maxPeakPoints = 65536;
 
 /** Maps an audio file failure: missing file -> not_found and I/O -> io_error (data.path = the file system path);
     unsupported content -> invalid_params (data.path = the parameter, dispatcher convention). */
@@ -157,6 +163,37 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
 
             model::setOffset (clip, params.offset, newLength);
             return schema::ClipSetOffsetResult{model::toSchemaClip (clip)};
+        });
+
+    // T-023: waveform peaks (query). The file is read once into the engine's in-memory peak cache.
+    dispatcher.registerHandler<sc::ClipGetPeaks> (
+        [] (CommandContext& context, const schema::ClipGetPeaksParams& params)
+        {
+            auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            if (!(params.pointsPerBeat > 0.0 && params.pointsPerBeat <= maxPointsPerBeat))
+                throw invalidParam ("params.pointsPerBeat", "must be greater than 0 and at most 1024");
+
+            const auto points = model::peakPointCount (model::toSchemaClip (clip).length, params.pointsPerBeat);
+            if (points > maxPeakPoints)
+                throw invalidParam ("params.pointsPerBeat", "the clip would have " + std::to_string (points) +
+                                                                " points, more than " + std::to_string (maxPeakPoints) +
+                                                                "; use a smaller pointsPerBeat");
+
+            const auto file = clip.getAudioFile().getFile();
+            auto cached = context.peakCache().get (file);
+            if (const auto* failure = std::get_if<model::AudioFileFailure> (&cached))
+                throw CommandFailure (ErrorCode::ioError, "Cannot read the clip's audio file: " + failure->message,
+                                      nlohmann::json{{"path", failure->path}});
+            const auto& summary = *std::get<std::shared_ptr<const model::PeakSummary>> (cached);
+
+            const auto peaks = model::clipPeaks (clip, summary, params.pointsPerBeat, points);
+            schema::ClipGetPeaksResult result;
+            result.clipId = params.clipId;
+            result.pointsPerBeat = params.pointsPerBeat;
+            result.points = peaks.points;
+            for (std::size_t ch = 0; ch < peaks.minima.size(); ++ch)
+                result.channels.push_back (schema::PeakChannel{peaks.minima[ch], peaks.maxima[ch]});
+            return result;
         });
 }
 } // namespace vibe::commands

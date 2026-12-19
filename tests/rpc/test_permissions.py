@@ -11,8 +11,11 @@ Usage: test_permissions.py <path-to-vibe-engine> [unittest args]
 from __future__ import annotations
 
 import json
+import struct
 import sys
+import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,8 +62,20 @@ class PermissionTests(unittest.TestCase):
         message = client.recv_json()
         self.assertEqual(message.get("method"), "project.changed", message)
 
+    def write_wav(self) -> str:
+        """0.5 s of a 48 kHz mono 16-bit square wave (standard library only); removed after the test."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "square.wav"
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(48000)
+            out.writeframes(b"".join(struct.pack("<h", 16000 if (i // 24) % 2 == 0 else -16000) for i in range(24000)))
+        return str(path)
+
     def make_project(self, full: WebSocketClient) -> dict:
-        """A project with a MIDI track, a clip and a note; returns ids for query params."""
+        """A project with a MIDI track, a clip and a note, and an audio clip (T-023); returns ids for query params."""
         self.result(full, "project.new")
         self.drain_changed(full)
         track = self.result(full, "track.create", {"kind": "midi", "name": "Lead"})
@@ -69,10 +84,20 @@ class PermissionTests(unittest.TestCase):
         self.drain_changed(full)
         self.result(full, "notes.add", {"clipId": clip["clip"]["id"], "notes": [{"pitch": 60, "start": 0, "length": 1}]})
         self.drain_changed(full)
-        return {"trackId": track["track"]["id"], "clipId": clip["clip"]["id"]}
+        audio = self.result(full, "track.create", {"kind": "audio"})
+        self.drain_changed(full)
+        audio_clip = self.result(
+            full, "clip.importAudio", {"trackId": audio["track"]["id"], "filePath": self.write_wav(), "start": 0}
+        )
+        self.drain_changed(full)
+        return {"trackId": track["track"]["id"], "clipId": clip["clip"]["id"], "audioClipId": audio_clip["clip"]["id"]}
 
     def query_params(self, method: str, ids: dict) -> dict:
-        return {"clipId": ids["clipId"]} if method == "notes.list" else {}
+        if method == "notes.list":
+            return {"clipId": ids["clipId"]}
+        if method == "clip.getPeaks":
+            return {"clipId": ids["audioClipId"], "pointsPerBeat": 4}
+        return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:
         full = self.connect()
@@ -110,7 +135,7 @@ class PermissionTests(unittest.TestCase):
         read = self.connect("/?access=read")
 
         queries = [c["name"] for c in schema_commands() if not c["mutates"]]
-        for method in ("project.get", "track.list", "transport.get", "notes.list"):
+        for method in ("project.get", "track.list", "transport.get", "notes.list", "clip.getPeaks"):
             self.assertIn(method, queries)
         for method in queries:
             with self.subTest(method=method):

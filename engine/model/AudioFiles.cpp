@@ -107,6 +107,11 @@ std::variant<AudioFileInfo, AudioFileFailure> probeAudioFile (const juce::File& 
     return info;
 }
 
+std::unique_ptr<juce::AudioFormatReader> createAudioFileReader (const juce::File& file)
+{
+    return openReader (file).first;
+}
+
 bool isStoreFileName (const juce::String& name)
 {
     const auto stem = name.upToFirstOccurrenceOf (".", false, false);

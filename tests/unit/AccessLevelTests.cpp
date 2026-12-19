@@ -1,6 +1,7 @@
 // T-024: engine-enforced access levels (full / read) in the dispatcher, the JSON-RPC layer and the
 // connection policy. The end-to-end check over WebSocket is tests/rpc/test_permissions.py.
 
+#include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/rpc/ConnectionPolicy.h"
@@ -32,8 +33,16 @@ json call (CommandDispatcher& dispatcher, std::string_view method, const json& p
     return result.value();
 }
 
-/** A project with a MIDI track, a clip and a note, so every query has something to report. */
-std::string makeProject (CommandDispatcher& dispatcher)
+/** Clip ids of the project makeProject() builds. */
+struct ProjectIds
+{
+    std::string midiClip;
+    std::string audioClip;
+};
+
+/** A project with a MIDI track, a clip and a note, and an audio track with a clip (T-023), so every query has
+    something to report. */
+ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEngine& testEngine)
 {
     call (dispatcher, "project.new");
     const auto track = call (dispatcher, "track.create", json{{"kind", "midi"}});
@@ -45,14 +54,26 @@ std::string makeProject (CommandDispatcher& dispatcher)
           json{{"clipId", clip.at ("clip").at ("id")},
                {"notes", json::array ({json{{"pitch", 60}, {"start", 0}, {"length", 1}, {"velocity", 100}}})}});
     vibe::test::pumpMessageLoop();
-    return clip.at ("clip").at ("id").get<std::string>();
+
+    const auto audioTrack = call (dispatcher, "track.create", json{{"kind", "audio"}});
+    vibe::test::pumpMessageLoop();
+    const auto wav = testEngine.tempDir().file ("access-sine.wav");
+    REQUIRE (vibe::test::writeSineWav (wav));
+    const auto audioClip = call (dispatcher, "clip.importAudio",
+                                 json{{"trackId", audioTrack.at ("track").at ("id")},
+                                      {"filePath", wav.getFullPathName().toStdString()},
+                                      {"start", 0}});
+    vibe::test::pumpMessageLoop();
+    return {clip.at ("clip").at ("id").get<std::string>(), audioClip.at ("clip").at ("id").get<std::string>()};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
-json queryParams (const std::string& method, const std::string& clipId)
+json queryParams (const std::string& method, const ProjectIds& ids)
 {
     if (method == "notes.list")
-        return json{{"clipId", clipId}};
+        return json{{"clipId", ids.midiClip}};
+    if (method == "clip.getPeaks")
+        return json{{"clipId", ids.audioClip}, {"pointsPerBeat", 4}};
     return json::object();
 }
 } // namespace
@@ -61,7 +82,7 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
 {
     // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
-    const std::set<std::string> queries{"notes.list", "project.get", "track.list", "transport.get"};
+    const std::set<std::string> queries{"clip.getPeaks", "notes.list", "project.get", "track.list", "transport.get"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {
@@ -76,7 +97,7 @@ TEST_CASE ("T-024 AC1 read access: every mutates:true schema command returns per
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    const auto clipId = makeProject (dispatcher);
+    const auto ids = makeProject (dispatcher, testEngine);
     const auto before = call (dispatcher, "project.get").dump();
 
     int refused = 0;
@@ -87,7 +108,7 @@ TEST_CASE ("T-024 AC1 read access: every mutates:true schema command returns per
         const std::string method (info.name);
 
         // Both empty params and params that would be valid for a full connection are refused.
-        for (const auto& params : {json::object(), queryParams (method, clipId)})
+        for (const auto& params : {json::object(), queryParams (method, ids)})
         {
             const auto result = dispatcher.dispatch (method, params, AccessLevel::read);
             INFO (method << " -> " << result.toJson().dump());
@@ -107,7 +128,7 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    const auto clipId = makeProject (dispatcher);
+    const auto ids = makeProject (dispatcher, testEngine);
 
     int queries = 0;
     for (const auto& info : vibe::schema::commandRegistry)
@@ -115,8 +136,8 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
         if (info.mutates)
             continue;
         const std::string method (info.name);
-        const auto full = call (dispatcher, method, queryParams (method, clipId));
-        const auto read = call (dispatcher, method, queryParams (method, clipId), AccessLevel::read);
+        const auto full = call (dispatcher, method, queryParams (method, ids));
+        const auto read = call (dispatcher, method, queryParams (method, ids), AccessLevel::read);
         if (method != "transport.get") // positionSeconds may move with the real-time device
             CHECK (read == full);
         ++queries;

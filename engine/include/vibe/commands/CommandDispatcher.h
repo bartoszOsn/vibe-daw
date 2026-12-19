@@ -2,6 +2,7 @@
 
 #include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/CommandResult.h"
+#include "vibe/model/AudioPeaks.h"
 #include "vibe/model/Project.h"
 #include "vibe/schema/Commands.h"
 
@@ -14,7 +15,7 @@
 
 namespace vibe::commands
 {
-/** State shared by command handlers: the engine and the open project (if any). */
+/** State shared by command handlers: the engine, the open project (if any) and engine-owned caches. */
 class CommandContext final
 {
 public:
@@ -34,9 +35,13 @@ public:
     /** Replaces (and destroys) the open project. */
     void setProject (std::unique_ptr<model::Project> newProject);
 
+    /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
+    [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
+    model::AudioPeakCache peaks;
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */

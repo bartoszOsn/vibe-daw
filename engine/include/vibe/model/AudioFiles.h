@@ -6,6 +6,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -66,6 +67,9 @@ struct AudioFileFailure
 
 /** Reads the header of `file` with JUCE's WAV, AIFF and FLAC readers (format detected from the content). */
 [[nodiscard]] std::variant<AudioFileInfo, AudioFileFailure> probeAudioFile (const juce::File& file);
+
+/** Opens `file` with JUCE's WAV, AIFF or FLAC reader (format detected from the content), or nullptr. */
+[[nodiscard]] std::unique_ptr<juce::AudioFormatReader> createAudioFileReader (const juce::File& file);
 
 /** A file in the store. */
 struct StoredAudioFile

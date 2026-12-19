@@ -259,15 +259,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Each new command is undoable (Catch2)
 
 ### T-023: Audio waveform peaks query
-- Status: in_progress
+- Status: done
 - Depends: T-021
 - Attempts: 0/3
 - Milestone: M1
 - Description: Query command `clip.getPeaks {clipId, pointsPerBeat}` returning per-channel min/max pairs for drawing waveforms (cached per audio file in an engine-owned cache, which does not count as writing files under the ADR-021 `mutates` rule). Not undoable, `mutates: false`.
 - Acceptance:
-  - [ ] AC1: For a full-scale square-wave file the peaks are ±1.0 ± 0.01 in every bucket; for a silent file all 0 (Catch2)
-  - [ ] AC2: The number of points equals ceil(clip length in beats × pointsPerBeat) and respects clip offset and gain (Catch2)
-  - [ ] AC3: A second call for the same file does not re-read it (cache hit counter in a Catch2 test)
+  - [x] AC1: For a full-scale square-wave file the peaks are ±1.0 ± 0.01 in every bucket; for a silent file all 0 (Catch2)
+  - [x] AC2: The number of points equals ceil(clip length in beats × pointsPerBeat) and respects clip offset and gain (Catch2)
+  - [x] AC3: A second call for the same file does not re-read it (cache hit counter in a Catch2 test)
 
 ### T-024: Engine-enforced permission levels
 - Status: done
