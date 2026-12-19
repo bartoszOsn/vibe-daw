@@ -4,10 +4,12 @@
 #include "support/TestEngine.h"
 #include "vibe/app/AppOptions.h"
 #include "vibe/app/UiResources.h"
+#include "vibe/app/WindowBounds.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <string>
 
 using namespace vibe::app;
@@ -188,4 +190,133 @@ TEST_CASE ("T-012 app locates the bundled UI and builds the start URL with the e
            "https://juce.backend/index.html?engine=ws%3A%2F%2F127.0.0.1%3A51234");
     CHECK (uiStartUrl ("juce://juce.backend/", 7653) ==
            "juce://juce.backend/index.html?engine=ws%3A%2F%2F127.0.0.1%3A7653");
+}
+
+namespace
+{
+enum class TaskbarEdge
+{
+    bottom,
+    top,
+    left
+};
+
+/** Logical work area (juce::Displays userArea) of a display at `origin`: the physical size divided by the
+    scale, minus a taskbar of 48 physical pixels (Windows default) on one edge. */
+WindowRect logicalWorkArea (int physicalWidth, int physicalHeight, double scale, TaskbarEdge edge = TaskbarEdge::bottom,
+                            int originX = 0, int originY = 0)
+{
+    const auto width = static_cast<int> (std::floor (physicalWidth / scale));
+    const auto height = static_cast<int> (std::floor (physicalHeight / scale));
+    const auto taskbar = static_cast<int> (std::ceil (48 / scale));
+    switch (edge)
+    {
+    case TaskbarEdge::top:
+        return {originX, originY + taskbar, width, height - taskbar};
+    case TaskbarEdge::left:
+        return {originX + taskbar, originY, width - taskbar, height};
+    case TaskbarEdge::bottom:
+        break;
+    }
+    return {originX, originY, width, height - taskbar};
+}
+} // namespace
+
+TEST_CASE ("T-093 AC1 initial window bounds lie inside the work area with the title bar visible", "[app]")
+{
+    struct Display
+    {
+        int width;
+        int height;
+    };
+    const Display displays[] = {{1280, 720}, {1366, 768}, {1920, 1080}, {3840, 2160}};
+    const double scales[] = {1.0, 1.25, 1.5, 2.0};
+    // The estimate used before the window exists, a typical real Windows 11 frame, and no frame (macOS/Linux
+    // window managers that report none).
+    const WindowFrame frames[] = {estimatedNativeFrame, WindowFrame{31, 8, 8, 8}, WindowFrame{}};
+    const TaskbarEdge edges[] = {TaskbarEdge::bottom, TaskbarEdge::top, TaskbarEdge::left};
+
+    for (const auto& display : displays)
+        for (const auto scale : scales)
+            for (const auto& frame : frames)
+                for (const auto edge : edges)
+                    for (const auto originX : {0, -1920})
+                    {
+                        const auto workArea = logicalWorkArea (display.width, display.height, scale, edge, originX);
+                        const auto bounds = computeInitialWindowBounds (workArea, preferredWindowSize,
+                                                                        minimumWindowSize, frame, defaultWindowMargin);
+                        INFO ("display " << display.width << "x" << display.height << " @" << scale << " work area "
+                                         << describe (workArea) << " frame top " << frame.top << " -> client "
+                                         << describe (bounds.client) << " outer " << describe (bounds.outer));
+
+                        // Fully inside: the whole window including its native frame.
+                        CHECK (workArea.contains (bounds.outer));
+                        CHECK (bounds.outer == frame.expand (bounds.client));
+                        // Title bar visible: the top edge of the frame is on screen, below the work area's top.
+                        CHECK (bounds.outer.y >= workArea.y);
+                        CHECK (bounds.client.y - frame.top >= workArea.y);
+                        CHECK (bounds.outer.x >= workArea.x);
+                        // Centred (within one pixel of rounding).
+                        CHECK (std::abs ((bounds.outer.x - workArea.x) - (workArea.right() - bounds.outer.right())) <=
+                               1);
+                        CHECK (std::abs ((bounds.outer.y - workArea.y) - (workArea.bottom() - bounds.outer.bottom())) <=
+                               1);
+                        // Never larger than preferred; the minimum (resize limit) never exceeds the window.
+                        CHECK (bounds.client.width >= 1);
+                        CHECK (bounds.client.height >= 1);
+                        CHECK (bounds.client.width <= preferredWindowSize.width);
+                        CHECK (bounds.client.height <= preferredWindowSize.height);
+                        CHECK (bounds.minimumClient.width <= bounds.client.width);
+                        CHECK (bounds.minimumClient.height <= bounds.client.height);
+                    }
+}
+
+TEST_CASE ("T-093 AC1 preferred size when it fits, shrunk to the work area otherwise", "[app]")
+{
+    SECTION ("1920x1080 at 100 %: preferred 1280x800, centred with the frame")
+    {
+        const WindowRect workArea{0, 0, 1920, 1032};
+        const auto bounds = computeInitialWindowBounds (workArea, {1280, 800}, {800, 500}, {31, 8, 8, 8}, 16);
+        CHECK (bounds.client == WindowRect{320, 127, 1280, 800});
+        CHECK (bounds.outer == WindowRect{312, 96, 1296, 839});
+        CHECK (bounds.minimumClient == WindowSize{800, 500});
+    }
+
+    SECTION ("1920x1080 at 150 % (the PM's case): height shrinks to fit, margin kept")
+    {
+        const WindowRect workArea{0, 0, 1280, 688};
+        const auto bounds = computeInitialWindowBounds (workArea, {1280, 800}, {800, 500}, {31, 8, 8, 8}, 16);
+        CHECK (bounds.outer == WindowRect{16, 16, 1248, 656});
+        CHECK (bounds.client == WindowRect{24, 47, 1232, 617});
+        CHECK (bounds.minimumClient == WindowSize{800, 500});
+    }
+
+    SECTION ("tiny work area: margin and minimum shrink, still inside")
+    {
+        const WindowRect workArea{100, 50, 600, 400};
+        const auto bounds = computeInitialWindowBounds (workArea, {1280, 800}, {800, 500}, {40, 8, 8, 8}, 16);
+        CHECK (bounds.outer == WindowRect{100, 50, 600, 400});
+        CHECK (bounds.client == WindowRect{108, 90, 584, 352});
+        CHECK (bounds.minimumClient == WindowSize{584, 352});
+    }
+
+    SECTION ("work area on a secondary display at negative coordinates")
+    {
+        const WindowRect workArea{-2560, -200, 2560, 1400};
+        const auto bounds = computeInitialWindowBounds (workArea, {1280, 800}, {800, 500}, {}, 16);
+        CHECK (bounds.client == WindowRect{-1920, 100, 1280, 800});
+        CHECK (workArea.contains (bounds.outer));
+    }
+}
+
+TEST_CASE ("T-093 AC2 window placement check and log format", "[app]")
+{
+    const WindowRect workArea{0, 0, 1024, 728};
+    CHECK (workArea.contains ({0, 0, 1024, 728}));
+    CHECK (workArea.contains ({10, 10, 100, 100}));
+    CHECK_FALSE (workArea.contains ({-1, 10, 100, 100}));
+    CHECK_FALSE (workArea.contains ({10, -31, 100, 100}));
+    CHECK_FALSE (workArea.contains ({0, 0, 1025, 728}));
+    CHECK_FALSE (workArea.contains ({0, 0, 1024, 729}));
+    CHECK (describe ({-8, 12, 1296, 839}) == "-8,12,1296,839");
 }

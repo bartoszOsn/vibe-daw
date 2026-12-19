@@ -173,7 +173,9 @@ jobs:
 
       # T-012 AC2: the app opens its window, loads the UI in WebView2 and exits 0 once the UI has received
       # project.get from the in-process engine over the WebSocket bridge (exit 1 after 60 s otherwise).
-      - name: Desktop app smoke test (T-012 AC2)
+      # T-093 AC2: it also logs "VibeDAW: window bounds x,y,w,h work area x,y,w,h" (native frame included) and
+      # exits 1 if the window does not lie inside the display's work area.
+      - name: Desktop app smoke test (T-012 AC2, T-093 AC2)
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash

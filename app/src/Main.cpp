@@ -11,6 +11,7 @@
 #include "vibe/EngineInfo.h"
 #include "vibe/app/AppOptions.h"
 #include "vibe/app/UiResources.h"
+#include "vibe/app/WindowBounds.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/rpc/RpcServer.h"
 
@@ -97,6 +98,38 @@ public:
     }
 };
 
+WindowRect toWindowRect (const juce::Rectangle<int>& r)
+{
+    return {r.getX(), r.getY(), r.getWidth(), r.getHeight()};
+}
+
+juce::Rectangle<int> toJuce (const WindowRect& r)
+{
+    return {r.x, r.y, r.width, r.height};
+}
+
+/** Where the main window is and the work area of the display it is on, all in logical pixels. */
+struct WindowPlacement
+{
+    WindowRect outer; // client + native frame
+    WindowRect workArea;
+    std::optional<WindowFrame> frame; // missing while the window manager has not reported it (Linux)
+
+    [[nodiscard]] bool fits() const { return workArea.contains (outer); }
+
+    [[nodiscard]] juce::String describe() const
+    {
+        auto text = "window bounds " + juce::String (vibe::app::describe (outer)) + " work area " +
+                    juce::String (vibe::app::describe (workArea));
+        if (frame.has_value())
+            text << " (native frame top " << frame->top << " left " << frame->left << " bottom " << frame->bottom
+                 << " right " << frame->right << ")";
+        else
+            text << " (native frame not reported)";
+        return text;
+    }
+};
+
 class MainWindow final : public juce::DocumentWindow
 {
 public:
@@ -106,12 +139,57 @@ public:
         setUsingNativeTitleBar (true);
         setContentOwned (content.release(), false);
         setResizable (true, true);
-        setResizeLimits (800, 500, 10000, 10000);
-        centreWithSize (1280, 800);
+
+        // T-093: fit the window (native frame included) into the work area of the primary display. The native
+        // frame is only known once the window exists, so place it with an estimate first and correct it after.
+        placeOnScreen (estimatedNativeFrame);
         setVisible (true);
+        if (const auto frame = nativeFrame(); frame.has_value() && *frame != estimatedNativeFrame)
+            placeOnScreen (*frame);
     }
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+
+    /** The window's current bounds and the work area of the display it is on. */
+    [[nodiscard]] WindowPlacement placement() const
+    {
+        WindowPlacement result;
+        result.frame = nativeFrame();
+        const auto client = toWindowRect (getScreenBounds());
+        result.outer = result.frame.value_or (WindowFrame{}).expand (client);
+        const auto& displays = juce::Desktop::getInstance().getDisplays();
+        if (const auto* display = displays.getDisplayForRect (toJuce (result.outer)))
+            result.workArea = toWindowRect (display->userArea);
+        return result;
+    }
+
+private:
+    [[nodiscard]] std::optional<WindowFrame> nativeFrame() const
+    {
+        if (auto* peer = getPeer())
+            if (const auto frame = peer->getFrameSizeIfPresent())
+                return WindowFrame{frame->getTop(), frame->getLeft(), frame->getBottom(), frame->getRight()};
+        return std::nullopt;
+    }
+
+    void placeOnScreen (const WindowFrame& frame)
+    {
+        const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        if (display == nullptr)
+        {
+            setResizeLimits (minimumWindowSize.width, minimumWindowSize.height, 10000, 10000);
+            centreWithSize (preferredWindowSize.width, preferredWindowSize.height);
+            return;
+        }
+
+        // userArea is in logical (DPI-scaled) pixels and excludes the taskbar / menu bar, like component bounds.
+        const auto bounds = computeInitialWindowBounds (toWindowRect (display->userArea), preferredWindowSize,
+                                                        minimumWindowSize, frame, defaultWindowMargin);
+        // Limits first, so they never force the window larger than the work area.
+        setResizeLimits (bounds.minimumClient.width, bounds.minimumClient.height, 10000, 10000);
+        // With a native title bar the component bounds are the client area; the OS adds the frame outside.
+        setBounds (toJuce (bounds.client));
+    }
 };
 
 class VibeApplication final : public juce::JUCEApplication, private juce::Timer
@@ -169,6 +247,7 @@ public:
         }
 
         window = std::make_unique<MainWindow> (getApplicationName(), createBrowser());
+        log (window->placement().describe());
         log ("engine RPC server on ws://127.0.0.1:" + juce::String (server->port()) + ", UI from " +
              uiDirectory.getFullPathName());
     }
@@ -287,6 +366,19 @@ private:
                 if (clients == 0)
                 {
                     fail ("smoke test: the UI reported a project but no RPC client is connected");
+                    return;
+                }
+                // T-093 AC2: the window (native frame included) must lie inside the display's work area.
+                if (window == nullptr)
+                {
+                    fail ("smoke test: no main window");
+                    return;
+                }
+                const auto placement = window->placement();
+                log (placement.describe());
+                if (!placement.fits())
+                {
+                    fail ("smoke test: the window does not fit inside the work area: " + placement.describe());
                     return;
                 }
                 log ("smoke test passed");
