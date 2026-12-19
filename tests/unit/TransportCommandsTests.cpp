@@ -10,6 +10,7 @@
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
 #include "vibe/analysis/OfflineRender.h"
+#include "vibe/audio/NullAudioDevice.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Project.h"
@@ -25,6 +26,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -223,20 +225,21 @@ void checkRenderDuringPlayback (CommandDispatcher& dispatcher, const vibe::test:
 class RealtimeTestEngine final
 {
 public:
-    RealtimeTestEngine()
-        : host (makeOptions (settings))
+    explicit RealtimeTestEngine (int bufferSize = vibe::audio::defaultNullBufferSize)
+        : host (makeOptions (settings, bufferSize))
     {
     }
 
     [[nodiscard]] vibe::EngineHost& engineHost() noexcept { return host; }
 
 private:
-    static vibe::EngineHostOptions makeOptions (const vibe::test::TempDir& dir)
+    static vibe::EngineHostOptions makeOptions (const vibe::test::TempDir& dir, int bufferSize)
     {
         vibe::EngineHostOptions options;
         options.applicationName = "VibeDAWTests";
         options.settingsDirectory = dir.path();
         options.audioDevice = vibe::AudioDeviceMode::nullRealtime;
+        options.bufferSize = bufferSize;
         return options;
     }
 
@@ -513,6 +516,83 @@ TEST_CASE ("T-016 AC1 on the real-time null device the position advances while p
         pumpFor (0.3);
         CHECK (call (dispatcher, "transport.get").at ("position").get<double>() > stoppedAt);
         call (dispatcher, "transport.stop");
+    }
+}
+
+// Regression (CI flake, ci-fix7): transport.get read 3.605333 beats 0.5 s after transport.stop had returned
+// 3.594667, one 256-sample block at 48 kHz later. The play head was frozen by TransportControl::stop() one block
+// after the position PlaybackController had read before stopping; when Tracktion's stored position already
+// equalled that earlier read, setPosition() changed nothing and Tracktion's transport timer later copied the play
+// head's (one block later) position into the transport position.
+TEST_CASE ("T-016 AC1 after transport.stop the position stays exactly where transport.stop reported it",
+           "[commands][transport][realtime]")
+{
+    RealtimeTestEngine testEngine;
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    {
+        CommandDispatcher dispatcher (testEngine.engineHost().engine());
+        call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+
+        for (int i = 0; i < 10; ++i)
+        {
+            INFO ("iteration " << i);
+            REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+            pumpFor (0.05 + 0.0137 * i); // stop at varying phases of the audio block and Tracktion's timer
+            const auto stopped = call (dispatcher, "transport.stop");
+            REQUIRE (stopped.at ("playing") == false);
+
+            // Longer than Tracktion's 200 ms hold-off after setPosition() plus a few of its timer ticks.
+            const auto end = Clock::now() + std::chrono::milliseconds (350);
+            while (Clock::now() < end)
+            {
+                pumpMessageLoop (20);
+                const auto state = call (dispatcher, "transport.get");
+                CHECK (state.at ("playing") == false);
+                CHECK (state.at ("position") == stopped.at ("position"));
+            }
+        }
+    }
+}
+
+TEST_CASE ("T-016 AC1 after transport.stop the play head and the transport position agree (short audio blocks)",
+           "[commands][transport][realtime]")
+{
+    // 32-sample blocks (0.67 ms) make it likely that the audio thread starts a block while transport.stop runs.
+    RealtimeTestEngine testEngine (32);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    {
+        CommandDispatcher dispatcher (testEngine.engineHost().engine());
+        call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+        auto& transport = dispatcher.context().requireProject().edit().getTransport();
+
+        int mismatches = 0;
+        std::ostringstream log;
+        constexpr int iterations = 60;
+        for (int i = 0; i < iterations; ++i)
+        {
+            REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+            pumpFor (0.02 + 0.0011 * i);
+            const auto stopped = call (dispatcher, "transport.stop");
+            REQUIRE (stopped.at ("playing") == false);
+
+            // Right after stop: the stopped play head, Tracktion's stored position and the reported position are
+            // the same, so nothing (Tracktion's transport timer, a pending play-head jump) can move it later.
+            auto* context = transport.getCurrentPlaybackContext();
+            REQUIRE (context != nullptr);
+            const auto playHead = context->getPosition();
+            const auto stored = transport.getPosition();
+            const auto pending = context->getPendingPositionChange();
+            const auto reported = tracktion::TimePosition::fromSeconds (stopped.at ("positionSeconds").get<double>());
+            if (playHead != stored || reported != stored || (pending && *pending != stored))
+            {
+                ++mismatches;
+                log << "iteration " << i << ": play head " << playHead.inSeconds() << " s, stored "
+                    << stored.inSeconds() << " s, reported " << reported.inSeconds() << " s, pending "
+                    << (pending ? pending->inSeconds() : -1.0) << " s\n";
+            }
+        }
+        INFO (log.str());
+        CHECK (mismatches == 0);
     }
 }
 

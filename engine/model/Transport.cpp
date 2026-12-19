@@ -314,10 +314,26 @@ void PlaybackController::stop()
     if (!transport.isPlaying())
         return;
 
-    // TransportControl's stored position trails the play head by up to one of its timer ticks; keep the
-    // exact position where playback stopped.
-    const auto stoppedAt = playheadTime (edit);
+    // Stop first, then read where the play head stopped. TransportControl::stop() freezes the play head at the
+    // position of the block the audio thread is in at that moment, which can be a block later than any position
+    // read before stopping. Tracktion's transport timer later copies the (frozen) play-head position into the
+    // stored position, so the stored position must be exactly the frozen one: otherwise transport.get would
+    // report a position one block later than transport.stop did, ~200 ms after the stop.
+    const auto positionBeforeStop = playheadTime (edit);
     transport.stop (false, false);
+
+    // The play head stays put now (its speed is 0) until something moves it. Without a play head (no playback
+    // context) nothing copies a play-head position, and the last read is the best we have.
+    const auto stoppedAt = [&]
+    {
+        if (auto* context = transport.getCurrentPlaybackContext())
+            if (context->getNodePlayHead() != nullptr) // getPosition() needs one
+                return context->getPosition();
+        return positionBeforeStop;
+    }();
+
+    // TransportControl's stored position trails the play head by up to one of its timer ticks; store the exact
+    // position where playback stopped. (setPosition() also posts it to the play head, where it changes nothing.)
     transport.setPosition (stoppedAt);
 }
 
