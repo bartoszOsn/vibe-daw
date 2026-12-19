@@ -27,6 +27,7 @@ ENGINE_EXE: str = ""
 STARTUP_TIMEOUT_S = 30.0
 QUIET_S = 0.5  # how long "no message arrives" is observed
 SHUTDOWN_TIMEOUT_S = 5.0
+KILL_TIMEOUT_S = 15.0  # Engine.stop(): bounded waits, so a stuck engine cannot hang the test process
 MIB = 1024 * 1024
 MAX_INCOMING_MESSAGE_BYTES = 4 * MIB  # RpcServerOptions defaults
 MAX_OUTGOING_QUEUE_BYTES = 8 * MIB
@@ -38,6 +39,7 @@ class Engine:
 
     def __init__(self) -> None:
         self._home = tempfile.TemporaryDirectory(prefix="vibe-rpc-")
+        self.home = self._home.name
         env = dict(os.environ)
         env["HOME"] = self._home.name
         env["XDG_CONFIG_HOME"] = os.path.join(self._home.name, ".config")
@@ -63,7 +65,8 @@ class Engine:
                 lines.put(line)
             lines.put(None)
 
-        threading.Thread(target=pump, daemon=True).start()
+        self._pump = threading.Thread(target=pump, daemon=True)
+        self._pump.start()
 
         self.port = 0
         deadline = time.monotonic() + STARTUP_TIMEOUT_S
@@ -94,14 +97,21 @@ class Engine:
         return code, time.monotonic() - start
 
     def stop(self) -> None:
+        """Ends the engine with bounded waits only (terminate, then kill). The output pipe is closed only
+        once the pump thread has seen EOF: closing a buffered pipe that another thread is reading blocks
+        until that read returns."""
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
-                self.proc.wait(timeout=15)
+                self.proc.wait(timeout=KILL_TIMEOUT_S)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-                self.proc.wait()
-        if self.proc.stdout is not None:
+                try:
+                    self.proc.wait(timeout=KILL_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    print(f"\nwarning: engine pid {self.proc.pid} did not exit after kill", file=sys.stderr)
+        self._pump.join(timeout=KILL_TIMEOUT_S)
+        if self.proc.stdout is not None and not self._pump.is_alive():
             self.proc.stdout.close()
         self._home.cleanup()
 
@@ -394,17 +404,41 @@ class RpcServerTests(unittest.TestCase):
 class StalledClientTests(unittest.TestCase):
     """A client that never reads must not block the engine (each test runs its own engine)."""
 
+    # The project these tests broadcast: many tracks with long names make each project.changed
+    # notification ~8 KB instead of ~250 bytes, so the byte targets below take ~1/30 of the requests.
+    # Per-request cost dominated the run time (24 MiB of tiny notifications took 60-100 s on the Windows
+    # Debug CI runner, close to the CTest timeout).
+    BIG_PROJECT_TRACKS = 64
+    BATCH_BYTES = 256 * 1024  # notification bytes per pipelined batch (bounds the overshoot of min_bytes)
+
     def setUp(self) -> None:
         self.engine = Engine()
         self.addCleanup(self.engine.stop)
+        self.load_big_project()
+
+    def load_big_project(self) -> None:
+        """Creates the tracks, saves and reopens the project, so the undo history is empty: every
+        edit.undo is then a cheap no-op that still broadcasts the whole project."""
+        client = self.engine.connect()
+        try:
+            for i in range(self.BIG_PROJECT_TRACKS):
+                name = f"{i:03d} " + "x" * 60  # maxTrackNameLength = 64
+                self.assertIn("result", client.call("track.create", {"kind": "midi", "name": name}, timeout=10))
+            path = os.path.join(self.engine.home, "stalled.vibe")
+            self.assertIn("result", client.call("project.save", {"path": path}, timeout=30))
+            self.assertIn("result", client.call("project.open", {"path": path}, timeout=30))
+        finally:
+            client.close()
 
     def pump_notifications(self, worker: WebSocketClient, min_bytes: int) -> int:
         """Worker sends pipelined mutating requests (each broadcasts project.changed to every client)
         until at least `min_bytes` of notifications were broadcast; every response must arrive in time."""
+        start = time.monotonic()
         broadcast = 0
         next_id = 1
-        batch = 500
+        notification_bytes = 256  # first estimate; then the size of the last notification
         while broadcast < min_bytes:
+            batch = max(1, min(500, self.BATCH_BYTES // notification_bytes))
             for i in range(batch):
                 worker.send_json({"jsonrpc": "2.0", "id": next_id + i, "method": "edit.undo"})
             pending = set(range(next_id, next_id + batch))
@@ -416,7 +450,12 @@ class StalledClientTests(unittest.TestCase):
                     self.assertIn("result", message)
                     pending.discard(message["id"])
                 else:
-                    broadcast += len(text.encode("utf-8"))
+                    notification_bytes = len(text.encode("utf-8"))
+                    broadcast += notification_bytes
+        print(
+            f"\n  pumped {broadcast / MIB:.1f} MiB in {next_id - 1} requests, {time.monotonic() - start:.1f} s",
+            file=sys.stderr,
+        )
         return broadcast
 
     def assert_terminates_promptly(self) -> None:
