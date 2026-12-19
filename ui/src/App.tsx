@@ -1,9 +1,9 @@
 import type { TrackKind } from "@vibe-daw/schema";
 import { type CSSProperties, useRef, useState } from "react";
+import { ArrangementView } from "./arrangement/ArrangementView";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
-import { TrackList } from "./components/TrackList";
 import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
 import { Splitter } from "./layout/Splitter";
@@ -82,34 +82,16 @@ export function App({ engineUrl }: { engineUrl: string }) {
           />
         )}
         <div className="center" ref={centerRef}>
-          <main className="arrangement" aria-label="Arrangement" data-testid="arrangement-view">
-            <div className="ruler-row">
-              <div className="ruler" aria-hidden="true">
-                {Array.from({ length: 16 }, (_, bar) => (
-                  <span key={bar} className="ruler-bar">
-                    {bar + 1}
-                  </span>
-                ))}
-              </div>
-              <div className="ruler-corner">
-                {project === null ? "No project" : (project.name ?? "Untitled")}
-              </div>
+          <ArrangementView client={client} status={status} project={project}>
+            <div className="add-buttons" role="group" aria-label="Add track">
+              <button type="button" onClick={() => addTrack("midi")} disabled={!canEdit}>
+                Add MIDI track
+              </button>
+              <button type="button" onClick={() => addTrack("audio")} disabled={!canEdit}>
+                Add audio track
+              </button>
             </div>
-
-            <TrackList tracks={project?.tracks ?? []} loaded={project !== null} />
-
-            <div className="drop-row">
-              <div className="lane-filler" />
-              <div className="add-buttons" role="group" aria-label="Add track">
-                <button type="button" onClick={() => addTrack("midi")} disabled={!canEdit}>
-                  Add MIDI track
-                </button>
-                <button type="button" onClick={() => addTrack("audio")} disabled={!canEdit}>
-                  Add audio track
-                </button>
-              </div>
-            </div>
-          </main>
+          </ArrangementView>
           {layout.detailCollapsed ? null : (
             <Splitter
               orientation="horizontal"

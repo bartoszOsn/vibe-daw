@@ -228,3 +228,14 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Decision: audio clips play the source file directly (`proxyAllowed = 0`, direct audio playback; FLAC is decoded into memory) instead of through Tracktion's resampling proxy, which made clips 2 samples late with a start-up glitch (ADR-037). Revisit when warp/reverse arrive. New commands `clip.setGain` (-70..+24 dB), `clip.setFades` (linear fades, beats, fadeIn + fadeOut ≤ length) and `clip.setOffset` (beats; shortens the clip so it never runs past the file end), all undoable, no-ops add no undo step. Units are beats at the clip-start tempo. `clip.split`/`clip.update` work on audio clips; `notes.*` on an audio clip returns `invalid_params`. The T-021 golden was re-recorded and is now sample-exact.
 - Alternatives: keep proxies and compensate the latency (fragile, glitch remains).
 - Consequence: fades are stored in seconds and the tempo-change and tiny-offset edge cases go to T-094; T-034 must keep `dirty: false` after opening legacy projects.
+
+## ADR-041: Arrangement view rendering and zoom (T-027)
+- Date: 2026-12-19 · PM approval: no (autonomous)
+- Decision: the arrangement is plain DOM (absolutely positioned divs, no canvas or new dependency). Horizontal zoom is UI view state in px/beat, clamped to 1–256, Ctrl+wheel zooms around the mouse position; scroll is native. Bar/beat math lives in pure helpers from the project's time signature; the ruler only renders marks in the visible range and is one `role="img"` with an `aria-label`. Clip note previews come from `notes.list`, cached per clip and refreshed when the project snapshot hash changes; one immediate retry on failure. Elements expose `data-*` attributes (clip id, start, length) for Playwright.
+- Alternatives: canvas rendering (faster for huge projects, harder to test and make accessible); revisit if DOM performance becomes a problem.
+- Consequence: T-029/T-030/T-032 build on these helpers and view state.
+
+## ADR-042: Engine shutdown stops Tracktion's job pool explicitly (Windows CI)
+- Date: 2026-12-19 · PM approval: no (autonomous)
+- Decision: `~EngineHost` calls `stopBackgroundJobThreads()` before destroying `tracktion::Engine`: stops running jobs, then makes each BackgroundJobManager pool thread exit and waits up to 30 s, instead of JUCE ThreadPool's 500 ms stop timeout which asserted on loaded Windows runners. Reproduced on Linux by starving the pool threads; Windows confirmation pending on CI.
+- Consequence: bare `tracktion::Engine` in the T-002 test and the 2 s "thumb cache"/"Preview Buffer" threads can still hit the assertion under extreme stalls; parallel realtime tests may cause the stalls (not investigated).

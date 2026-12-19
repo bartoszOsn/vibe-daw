@@ -293,27 +293,34 @@ button:disabled {
   background: var(--color-warn);
 }
 
-/* Arrangement: lanes on the left, track headers on the right (Ableton layout) */
+/* Arrangement: lanes on the left, track headers on the right (Ableton layout). One native scroll
+   container for both directions; the ruler row sticks to the top and the header column to the right. */
 .arrangement {
-  display: flex;
+  position: relative;
   flex: 1 1 0;
-  flex-direction: column;
   min-height: var(--arrangement-min-height);
   overflow: auto;
   background: var(--color-bg);
+}
+
+.arrangement-content {
+  display: flex;
+  flex-direction: column;
+  width: calc(var(--timeline-width) + var(--size-track-header));
+  min-height: 100%;
 }
 
 .ruler-row,
 .track,
 .drop-row {
   display: grid;
-  grid-template-columns: 1fr var(--size-track-header);
+  grid-template-columns: var(--timeline-width) var(--size-track-header);
 }
 
 .ruler-row {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 3;
   flex: none;
   height: var(--size-ruler);
   background: var(--color-surface);
@@ -321,20 +328,44 @@ button:disabled {
 }
 
 .ruler {
-  display: flex;
+  position: relative;
   overflow: hidden;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-dim);
+}
+
+.ruler-bar,
+.ruler-tick {
+  position: absolute;
+  bottom: 0;
+  white-space: nowrap;
 }
 
 .ruler-bar {
-  flex: 0 0 var(--size-bar-width);
-  padding: 5px 0 0 var(--space-2);
+  top: 0;
+  padding: var(--space-3) 0 0 var(--space-2);
   border-left: 1px solid var(--color-border-control);
-  color: var(--color-text-dim);
-  font-size: var(--font-size-xs);
+}
+
+.ruler-tick {
+  height: var(--size-ruler-tick);
+  border-left: 1px solid var(--color-grid-tick);
+}
+
+.ruler-tick-labelled {
+  top: 0;
+  height: auto;
+  padding: var(--space-3) 0 0 var(--space-2);
+  color: var(--color-text-faint);
 }
 
 .ruler-corner {
+  position: sticky;
+  right: 0;
+  z-index: 1;
   padding: 5px var(--space-5);
+  background: var(--color-surface);
   border-left: 1px solid var(--color-border);
   color: var(--color-text-dim);
   overflow: hidden;
@@ -354,19 +385,91 @@ button:disabled {
 }
 
 .lane {
+  position: relative;
+  overflow: hidden;
   background-color: var(--color-lane);
-  background-image: repeating-linear-gradient(
-    to right,
-    var(--color-grid) 0 1px,
-    transparent 1px var(--size-bar-width)
-  );
+  background-image:
+    repeating-linear-gradient(to right, var(--color-grid) 0 1px, transparent 1px var(--grid-major)),
+    repeating-linear-gradient(to right, var(--color-grid-minor) 0 1px, transparent 1px var(--grid-minor));
 }
 
 .track:nth-child(even) .lane {
   background-color: var(--color-lane-alt);
 }
 
+/* Clips: coloured title bar plus a darker body tinted with the clip colour */
+.clip {
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-clip-border);
+  border-radius: var(--radius-sm);
+  /* Fallback for WebViews without color-mix() (WKWebView before Safari 16.2). */
+  background: var(--color-clip-body);
+  background: color-mix(in srgb, var(--clip-color) var(--clip-body-tint), var(--color-clip-body));
+}
+
+.clip[data-muted="true"] {
+  opacity: 0.45;
+}
+
+.clip-title {
+  flex: none;
+  height: var(--size-clip-title);
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  background: var(--clip-color);
+  color: var(--color-text-on-accent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--size-clip-title);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.clip-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.clip-notes {
+  position: absolute;
+  inset: var(--space-1) 0;
+  width: 100%;
+  height: calc(100% - 2 * var(--space-1));
+}
+
+.clip-notes-playing {
+  fill: var(--color-clip-note);
+}
+
+.clip-notes-muted {
+  fill: var(--color-clip-note-muted);
+}
+
+.clip-audio-placeholder {
+  position: absolute;
+  inset: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--color-clip-hatch) 0 2px,
+    transparent 2px var(--space-3)
+  );
+  color: var(--color-clip-note);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
 .track-header {
+  position: sticky;
+  right: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -403,6 +506,9 @@ button:disabled {
 }
 
 .tracks-empty {
+  position: sticky;
+  left: 0;
+  width: fit-content;
   margin: 0;
   padding: var(--space-7) var(--space-6);
   color: var(--color-text-dim);
@@ -418,6 +524,9 @@ button:disabled {
 }
 
 .add-buttons {
+  position: sticky;
+  right: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: stretch;

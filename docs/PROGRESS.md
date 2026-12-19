@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022 done).
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027 done).
 - In progress: T-093, T-091 (both waiting for Windows CI)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: M1 UI tasks (T-027 arrangement, T-029 track headers, T-032 transport bar, T-030/T-031 piano roll), T-094.
+- Next step: M1 UI tasks (T-029 track headers, T-032 transport bar, T-030/T-031 piano roll), T-094.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -34,6 +34,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-19 — T-027 done: arrangement view with ruler, lanes, clips and zoom (ADR-041). Windows engine-shutdown assertion fixed (ADR-042).
 - 2026-12-19 — T-022 done: audio clip gain/fades/offset, proxy-free audio playback (ADR-040); follow-up T-094. Windows CI fixes for T-019/T-016 merged.
 - 2026-12-19 — T-026 done: Ableton-like dark layout with resizable panels and design tokens (ADR-038).
 - 2026-12-19 — T-091 merged (system audio output, ADR-039), waiting for Windows CI evidence.

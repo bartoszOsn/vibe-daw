@@ -1,0 +1,92 @@
+import type { Clip, Note } from "@vibe-daw/schema";
+import { type CSSProperties, memo } from "react";
+
+/** Smallest pitch range shown in a note preview, so a few notes do not fill the whole clip height. */
+const MIN_PREVIEW_PITCHES = 12;
+
+/** One SVG path for all notes: a rectangle per note in a beats x pitch coordinate system. */
+function notesPath(notes: readonly Note[], topPitch: number): string {
+  return notes
+    .map(
+      (note) =>
+        `M${String(note.start)} ${String(topPitch - note.pitch)}h${String(note.length)}v1h${String(-note.length)}z`,
+    )
+    .join("");
+}
+
+function NotePreview({ notes, length }: { notes: readonly Note[]; length: number }) {
+  if (notes.length === 0) return null;
+  let low = 127;
+  let high = 0;
+  for (const note of notes) {
+    low = Math.min(low, note.pitch);
+    high = Math.max(high, note.pitch);
+  }
+  let span = high - low + 1;
+  if (span < MIN_PREVIEW_PITCHES) {
+    low -= Math.floor((MIN_PREVIEW_PITCHES - span) / 2);
+    span = MIN_PREVIEW_PITCHES;
+  }
+  const topPitch = low + span - 1;
+  const playing = notes.filter((note) => !note.muted);
+  const muted = notes.filter((note) => note.muted);
+  return (
+    <svg
+      className="clip-notes"
+      viewBox={`0 0 ${String(length)} ${String(span)}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      data-testid="clip-notes"
+      data-note-count={notes.length}
+    >
+      <path className="clip-notes-playing" d={notesPath(playing, topPitch)} />
+      {muted.length > 0 ? <path className="clip-notes-muted" d={notesPath(muted, topPitch)} /> : null}
+    </svg>
+  );
+}
+
+/**
+ * A clip in its lane: positioned in CSS px from the song start (left = start x zoom, width = length x zoom),
+ * coloured with Clip.color. MIDI clips show a note preview; audio clips a placeholder until waveforms exist.
+ * Position and size are also exposed as data attributes (beats) for tests and tools.
+ */
+export const ClipView = memo(function ClipView({
+  clip,
+  notes,
+  pixelsPerBeat,
+}: {
+  clip: Clip;
+  notes: readonly Note[] | undefined;
+  pixelsPerBeat: number;
+}) {
+  const style = {
+    left: `${String(clip.start * pixelsPerBeat)}px`,
+    width: `${String(clip.length * pixelsPerBeat)}px`,
+    // Clip colour is project data from the engine, not a theme value.
+    "--clip-color": clip.color,
+  } as CSSProperties;
+  return (
+    <div
+      className="clip"
+      role="img"
+      aria-label={`${clip.name} (${clip.kind} clip)`}
+      title={clip.name}
+      style={style}
+      data-testid="clip"
+      data-clip-id={clip.id}
+      data-clip-kind={clip.kind}
+      data-start={clip.start}
+      data-length={clip.length}
+      data-muted={clip.muted}
+    >
+      <div className="clip-title">{clip.name}</div>
+      <div className="clip-body">
+        {clip.kind === "midi" ? (
+          <NotePreview notes={notes ?? []} length={clip.length} />
+        ) : (
+          <span className="clip-audio-placeholder">Audio</span>
+        )}
+      </div>
+    </div>
+  );
+});

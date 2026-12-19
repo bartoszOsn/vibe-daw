@@ -303,16 +303,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshots at both sizes attached to the report and reviewed for Ableton-like layout (reviewer check)
 
 ### T-027: Arrangement view
-- Status: in_progress
+- Status: done
 - Depends: T-026, T-015, T-016
 - Attempts: 0/3
 - Milestone: M1
 - Description: Timeline ruler in bars.beats derived from tempo and time signature, one lane per track, clips drawn at their positions with name and a MIDI note preview, horizontal zoom (Ctrl+wheel, +/-) and scroll, vertical scroll. Read-only view driven by `project.get` / `project.changed` and `notes.list`.
 - Acceptance:
-  - [ ] AC1: A clip created via RPC at beat 4 (0-based) with length 4 appears within 500 ms with its left edge at the x of bar 2 in 4/4 (±1 px) (Playwright)
-  - [ ] AC2: Zooming in doubles the pixel width of a clip (±1 px) and keeps the bar under the mouse fixed (Playwright)
-  - [ ] AC3: Changing the time signature to 3/4 via RPC relabels the ruler (bar 2 starts at beat 3) (Playwright)
-  - [ ] AC4: Screenshot of a 4-track arrangement with MIDI clips attached to the report (reviewer check)
+  - [x] AC1: A clip created via RPC at beat 4 (0-based) with length 4 appears within 500 ms with its left edge at the x of bar 2 in 4/4 (±1 px) (Playwright)
+  - [x] AC2: Zooming in doubles the pixel width of a clip (±1 px) and keeps the bar under the mouse fixed (Playwright)
+  - [x] AC3: Changing the time signature to 3/4 via RPC relabels the ruler (bar 2 starts at beat 3) (Playwright)
+  - [x] AC4: Screenshot of a 4-track arrangement with MIDI clips attached to the report (reviewer check)
 
 ### T-028: Clip editing in the arrangement UI
 - Status: todo

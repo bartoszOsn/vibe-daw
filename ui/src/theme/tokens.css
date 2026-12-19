@@ -15,6 +15,8 @@
   --color-lane: #242424;
   --color-lane-alt: #222222;
   --color-grid: #2f2f2f;
+  --color-grid-minor: #282828;
+  --color-grid-tick: #3c3c3c;
   --color-border: #111111;
   --color-border-control: #4a4a4a;
   --color-border-lcd: #3a3a3a;
@@ -25,6 +27,7 @@
   --color-text: #d8d8d8;
   --color-text-strong: #ffffff;
   --color-text-dim: #8a8a8a;
+  --color-text-faint: #666666;
   --color-text-on-accent: #1b1b1b;
 
   /* Accent and status */
@@ -45,6 +48,14 @@
   --track-palette-5: #e57fd8;
   --track-palette-6: #ff6f61;
   --track-palette-7: #b5e655;
+
+  /* Clips (the clip's own colour comes from the project: Clip.color) */
+  --color-clip-body: #1e1e1e;
+  --clip-body-tint: 28%;
+  --color-clip-border: #111111;
+  --color-clip-note: #e8e8e8;
+  --color-clip-note-muted: #6a6a6a;
+  --color-clip-hatch: #ffffff14;
 
   /* Spacing scale */
   --space-1: 2px;
@@ -73,5 +84,6 @@
   --size-ruler: 24px;
   --size-track-header: 220px;
   --size-track-height: 44px;
-  --size-bar-width: 64px;
+  --size-ruler-tick: 6px;
+  --size-clip-title: 14px;
 }
