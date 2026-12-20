@@ -492,7 +492,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Holding Ctrl+T (key repeat) adds exactly one track (Playwright)
 
 ### T-096: Non-ASCII text in shell events on Linux
-- Status: todo
+- Status: in_progress
 - Depends: T-034
 - Attempts: 0/3
 - Milestone: M2
@@ -750,7 +750,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: `project.get` and the undo history are unchanged after any analysis render (Catch2)
 
 ### T-060: Loudness and level statistics
-- Status: todo
+- Status: in_progress
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M3
