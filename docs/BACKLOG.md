@@ -391,15 +391,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `dirty` is false after save/open/new and true after any mutating command (Catch2 + Playwright title check)
 
 ### T-035: Desktop shell native file bridge
-- Status: in_progress
+- Status: done
 - Depends: T-012, T-033, T-034
 - Attempts: 0/3
 - Milestone: M1
 - Description: The app exposes `window.vibeNative` to the UI: native open/save dialogs and OS file drag-and-drop (paths of dropped files). UI uses it for Open/Save As/Import audio when present and falls back to path prompts in the browser. Dropping a WAV on an audio track imports it.
 - Acceptance:
-  - [ ] AC1: With a mocked `window.vibeNative` returning a path, Open, Save As and Import audio use the mocked dialogs, and dropping a mocked file on an audio track calls `clip.importAudio` with that path (Playwright)
-  - [ ] AC2: Windows CI `--smoke-test=bridge` checks that the bridge object exists in the WebView and answers a ping (Actions run URL)
-  - [ ] AC3: Manual check on Windows by PM listed in the report for "Questions for PM" (not blocking `done`)
+  - [x] AC1: With a mocked `window.vibeNative` returning a path, Open, Save As and Import audio use the mocked dialogs, and dropping a mocked file on an audio track calls `clip.importAudio` with that path (Playwright)
+  - [x] AC2: Windows CI `--smoke-test=bridge` checks that the bridge object exists in the WebView and answers a ping (Actions run URL)
+  - [x] AC3: Manual check on Windows by PM listed in the report for "Questions for PM" (not blocking `done`)
 
 ### T-036: MCP integration scenario for M1
 - Status: done
