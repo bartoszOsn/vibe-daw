@@ -492,14 +492,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Holding Ctrl+T (key repeat) adds exactly one track (Playwright)
 
 ### T-096: Non-ASCII text in shell events on Linux
-- Status: in_progress
+- Status: done
 - Depends: T-034
 - Attempts: 1/3
 - Milestone: M2
 - Description: On Linux (WebKitGTK) JUCE builds a `juce::String` from raw UTF-8 bytes of WebView messages (`juce_WebBrowserComponent_linux.cpp`), so the window title "Untitled — Vibe DAW" (em dash, T-034) hits JUCE debug assertions in `juce_String.cpp`. Make shell events and native-function payloads safe for non-ASCII text on all platforms (e.g. escape non-ASCII as `\uXXXX` in JSON before it crosses the bridge), and convert the injected T-035 bridge script with `CharPointer_UTF8` or reject non-ASCII at build time.
 - Acceptance:
-  - [ ] AC1: `xvfb-run "Vibe DAW" --smoke-test` on Linux debug logs no `juce_String.cpp` assertion and exits 0 (log in report)
-  - [ ] AC2: A window title with non-ASCII characters (e.g. "Piosenka żółw — Vibe DAW") reaches the native window unchanged (Catch2 on the payload decoding helper)
+  - [x] AC1: `xvfb-run "Vibe DAW" --smoke-test` on Linux debug logs no `juce_String.cpp` assertion and exits 0 (log in report)
+  - [x] AC2: A window title with non-ASCII characters (e.g. "Piosenka żółw — Vibe DAW") reaches the native window unchanged (Catch2 on the payload decoding helper)
 
 ### T-097: Flaky JUCE thread-stop assertion at test shutdown on Windows
 - Status: in_progress
