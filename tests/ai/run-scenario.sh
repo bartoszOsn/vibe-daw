@@ -3,7 +3,8 @@
 #
 #   tests/ai/run-scenario.sh <name> [extra claude args...]     e.g. tests/ai/run-scenario.sh m1-loop
 #
-# 1. starts a headless engine on a free port (tests/ai/engine.sh),
+# 1. starts a headless engine on a free port (tests/ai/engine.sh) and prepares the scenario's starting project
+#    (tests/ai/setup.mjs; only scenarios with a prepared project, e.g. m2-mix),
 # 2. writes an MCP config with only the vibe-daw MCP server, connected to that engine,
 # 3. runs `claude -p` non-interactively with the "## Prompt" section of tests/ai/<name>.md, isolated from this
 #    repository: working directory in a fresh temp folder outside the repo (no CLAUDE.md from the repo or its
@@ -72,6 +73,10 @@ echo "[run-scenario] engine: $url (pid $(cat "$engine_dir/engine.pid"))"
 
 # On Windows (Git Bash) node needs a native path, not /c/...
 native_path() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
+
+# T-058: the scenario's prepared project, if it has one (no-op for scenarios that start from an empty project).
+node "$here/setup.mjs" "$name" --engine-url "$url" --dir "$(native_path "$out/setup")" | tee "$out/setup.txt"
+[[ ${PIPESTATUS[0]} -eq 0 ]] || { echo "scenario setup failed" >&2; exit 2; }
 
 mcp_config="$out/mcp-config.json"
 SERVER_ENTRY="$(native_path "$server_entry")" ENGINE_URL="$url" node -e '

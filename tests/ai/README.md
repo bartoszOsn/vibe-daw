@@ -12,12 +12,20 @@ Code (subscription or API key) and its result is not deterministic.
 | `engine.sh`                            | Starts/stops a headless engine on a free port (`start <dir>` prints its URL, `stop <dir>`). |
 | `mcp-call.mjs`                         | Shell bridge to the MCP tools for agents without native MCP.                                |
 | `check.mjs`                            | Standalone checker against a running engine or a saved state file.                          |
+| `setup.mjs`                            | Builds a scenario's prepared starting project through MCP tools (no-op for empty starts).   |
 | `prompt.mjs`                           | Prints a scenario's prompt (`--bridge`: plus how to use `mcp-call.mjs`).                    |
 | `lib/m1LoopChecker.mjs`                | The checker rules of `m1-loop` (pure function, unit-tested).                                |
+| `lib/m2MixProject.mjs`                 | The prepared project of `m2-mix` (drums, bass, chords), built through MCP tools.            |
+| `lib/m2MixChecker.mjs`                 | The checker rules of `m2-mix` (pure function, unit-tested).                                 |
 | `lib/mcpStdio.mjs`                     | Tiny dependency-free MCP stdio client used by the bridge and the checker.                   |
 
-Scenarios: `m1-loop` (M1) — "create a 4-bar loop at 100 BPM: a MIDI track with a synth playing a C–Am–F–G
-chord progression, one chord per bar, and a bass line on a second track".
+Scenarios:
+
+- `m1-loop` (M1, starts from an empty project) — "create a 4-bar loop at 100 BPM: a MIDI track with a synth
+  playing a C–Am–F–G chord progression, one chord per bar, and a bass line on a second track".
+- `m2-mix` (M2, starts from a prepared project with drums, bass and chords tracks, see `m2-mix.md`) — "make
+  the chords sit behind the drums: lower them, pan them slightly left, add a reverb return with a send from
+  the chords and an EQ cutting their low end".
 
 ## Prerequisites
 
@@ -36,6 +44,7 @@ chord progression, one chord per bar, and a bass line on a second track".
 
 ```sh
 tests/ai/run-scenario.sh m1-loop
+tests/ai/run-scenario.sh m2-mix
 # optional: CLAUDE_MODEL=sonnet, VIBE_AI_OUT=~/vibe-runs/run1, CLAUDE_BIN=/path/to/claude,
 #           extra arguments are passed to claude, e.g. tests/ai/run-scenario.sh m1-loop --max-turns 60
 ```
@@ -43,7 +52,9 @@ tests/ai/run-scenario.sh m1-loop
 What it does:
 
 1. `engine.sh start` runs `vibe-engine --headless --port 0` with an isolated HOME (your real settings are not
-   touched) and reads the port from its `VIBE_RPC_PORT=<n>` line.
+   touched) and reads the port from its `VIBE_RPC_PORT=<n>` line. Then `setup.mjs <name>` builds the
+   scenario's prepared project, if it has one (m2-mix: through MCP tools, files and the saved project folder
+   in `<out>/setup/`, log in `setup.txt`); scenarios without one start from the engine's empty project.
 2. Writes `mcp-config.json` with only the `vibe-daw` server (`node mcp-server/dist/main.js`,
    `VIBE_ENGINE_URL=ws://127.0.0.1:<n>`).
 3. Runs Claude Code isolated from this repository:
@@ -60,9 +71,9 @@ Exit code: `0` checker passed, `1` checker failed, `2` setup failure (or Claude 
 Output folder: by default a new temp folder `$TMPDIR/vibe-ai-<name>-<timestamp>-XXXXXX` (Windows:
 `%TEMP%\vibe-ai-<name>-<timestamp>-<random>`), printed at the start and end of the run; choose another with
 `VIBE_AI_OUT` / `-Out` (e.g. `tests/ai/out/run1`, git-ignored; the agent still runs from a temp folder). Files:
-`prompt.txt`, `mcp-config.json`,
+`setup.txt`, `setup/` (prepared project files, m2-mix only), `prompt.txt`, `mcp-config.json`,
 `transcript.jsonl` (full stream-json transcript: every tool call and result), `answer.txt` (the agent's final
-message), `claude.stderr`, `state.json` (`get_project` + notes of every MIDI clip), `check.txt`, `engine/engine.log`.
+message), `claude.stderr`, `state.json` (`get_project`, notes of every MIDI clip and parameters of every device), `check.txt`, `engine/engine.log`.
 
 For a report, quote the tool calls from the transcript, e.g.
 `grep -o '"name":"mcp__vibe-daw__[a-z_]*"' transcript.jsonl | sort | uniq -c`, plus `answer.txt` and `check.txt`.
@@ -73,6 +84,7 @@ For a report, quote the tool calls from the transcript, e.g.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m1-loop
+powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m2-mix
 # options: -EngineBin <path to vibe-engine.exe> -Model sonnet -Out C:\temp\run1 -ClaudeBin <path>
 ```
 
@@ -109,6 +121,7 @@ built or started (message on stderr). `--list` and `--describe` work without an 
 ```sh
 dir=$(mktemp -d)                                        # engine state dir (pid, url, log, isolated home)
 export VIBE_ENGINE_URL=$(tests/ai/engine.sh start "$dir")
+node tests/ai/setup.mjs m1-loop --dir "$dir/setup"     # prepared project (m2-mix); m1-loop: nothing to do
 node tests/ai/prompt.mjs m1-loop --bridge > "$dir/prompt.txt"
 #   -> give the text of prompt.txt to the agent (e.g. a Claude subagent with a Bash tool). The --bridge text
 #      contains absolute bridge commands with the engine URL inlined, because an agent's shell may not keep
@@ -129,7 +142,7 @@ node tests/ai/check.mjs m1-loop --save state.json --json # also dump the state, 
 node tests/ai/check.mjs m1-loop --state state.json       # check a saved state offline
 ```
 
-It reads `get_project` and `list_notes` of every MIDI clip through the MCP server on a **read-only** connection
+It reads `get_project`, `list_notes` of every MIDI clip and `list_parameters_device` of every device through the MCP server on a **read-only** connection
 (it cannot change the project), prints `PASS`/`FAIL` per check with details and exits `0` (all pass), `1` (a
 check failed) or `2` (state could not be read, e.g. the engine is unreachable: `engine_unavailable`).
 
@@ -165,8 +178,47 @@ chords per bar, bass too high, bass missing a bar, single track, missing instrum
 checks the isolation flags and that its working directory is outside the repo). Both run with
 `pnpm --filter @vibe-daw/mcp-server test`.
 
+### Checker m2-mix
+
+Implemented in `lib/m2MixChecker.mjs` (keep this section in sync). The prepared project
+(`lib/m2MixProject.mjs`, built by `setup.mjs m2-mix`): 96 BPM, 4-bar loop, MIDI tracks Drums (Sampler with
+generated kick/snare/hat, 0 dB), Bass (Synth, -3 dB) and Chords (Synth, 0 dB), all centred, no effects, no
+sends, no return tracks, saved as `<out>/setup/m2-mix.vibe`.
+
+- **Chord track**: the one MIDI track named `Chords` (case-insensitive, trimmed). If there is none (renamed,
+  deleted) or more than one, every rule fails.
+- **R1 volume**: `volumeDb` below the initial 0 dB by more than 0.01 dB, above -inf (-100 dB), and the track
+  not muted (muting or silencing is not "sitting behind").
+- **R2 pan**: `-0.5 ≤ pan ≤ -0.05` (slightly left).
+- **R3 reverb return**: a track of kind `return` (not muted, volume above -inf) has a built-in `reverb` device
+  that is not bypassed, and the chord track has a send to that same return with `levelDb > -100` (-inf).
+  Pre- or post-fader, other devices on the return and other returns are fine.
+- **R4 EQ**: the chord track has a built-in `eq` device that is not bypassed whose low shelf cuts:
+  `lowShelfGain ≤ -1 dB` with `lowShelfFreq ≤ 500 Hz` (parameter values from `list_parameters_device`). The
+  built-in EQ has no separate low-cut filter, so its low shelf is the band that reduces the low end; a cut
+  only on the mid or high bands, or a `filter` device, does not count.
+
+Tests (no AI needed): `mcp-server/test/aiM2Checker.test.ts` (rules on the recorded unchanged prepared project
+`mcp-server/test/fixtures/ai-m2-mix-initial.json`, which must fail every rule, and on the recorded edited
+project `ai-m2-mix-pass.json` with one defect at a time) and `mcp-server/test/aiM2Scenario.integration.test.ts`
+(`setup.mjs` against a real engine, `check.mjs` failing on the prepared project and passing after the edits were
+applied through the bridge, and `run-scenario.sh m2-mix` end-to-end with the fake `claude`). The two fixtures
+were recorded with `node tests/ai/check.mjs m2-mix --save <file>` after `setup.mjs m2-mix` and after the scripted
+edits; re-record them the same way if the project format changes.
+
+### Running m2-mix with a real AI (tester)
+
+1. Build the engine and `pnpm install` (see Prerequisites).
+2. `tests/ai/run-scenario.sh m2-mix` (Windows: `run-scenario.ps1 m2-mix`), optionally with
+   `VIBE_AI_OUT=tests/ai/out/m2-run1`. Exit code 0 = the checker passed.
+3. Without a signed-in `claude` (e.g. inside the agent container) use the bridge flow above with `m2-mix` in
+   place of `m1-loop` (run `setup.mjs m2-mix --dir "$dir/setup"` before giving the prompt to the agent).
+4. For the report quote the tool calls from `transcript.jsonl` (command above), `answer.txt` and `check.txt`.
+
 ## Adding a scenario
 
 1. Write `tests/ai/<name>.md` with a `## Prompt` section (a natural request: no tool names or note numbers).
 2. Add a pure checker in `lib/` and register it in `CHECKERS` in `check.mjs`.
-3. Add unit tests with a hand-made passing state and failing variants in `mcp-server/test/`.
+3. If the scenario starts from a prepared project, add a builder in `lib/` (MCP tools only) and register it in
+   `SETUPS` in `setup.mjs`.
+4. Add unit tests with a hand-made passing state and failing variants in `mcp-server/test/`.

@@ -181,13 +181,24 @@ export class McpStdioClient {
   }
 }
 
-/** Reads the whole engine state for a checker: { project, notes: { <midi clip id>: notes[] } }. */
+/**
+ * Reads the whole engine state for a checker: { project, notes: { <midi clip id>: notes[] },
+ * parameters: { <device id>: parameters[] } } (devices of every track and of the master; T-058).
+ */
 export async function readProjectState(client) {
   const project = await client.callToolOrThrow("get_project");
   const notes = {};
-  for (const track of project.tracks ?? [])
+  const parameters = {};
+  const devices = [...(project.master?.devices ?? [])];
+  for (const track of project.tracks ?? []) {
+    devices.push(...(track.devices ?? []));
     for (const clip of track.clips ?? [])
       if (clip.kind === "midi")
         notes[clip.id] = (await client.callToolOrThrow("list_notes", { clipId: clip.id })).notes;
-  return { project, notes };
+  }
+  for (const device of devices)
+    parameters[device.id] = (
+      await client.callToolOrThrow("list_parameters_device", { deviceId: device.id })
+    ).parameters;
+  return { project, notes, parameters };
 }

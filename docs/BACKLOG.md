@@ -747,14 +747,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `plugins.list` via MCP includes built-ins and the scanned test plugins (Vitest)
 
 ### T-058: Real-AI scenario M2
-- Status: in_progress
+- Status: done
 - Depends: T-057, T-037
 - Attempts: 0/3
 - Milestone: M2
 - Description: Scenario using the T-037 harness: on a prepared project with drums, bass and chords, "make the chords sit behind the drums: lower them, pan them slightly left, add a reverb return with a send from the chords and an EQ cutting their low end".
 - Acceptance:
-  - [ ] AC1: Checker asserts chord volume below its initial value, pan in [-0.5, -0.05], a return with a reverb device and a send > -inf dB from the chord track, an EQ on the chord track with a low-cut/low-shelf reduction (tester runs the scenario; transcript excerpt + checker output in report)
-  - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
+  - [x] AC1: Checker asserts chord volume below its initial value, pan in [-0.5, -0.05], a return with a reverb device and a send > -inf dB from the chord track, an EQ on the chord track with a low-cut/low-shelf reduction (tester runs the scenario; transcript excerpt + checker output in report)
+  - [x] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
 
 ### T-099: "Connect AI" instructions dialog
 - Status: done

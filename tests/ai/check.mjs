@@ -5,16 +5,17 @@
 //   node tests/ai/check.mjs <scenario> --state <state.json> [--json]
 //
 // Without --state it reads the state from the running engine ($VIBE_ENGINE_URL or --engine-url) through the
-// MCP server in read-only mode (get_project + list_notes of every MIDI clip), so checking cannot change the
-// project. --save writes that state ({ project, notes }) to a file; --state checks such a file offline.
+// MCP server in read-only mode (get_project, list_notes of every MIDI clip and list_parameters_device of every
+// device), so checking cannot change the project. --save writes that state ({ project, notes }) to a file; --state checks such a file offline.
 // Exit codes: 0 = all checks pass, 1 = a check failed, 2 = usage error or the state could not be read.
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { checkM1Loop } from "./lib/m1LoopChecker.mjs";
+import { checkM2Mix } from "./lib/m2MixChecker.mjs";
 import { McpStdioClient, readProjectState, resolveEngineUrl } from "./lib/mcpStdio.mjs";
 
 /** Scenario name (tests/ai/<name>.md) -> checker. */
-const CHECKERS = { "m1-loop": checkM1Loop };
+const CHECKERS = { "m1-loop": checkM1Loop, "m2-mix": checkM2Mix };
 
 const USAGE = `Usage:
   node tests/ai/check.mjs <scenario> [--engine-url <ws-url>] [--save <state.json>] [--json]

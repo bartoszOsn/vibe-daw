@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m1-loop
 #   pwsh -File tests/ai/run-scenario.ps1 m1-loop [-EngineBin <path>] [-Model <model>] [-Out <dir>]
 #
-# Starts a headless engine on a free port, writes an MCP config with only the vibe-daw MCP server, runs
+# Starts a headless engine on a free port, prepares the scenario's starting project (tests/ai/setup.mjs), writes an MCP config with only the vibe-daw MCP server, runs
 # `claude -p` with the "## Prompt" section of tests/ai/<name>.md, isolated from this repository (working
 # directory in a fresh temp folder outside the repo, --setting-sources user, --tools= so there are no built-in
 # tools, only the vibe-daw MCP tools), saves the transcript, runs the checker and stops the engine.
@@ -113,6 +113,14 @@ try {
   }
   $url = "ws://127.0.0.1:$port"
   Write-Host "[run-scenario] engine: $url (pid $($engine.Id))"
+
+  # T-058: the scenario's prepared project, if it has one (no-op for scenarios that start from an empty project).
+  $ErrorActionPreference = "Continue"
+  & node (Join-Path $here "setup.mjs") $Name --engine-url $url --dir (Join-Path $Out "setup") |
+    Tee-Object -FilePath (Join-Path $Out "setup.txt")
+  $setupStatus = $LASTEXITCODE
+  $ErrorActionPreference = "Stop"
+  if ($setupStatus -ne 0) { Write-Error "scenario setup failed (exit $setupStatus)" }
 
   $mcpConfig = Join-Path $Out "mcp-config.json"
   $config = @{ mcpServers = @{ "vibe-daw" = @{ command = "node"; args = @($serverEntry); env = @{ VIBE_ENGINE_URL = $url } } } }
