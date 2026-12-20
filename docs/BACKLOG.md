@@ -581,7 +581,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `device.loadPreset` is undoable (Catch2)
 
 ### T-043: Open-source VST3 hosting check
-- Status: todo
+- Status: in_progress
 - Depends: T-040
 - Attempts: 0/3
 - Milestone: M2
@@ -828,7 +828,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Generated on Linux CI without a display (CI log) and the sample image is attached to the report (reviewer check)
 
 ### T-063: `analysis.analyze` command
-- Status: todo
+- Status: in_progress
 - Depends: T-059, T-060, T-061, T-062
 - Attempts: 0/3
 - Milestone: M3
