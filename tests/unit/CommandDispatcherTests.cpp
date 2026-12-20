@@ -250,6 +250,29 @@ std::vector<UndoCase> undoCases()
         {"transport.setTimeSignature", {{"numerator", 7}, {"denominator", 8}}, clipWithNotesSetup()},
         {"transport.setLoop", {{"enabled", true}}, {}},
         {"transport.setLoop", {{"start", 3.5}, {"length", 0.25}}, {{"transport.setLoop", {{"enabled", true}}}}},
+        // T-047: mixer channel (volume, pan, mute, solo).
+        {"mixer.setVolume", {{"trackId", "$track0"}, {"volumeDb", -6}}, audioClipSetup()},
+        {"mixer.setVolume", {{"trackId", "$track1"}, {"volumeDb", -100}}, clipWithNotesSetup()},
+        {"mixer.setPan", {{"trackId", "$track0"}, {"pan", -1}}, audioClipSetup()},
+        {"mixer.setPan",
+         {{"trackId", "$track0"}, {"pan", 0}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"mixer.setPan", {{"trackId", "$track0"}, {"pan", 0.5}}});
+             return setup;
+         }()},
+        {"track.setMute", {{"trackId", "$track0"}, {"muted", true}}, audioClipSetup()},
+        {"track.setSolo", {{"trackId", "$track1"}, {"soloed", true}}, clipWithNotesSetup()},
+        {"track.setSolo",
+         {{"trackId", "$track0"}, {"soloed", false}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"track.setSolo", {{"trackId", "$track0"}, {"soloed", true}}});
+             setup.push_back ({"track.setMute", {{"trackId", "$track1"}, {"muted", true}}});
+             return setup;
+         }()},
         // T-028: several commands as one undo step.
         {"edit.batch",
          json{{"commands",

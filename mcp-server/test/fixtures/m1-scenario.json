@@ -37,7 +37,11 @@
         "devices": [{ "id": "<device:1>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
         "id": "<track:1>",
         "kind": "midi",
-        "name": "Bass"
+        "muted": false,
+        "name": "Bass",
+        "pan": 0,
+        "soloed": false,
+        "volumeDb": 0
       },
       {
         "clips": [
@@ -57,7 +61,11 @@
         "devices": [{ "id": "<device:2>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
         "id": "<track:2>",
         "kind": "midi",
-        "name": "Keys"
+        "muted": false,
+        "name": "Keys",
+        "pan": 0,
+        "soloed": false,
+        "volumeDb": 0
       },
       {
         "clips": [
@@ -80,7 +88,11 @@
         "devices": [],
         "id": "<track:3>",
         "kind": "audio",
-        "name": "Drums"
+        "muted": false,
+        "name": "Drums",
+        "pan": 0,
+        "soloed": false,
+        "volumeDb": 0
       }
     ]
   },

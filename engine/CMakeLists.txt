@@ -43,6 +43,8 @@ target_sources(vibe_engine_lib PRIVATE commands/RenderCommands.cpp)
 target_sources(vibe_engine_lib PRIVATE model/AudioFiles.cpp commands/AudioClipCommands.cpp)
 # T-022: audio clip properties (gain, fades, offset) and audio clip duplicate/split.
 target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
+# T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
+target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-023: waveform peaks (clip.getPeaks) from an in-memory per-file peak cache.
 target_sources(vibe_engine_lib PRIVATE model/AudioPeaks.cpp)
 target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)

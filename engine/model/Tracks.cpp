@@ -1,9 +1,12 @@
 #include "vibe/model/Tracks.h"
 
+#include "vibe/audio/TrackFader.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Mixer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace vibe::model
@@ -12,6 +15,12 @@ namespace
 {
 constexpr std::string_view midiKindValue = "midi";
 constexpr std::string_view audioKindValue = "audio";
+
+/** Rounds `value` to 1 / `scale` (mixer values are reported with a few decimals, not float noise). */
+double roundTo (float value, double scale)
+{
+    return std::round (static_cast<double> (value) * scale) / scale + 0.0; // + 0.0: no -0
+}
 } // namespace
 
 const juce::Identifier& trackKindProperty()
@@ -53,6 +62,10 @@ schema::Track toSchemaTrack (const tracktion::AudioTrack& track)
     auto& mutableTrack = const_cast<tracktion::AudioTrack&> (track); // Tracktion's accessors are not const
     result.clips = clipList (mutableTrack);
     result.devices = deviceList (mutableTrack);
+    result.volumeDb = roundTo (trackVolumeDb (mutableTrack), 1.0e4);
+    result.pan = roundTo (trackPan (mutableTrack), 1.0e4);
+    result.muted = isTrackMuted (track);
+    result.soloed = isTrackSoloed (track);
     return result;
 }
 
@@ -113,6 +126,8 @@ tracktion::AudioTrack::Ptr insertTrack (tracktion::Edit& edit, schema::TrackKind
     state.setProperty (trackKindProperty(),
                        juce::String ((kind == schema::TrackKind::midi ? midiKindValue : audioKindValue).data()),
                        nullptr);
+    // T-047: every new track has its fader (volume/pan) as the last plugin; see Mixer.h.
+    state.appendChild (audio::TrackFaderPlugin::create(), nullptr);
 
     // All arrangement tracks are children of the Edit state (no folder tracks yet). Tracktion keeps them
     // after every other child (tracktion::TrackList::sortTracksByType, run asynchronously after a track is

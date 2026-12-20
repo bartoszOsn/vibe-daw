@@ -1,0 +1,112 @@
+#pragma once
+
+#include <tracktion_engine/tracktion_engine.h>
+
+#include <atomic>
+
+namespace vibe::audio
+{
+/** Left and right gain of a fader setting (see TrackFaderPlugin). */
+struct StereoGain
+{
+    float left = 1.0f;
+    float right = 1.0f;
+};
+
+/**
+    The track fader (T-047): volume in dB and a constant-power pan, the last plugin of every arrangement track.
+
+    Volume: gain = 10^(volumeDb / 20) for volumeDb in (-100, +6]; -100 dB (minVolumeDb) means -inf, gain 0.
+    0 dB is exactly unity.
+
+    Pan law (constant power, unity at the centre): with theta = (pan + 1) * pi / 4,
+        left  = sqrt(2) * cos(theta),   right = sqrt(2) * sin(theta).
+    Centre (pan 0) is exactly 1 / 1 (0 dB on both channels, so a centred track passes its signal unchanged);
+    left^2 + right^2 = 2 for every pan; hard left (-1) is sqrt(2) / 0 (+3.01 dB / silent), hard right the
+    mirror image. Tracktion's VolumeAndPanPlugin has no such law (its laws are linear, which is +6 dB at the
+    sides, or -2.5..-6 dB at the centre) and its parameters are not undoable when set through
+    AutomatableParameter, so Vibe has its own plugin.
+
+    State: properties volumeDbProperty() / panProperty() on the plugin's ValueTree (saved with the Edit). Change
+    them with setVolumeDb() / setPan(), which record an undo action in the Edit's UndoManager; the audio thread
+    only reads atomics that a ValueTree listener updates (so undo/redo and loading take effect too).
+
+    Changes are ramped over smoothingSeconds during playback (no zipper noise); a (re)initialised plugin, e.g. at
+    the start of an offline render, starts at the target gains. While both gains are exactly 1 and no ramp runs,
+    the buffer is not touched (bit-exact pass-through). Channels beyond the first two get the volume gain only.
+
+    Threading: applyToBuffer() does not allocate, lock, log or do I/O.
+*/
+class TrackFaderPlugin final : public tracktion::Plugin
+{
+public:
+    explicit TrackFaderPlugin (tracktion::PluginCreationInfo info);
+    ~TrackFaderPlugin() override;
+
+    TrackFaderPlugin (const TrackFaderPlugin&) = delete;
+    TrackFaderPlugin& operator= (const TrackFaderPlugin&) = delete;
+
+    /** Plugin type stored in the Edit ("vibeFader"). */
+    static const char* xmlTypeName;
+    static const char* getPluginName() { return "Fader"; }
+
+    /** A PLUGIN ValueTree for a new fader at 0 dB, centre. */
+    [[nodiscard]] static juce::ValueTree create();
+
+    static constexpr float minVolumeDb = -100.0f; ///< Means -inf (silence).
+    static constexpr float maxVolumeDb = 6.0f;
+    static constexpr double smoothingSeconds = 0.05;
+
+    [[nodiscard]] static const juce::Identifier& volumeDbProperty();
+    [[nodiscard]] static const juce::Identifier& panProperty();
+
+    /** Gains for a volume (clamped to minVolumeDb..maxVolumeDb) and pan (clamped to -1..1); see the class
+        comment. */
+    [[nodiscard]] static StereoGain gainsFor (float volumeDb, float pan) noexcept;
+
+    [[nodiscard]] float getVolumeDb() const;
+    [[nodiscard]] float getPan() const;
+
+    /** Message thread. Record an undo action in `undoManager` (none if the value is unchanged). */
+    void setVolumeDb (float volumeDb, juce::UndoManager* undoManager);
+    void setPan (float pan, juce::UndoManager* undoManager);
+
+    juce::String getName() const override { return getPluginName(); }
+    juce::String getPluginType() override { return xmlTypeName; }
+    juce::String getShortName (int) override { return getPluginName(); }
+    juce::String getSelectableDescription() override { return getPluginName(); }
+
+    bool takesMidiInput() override { return false; }
+    bool takesAudioInput() override { return true; }
+    bool isSynth() override { return false; }
+    bool producesAudioWhenNoAudioInput() override { return false; }
+    bool canBeAddedToRack() override { return false; }
+    int getNumOutputChannelsGivenInputs (int numInputs) override { return juce::jmax (2, numInputs); }
+
+    void initialise (const tracktion::PluginInitialisationInfo& info) override;
+    void deinitialise() override;
+    void reset() override;
+    void applyToBuffer (const tracktion::PluginRenderContext& context) override;
+    void restorePluginStateFromValueTree (const juce::ValueTree& source) override;
+
+private:
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override;
+    void updateTargets() noexcept;
+
+    // Message thread.
+    juce::CachedValue<float> volumeDb;
+    juce::CachedValue<float> pan;
+
+    // Written on the message thread, read on the audio thread.
+    std::atomic<float> targetLeft{1.0f};
+    std::atomic<float> targetRight{1.0f};
+    std::atomic<float> targetVolume{1.0f};
+    std::atomic<bool> resetRequested{true};
+    std::atomic<double> requestedSampleRate{44100.0};
+
+    // Audio thread only.
+    juce::SmoothedValue<float> gainLeft{1.0f};
+    juce::SmoothedValue<float> gainRight{1.0f};
+    juce::SmoothedValue<float> gainOther{1.0f};
+};
+} // namespace vibe::audio

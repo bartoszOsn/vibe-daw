@@ -605,16 +605,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Compressor at threshold -20 dB, ratio 4:1, attack ≤ 1 ms, release 100 ms, no make-up gain: a 2 s 1 kHz sine at 0 dBFS peak has a steady-state output peak (last 500 ms) of -15.0 ± 1.5 dBFS (static curve: 20 dB over threshold × (1 − 1/4) = 15 dB gain reduction), and a -30 dBFS sine changes by < 0.5 dB (Catch2 on render)
 
 ### T-047: Mixer channel commands
-- Status: in_progress
+- Status: done
 - Depends: T-017
 - Attempts: 0/3
 - Milestone: M2
 - Description: Commands `mixer.setVolume` (dB, -inf..+6), `mixer.setPan` (-1..1, constant-power law documented), `track.setMute`, `track.setSolo`. Values appear per track in `project.get`. Undoable.
 - Acceptance:
-  - [ ] AC1: Volume -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
-  - [ ] AC2: Pan -1 makes the right channel silent (peak < -90 dBFS) (Catch2 on render)
-  - [ ] AC3: With two tracks, solo on track A renders only A; mute on A renders only B (golden tests)
-  - [ ] AC4: Each command is undoable (Catch2)
+  - [x] AC1: Volume -6 dB lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [x] AC2: Pan -1 makes the right channel silent (peak < -90 dBFS) (Catch2 on render)
+  - [x] AC3: With two tracks, solo on track A renders only A; mute on A renders only B (golden tests)
+  - [x] AC4: Each command is undoable (Catch2)
 
 ### T-048: Return tracks and sends
 - Status: todo

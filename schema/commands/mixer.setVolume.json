@@ -1,0 +1,36 @@
+{
+  "name": "mixer.setVolume",
+  "description": "Set a track's fader level in dB and return the track. Range -100 to +6 dB; -100 means -inf (fader fully down, the track is silent). 0 dB leaves the level unchanged, -6 dB halves the amplitude. The fader comes after the track's devices. Setting the current level changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get or track.list).",
+        "type": "string"
+      },
+      "volumeDb": {
+        "description": "New fader level in dB, -100 (= -inf, silence) to 6.",
+        "type": "number",
+        "minimum": -100,
+        "maximum": 6,
+        "examples": [-6, 0, -100]
+      }
+    },
+    "required": ["trackId", "volumeDb"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The track after the change."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

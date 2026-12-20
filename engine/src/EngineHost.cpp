@@ -3,6 +3,7 @@
 #include "vibe/EngineInfo.h"
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/TrackFader.h"
 
 #include <algorithm>
 #include <chrono>
@@ -101,6 +102,7 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();
+    trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>(); // T-047 track fader
 
     if (options.audioDevice == AudioDeviceMode::nullRealtime)
     {

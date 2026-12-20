@@ -1,0 +1,36 @@
+{
+  "name": "mixer.setPan",
+  "description": "Set a track's pan and return the track. -1 = hard left, 0 = centre, 1 = hard right. Constant-power law with unity gain at the centre: left gain = sqrt(2)*cos((pan+1)*pi/4), right gain = sqrt(2)*sin((pan+1)*pi/4); at -1 the right channel is silent and the left is +3.01 dB. Setting the current pan changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get or track.list).",
+        "type": "string"
+      },
+      "pan": {
+        "description": "New pan, -1 (hard left) to 1 (hard right).",
+        "type": "number",
+        "minimum": -1,
+        "maximum": 1,
+        "examples": [-0.25, 0, 1]
+      }
+    },
+    "required": ["trackId", "pan"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The track after the change."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

@@ -5,6 +5,7 @@
 #include "ClipEditCommands.h"
 #include "CoreCommands.h"
 #include "DeviceCommands.h"
+#include "MixerCommands.h"
 #include "ProjectFileCommands.h"
 #include "RenderCommands.h"
 #include "TrackCommands.h"
@@ -128,6 +129,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerRenderCommands (*this); // T-089
 
     registerAudioClipCommands (*this); // T-021
+    registerMixerCommands (*this);     // T-047
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (

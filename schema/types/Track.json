@@ -24,8 +24,24 @@
       "description": "The track's devices in signal-flow order (instrument first), e.g. the instrument added with device.addInstrument. Empty for a new track.",
       "type": "array",
       "items": { "$ref": "Device.json" }
+    },
+    "volumeDb": {
+      "description": "Track fader level in dB, -100 to +6, applied after the track's devices. -100 means -inf (fader fully down, silence); 0 dB leaves the level unchanged. Reported rounded to 0.0001 dB. Change it with mixer.setVolume.",
+      "type": "number"
+    },
+    "pan": {
+      "description": "Track pan, -1 (hard left) to 1 (hard right), 0 = centre. Constant-power law with unity gain at the centre: left gain = sqrt(2)*cos((pan+1)*pi/4), right gain = sqrt(2)*sin((pan+1)*pi/4), so the centre passes the signal unchanged and a hard-panned side is +3.01 dB with the other side silent. Change it with mixer.setPan.",
+      "type": "number"
+    },
+    "muted": {
+      "description": "True if the track is muted: it does not play or render. Change it with track.setMute.",
+      "type": "boolean"
+    },
+    "soloed": {
+      "description": "True if the track is soloed. While any track is soloed, only soloed tracks play and render. Change it with track.setSolo.",
+      "type": "boolean"
     }
   },
-  "required": ["id", "name", "kind", "clips", "devices"],
+  "required": ["id", "name", "kind", "clips", "devices", "volumeDb", "pan", "muted", "soloed"],
   "additionalProperties": false
 }
