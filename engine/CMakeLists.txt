@@ -72,6 +72,8 @@ target_sources(vibe_engine_lib PRIVATE model/PluginEditors.cpp commands/PluginEd
 
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
+# T-061: spectral band analysis (average spectrum, band energies, centroid, rolloff).
+target_sources(vibe_engine_lib PRIVATE analysis/SpectrumStats.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
