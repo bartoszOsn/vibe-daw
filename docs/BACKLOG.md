@@ -391,7 +391,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `dirty` is false after save/open/new and true after any mutating command (Catch2 + Playwright title check)
 
 ### T-035: Desktop shell native file bridge
-- Status: todo
+- Status: in_progress
 - Depends: T-012, T-033, T-034
 - Attempts: 0/3
 - Milestone: M1
