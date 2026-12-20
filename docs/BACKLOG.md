@@ -413,7 +413,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Every command in `schema/` with `mcp: true` appears in `tools/list` with a description ≥ 20 characters and an input schema (Vitest)
 
 ### T-037: Real-AI scenario M1 and harness
-- Status: todo
+- Status: in_progress
 - Depends: T-036
 - Attempts: 0/3
 - Milestone: M1
