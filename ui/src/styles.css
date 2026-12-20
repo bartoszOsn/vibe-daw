@@ -142,25 +142,167 @@ button:disabled {
   padding: 0;
 }
 
+.browser-search {
+  flex: none;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.browser-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+  font: inherit;
+}
+
+.browser-search-input:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.browser-body {
+  padding-bottom: var(--space-4);
+}
+
 .browser-heading {
   margin: 0;
-  padding: var(--space-4) var(--space-5) var(--space-2);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.browser-heading-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-4) var(--space-5) var(--space-2);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
   color: var(--color-text-dim);
 }
 
-.browser-categories {
+.browser-heading-toggle:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.browser-heading-toggle svg {
+  flex: none;
+  fill: currentColor;
+}
+
+.browser-count {
+  margin-left: auto;
+  font-weight: normal;
+  color: var(--color-text-faint);
+}
+
+.browser-items {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.browser-category {
-  padding: var(--space-2) var(--space-5) var(--space-2) var(--space-7);
+.browser-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-5) var(--space-1) var(--space-7);
   color: var(--color-text);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  outline: none;
+}
+
+.browser-item:hover {
+  background: var(--color-surface-raised);
+}
+
+.browser-item[aria-selected="true"] {
+  background: var(--color-track-selected);
+}
+
+.browser-item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.browser-item-icon {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.browser-item-instrument {
+  background: var(--color-kind-midi);
+}
+
+.browser-item-effect {
+  background: var(--color-device-on);
+}
+
+.browser-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-item-vendor {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-faint);
+}
+
+.browser-empty {
+  margin: 0;
+  padding: var(--space-1) var(--space-5) var(--space-1) var(--space-7);
+  color: var(--color-text-faint);
+}
+
+.browser-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.browser-rescan {
+  flex: none;
+}
+
+.browser-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-dim);
+}
+
+/* Drop highlight for browser items dragged onto a track row or a device chain (T-052). */
+.track[data-device-drop="true"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.device-chain[data-device-drop="true"] {
+  outline: 2px dashed var(--color-accent);
+  outline-offset: -2px;
 }
 
 .detail {

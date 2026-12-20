@@ -4,6 +4,8 @@ import { ArrangementView } from "./arrangement/ArrangementView";
 import { useAudioImport } from "./arrangement/useAudioImport";
 import { useNativeFileDrop } from "./arrangement/useNativeFileDrop";
 import { type TrackEditing, useTrackEditing } from "./arrangement/useTrackEditing";
+import { useDeviceAdding, useDeviceDrop } from "./browser/useDeviceAdding";
+import { usePluginCatalog } from "./browser/usePluginCatalog";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
@@ -189,6 +191,27 @@ export function App({ engineUrl }: { engineUrl: string }) {
   );
   const addReturn = useCallback(() => trackActions.add("return"), [trackActions]);
 
+  // Device browser (T-052): the plugin catalogue, and adding its items to tracks by double-click, Enter or
+  // drag and drop. After a device is added the channel's device chain is shown (without taking the focus).
+  const catalog = usePluginCatalog({ client, status, onError: showCommandError });
+  const revealDevices = useCallback(
+    (channelId: string): void => {
+      setDevicesChannelId(channelId);
+      setOpenClipId(null);
+      updateLayout({ detailCollapsed: false, bottomView: "detail" });
+    },
+    [updateLayout],
+  );
+  const addDevice = useDeviceAdding({
+    client,
+    project,
+    plugins: catalog.plugins,
+    canEdit,
+    onError: showCommandError,
+    onAdded: revealDevices,
+  });
+  useDeviceDrop({ containerRef: centerRef, project, canEdit, addDevice });
+
   // Ctrl+Alt+M shows or hides the mixer in the bottom panel (Ableton Live's mixer toggle).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -230,6 +253,12 @@ export function App({ engineUrl }: { engineUrl: string }) {
           collapsed={layout.browserCollapsed}
           width={browserWidth}
           onToggle={() => updateLayout({ browserCollapsed: !layout.browserCollapsed })}
+          catalog={catalog}
+          connected={connected}
+          canEdit={canEdit}
+          selectedTrackId={trackEditing.selectedTrackId}
+          addDevice={addDevice}
+          onError={showCommandError}
         />
         {layout.browserCollapsed ? null : (
           <Splitter

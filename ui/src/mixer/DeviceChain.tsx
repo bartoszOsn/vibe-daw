@@ -1,8 +1,8 @@
 // Device chain of a track, a return track or the master in the detail view (T-056): a simple list of the
 // channel's devices in signal-flow order, each with an on/off (bypass) toggle and a remove button. One
 // command per click (device.setBypass / device.remove), so one undo step. The list comes from the project
-// snapshot, so devices an agent adds or changes appear live. Adding devices from the UI comes with the
-// device browser; agents add them with device.addEffect / device.addInstrument.
+// snapshot, so devices an agent adds or changes appear live. T-052: the chain is a drop target for items
+// dragged from the browser (useDeviceDrop): data-device-drop-channel marks it, data-device-index each device.
 import type { Device, Project } from "@vibe-daw/schema";
 import { useEffect, useRef } from "react";
 import type { EngineClient } from "../engine/rpcClient";
@@ -61,6 +61,7 @@ export function DeviceChain({
       className="device-chain"
       aria-label={`${channel.name} devices`}
       data-testid={`device-chain-${channelId}`}
+      data-device-drop-channel={channelId}
       tabIndex={-1}
     >
       <div className="device-chain-header">
@@ -70,12 +71,13 @@ export function DeviceChain({
         </button>
       </div>
       {channel.devices.length === 0 ? (
-        <p className="panel-hint">No devices on {channel.name}.</p>
+        <p className="panel-hint">No devices on {channel.name}. Drag one here from the browser.</p>
       ) : (
         <ol className="device-list">
-          {channel.devices.map((device) => (
+          {channel.devices.map((device, index) => (
             <li
               key={device.id}
+              data-device-index={index}
               className="device"
               data-testid={`device-${device.id}`}
               data-bypassed={device.bypassed}

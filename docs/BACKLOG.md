@@ -683,15 +683,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: The benchmark is a separate workflow triggered only by `schedule` and `workflow_dispatch`, not by push/PR, and does not block merges (workflow file inspection + run URL)
 
 ### T-052: Browser sidebar UI
-- Status: in_progress
+- Status: done
 - Depends: T-026, T-039, T-040
 - Attempts: 0/3
 - Milestone: M2
 - Description: Left sidebar with categories Instruments, Audio Effects, Plugins (from `plugins.list`), search field and "Rescan plugins" action; double-click adds the item to the selected track, drag-and-drop onto a track or device chain adds it there.
 - Acceptance:
-  - [ ] AC1: Searching "gain" shows `VibeTestGain` and hides non-matching items (Playwright)
-  - [ ] AC2: Dragging the built-in synth onto a MIDI track results in the device in `project.get` (Playwright)
-  - [ ] AC3: Screenshot attached to the report (reviewer check)
+  - [x] AC1: Searching "gain" shows `VibeTestGain` and hides non-matching items (Playwright)
+  - [x] AC2: Dragging the built-in synth onto a MIDI track results in the device in `project.get` (Playwright)
+  - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-053: Device chain view UI
 - Status: todo

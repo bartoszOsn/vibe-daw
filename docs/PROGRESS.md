@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-20
-- Phase: M0 done (16/16). M3 started (T-060 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-052
+- Phase: M0 done (16/16). M3 started (T-060 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: none
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -30,6 +30,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q9 | 2026-12-19 | T-091 AC3: w aplikacji desktop na Windows z prawdziwym wyjściem audio naciśnij Spację przy klipie z syntezatorem i potwierdź, że słychać dźwięk. Możliwe po scaleniu paska transportu (T-032) i nagłówków ścieżek; klip można też utworzyć przez MCP. Nie blokuje `done`. | T-091 | |
 | Q10 | 2026-12-20 | T-035 AC3: w aplikacji na Windows sprawdź, że Plik → Otwórz, Zapisz jako i Importuj audio otwierają systemowe okna wyboru pliku, a przeciągnięcie pliku WAV (także kilku naraz) z Eksploratora na ścieżkę audio go importuje. Nie blokuje `done`. | T-035 | |
 | Q11 | 2026-12-20 | PM requested (2026-12-20) a "Connect AI" dialog in MVP with instructions for Claude, ChatGPT and MCP JSON (PRD §5 keeps the full wizard and ChatGPT support post-MVP; ChatGPT chat only accepts remote MCP servers). How to cover ChatGPT: via OpenAI Codex (local MCP, recommended), via a remote HTTP MCP + tunnel, or leave it out? PRD change proposal: move a simple instructions dialog into MVP. | T-099 | |
+| Q12 | 2026-12-20 | T-052: w aplikacji na Windows sprawdź, że przeciągnięcie instrumentu/efektu z lewego panelu przeglądarki na ścieżkę lub łańcuch urządzeń go dodaje (nie da się tego przetestować na Linuksie). Nie blokuje `done`. | T-052 | |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
@@ -38,6 +39,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-052 done: browser sidebar (Instruments, Audio Effects, Plugins, search, rescan, double-click and drag-and-drop onto tracks/device chain) (ADR-072).
 - 2026-12-20 — T-045 done: built-in Sampler as Vibe's own lock-free plugin (32 voices, 10 ms release), `sampler.setSounds`; drum-kit golden re-recorded (ADR-071).
 - 2026-12-20 — T-046 done: built-in effects (Tracktion EQ subclass, own compressor/delay/chorus/filter, juce::Reverb wrapper) with parameter smoothing; goldens per effect (ADR-070).
 - 2026-12-20 — T-042 done: plugin presets (ADR-069). PM asked how many tasks remain to MVP: 42 open of 98 (M2 12, M3 9, M4 21).
