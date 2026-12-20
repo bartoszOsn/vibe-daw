@@ -8,18 +8,31 @@ Usage: test_fetch_release_asset.py [unittest args]
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ci" / "fetch_release_asset.py"
-TAG = "release_xt_9.9.9"
+TAG = "9.9.9"
+
+
+def load_script():  # type: ignore[no-untyped-def]
+    spec = importlib.util.spec_from_file_location("fetch_release_asset", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class FetchReleaseAssetTests(unittest.TestCase):
@@ -108,7 +121,7 @@ class FetchReleaseAssetTests(unittest.TestCase):
         self.assert_refused(self.run_fetch(self.sha, regex=r"plugin"), "expected exactly one asset")
 
     def test_ac1_wrong_release_tag_is_refused(self) -> None:
-        self.assert_refused(self.run_fetch(self.sha, tag="release_xt_0.0.1"), "release tag is")
+        self.assert_refused(self.run_fetch(self.sha, tag="0.0.1"), "release tag is")
 
     def test_zip_member_escaping_the_folder_is_refused(self) -> None:
         evil = self.tmp / "evil" / self.archive.name
@@ -121,6 +134,68 @@ class FetchReleaseAssetTests(unittest.TestCase):
         self.assertIn("escapes the destination", completed.stdout)
         self.assertFalse((self.dest / "escaped.txt").exists())
 
+
+class MissingTagTests(unittest.TestCase):
+    """The HTTP layer (urllib.request.urlopen) is mocked: no network access."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        tmp = tempfile.TemporaryDirectory(prefix="vibe-fetch-404-")
+        self.addCleanup(tmp.cleanup)
+        self.dest = Path(tmp.name).resolve() / "out"
+        self.urls: list[str] = []
+
+    def fake_urlopen(self, releases: object, list_status: int = 200):  # type: ignore[no-untyped-def]
+        def urlopen(request, timeout=None):  # type: ignore[no-untyped-def]
+            url = request.full_url
+            self.urls.append(url)
+            if "/releases/tags/" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, io.BytesIO(b"{}"))  # type: ignore[arg-type]
+            if url.endswith("/releases?per_page=20"):
+                if list_status != 200:
+                    raise urllib.error.HTTPError(url, list_status, "Error", None, io.BytesIO(b"{}"))  # type: ignore[arg-type]
+                return io.BytesIO(json.dumps(releases).encode())
+            raise AssertionError(f"unexpected URL {url}")
+        return urlopen
+
+    def run_main(self, urlopen) -> tuple[int, str]:  # type: ignore[no-untyped-def]
+        argv = ["fetch_release_asset.py", "--repo", "owner/releases", "--tag", "release_xt_1.3.4",
+                "--asset-regex", r"\.zip$", "--sha256", "", "--dest", str(self.dest)]
+        out = io.StringIO()
+        with mock.patch.object(self.module.urllib.request, "urlopen", urlopen), \
+                mock.patch.object(self.module.time, "sleep", lambda _s: None), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = self.module.main()
+        return code, out.getvalue()
+
+    def test_ac1_missing_tag_lists_available_tags_and_fails(self) -> None:
+        code, out = self.run_main(self.fake_urlopen([{"tag_name": "1.3.4"}, {"tag_name": "1.3.3"}, {"tag_name": "Nightly"}]))
+        self.assertEqual(code, 1, out)
+        tags = [line for line in out.splitlines() if line.startswith("AVAILABLE_TAG ")]
+        self.assertEqual(tags, ["AVAILABLE_TAG 1.3.4", "AVAILABLE_TAG 1.3.3", "AVAILABLE_TAG Nightly"])
+        self.assertIn("FAIL: GET https://api.github.com/repos/owner/releases/releases/tags/release_xt_1.3.4 failed: "
+                      "HTTP Error 404", out)
+        self.assertLess(out.index("AVAILABLE_TAG"), out.index("FAIL:"))
+        # The 404 is not retried; one tag lookup, one listing, nothing downloaded or unpacked.
+        self.assertEqual(self.urls, ["https://api.github.com/repos/owner/releases/releases/tags/release_xt_1.3.4",
+                                     "https://api.github.com/repos/owner/releases/releases?per_page=20"])
+        self.assertFalse(self.dest.exists())
+        self.assertNotIn("UNPACKED=", out)
+
+    def test_ac1_missing_tag_with_no_releases_still_fails_clearly(self) -> None:
+        code, out = self.run_main(self.fake_urlopen([]))
+        self.assertEqual(code, 1, out)
+        self.assertIn("has no releases", out)
+        self.assertFalse([line for line in out.splitlines() if line.startswith("AVAILABLE_TAG ")], out)
+        self.assertFalse(self.dest.exists())
+
+    def test_ac1_missing_tag_when_listing_also_fails(self) -> None:
+        code, out = self.run_main(self.fake_urlopen(None, list_status=404))
+        self.assertEqual(code, 1, out)
+        self.assertIn("could not list the releases of owner/releases", out)
+        self.assertIn("FAIL: ", out)
+        self.assertFalse(self.dest.exists())
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

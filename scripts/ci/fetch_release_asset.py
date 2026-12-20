@@ -6,7 +6,8 @@ the SHA-256 of the downloaded file equals the pinned value; an empty pin is refu
 computed hash and the release's own `digest` so that a maintainer can review and pin it).
 
 Steps:
-  1. read the release metadata (GET /repos/<repo>/releases/tags/<tag>, token from GITHUB_TOKEN/GH_TOKEN if set),
+  1. read the release metadata (GET /repos/<repo>/releases/tags/<tag>, token from GITHUB_TOKEN/GH_TOKEN if set);
+     on HTTP 404 list the repo's recent releases as `AVAILABLE_TAG <tag>` lines (GET /releases?per_page=20), then fail,
   2. pick the single asset whose name matches --asset-regex (fails on zero or several matches),
   3. download it into <dest>/download, compute SHA-256, compare with --sha256 (and print the release digest),
   4. unpack into <dest>/unpacked: .zip with Python's zipfile (members that escape the folder are refused),
@@ -30,12 +31,14 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 API = "https://api.github.com"
 RETRIES = 3
+RELEASES_LISTED = 20
 
 
 class FetchError(Exception):
@@ -62,14 +65,47 @@ def _with_retries(action, what: str):  # type: ignore[no-untyped-def]
     raise AssertionError("unreachable")
 
 
-def read_release(repo: str, tag: str) -> dict:
-    url = f"{API}/repos/{repo}/releases/tags/{tag}"
+class NotFound(Exception):
+    """HTTP 404: not retried (not an OSError, so _with_retries lets it through)."""
 
-    def get() -> dict:
-        with urllib.request.urlopen(_request(url, "application/vnd.github+json"), timeout=60) as response:
-            return json.load(response)
+
+def _get_json(url: str):  # type: ignore[no-untyped-def]
+    def get():  # type: ignore[no-untyped-def]
+        try:
+            with urllib.request.urlopen(_request(url, "application/vnd.github+json"), timeout=60) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise NotFound(f"GET {url} failed: HTTP Error 404") from error
+            raise
 
     return _with_retries(get, f"GET {url}")
+
+
+def print_available_tags(repo: str) -> None:
+    """After a 404 on the tag: one `AVAILABLE_TAG <tag>` line per recent release, so the failure explains itself."""
+    url = f"{API}/repos/{repo}/releases?per_page={RELEASES_LISTED}"
+    try:
+        releases = _get_json(url)
+    except (FetchError, NotFound, ValueError) as error:
+        print(f"could not list the releases of {repo}: {error}")
+        return
+    if not isinstance(releases, list) or not releases:
+        print(f"{repo} has no releases (or the repository does not exist)")
+        return
+    print(f"recent releases of {repo}:")
+    for release in releases:
+        if isinstance(release, dict):
+            print(f"AVAILABLE_TAG {release.get('tag_name')}")
+
+
+def read_release(repo: str, tag: str) -> dict:
+    url = f"{API}/repos/{repo}/releases/tags/{tag}"
+    try:
+        return _get_json(url)
+    except NotFound as error:
+        print_available_tags(repo)
+        raise FetchError(f"{error} (release tag {tag!r} not found in {repo}; see AVAILABLE_TAG lines)") from error
 
 
 def select_asset(release: dict, pattern: str) -> dict:
