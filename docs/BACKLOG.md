@@ -382,7 +382,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-034: Undo/redo and file operations in the UI
 - Status: in_progress
 - Depends: T-026, T-008
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M1
 - Description: Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) and Edit menu calling `edit.undo`/`edit.redo`; File menu New/Open/Save/Save As (path prompt in browser mode, native dialog through the T-035 bridge in the app); window/page title shows project name and an unsaved-changes marker (engine exposes `dirty` in `project.get`). Note from T-022: `project.open` writes `proxyAllowed = 0` on legacy audio clips without undo; this must not leave `dirty: true` after open.
 - Acceptance:
