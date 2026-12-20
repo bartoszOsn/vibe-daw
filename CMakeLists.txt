@@ -54,6 +54,16 @@ option(VIBE_BUILD_APP "Build the desktop app (app/)" ${_vibe_build_app_default})
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Dependencies)
 
+# Our sources are UTF-8 (without BOM). MSVC otherwise reads them in the system ANSI code page, which
+# turns u8"..." literals with non-ASCII text into mojibake (and warns C4819 on non-ASCII comments).
+# /utf-8 sets both the source and the execution character set to UTF-8. Added after
+# include(Dependencies) so it applies to our directories (schema, engine, app, tests) and the JUCE /
+# Tracktion module sources compiled into our targets, but not to the separately built third-party
+# targets (Catch2, IXWebSocket). clang and GCC already default to UTF-8.
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+endif()
+
 enable_testing()
 
 add_subdirectory(schema)
