@@ -515,7 +515,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Note A4 rendered through `VibeTestSynth` has a 440 ± 2 Hz fundamental (Catch2)
 
 ### T-039: Plugin scanning and catalogue
-- Status: todo
+- Status: in_progress
 - Depends: T-038, T-005
 - Attempts: 0/3
 - Milestone: M2
@@ -640,7 +640,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: In a new project, a 0 dBFS sine on a track at 0 dB, pan 0 renders at 0.0 ± 0.1 dBFS peak, and `project.get` reports master volume 0 dB (Catch2 on render)
 
 ### T-050: Level metering
-- Status: todo
+- Status: in_progress
 - Depends: T-047, T-016, T-090
 - Attempts: 0/3
 - Milestone: M2
