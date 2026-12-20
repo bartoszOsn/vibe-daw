@@ -114,6 +114,34 @@ TEST_CASE ("T-012 app command line: --smoke-test, --port, --ui-dir, timeout", "[
     }
 }
 
+TEST_CASE ("T-044 AC2 app command line: --smoke-test=plugin-editor needs --smoke-test-plugin", "[app]")
+{
+    const auto plugin = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("VibeTestGain.vst3");
+    const auto result =
+        parse ({"--smoke-test=plugin-editor", "--smoke-test-plugin", plugin.getFullPathName().toRawUTF8()});
+    REQUIRE (result.options.has_value());
+    CHECK (result.options->smokeTest);
+    CHECK (result.options->smokeTestKind == SmokeTestKind::pluginEditor);
+    CHECK (result.options->smokeTestPlugin == plugin);
+
+    for (const auto& args : {std::vector<const char*>{"--smoke-test=plugin-editor"},
+                             {"--smoke-test=plugin-editor", "--smoke-test-plugin"},
+                             {"--smoke-test=plugin-editor", "--smoke-test-plugin", "relative/Gain.vst3"}})
+    {
+        juce::StringArray array;
+        for (const auto* arg : args)
+            array.add (arg);
+        const auto invalid = parseAppOptions (array);
+        INFO (array.joinIntoString (" "));
+        CHECK_FALSE (invalid.options.has_value());
+        CHECK_FALSE (invalid.error.empty());
+    }
+
+    const auto usage = appUsage();
+    CHECK (usage.find ("--smoke-test=plugin-editor") != std::string::npos);
+    CHECK (usage.find ("--smoke-test-plugin") != std::string::npos);
+}
+
 TEST_CASE ("T-012 app serves the built UI to the WebView by request path", "[app]")
 {
     const FakeUi ui;

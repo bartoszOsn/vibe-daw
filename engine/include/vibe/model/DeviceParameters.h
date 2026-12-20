@@ -65,8 +65,23 @@ namespace vibe::model
 
 /** Sets the parameter to `normalized` (clamped to 0..1), recording an undo action in the Edit's UndoManager (see
     above). Does nothing (records nothing) if the parameter already has this value. Returns false if the
-    parameter does not exist. */
-bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized);
+    parameter does not exist.
+    `undoFrom` (VST3 parameters only, T-044): the value the undo action restores instead of the current one, for a
+    change the plugin's editor already made (a gesture that started at `undoFrom`); the action is recorded even
+    though the parameter already has `normalized`, unless `undoFrom` equals it too. */
+bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized,
+                         std::optional<float> undoFrom = std::nullopt);
+
+/** A reported parameter of a hosted (VST3) device: its id (as in device.listParameters) and the plugin's own
+    parameter. */
+struct HostedDeviceParameter
+{
+    std::string id;
+    juce::AudioProcessorParameter* parameter = nullptr;
+};
+
+/** The reported parameters of a hosted (VST3) device; empty for built-in devices and unloaded plugins. */
+[[nodiscard]] std::vector<HostedDeviceParameter> hostedDeviceParameters (tracktion::Plugin& plugin);
 
 /** Sets the parameter to a plain value, recording an undo action like setDeviceParameter. A built-in parameter
     takes the plain value itself (clipped to its range, snapped to a step if discrete), so the reported value is

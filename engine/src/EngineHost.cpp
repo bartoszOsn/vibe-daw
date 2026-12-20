@@ -126,9 +126,15 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     auto behaviour = std::make_unique<VibeEngineBehaviour> (!headless);
     auto masterMeter = behaviour->masterMeter;
+    // T-044: the desktop app's UIBehaviour shows plugin editor windows; headless engines use Tracktion's default.
+    std::unique_ptr<tracktion::UIBehaviour> uiBehaviour;
+    if (options.pluginEditorHost)
+        uiBehaviour = options.pluginEditorHost();
+    if (uiBehaviour == nullptr)
+        uiBehaviour = std::make_unique<tracktion::UIBehaviour>();
     trackEngine = std::make_unique<tracktion::Engine> (
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
-        std::make_unique<tracktion::UIBehaviour>(), std::move (behaviour));
+        std::move (uiBehaviour), std::move (behaviour));
 
     // T-050 master meter: Tracktion appends this stage to each output device's mix (after the master plugins,
     // master volume and master fades) in live playback graphs; offline renders do not use it. The hook is a

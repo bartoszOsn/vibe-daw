@@ -12,8 +12,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vibe::commands
@@ -57,6 +59,16 @@ public:
     /** Where app.getMcpInfo looks for the MCP server entry (T-099); tests replace it. */
     [[nodiscard]] McpServerLookup& mcpServerLookup() noexcept { return mcpLookup; }
 
+    /** T-044: notes where a parameter change made in a plugin's editor window started (normalized 0..1), so the
+        device.setParameter call that records the finished gesture (parameterGestureCommand) restores this value
+        on undo. If a start is already noted for the parameter (an earlier gesture whose command has not run yet),
+        the earlier one is kept, so the one command covers both gestures. */
+    void noteParameterGestureStart (const std::string& deviceId, const std::string& parameterId, float normalized);
+
+    /** Removes and returns the noted gesture start of the parameter (see noteParameterGestureStart). */
+    [[nodiscard]] std::optional<float> takeParameterGestureStart (const std::string& deviceId,
+                                                                  const std::string& parameterId);
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
@@ -65,6 +77,7 @@ private:
     std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
     int servedRpcPort = 0;
     McpServerLookup mcpLookup;
+    std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */

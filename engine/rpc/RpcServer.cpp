@@ -11,7 +11,9 @@ namespace vibe::rpc
 namespace
 {
 constexpr const char* loopbackHost = "127.0.0.1";
-}
+/** Client id of submitLocalCommand requests; WebSocket clients are numbered from 1. */
+constexpr std::uint64_t localClient = 0;
+} // namespace
 
 RpcServer::RpcServer (commands::CommandDispatcher& dispatcherToUse, RpcServerOptions optionsToUse)
     : dispatcher (dispatcherToUse)
@@ -92,6 +94,19 @@ bool RpcServer::enqueue (std::uint64_t client, commands::AccessLevel access, std
     }
     triggerAsyncUpdate();
     return true;
+}
+
+void RpcServer::submitLocalCommand (std::string_view method, const nlohmann::json& params)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    // A JSON-RPC notification (no id): processQueue runs it and broadcasts project.changed, but sends no response.
+    auto message = serialize (nlohmann::json{{"jsonrpc", "2.0"}, {"method", std::string (method)}, {"params", params}});
+    {
+        const std::lock_guard lock (queueMutex);
+        queue.push_back (PendingRequest{localClient, commands::AccessLevel::full, std::move (message)});
+    }
+    triggerAsyncUpdate();
 }
 
 void RpcServer::handleAsyncUpdate()

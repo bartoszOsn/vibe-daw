@@ -145,6 +145,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::permissionDenied;
     case commands::ErrorCode::deviceNotFound: // T-040
         return errorCodes::deviceNotFound;
+    case commands::ErrorCode::notSupported: // T-044
+        return errorCodes::notSupported;
     }
     return errorCodes::internalError;
 }

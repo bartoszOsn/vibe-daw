@@ -7,6 +7,9 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <functional>
+#include <memory>
+
 namespace vibe::test
 {
 /** Runs the JUCE message loop for `milliseconds`, so asynchronous work (AsyncUpdater, timers) runs as it
@@ -49,7 +52,13 @@ class TestEngine final
 public:
     /** `audioDevice`: AudioDeviceMode::nullRealtime plays in real time, as `vibe-engine --headless`. */
     explicit TestEngine (AudioDeviceMode audioDevice = AudioDeviceMode::none)
-        : host (makeOptions (settings, audioDevice))
+        : host (makeOptions (settings, audioDevice, {}))
+    {
+    }
+
+    /** An engine whose UIBehaviour is a (test) plugin editor host (T-044), like the desktop app's. */
+    TestEngine (AudioDeviceMode audioDevice, std::function<std::unique_ptr<model::PluginEditorHost>()> pluginEditorHost)
+        : host (makeOptions (settings, audioDevice, std::move (pluginEditorHost)))
     {
     }
 
@@ -61,9 +70,11 @@ public:
     [[nodiscard]] const TempDir& tempDir() const noexcept { return scratch; }
 
 private:
-    static EngineHostOptions makeOptions (const TempDir& dir, AudioDeviceMode audioDevice)
+    static EngineHostOptions makeOptions (const TempDir& dir, AudioDeviceMode audioDevice,
+                                          std::function<std::unique_ptr<model::PluginEditorHost>()> pluginEditorHost)
     {
         EngineHostOptions options;
+        options.pluginEditorHost = std::move (pluginEditorHost);
         options.applicationName = "VibeDAWTests";
         options.settingsDirectory = dir.path();
         options.audioDevice = audioDevice;

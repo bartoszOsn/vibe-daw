@@ -40,7 +40,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
-- 2026-12-20 — T-044 merged (in_progress until the Windows CI plugin-editor smoke run is green, ADR-017): `device.openEditor/closeEditor`, editor windows in the desktop app, GUI gestures as undoable `device.setParameter` (ADR-075).
+- 2026-12-20 — T-044 merged (in_progress until the Windows CI plugin-editor smoke run is green, ADR-017): `device.openEditor/closeEditor`, editor windows in the desktop app, GUI gestures as undoable `device.setParameter` (ADR-075). Note: develop commit b55bc60 is mislabelled `feat(T-044)` but only holds docs; the T-044 code is in the following commit.
 - 2026-12-20 — T-099 done: "Connect AI" dialog (Claude Desktop, Claude Code, ChatGPT via Codex, JSON) built from new read-only `app.getMcpInfo` (ADR-074).
 - 2026-12-20 — T-057 done: Vitest MCP scenario building a small mix (synth, sampler, EQ, compressor, VST3 preset, reverb return with sends, master) with project and render fixtures (A-T057). Note: develop commit f7a1eac is mislabelled `test(T-057)` but only marks T-099 in progress; the T-057 code is in the following commit.
 - 2026-12-20 — T-053 done: device chain view (left-to-right devices, bypass, delete, drag/Alt+Arrow reorder, folding) (ADR-073).

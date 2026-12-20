@@ -87,6 +87,12 @@ public:
     /** Number of accepted, connected clients. Thread-safe. */
     [[nodiscard]] std::size_t clientCount() const;
 
+    /** Queues a command from inside the process (T-044: a parameter change made in a plugin editor window, see
+        commands::parameterGestureCommand) behind the clients' requests. It runs like a client's JSON-RPC
+        notification with full access: no response, and project.changed is broadcast to all clients if it mutates.
+        Failures are only visible in the engine's log (none: the command's result is dropped). Message thread. */
+    void submitLocalCommand (std::string_view method, const nlohmann::json& params);
+
     /** Number of project.changed notifications broadcast so far (= the latest `version`). */
     [[nodiscard]] std::uint64_t projectVersion() const noexcept { return version; }
 

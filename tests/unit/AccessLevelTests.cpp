@@ -83,7 +83,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"clipId", ids.midiClip}};
     if (method == "clip.getPeaks")
         return json{{"clipId", ids.audioClip}, {"pointsPerBeat", 4}};
-    if (method == "device.listParameters" || method == "device.listPresets")
+    if (method == "device.listParameters" || method == "device.listPresets" || method == "device.openEditor" ||
+        method == "device.closeEditor")
         return json{{"deviceId", ids.device}};
     if (method == "device.getParameter")
         return json{{"deviceId", ids.device}, {"parameterId", "level"}};
@@ -97,10 +98,11 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
 {
     // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
+    // Opening or closing a plugin editor window changes none of these (ADR-021, T-044).
     const std::set<std::string> queries{
         "app.getMcpInfo",    "clip.getPeaks",   "device.getParameter", "device.listParameters", "device.listPresets",
         "edit.getHistory",   "mixer.getMeters", "notes.list",          "plugins.list",          "project.get",
-        "sampler.getSounds", "track.list",      "transport.get"};
+        "sampler.getSounds", "track.list",      "transport.get",       "device.openEditor",     "device.closeEditor"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {
@@ -154,6 +156,15 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
         if (info.mutates)
             continue;
         const std::string method (info.name);
+        if (method == "device.openEditor" || method == "device.closeEditor")
+        {
+            // T-044: allowed on read connections, but a headless engine shows no windows.
+            const auto read = dispatcher.dispatch (method, queryParams (method, ids), AccessLevel::read);
+            INFO (method << " -> " << read.toJson().dump());
+            REQUIRE_FALSE (read.ok());
+            CHECK (read.error().code == ErrorCode::notSupported);
+            continue;
+        }
         const auto full = call (dispatcher, method, queryParams (method, ids));
         const auto read = call (dispatcher, method, queryParams (method, ids), AccessLevel::read);
         if (method != "transport.get") // positionSeconds may move with the real-time device

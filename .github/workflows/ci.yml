@@ -217,6 +217,19 @@ jobs:
         shell: bash
         run: timeout 180 "$VIBE_APP" --smoke-test=bridge --smoke-test-timeout 60
 
+      # T-044 AC2: after the UI has loaded, the app scans the VibeTestGain test plugin, adds it to a new track and
+      # opens its editor window with device.openEditor (the window must be on screen with the title
+      # "Editor smoke - VibeTestGain"), records a parameter gesture as an undo step, focuses the window again,
+      # closes it with device.closeEditor, reopens it and checks that device.remove closes it; exits 0, or 1 on
+      # any failure or after 90 s.
+      - name: Desktop app plugin editor smoke test (T-044 AC2)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          plugin="$(cygpath -m "$PWD/build/$PRESET/test-plugins/Debug/VST3/VibeTestGain.vst3")"
+          timeout 180 "$VIBE_APP" --smoke-test=plugin-editor --smoke-test-plugin "$plugin" --smoke-test-timeout 90
+
       # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
       # Windows: a folder with "Vibe DAW.exe", the bundled UI (ui/), third-party notices (licenses/) and the
       # GPLv3 LICENSE. The Debug build links the C runtime statically (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd) and

@@ -1,10 +1,11 @@
 # Desktop app (docs/ARCHITECTURE.md §1): JUCE window + WebView hosting ui/, engine in-process.
 #
 # vibe_app_core: platform-independent shell logic (command line, serving the built UI to the WebView, initial
-# window bounds, the audio-output smoke check). Built on every platform and unit-tested by vibe-tests
-# (tests/unit/AppCoreTests.cpp), also where the app is not built.
+# window bounds, the audio-output smoke check, plugin editor windows (T-044)). Built on every platform and
+# unit-tested by vibe-tests (tests/unit/AppCoreTests.cpp), also where the app is not built.
 add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/NativeBridge.cpp
-                                 core/UiResources.cpp core/WebViewJson.cpp core/WindowBounds.cpp)
+                                 core/PluginEditorWindows.cpp core/UiResources.cpp core/WebViewJson.cpp
+                                 core/WindowBounds.cpp)
 add_library(vibe::app_core ALIAS vibe_app_core)
 target_include_directories(vibe_app_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 

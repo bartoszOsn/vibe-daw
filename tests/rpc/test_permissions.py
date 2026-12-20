@@ -109,7 +109,7 @@ class PermissionTests(unittest.TestCase):
             return {"clipId": ids["clipId"]}
         if method == "clip.getPeaks":
             return {"clipId": ids["audioClipId"], "pointsPerBeat": 4}
-        if method in ("device.listParameters", "device.listPresets"):
+        if method in ("device.listParameters", "device.listPresets", "device.openEditor", "device.closeEditor"):
             return {"deviceId": ids["deviceId"]}
         if method == "device.getParameter":
             return {"deviceId": ids["deviceId"], "parameterId": "level"}
@@ -158,6 +158,10 @@ class PermissionTests(unittest.TestCase):
         for method in queries:
             with self.subTest(method=method):
                 response = read.call(method, self.query_params(method, ids))
+                if method in ("device.openEditor", "device.closeEditor"):
+                    # T-044: allowed on read connections, but the headless engine shows no windows.
+                    self.assertEqual(response["error"]["data"]["code"], "not_supported", response)
+                    continue
                 self.assertIn("result", response, response)
 
     def test_read_connection_still_receives_project_changed(self) -> None:

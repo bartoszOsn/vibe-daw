@@ -137,6 +137,23 @@ describe("MCP server against a headless engine", () => {
     expect(renormalized.parameter.value).toBeCloseTo(-6, 4);
   });
 
+  it("T-044 AC1 the plugin editor tools fail with not_supported on the headless engine", async () => {
+    const created = (await call(mcp(), "create_track", { kind: "midi", name: "Editor" })) as { track: Track };
+    const added = (await call(mcp(), "add_instrument_device", { trackId: created.track.id })) as {
+      device: { id: string };
+    };
+    for (const command of ["device.openEditor", "device.closeEditor"]) {
+      const result = (await mcp().client.callTool({
+        name: toolNameForCommand(command),
+        arguments: { deviceId: added.device.id },
+      })) as CallToolResult;
+      expect(result.isError, command).toBe(true);
+      const { error } = JSON.parse(textOf(result)) as { error: { code: string; message: string } };
+      expect(error.code, command).toBe("not_supported");
+      expect(error.message).toContain("desktop app");
+    }
+  });
+
   it("T-028 batch_edit runs several commands as one undo step", async () => {
     const before = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
     const batch = (await call(mcp(), "batch_edit", {

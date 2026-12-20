@@ -32,6 +32,9 @@ enum class ErrorCode
 
     // T-040: device chain commands.
     deviceNotFound, ///< "device_not_found": no device has the given id (data.deviceId)
+
+    // T-044: plugin editor windows.
+    notSupported, ///< "not_supported": this engine or device cannot do it (data.reason), e.g. a window when headless
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

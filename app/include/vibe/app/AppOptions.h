@@ -22,17 +22,25 @@ enum class SmokeTestKind
     /** --smoke-test=bridge: as `ui`, then window.vibeNative (the desktop bridge, T-035) must exist in the WebView
         and answer a ping through a native function. */
     bridge,
+    /** --smoke-test=plugin-editor --smoke-test-plugin PATH (T-044): as `ui`, then scan the VST3 plugin at PATH
+        (VibeTestGain), add it to a new audio track and open, focus and close its editor window with
+        device.openEditor / device.closeEditor; the window must really be on screen. Finally reopen it and remove
+        the device, which must close the window. */
+    pluginEditor,
 };
 
 /** Command line of the desktop app (app/). */
 struct AppOptions
 {
-    /** --smoke-test[=ui|audio-output|bridge]: load the UI, wait until it has received a project.get response over the
-        WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or after the timeout. */
+    /** --smoke-test[=ui|audio-output|bridge|plugin-editor]: load the UI, wait until it has received a project.get
+       response over the WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or after the
+       timeout. */
     bool smokeTest = false;
     SmokeTestKind smokeTestKind = SmokeTestKind::ui;
     /** --smoke-test-timeout SECONDS (1..3600). */
     int smokeTestTimeoutSeconds = defaultSmokeTestTimeoutSeconds;
+    /** --smoke-test-plugin PATH: absolute path of the .vst3 plugin --smoke-test=plugin-editor uses (required by it). */
+    std::optional<juce::File> smokeTestPlugin;
     /** --port N (0..65535; 0 = any free port). Absent: the default RPC port, or a free port with --smoke-test. */
     std::optional<int> port;
     /** --ui-dir PATH: folder with the built UI (index.html). Absent: the copy bundled with the app. */

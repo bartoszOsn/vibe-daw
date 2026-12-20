@@ -1,7 +1,10 @@
 #pragma once
 
+#include "vibe/model/PluginEditors.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -55,6 +58,11 @@ struct EngineHostOptions
     /** AudioDeviceMode::system: the device type to open; empty = defaultSystemAudioDeviceType(). Tests set an
         unknown type to exercise the fallback. */
     std::string systemDeviceType;
+
+    /** T-044: makes the engine's UIBehaviour for a host that can show plugin editor windows (the desktop app;
+        vibe/model/PluginEditors.h). Empty (default, headless): Tracktion's default UIBehaviour, which shows nothing,
+        and device.openEditor fails with not_supported. */
+    std::function<std::unique_ptr<model::PluginEditorHost>()> pluginEditorHost;
 };
 
 /**

@@ -8,6 +8,7 @@
 #include "DeviceCommands.h"
 #include "MixerCommands.h"
 #include "PluginCommands.h"
+#include "PluginEditorCommands.h"
 #include "ProjectFileCommands.h"
 #include "RenderCommands.h"
 #include "SamplerCommands.h"
@@ -89,6 +90,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "permission_denied";
     case ErrorCode::deviceNotFound: // T-040
         return "device_not_found";
+    case ErrorCode::notSupported: // T-044
+        return "not_supported";
     }
     return "internal_error";
 }
@@ -119,6 +122,24 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
     // Destroy the old Edit before the new one takes its place.
     openProject.reset();
     openProject = std::move (newProject);
+    parameterGestureStarts.clear(); // device ids belong to the old project
+}
+
+void CommandContext::noteParameterGestureStart (const std::string& deviceId, const std::string& parameterId,
+                                                float normalized)
+{
+    parameterGestureStarts.try_emplace ({deviceId, parameterId}, normalized);
+}
+
+std::optional<float> CommandContext::takeParameterGestureStart (const std::string& deviceId,
+                                                                const std::string& parameterId)
+{
+    const auto it = parameterGestureStarts.find ({deviceId, parameterId});
+    if (it == parameterGestureStarts.end())
+        return std::nullopt;
+    const auto start = it->second;
+    parameterGestureStarts.erase (it);
+    return start;
 }
 
 CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
@@ -134,12 +155,13 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerTransportCommands (*this);
     registerRenderCommands (*this); // T-089
 
-    registerAudioClipCommands (*this); // T-021
-    registerMixerCommands (*this);     // T-047
-    registerPluginCommands (*this);    // T-039
-    registerSendCommands (*this);      // T-048
-    registerSamplerCommands (*this);   // T-045
-    registerAppCommands (*this);       // T-099
+    registerAudioClipCommands (*this);    // T-021
+    registerMixerCommands (*this);        // T-047
+    registerPluginCommands (*this);       // T-039
+    registerSendCommands (*this);         // T-048
+    registerSamplerCommands (*this);      // T-045
+    registerPluginEditorCommands (*this); // T-044
+    registerAppCommands (*this);          // T-099
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (

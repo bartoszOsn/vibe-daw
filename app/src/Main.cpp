@@ -5,6 +5,9 @@
 //    window title (T-034);
 //  - the desktop bridge `window.vibeNative` (T-035, vibe/app/NativeBridge.h): native file dialogs and the paths of
 //    files dropped on the window. It only hands paths to the UI; the UI sends the engine commands itself.
+// Plugin editor windows (T-044, vibe/app/PluginEditorWindows.h) are opened by device.openEditor from any client;
+// parameter changes made in them are queued as device.setParameter commands on the RPC server (one undo step per
+// gesture, broadcast as project.changed).
 // Payloads on both channels are ASCII JSON strings (T-096, vibe/app/WebViewJson.h): JUCE's Linux WebView backend
 // cannot pass non-ASCII bytes between the app and its WebKit helper process.
 //
@@ -17,15 +20,21 @@
 #include "vibe/app/AppOptions.h"
 #include "vibe/app/AudioOutputCheck.h"
 #include "vibe/app/NativeBridge.h"
+#include "vibe/app/PluginEditorWindows.h"
 #include "vibe/app/UiResources.h"
 #include "vibe/app/WebViewJson.h"
 #include "vibe/app/WindowBounds.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/commands/ParameterGestures.h"
+#include "vibe/model/DeviceParameters.h"
+#include "vibe/model/Devices.h"
+#include "vibe/model/PluginEditors.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -336,6 +345,10 @@ public:
     void shutdown() override
     {
         stopTimer();
+        // Plugin editor windows close with the project (dispatcher.reset() below); stop recording their gestures.
+        if (host != nullptr)
+            if (auto* editors = model::pluginEditorHost (host->engine()))
+                editors->setParameterGestureHandler ({});
         fileChooser.reset();
         browser = nullptr;
         window.reset();
@@ -360,6 +373,8 @@ private:
             hostOptions.settingsDirectory = scratchDirectory.getChildFile ("settings");
         // The system's default output (WASAPI shared / CoreAudio / ALSA); the null device if it cannot be opened.
         hostOptions.audioDevice = AudioDeviceMode::system;
+        // T-044: plugin editor windows (device.openEditor).
+        hostOptions.pluginEditorHost = [] { return std::make_unique<PluginEditorWindows>(); };
         host = std::make_unique<EngineHost> (hostOptions);
         logAudioDevice();
         dispatcher = std::make_unique<commands::CommandDispatcher> (host->engine());
@@ -385,6 +400,21 @@ private:
 
         if (error.has_value())
             return fail ("cannot start the RPC server: " + juce::String (*error));
+
+        // T-044: a parameter change made in a plugin editor window becomes a device.setParameter command (one undo
+        // step), queued behind the clients' requests so that every client gets project.changed.
+        if (auto* editors = model::pluginEditorHost (host->engine()))
+            editors->setParameterGestureHandler (
+                [this] (const model::ParameterGesture& gesture)
+                {
+                    if (server == nullptr || dispatcher == nullptr)
+                        return;
+                    log ("plugin editor changed parameter " + juce::String (gesture.parameterId) + " of device " +
+                         juce::String (gesture.deviceId) + ": " + juce::String (gesture.before) + " -> " +
+                         juce::String (gesture.after));
+                    server->submitLocalCommand (commands::parameterGestureMethod,
+                                                commands::parameterGestureCommand (dispatcher->context(), gesture));
+                });
 
         // Machine-readable, like vibe-engine --headless.
         std::cout << "VIBE_RPC_PORT=" << server->port() << std::endl;
@@ -600,6 +630,248 @@ private:
         finish (0);
     }
 
+    /** Runs a command in-process for the smoke test; fails the smoke test and returns nullopt if it fails. */
+    std::optional<nlohmann::json> smokeCommand (std::string_view method,
+                                                const nlohmann::json& params = nlohmann::json::object())
+    {
+        const auto result = dispatcher->dispatch (method, params);
+        if (!result.ok())
+        {
+            fail ("smoke test: " + juce::String (std::string (method)) + " " + juce::String (params.dump()) +
+                  " failed: " + juce::String (result.toJson().dump()));
+            return std::nullopt;
+        }
+        return result.value();
+    }
+
+    /** The smoke test's device, or nullptr once it is gone. */
+    tracktion::Plugin* smokeDevicePlugin()
+    {
+        auto* project = dispatcher->context().project();
+        if (project == nullptr)
+            return nullptr;
+        const auto location = model::findDevice (project->edit(), smokeDeviceId);
+        return location ? location->plugin : nullptr;
+    }
+
+    /** The top-level window on screen with this title, or nullptr. */
+    static juce::TopLevelWindow* findWindowOnScreen (const juce::String& title)
+    {
+        for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+            if (auto* candidate = juce::TopLevelWindow::getTopLevelWindow (i);
+                candidate != nullptr && candidate->getName() == title && candidate->isOnDesktop() &&
+                candidate->isShowing())
+                return candidate;
+        return nullptr;
+    }
+
+    static bool isResizableWindow (juce::TopLevelWindow& w)
+    {
+        auto* resizable = dynamic_cast<juce::ResizableWindow*> (&w);
+        return resizable != nullptr && resizable->isResizable();
+    }
+
+    /** Runs the next step of the plugin editor smoke test after `milliseconds`, so the windows get painted. */
+    void afterSmokeDelay (int milliseconds, std::function<void()> step)
+    {
+        juce::Timer::callAfterDelay (milliseconds,
+                                     [this, next = std::move (step)]
+                                     {
+                                         if (!finished)
+                                             next();
+                                     });
+    }
+
+    /** --smoke-test=plugin-editor (T-044 AC2), after the UI has loaded: scan the plugin, add it to a new track and
+        open its editor window through device.openEditor. */
+    void startPluginEditorSmokeTest()
+    {
+        const auto path = options.smokeTestPlugin->getFullPathName().toStdString();
+        log ("smoke test: scanning " + juce::String (path));
+        const auto scanned = smokeCommand ("plugins.scan", {{"paths", {path}}});
+        if (!scanned)
+            return;
+        std::string pluginId;
+        for (const auto& plugin : scanned->at ("plugins"))
+            if (plugin.at ("name") == "VibeTestGain")
+                pluginId = plugin.at ("id").get<std::string>();
+        if (pluginId.empty())
+        {
+            fail ("smoke test: VibeTestGain not found by plugins.scan: " + juce::String (scanned->dump()));
+            return;
+        }
+
+        const auto track = smokeCommand ("track.create", {{"kind", "audio"}, {"name", "Editor smoke"}});
+        if (!track)
+            return;
+        const auto device =
+            smokeCommand ("device.addEffect", {{"trackId", track->at ("track").at ("id")}, {"pluginId", pluginId}});
+        if (!device)
+            return;
+        smokeDeviceId = device->at ("device").at ("id").get<std::string>();
+
+        auto* plugin = smokeDevicePlugin();
+        if (plugin == nullptr)
+        {
+            fail ("smoke test: the added device is not in the project");
+            return;
+        }
+        smokeEditorTitle = model::editorWindowTitle (*plugin);
+        if (smokeEditorTitle != "Editor smoke - VibeTestGain")
+        {
+            fail ("smoke test: unexpected editor window title '" + smokeEditorTitle + "'");
+            return;
+        }
+
+        const auto opened = smokeCommand ("device.openEditor", {{"deviceId", smokeDeviceId}});
+        if (!opened)
+            return;
+        if (opened->at ("alreadyOpen") != false)
+        {
+            fail ("smoke test: device.openEditor reported an open window before opening it: " +
+                  juce::String (opened->dump()));
+            return;
+        }
+        log ("smoke test: device.openEditor " + juce::String (opened->dump()));
+        afterSmokeDelay (500, [this] { checkPluginEditorOpen(); });
+    }
+
+    /** The window is on screen; a parameter gesture in it is recorded; reopening focuses the same window. */
+    void checkPluginEditorOpen()
+    {
+        auto* editorWindow = findWindowOnScreen (smokeEditorTitle);
+        if (editorWindow == nullptr)
+        {
+            fail ("smoke test: no editor window '" + smokeEditorTitle + "' on screen after device.openEditor");
+            return;
+        }
+        const auto bounds = editorWindow->getScreenBounds();
+        log ("smoke test: editor window '" + smokeEditorTitle + "' on screen at " + bounds.toString() +
+             (isResizableWindow (*editorWindow) ? " (resizable)" : " (fixed size)"));
+        if (bounds.getWidth() < 50 || bounds.getHeight() < 30)
+        {
+            fail ("smoke test: the editor window is too small: " + bounds.toString());
+            return;
+        }
+
+        // What the host sees when the user drags a control in the plugin's editor: a gesture on the plugin's
+        // parameter (VST3 beginEdit / performEdit / endEdit). It must become one undo step (device.setParameter).
+        auto* plugin = smokeDevicePlugin();
+        const auto parameters =
+            plugin != nullptr ? model::hostedDeviceParameters (*plugin) : std::vector<model::HostedDeviceParameter>{};
+        if (parameters.empty())
+        {
+            fail ("smoke test: the device has no parameters");
+            return;
+        }
+        auto& parameter = *parameters.front().parameter;
+        smokeParameterId = parameters.front().id;
+        smokeParameterBefore = parameter.getValue();
+        smokeParameterAfter = smokeParameterBefore > 0.5f ? 0.25f : 0.75f;
+        parameter.beginChangeGesture();
+        parameter.setValueNotifyingHost (smokeParameterAfter);
+        parameter.endChangeGesture();
+
+        const auto reopened = smokeCommand ("device.openEditor", {{"deviceId", smokeDeviceId}});
+        if (!reopened)
+            return;
+        if (reopened->at ("alreadyOpen") != true || findWindowOnScreen (smokeEditorTitle) != editorWindow)
+        {
+            fail ("smoke test: reopening did not focus the same window: " + juce::String (reopened->dump()));
+            return;
+        }
+        log ("smoke test: device.openEditor again " + juce::String (reopened->dump()));
+        afterSmokeDelay (300, [this] { checkPluginEditorGesture(); });
+    }
+
+    void checkPluginEditorGesture()
+    {
+        const auto history = smokeCommand ("edit.getHistory");
+        if (!history)
+            return;
+        if (history->value ("undoDescription", std::string()) != "device.setParameter")
+        {
+            fail ("smoke test: the editor gesture is not an undo step: " + juce::String (history->dump()));
+            return;
+        }
+        const auto readParameter = [this]() -> std::optional<double>
+        {
+            const auto value =
+                smokeCommand ("device.getParameter", {{"deviceId", smokeDeviceId}, {"parameterId", smokeParameterId}});
+            if (!value)
+                return std::nullopt;
+            return value->at ("parameter").at ("normalized").get<double>();
+        };
+        const auto changed = readParameter();
+        if (!changed)
+            return;
+        if (!smokeCommand ("edit.undo"))
+            return;
+        const auto undone = readParameter();
+        if (!undone)
+            return;
+        log ("smoke test: editor gesture recorded as device.setParameter (" + juce::String (*changed) +
+             "), undo restored " + juce::String (*undone));
+        if (std::abs (*changed - smokeParameterAfter) > 1.0e-4 || std::abs (*undone - smokeParameterBefore) > 1.0e-4)
+        {
+            fail ("smoke test: expected " + juce::String (smokeParameterAfter) + " then " +
+                  juce::String (smokeParameterBefore));
+            return;
+        }
+
+        const auto closed = smokeCommand ("device.closeEditor", {{"deviceId", smokeDeviceId}});
+        if (!closed)
+            return;
+        if (closed->at ("wasOpen") != true)
+        {
+            fail ("smoke test: device.closeEditor did not close an open window: " + juce::String (closed->dump()));
+            return;
+        }
+        log ("smoke test: device.closeEditor " + juce::String (closed->dump()));
+        afterSmokeDelay (300, [this] { checkPluginEditorClosed(); });
+    }
+
+    /** The window is gone; reopen it and remove the device, which must close it. */
+    void checkPluginEditorClosed()
+    {
+        if (findWindowOnScreen (smokeEditorTitle) != nullptr)
+        {
+            fail ("smoke test: the editor window is still on screen after device.closeEditor");
+            return;
+        }
+        const auto closedAgain = smokeCommand ("device.closeEditor", {{"deviceId", smokeDeviceId}});
+        if (!closedAgain)
+            return;
+        if (closedAgain->at ("wasOpen") != false)
+        {
+            fail ("smoke test: closing a closed editor reported an open window");
+            return;
+        }
+
+        const auto opened = smokeCommand ("device.openEditor", {{"deviceId", smokeDeviceId}});
+        if (!opened)
+            return;
+        if (opened->at ("alreadyOpen") != false || findWindowOnScreen (smokeEditorTitle) == nullptr)
+        {
+            fail ("smoke test: the editor window did not open again: " + juce::String (opened->dump()));
+            return;
+        }
+        if (!smokeCommand ("device.remove", {{"deviceId", smokeDeviceId}}))
+            return;
+        afterSmokeDelay (300,
+                         [this]
+                         {
+                             if (findWindowOnScreen (smokeEditorTitle) != nullptr)
+                             {
+                                 fail ("smoke test: the editor window is still on screen after device.remove");
+                                 return;
+                             }
+                             log ("smoke test: device.remove closed the editor window");
+                             log ("smoke test passed");
+                             finish (0);
+                         });
+    }
+
     /** Status messages from the UI (ui/src/shell/nativeShell.ts). */
     void handleShellEvent (const juce::var& event)
     {
@@ -685,6 +957,11 @@ private:
             startBridgeSmokeTest();
             return;
         }
+        if (options.smokeTestKind == SmokeTestKind::pluginEditor)
+        {
+            startPluginEditorSmokeTest();
+            return;
+        }
         log ("smoke test passed");
         finish (0);
     }
@@ -729,6 +1006,11 @@ private:
     juce::File uiDirectory;
     juce::String lastUiStatus;
     juce::String bridgeNonce;
+    std::string smokeDeviceId;         // --smoke-test=plugin-editor
+    juce::String smokeEditorTitle;     // --smoke-test=plugin-editor
+    std::string smokeParameterId;      // --smoke-test=plugin-editor
+    float smokeParameterBefore = 0.0f; // --smoke-test=plugin-editor
+    float smokeParameterAfter = 0.0f;  // --smoke-test=plugin-editor
     bool projectLoadedForSmokeTest = false;
     bool projectTitleReceived = false;
     bool smokeTestContinued = false;

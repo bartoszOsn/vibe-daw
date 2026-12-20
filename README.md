@@ -53,6 +53,11 @@ Files: in the app, File > Open…, Save As… and "Import audio…" use the oper
 bridge `window.vibeNative` (`app/bridge/vibeNativeBridge.js`); `--smoke-test=bridge` checks that it is present
 and answers a ping. In a plain browser the UI asks for paths in a small dialog instead.
 
+Plugin windows: `device.openEditor` / `device.closeEditor` (e.g. from an agent over MCP) open and close a VST3
+device's own editor in a separate window, titled "<track> - <device>"; knob moves in it are undoable steps
+(`device.setParameter`). The headless engine answers `not_supported`. `--smoke-test=plugin-editor
+--smoke-test-plugin <absolute path to VibeTestGain.vst3>` opens, focuses and closes the test plugin's editor.
+
 ### Running a CI build (no compiler needed)
 
 Every CI run on Windows uploads the app it built and smoke-tested as the artifact `VibeDAW-windows-debug`

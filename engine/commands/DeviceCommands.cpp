@@ -338,7 +338,9 @@ void registerSetParameter (CommandDispatcher& dispatcher)
                 return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
             }
 
-            if (!model::setDeviceParameter (plugin, params.parameterId, normalized))
+            // T-044: a change the plugin's editor window already made restores the gesture's start on undo.
+            const auto gestureStart = context.takeParameterGestureStart (params.deviceId, params.parameterId);
+            if (!model::setDeviceParameter (plugin, params.parameterId, normalized, gestureStart))
                 throw std::runtime_error ("Parameter " + params.parameterId + " disappeared");
             return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
         });

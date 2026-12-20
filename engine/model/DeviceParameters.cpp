@@ -226,6 +226,15 @@ std::vector<schema::DeviceParameter> deviceParameters (tracktion::Plugin& plugin
     return result;
 }
 
+std::vector<HostedDeviceParameter> hostedDeviceParameters (tracktion::Plugin& plugin)
+{
+    std::vector<HostedDeviceParameter> result;
+    for (const auto& ref : reportedParameters (plugin))
+        if (ref.hosted != nullptr)
+            result.push_back (HostedDeviceParameter{idOf (ref), ref.hosted});
+    return result;
+}
+
 std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugin, std::string_view parameterId)
 {
     if (const auto ref = findParameter (plugin, parameterId))
@@ -277,7 +286,8 @@ bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parame
     return true;
 }
 
-bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized)
+bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized,
+                         std::optional<float> undoFrom)
 {
     const auto ref = findParameter (plugin, parameterId);
     if (!ref)
@@ -295,8 +305,9 @@ bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId
         return true;
     }
 
-    const auto before = ref->hosted->getValue();
-    if (juce::exactlyEqual (before, normalized))
+    const auto current = ref->hosted->getValue();
+    const auto before = undoFrom.has_value() ? std::clamp (*undoFrom, 0.0f, 1.0f) : current;
+    if (juce::exactlyEqual (before, normalized) && juce::exactlyEqual (current, normalized))
         return true;
     auto& edit = plugin.edit;
     // The UndoManager takes ownership and performs the action.

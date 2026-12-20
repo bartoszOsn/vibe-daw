@@ -199,6 +199,31 @@ TEST_CASE ("T-007 AC3 project.changed reaches every client after the sender's re
     CHECK (server.projectVersion() == 1);
 }
 
+TEST_CASE ("T-044 a local command (plugin editor gesture) runs in order and broadcasts project.changed",
+           "[rpc][server]")
+{
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client observer (server.port());
+    REQUIRE (pumpUntil ([&] { return observer.open.load() && server.clientCount() == 1; }));
+
+    server.submitLocalCommand ("project.new", json{{"tempoBpm", 99}});
+    server.submitLocalCommand ("transport.get", json::object()); // not mutating: no broadcast
+    REQUIRE (pumpUntil ([&] { return observer.messages().size() == 1 && dispatcher.context().project() != nullptr; }));
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (100));
+
+    const auto messages = observer.messages();
+    REQUIRE (messages.size() == 1); // no response to anyone for a local command
+    CHECK (messages[0].at ("method") == "project.changed");
+    CHECK (messages[0]["params"]["cause"] == "project.new");
+    CHECK (messages[0]["params"]["project"]["tempoBpm"] == 99.0);
+    CHECK (server.projectVersion() == 1);
+}
+
 namespace
 {
 /** Floods the server from one client while the message thread is busy (not pumped): the client must be

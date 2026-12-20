@@ -67,6 +67,8 @@ target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cp
 
 # T-099: app.getMcpInfo (engine URL and MCP server location for the "Connect AI" dialog).
 target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)
+# T-044: plugin editor windows (device.openEditor/closeEditor; the windows themselves are made by the desktop app).
+target_sources(vibe_engine_lib PRIVATE model/PluginEditors.cpp commands/PluginEditorCommands.cpp)
 
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)

@@ -1,0 +1,33 @@
+{
+  "name": "device.openEditor",
+  "description": "Open the editor window of a VST3 device (the plugin's own GUI) in the desktop app, so the user can see and tweak it. One window per device: if it is already open it is brought to the front (alreadyOpen: true). The window title is the track name and the device name; it closes by itself when the device is removed (also by undo), its track is deleted, another project is opened or the app quits. A VST3 plugin without its own GUI gets a generic editor (a slider per parameter). Parameter changes made in the window are undoable steps (one per gesture, e.g. one knob drag) and are saved with the project, like device.setParameter. Fails with not_supported when the engine runs headless (no desktop app: no window can be shown) and for built-in devices (they have no editor window; use device.listParameters / device.setParameter), with device_not_found for an unknown deviceId. Opening a window does not change the project (not undoable).",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The device.",
+        "type": "string"
+      },
+      "alreadyOpen": {
+        "description": "true if the window was already open (it was brought to the front), false if it was opened now.",
+        "type": "boolean"
+      }
+    },
+    "required": ["deviceId", "alreadyOpen"],
+    "additionalProperties": false
+  }
+}

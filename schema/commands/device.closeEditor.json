@@ -1,0 +1,33 @@
+{
+  "name": "device.closeEditor",
+  "description": "Close the editor window of a device (opened with device.openEditor or by the user). Closing a window that is not open changes nothing (wasOpen: false), also for built-in devices, which have no editor window. Fails with not_supported when the engine runs headless (no desktop app) and with device_not_found for an unknown deviceId. Does not change the project (not undoable).",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The device.",
+        "type": "string"
+      },
+      "wasOpen": {
+        "description": "true if the window was open and is now closed, false if it was not open.",
+        "type": "boolean"
+      }
+    },
+    "required": ["deviceId", "wasOpen"],
+    "additionalProperties": false
+  }
+}
