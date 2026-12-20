@@ -694,7 +694,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-053: Device chain view UI
-- Status: todo
+- Status: in_progress
 - Depends: T-052, T-030
 - Attempts: 0/3
 - Milestone: M2
@@ -736,7 +736,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-057: MCP integration scenario for M2
-- Status: todo
+- Status: in_progress
 - Depends: T-010, T-042, T-045, T-046, T-048, T-049, T-089
 - Attempts: 0/3
 - Milestone: M2
