@@ -704,15 +704,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A device added via RPC appears in the chain within 500 ms (Playwright)
 
 ### T-054: Device parameter controls UI
-- Status: in_progress
+- Status: done
 - Depends: T-053, T-042, T-044
 - Attempts: 0/3
 - Milestone: M2
 - Description: Generic controls for every device parameter (knob/slider with display text, double-click to reset), preset dropdown from `device.listPresets`, "Edit" button calling `device.openEditor` when supported (hidden in browser mode on `not_supported`).
 - Acceptance:
-  - [ ] AC1: Dragging the `gainDb` control of `VibeTestGain` changes the value in `device.getParameter` and the displayed text matches the engine's display text (Playwright)
-  - [ ] AC2: Choosing a preset calls `device.loadPreset` and the controls update (Playwright)
-  - [ ] AC3: A parameter changed via RPC updates the control within 500 ms (Playwright)
+  - [x] AC1: Dragging the `gainDb` control of `VibeTestGain` changes the value in `device.getParameter` and the displayed text matches the engine's display text (Playwright)
+  - [x] AC2: Choosing a preset calls `device.loadPreset` and the controls update (Playwright)
+  - [x] AC3: A parameter changed via RPC updates the control within 500 ms (Playwright)
 
 ### T-055: Track mixer controls UI
 - Status: done

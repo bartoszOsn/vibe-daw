@@ -6,7 +6,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import type { MeterStore } from "./meterStore";
-import { SnapshotClock } from "./snapshotClock";
+import { SnapshotClock, type SnapshotOrder } from "./snapshotClock";
 
 /** Stable callbacks; the promises resolve to the engine's value after the change, or null on failure. */
 export interface MixerActions {
@@ -136,7 +136,7 @@ interface Pending<T> {
 export function usePendingValue<T>(
   engineValue: T,
   snapshot: object,
-  clock: SnapshotClock | null,
+  clock: SnapshotOrder | null,
 ): {
   value: T;
   /** True while a committed value is shown instead of the engine's (sent, no newer snapshot yet). */

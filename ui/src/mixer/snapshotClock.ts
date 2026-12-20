@@ -7,7 +7,17 @@
 // quick commands can be answered before the first snapshot is rendered).
 import type { Project } from "@vibe-daw/schema";
 
-export class SnapshotClock {
+/**
+ * What usePendingValue needs to order snapshots: a clock reading and whether a snapshot object arrived
+ * after a reading. SnapshotClock orders project snapshots; T-054's ParameterClock orders device parameter
+ * lists.
+ */
+export interface SnapshotOrder {
+  now(): number;
+  isNewer(snapshot: object, time: number): boolean | null;
+}
+
+export class SnapshotClock implements SnapshotOrder {
   private count = 0;
   private readonly receivedAt = new WeakMap<object, number>();
 

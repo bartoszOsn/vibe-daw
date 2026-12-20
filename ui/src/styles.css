@@ -1655,10 +1655,109 @@ button:disabled {
 }
 
 .device-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
   padding: var(--space-3);
   color: var(--color-text-faint);
   font-size: var(--font-size-sm);
+}
+
+/* T-054: device panel - preset menu, plugin window button and one compact slider per parameter. */
+.device[data-collapsed="false"] {
+  width: 220px;
+}
+
+.device-panel-bar {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.device-preset {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.device-edit {
+  flex: none;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.device-kind {
+  margin: 0;
+}
+
+/* Plugins with many parameters scroll inside the device. */
+.device-parameters {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 2px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.device-parameter {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.device-parameter-name {
+  overflow: hidden;
+  color: var(--color-text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-parameter-slider {
+  position: relative;
+  height: var(--size-mixer-control);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    to right,
+    var(--color-mixer-volume-fill) var(--parameter-fill, 0%),
+    var(--color-lcd) var(--parameter-fill, 0%)
+  );
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.device-parameter-slider:focus-visible,
+.device-parameter-slider:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.device-parameter-slider[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.device-parameter-text {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: calc(var(--size-mixer-control) - 2px);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* A folded device: a narrow strip with its controls stacked and the name written vertically. */

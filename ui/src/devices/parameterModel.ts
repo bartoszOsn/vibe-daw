@@ -1,0 +1,92 @@
+// Device parameter controls (T-054): pure helpers for the generic parameter sliders in the device chain.
+// Every value the controls send is a normalized position (0..1, DeviceParameter.normalized), because only
+// that is defined for every parameter (plain values are optional, ADR-066). The text shown next to a
+// parameter is always the engine's display text, except while a drag or wheel gesture is previewed: the
+// engine cannot format a value it has not been given, so the preview shows the position in percent.
+import type { DeviceParameter } from "@vibe-daw/schema";
+import type { SnapshotOrder } from "../mixer/snapshotClock";
+
+/** Continuous parameters: arrow step, Shift fine step and Page step, in normalized units. */
+export const PARAMETER_STEP = 0.01;
+export const PARAMETER_FINE_STEP = 0.001;
+export const PARAMETER_PAGE_STEP = 0.1;
+
+/** What a parameter control shows: its position and the text next to it. */
+export interface ParameterDisplay {
+  normalized: number;
+  text: string;
+}
+
+/** Number of discrete positions (>= 2), or null for a continuous parameter. */
+export function discretePositions(parameter: Pick<DeviceParameter, "steps">): number | null {
+  const steps = parameter.steps;
+  return steps !== undefined && Number.isFinite(steps) && steps >= 2 ? Math.round(steps) : null;
+}
+
+/**
+ * Clamps a position to 0..1 and, for a discrete parameter, snaps it to the nearest of its positions.
+ * Continuous positions are kept exact: a reset must hit the device's default exactly (VibeTestGain's
+ * 0 dB is 60/72; rounding it would show "-0.0 dB").
+ */
+export function snapNormalized(normalized: number, parameter: Pick<DeviceParameter, "steps">): number {
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(normalized) ? normalized : 0));
+  const positions = discretePositions(parameter);
+  if (positions === null) return clamped;
+  return Math.round(clamped * (positions - 1)) / (positions - 1);
+}
+
+/** Arrow-key step (and wheel notch) of a parameter: one position for discrete ones. */
+export function parameterStep(parameter: Pick<DeviceParameter, "steps">, fine: boolean): number {
+  const positions = discretePositions(parameter);
+  if (positions !== null) return 1 / (positions - 1);
+  return fine ? PARAMETER_FINE_STEP : PARAMETER_STEP;
+}
+
+/** Page Up/Down step: a tenth of the range, at least one position. */
+export function parameterPageStep(parameter: Pick<DeviceParameter, "steps">): number {
+  const positions = discretePositions(parameter);
+  return positions === null ? PARAMETER_PAGE_STEP : Math.max(1 / (positions - 1), PARAMETER_PAGE_STEP);
+}
+
+/** Text shown while a gesture is previewed (before the engine formats the value): the position in percent. */
+export function previewText(normalized: number): string {
+  return `${(normalized * 100).toFixed(1)} %`;
+}
+
+/** The value a double-click or Delete resets to: the device's default, or null if it reports none. */
+export function defaultOf(parameter: Pick<DeviceParameter, "defaultNormalized" | "steps">): number | null {
+  const fallback = parameter.defaultNormalized;
+  return fallback === undefined ? null : snapNormalized(fallback, parameter);
+}
+
+/**
+ * Orders the parameter lists of one device (the T-054 counterpart of SnapshotClock): the clock counts
+ * the device.listParameters requests as they are issued and remembers with which request each
+ * DeviceParameter object came. The engine answers device.setParameter before it broadcasts the
+ * project.changed that makes the list refresh, so a list requested after the answer arrived holds the
+ * sent change (or a newer one); usePendingValue shows the sent value until such a list is rendered.
+ */
+export class ParameterClock implements SnapshotOrder {
+  private count = 0;
+  private readonly requestOf = new WeakMap<object, number>();
+
+  /** Records a new device.listParameters request and returns its number. */
+  issue(): number {
+    this.count += 1;
+    return this.count;
+  }
+
+  /** Records that `parameters` are the answer to request `request`. */
+  answered(parameters: readonly DeviceParameter[], request: number): void {
+    for (const parameter of parameters) this.requestOf.set(parameter, request);
+  }
+
+  now(): number {
+    return this.count;
+  }
+
+  isNewer(snapshot: object, time: number): boolean | null {
+    const request = this.requestOf.get(snapshot);
+    return request === undefined ? null : request > time;
+  }
+}

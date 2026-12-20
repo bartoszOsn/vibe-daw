@@ -24,6 +24,7 @@ import { isEditableTarget } from "./keyboard/isEditableTarget";
 import { DeviceChain } from "./mixer/DeviceChain";
 import { useMeterStore } from "./mixer/meterStore";
 import { useDeviceFolding } from "./mixer/useDeviceFolding";
+import { useEditorAvailability } from "./devices/useEditorAvailability";
 import { MixerView } from "./mixer/MixerView";
 import { MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
@@ -89,6 +90,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
   }, []);
   // Folded devices in the device chain view (T-053): view state for the session.
   const deviceFolding = useDeviceFolding(client);
+  const editorAvailability = useEditorAvailability(client);
 
   // Track commands from the header column, buttons, menu and shortcuts. The project is not changed here:
   // every change arrives through project.changed like any other change.
@@ -392,6 +394,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
                   channelId={devicesChannelId}
                   plugins={catalog.plugins}
                   canEdit={canEdit}
+                  editors={editorAvailability}
                   collapsed={deviceFolding.collapsed}
                   onToggleCollapsed={deviceFolding.toggle}
                   takeFocus={takeDeviceFocusRequest}

@@ -10,7 +10,8 @@
 //
 // T-056 reuses the same controls in the mixer view's channel strips (MixerView): they act on a
 // MixerChannel (a track or the master), take a test id prefix, and the send knob (SendKnob) sets the
-// level of a track's send to a return track.
+// level of a track's send to a return track. T-054's device parameter sliders reuse the drag (useValueDrag)
+// and keyboard (sliderKeyValue) logic.
 import type { Track } from "@vibe-daw/schema";
 import {
   type CSSProperties,
@@ -75,7 +76,7 @@ const stopHeaderGesture = (event: { stopPropagation(): void }): void => event.st
  * Keyboard target value of a slider key, or null if the key is not a slider key. `step` is the arrow
  * step (fine with Shift), `page` the Page Up/Down step; Delete/Backspace reset to `reset`.
  */
-function sliderKeyValue(
+export function sliderKeyValue(
   event: ReactKeyboardEvent,
   value: number,
   range: { min: number; max: number; step: number; fine: number; page: number; reset: number },
@@ -105,7 +106,7 @@ function sliderKeyValue(
   }
 }
 
-interface DragState {
+export interface DragState {
   pointerId: number;
   startX: number;
   startY: number;
@@ -118,7 +119,7 @@ interface DragState {
  * Pointer drag shared by the volume slider and the pan knob: `valueAt` maps the pointer travel to a value;
  * the value is previewed while dragging and sent once on release (nothing is sent for a click).
  */
-function useValueDrag({
+export function useValueDrag({
   value,
   enabled,
   valueAt,

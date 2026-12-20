@@ -5,7 +5,8 @@
 // Alt+ArrowLeft/Right moves it and Delete removes it. One command per action, so one undo step. The list
 // comes from the project snapshot, so devices an agent adds, moves or changes appear live. Folding is view
 // state (useDeviceFolding). A MIDI track's instrument stays first (ADR-063): it has no drag handle and
-// effects cannot be moved in front of it. Parameters come with T-054.
+// effects cannot be moved in front of it. T-054: an expanded device shows its presets, an "Edit" button
+// for the plugin window and its parameters (DevicePanel).
 // T-052: the chain is a drop target for items dragged from the browser (useDeviceDrop):
 // data-device-drop-channel marks it, data-device-index each device.
 import type { Device, PluginInfo, Project } from "@vibe-daw/schema";
@@ -18,6 +19,8 @@ import {
 } from "react";
 import { deviceTargetOf } from "../browser/useDeviceAdding";
 import { firstIsInstrument } from "../browser/pluginCatalog";
+import { DevicePanel } from "../devices/DevicePanel";
+import type { EditorAvailability } from "../devices/useEditorAvailability";
 import type { EngineClient } from "../engine/rpcClient";
 import { type ReorderMarker, keyboardTarget, reorderMarker, reorderTarget } from "./deviceChainModel";
 
@@ -43,6 +46,7 @@ export function DeviceChain({
   channelId,
   plugins,
   canEdit,
+  editors,
   collapsed,
   onToggleCollapsed,
   takeFocus,
@@ -56,6 +60,8 @@ export function DeviceChain({
   /** The plugin catalogue: tells whether a MIDI track's first device is its instrument. */
   plugins: readonly PluginInfo[];
   canEdit: boolean;
+  /** Which devices can open a plugin window (T-054). */
+  editors: EditorAvailability;
   /** Ids of the folded devices. */
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (deviceId: string) => void;
@@ -253,9 +259,13 @@ export function DeviceChain({
                   </button>
                 </div>
                 {folded ? null : (
-                  <div className="device-body">
-                    <span className="device-kind">{device.kind === "vst3" ? "VST3" : "Built-in"}</span>
-                  </div>
+                  <DevicePanel
+                    client={client}
+                    device={device}
+                    canEdit={canEdit}
+                    editors={editors}
+                    onError={onError}
+                  />
                 )}
               </li>
             );
