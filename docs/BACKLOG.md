@@ -672,7 +672,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Meter code on the audio thread has no locks or allocations (reviewer check)
 
 ### T-051: Playback performance benchmark
-- Status: todo
+- Status: in_progress
 - Depends: T-046, T-047, T-090
 - Attempts: 0/3
 - Milestone: M2
@@ -747,7 +747,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `plugins.list` via MCP includes built-ins and the scanned test plugins (Vitest)
 
 ### T-058: Real-AI scenario M2
-- Status: todo
+- Status: in_progress
 - Depends: T-057, T-037
 - Attempts: 0/3
 - Milestone: M2
