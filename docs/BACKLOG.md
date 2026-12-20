@@ -583,7 +583,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-043: Open-source VST3 hosting check
 - Status: in_progress
 - Depends: T-040
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M2
 - Description: ARCHITECTURE §8 "one open-source plugin". A CI job (Linux, Windows) downloads a pinned GPL-compatible open-source VST3 instrument (candidate: Surge XT, GPLv3; not committed to the repo), scans it, adds it to a track and renders a note. To save Actions minutes (ADR-014) the job runs only on a weekly schedule and on `workflow_dispatch`, never on push/PR.
 - Acceptance:
