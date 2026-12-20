@@ -214,3 +214,15 @@ add_test(NAME "T-039 plugin scan RPC integration (AC1 AC2 AC3)"
                  "${PROJECT_BINARY_DIR}/test-plugins/$<CONFIG>/VST3"
                  "${PROJECT_BINARY_DIR}/test-plugins-crash/$<CONFIG>/VST3" ${VIBE_T039_HANG_ARGS})
 set_tests_properties("T-039 plugin scan RPC integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 300)
+
+# T-043: the open-source VST3 plugin check (.github/workflows/oss-plugin.yml, weekly + manual, with Surge XT). Here the
+# same scenario script runs with the repository's own VibeTestSynth so it keeps working between the weekly runs, and
+# the download helper is checked offline (an asset is unpacked only when its SHA-256 equals the pin).
+add_test(NAME "T-043 OSS plugin scenario script with VibeTestSynth"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/oss_plugin_check.py" --engine
+                 $<TARGET_FILE:vibe-engine> --plugin-dir "${PROJECT_BINARY_DIR}/test-plugins/$<CONFIG>/VST3"
+                 --plugin-name VibeTestSynth)
+set_tests_properties("T-043 OSS plugin scenario script with VibeTestSynth" PROPERTIES TIMEOUT 300)
+add_test(NAME "T-043 AC1 pinned release asset is verified by SHA-256 before unpacking"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_fetch_release_asset.py")
+set_tests_properties("T-043 AC1 pinned release asset is verified by SHA-256 before unpacking" PROPERTIES TIMEOUT 120)
