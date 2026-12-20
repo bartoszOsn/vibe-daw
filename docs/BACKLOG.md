@@ -592,7 +592,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: The plugin's license is recorded in DECISIONS.md by the orchestrator (assumption listed in the report)
 
 ### T-044: Plugin editor windows in the app
-- Status: todo
+- Status: in_progress
 - Depends: T-012, T-040
 - Attempts: 0/3
 - Milestone: M2
@@ -767,6 +767,17 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: The JSON is valid, has `mcpServers.vibe-daw` whose command/args/env match the command's MCP server path and engine URL, and the copy button puts it on the clipboard (Playwright)
   - [ ] AC3: Starting the MCP server exactly as the generated JSON says, against a headless engine, lists the tools over MCP (Vitest)
   - [ ] AC4: Screenshot attached to the report (reviewer check)
+
+### T-100: Bundle the MCP server with the desktop app builds
+- Status: todo
+- Depends: T-099
+- Attempts: 0/3
+- Milestone: M2
+- Description: Follow-up of the T-099 review. The Windows and macOS desktop artifacts (CI `VibeDAW-*` uploads) contain no MCP server, so the "Connect AI" dialog shows the not-found hint in the PM's test build. Build `mcp-server` in those jobs as a self-contained bundle (no `node_modules` needed at runtime, e.g. esbuild) and place it where `app.getMcpInfo` finds it (next to the exe on Windows; inside the .app, e.g. `Contents/Resources`, on macOS, extending the lookup). Node.js stays a user prerequisite.
+- Acceptance:
+  - [ ] AC1: The bundled `main.js` runs with plain `node` outside the repo (copied to a temp folder without `node_modules`) and lists the tools against a headless engine (CI step or Vitest)
+  - [ ] AC2: A smoke test of the packaged desktop app on Windows CI reports `app.getMcpInfo.mcpServerPath` pointing inside the artifact layout (Actions run URL)
+  - [ ] AC3: The uploaded Windows artifact contains the bundle at the expected path (Actions artifact listing in the report)
 
 ## M3 — Ears (audio analysis)
 
