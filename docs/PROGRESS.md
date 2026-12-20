@@ -31,6 +31,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q10 | 2026-12-20 | T-035 AC3: w aplikacji na Windows sprawdź, że Plik → Otwórz, Zapisz jako i Importuj audio otwierają systemowe okna wyboru pliku, a przeciągnięcie pliku WAV (także kilku naraz) z Eksploratora na ścieżkę audio go importuje. Nie blokuje `done`. | T-035 | |
 | Q11 | 2026-12-20 | PM requested (2026-12-20) a "Connect AI" dialog in MVP with instructions for Claude, ChatGPT and MCP JSON (PRD §5 keeps the full wizard and ChatGPT support post-MVP; ChatGPT chat only accepts remote MCP servers). How to cover ChatGPT: via OpenAI Codex (local MCP, recommended), via a remote HTTP MCP + tunnel, or leave it out? PRD change proposal: move a simple instructions dialog into MVP. | T-099 || 2026-12-20: via OpenAI Codex (local MCP, works with a ChatGPT subscription); simple dialog moves into MVP, full wizard stays post-MVP |
 | Q12 | 2026-12-20 | T-052: w aplikacji na Windows sprawdź, że przeciągnięcie instrumentu/efektu z lewego panelu przeglądarki na ścieżkę lub łańcuch urządzeń go dodaje (nie da się tego przetestować na Linuksie). Nie blokuje `done`. | T-052 | |
+| Q13 | 2026-12-20 | T-044 AC3: w aplikacji na Windows otwórz okno edytora wtyczki VST3 (przez agenta: `device.openEditor`), poruszaj gałką, sprawdź że Ctrl+Z ją cofa, a okno zamyka się po usunięciu urządzenia, nowym projekcie i wyjściu z aplikacji. Przycisk w UI przyjdzie z T-054. Nie blokuje `done`. | T-044 | |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
@@ -39,6 +40,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-044 merged (in_progress until the Windows CI plugin-editor smoke run is green, ADR-017): `device.openEditor/closeEditor`, editor windows in the desktop app, GUI gestures as undoable `device.setParameter` (ADR-075).
 - 2026-12-20 — T-099 done: "Connect AI" dialog (Claude Desktop, Claude Code, ChatGPT via Codex, JSON) built from new read-only `app.getMcpInfo` (ADR-074).
 - 2026-12-20 — T-057 done: Vitest MCP scenario building a small mix (synth, sampler, EQ, compressor, VST3 preset, reverb return with sends, master) with project and render fixtures (A-T057). Note: develop commit f7a1eac is mislabelled `test(T-057)` but only marks T-099 in progress; the T-057 code is in the following commit.
 - 2026-12-20 — T-053 done: device chain view (left-to-right devices, bypass, delete, drag/Alt+Arrow reorder, folding) (ADR-073).
