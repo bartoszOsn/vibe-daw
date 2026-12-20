@@ -769,7 +769,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Screenshot attached to the report (reviewer check)
 
 ### T-100: Bundle the MCP server with the desktop app builds
-- Status: todo
+- Status: in_progress
 - Depends: T-099
 - Attempts: 0/3
 - Milestone: M2
@@ -806,7 +806,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Correlation is +1 for identical channels and -1 for inverted channels (±0.01) (Catch2)
 
 ### T-061: Spectral band analysis
-- Status: todo
+- Status: in_progress
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M3
