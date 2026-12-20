@@ -782,7 +782,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ## M3 — Ears (audio analysis)
 
 ### T-059: Analysis render targets
-- Status: todo
+- Status: in_progress
 - Depends: T-006, T-048, T-049
 - Attempts: 0/3
 - Milestone: M3
@@ -817,7 +817,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Spectral centroid of a 1 kHz sine is 1000 ± 20 Hz (Catch2)
 
 ### T-062: Spectrogram PNG
-- Status: todo
+- Status: in_progress
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M3
