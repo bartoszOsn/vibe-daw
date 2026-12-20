@@ -281,15 +281,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Default access stays `full`, existing RPC/MCP tests pass unchanged (full test suite)
 
 ### T-025: UI-to-MCP parity check
-- Status: in_progress
+- Status: done
 - Depends: T-010, T-011
 - Attempts: 0/3
 - Milestone: M1
 - Description: PRD §8 "every UI operation is available through MCP". All UI engine calls go through one typed client using generated command names; a check script collects every command the UI calls and fails if one is not in `schema/` with `mcp: true`. Runs in `pnpm test` and CI.
 - Acceptance:
-  - [ ] AC1: The check passes on the current tree and fails (non-zero, naming the command) when a test fixture calls a command with `mcp: false` or an unknown name (Vitest)
-  - [ ] AC2: An ESLint rule or the check itself rejects raw WebSocket sends outside the typed client (Vitest/ESLint fixture)
-  - [ ] AC3: CI runs the check (workflow file inspection + green run URL)
+  - [x] AC1: The check passes on the current tree and fails (non-zero, naming the command) when a test fixture calls a command with `mcp: false` or an unknown name (Vitest)
+  - [x] AC2: An ESLint rule or the check itself rejects raw WebSocket sends outside the typed client (Vitest/ESLint fixture)
+  - [x] AC3: CI runs the check (workflow file inspection + green run URL)
 
 ### T-026: UI layout and theme
 - Status: done

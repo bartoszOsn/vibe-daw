@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094 done).
-- In progress: T-034, T-025, T-036
+- Phase: M0 done (16/16). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025 done).
+- In progress: T-034, T-036, T-095, T-038
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: finish M1 (T-034, T-035, T-025, T-036, T-037, T-095), then give the PM the build + feature checklist and continue with M2 without waiting (PM decision 2026-12-19).
+- Next step: finish M1 (T-034, T-035, T-036, T-037, T-095), then give the PM the build + feature checklist and continue with M2 without waiting (PM decision 2026-12-19).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -37,7 +37,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
 - 2026-12-20 — T-094 done: fades stay in beats across tempo changes (ADR-051).
-- 2026-12-20 — T-025 merged (UI-to-MCP parity check), waiting for CI evidence for AC3 (ADR-017).
+- 2026-12-20 — T-025 done: UI-to-MCP parity check (ADR-052), CI run 50558495963.
 - 2026-12-19 — T-033 done: audio clips in the UI, waveforms, import, fade/gain handles (ADR-050).
 - 2026-12-19 — T-031 done (attempt 2; attempt 1 failed on a stale e2e test after T-028): piano roll editing (ADR-049). ci fix: stopped position from frozen play head (ADR-048).
 - 2026-12-19 — T-028 done: clip editing gestures, edit.batch, clip.setStart (ADR-047). Note: `T-016 transport RPC integration (AC1)` failed once under parallel ctest load on Linux (passed on rerun); investigating.
