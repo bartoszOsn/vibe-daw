@@ -80,6 +80,12 @@ jobs:
           pnpm --filter ui lint
           pnpm --filter ui format:check
 
+      # T-025 AC3: UI unit tests (Vitest), including the UI-to-MCP parity check: every engine command the UI
+      # calls must be in schema/ with mcp: true, and engine traffic must go through the typed client.
+      - name: UI unit tests and UI-to-MCP parity check (T-025)
+        if: runner.os == 'Linux'
+        run: pnpm --filter ui test
+
       # The desktop app (app/, built by default on Windows and macOS) bundles the built UI: the Build step copies
       # ui/dist into the app (target VibeDAW_ui), so the UI must be built first.
       - name: Build UI for the desktop app

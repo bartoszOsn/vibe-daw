@@ -8,6 +8,7 @@
   },
   "scripts": {
     "codegen": "pnpm --filter @vibe-daw/schema codegen",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter ui test"
   }
 }

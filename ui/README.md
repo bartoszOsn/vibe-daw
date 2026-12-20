@@ -9,7 +9,31 @@ browser against the engine's WebSocket JSON-RPC server (ADR-003, ADR-018).
 - `src/engine/rpcClient.ts` is the typed client (types from `@vibe-daw/schema`); the Playwright tests
   reuse it in Node as the "agent".
 
-Scripts: `pnpm --filter ui dev | build | typecheck | lint | test:e2e`.
+Scripts: `pnpm --filter ui dev | build | typecheck | lint | test | test:e2e | check:mcp-parity`.
+
+## UI-to-MCP parity check (T-025)
+
+PRD §8: every UI operation is available through MCP. `scripts/mcpParity.ts` analyses the UI program
+(`tsconfig.json`, i.e. `src/`) with the TypeScript compiler API and type checker and collects every engine
+command the UI can send: `EngineClient.call(method, ...)`, `batchEntry(method, ...)` (edit.batch entries)
+and object literals typed `BatchCommand`. It fails, naming the command and the call site, when a command is
+not in `schema/commands/` or has `mcp: false` there. It runs in `pnpm test` (Vitest, `test/mcpParity.test.ts`,
+also from the repo root) and in CI; `pnpm --filter ui check:mcp-parity` runs it alone.
+
+Rules it enforces, so that no call escapes it:
+
+- The method argument must be statically known: a string literal or a union of literals (a type parameter
+  counts through its constraint, e.g. `<N extends "transport.play" | "transport.stop">`). A method typed
+  `string` or the whole `CommandName` fails as `dynamic-method`.
+- `EngineClient.call` and `batchEntry` may only be called directly; `const f = client.call`, `.bind` etc.
+  fail as `escaping-reference`.
+- No `new WebSocket(...)` or `WebSocket.send` outside `src/engine/rpcClient.ts` (`raw-websocket`); ESLint
+  (`no-restricted-globals` / `no-restricted-properties` in `eslint.config.js`) rejects the `WebSocket`
+  global in the rest of `src/` too.
+
+Limits: batch entries built as untyped objects (`const e = { method: x }` without a `BatchCommand` type)
+and method names forced through `as` casts are trusted as typed; `e2e/` is not analysed (the Playwright
+tests act as the agent).
 
 `test:e2e` builds the UI, starts `vibe-engine --headless --port 0` (`VIBE_ENGINE_BIN`, default
 `build/linux-debug/bin/vibe-engine` from the repo root) and `vite preview` on free loopback ports,

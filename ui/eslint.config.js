@@ -4,6 +4,10 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+/** T-025 AC2: engine traffic goes through the typed client (src/engine/rpcClient.ts) only. */
+const rawWebSocketMessage =
+  "Use EngineClient (src/engine/rpcClient.ts): raw WebSocket use bypasses the typed client and the UI-to-MCP parity check (T-025).";
+
 export default tseslint.config(
   { ignores: ["dist/", "test-results/", "playwright-report/"] },
   js.configs.recommended,
@@ -15,7 +19,22 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
-    files: ["e2e/**/*.ts", "*.config.{ts,js}"],
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/engine/rpcClient.ts"],
+    rules: {
+      "no-restricted-globals": ["error", { name: "WebSocket", message: rawWebSocketMessage }],
+      "no-restricted-properties": [
+        "error",
+        ...["globalThis", "window", "self"].map((object) => ({
+          object,
+          property: "WebSocket",
+          message: rawWebSocketMessage,
+        })),
+      ],
+    },
+  },
+  {
+    files: ["e2e/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "*.config.{ts,js}"],
     languageOptions: { globals: globals.node },
   },
 );

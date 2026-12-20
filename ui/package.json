@@ -10,10 +10,12 @@
     "dev": "pnpm run codegen && vite",
     "build": "pnpm run codegen && tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.e2e.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.e2e.json && tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "test": "pnpm run codegen && vitest run",
+    "check:mcp-parity": "pnpm run codegen && node --experimental-strip-types scripts/mcpParity.ts",
     "test:e2e": "pnpm run build && playwright test --trace off"
   },
   "dependencies": {
@@ -34,6 +36,7 @@
     "prettier": "3.10.3",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
-    "vite": "8.4.4"
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   }
 }

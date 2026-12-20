@@ -37,6 +37,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
 - 2026-12-20 — T-094 done: fades stay in beats across tempo changes (ADR-051).
+- 2026-12-20 — T-025 merged (UI-to-MCP parity check), waiting for CI evidence for AC3 (ADR-017).
 - 2026-12-19 — T-033 done: audio clips in the UI, waveforms, import, fade/gain handles (ADR-050).
 - 2026-12-19 — T-031 done (attempt 2; attempt 1 failed on a stale e2e test after T-028): piano roll editing (ADR-049). ci fix: stopped position from frozen play head (ADR-048).
 - 2026-12-19 — T-028 done: clip editing gestures, edit.batch, clip.setStart (ADR-047). Note: `T-016 transport RPC integration (AC1)` failed once under parallel ctest load on Linux (passed on rerun); investigating.
