@@ -122,6 +122,19 @@ target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
 target_sources(vibe-tests PRIVATE unit/LevelStatsTests.cpp)
 # T-061: spectral band analysis.
 target_sources(vibe-tests PRIVATE unit/SpectrumStatsTests.cpp)
+# T-062: spectrogram PNG.
+target_sources(vibe-tests PRIVATE unit/SpectrogramTests.cpp)
+# T-062 AC3: the spectrogram renders without a display. Runs the AC3 test case again with DISPLAY and WAYLAND_DISPLAY
+# removed from the environment (VIBE_REQUIRE_NO_DISPLAY makes the test check that) and saves the sample PNG under
+# <build>/test-output/T-062/ (the path is printed in the CI log).
+add_test(NAME "T-062 AC3 spectrogram headless (DISPLAY unset)"
+         COMMAND $<TARGET_FILE:vibe-tests> "T-062 AC3 spectrogram renders without a display and writes the sample image"
+                 --success)
+set_tests_properties(
+  "T-062 AC3 spectrogram headless (DISPLAY unset)"
+  PROPERTIES TIMEOUT 120
+             ENVIRONMENT_MODIFICATION
+             "DISPLAY=unset:;WAYLAND_DISPLAY=unset:;VIBE_REQUIRE_NO_DISPLAY=set:1;VIBE_SPECTROGRAM_SAMPLE_DIR=set:${PROJECT_BINARY_DIR}/test-output/T-062")
 
 # T-050 AC1 AC2: meters and the mixer.meters notification over RPC against `vibe-engine --headless` (real-time null
 # device): synth track loud, silent track -inf; 15-30 notifications per second while playing, none 500 ms after stop.
