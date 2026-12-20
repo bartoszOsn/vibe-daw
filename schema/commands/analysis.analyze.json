@@ -73,6 +73,10 @@
       "spectrum": {
         "$ref": "../types/AnalysisSpectrum.json"
       },
+      "description": {
+        "description": "Plain-English summary of this result for mixing decisions: 2-5 sentences, ASCII, at most 600 characters. Built by fixed rules from the numbers above (the same numbers always give the same text), in this order: loudness and dynamics; peaks and clipping (with the level reduction that brings the true peak to -1 dBTP); spectrum (band with the most energy, bass vs mid, share above 2 kHz, strongest bump and dip, energy outside 20 Hz-20 kHz); stereo width and balance. A silent range gets two sentences (silent, what to check). If the text would exceed 600 characters, optional clauses are left out (energy outside the bands, dip, bump, share above 2 kHz, loudness range, balance, level advice, in that order); realistic material never gets there. Rules: silent when the sample peak is below -90 dBFS. Integrated loudness: very loud above -9 LUFS, loud above -13, about the -14 LUFS streaming level above -15, moderate above -23, quiet above -35, else very quiet. Crest factor below 8 dB: dense, heavily compressed; above 15 dB: punchy, very dynamic. Clipping when clippedSamples > 0; a true peak above -1 dBTP comes with the reduction that reaches it (at least 0.1 dB); if the sample peak is below 0 dBFS, the clipped samples are NaN or infinite and are named so, without level advice. Numbers get extra decimals when needed to agree with their class. Bass-heavy when bass is at least 6 dB above mid, thin low end when at least 3 dB below; bright from 25% of the 20 Hz-20 kHz energy above 2 kHz, dull below 2%; a bump/dip is an inner band (bass to presence) whose energy per octave (relativeDb minus 10 log10 of its width in octaves; reported as dB/oct vs neighbours) is at least 6 dB above / 10 dB below the mean of its two neighbours and above / below both of them (the strongest of each is named); energy outside 20 Hz-20 kHz is named from 10% of the total. Stereo correlation: practically mono from 0.95, moderate width from 0.6, wide from 0.2, very wide from 0, out of phase below 0; a left/right RMS difference of 3 dB or more is named.",
+        "type": "string"
+      },
       "spectrogram": {
         "description": "The spectrogram, when requested.",
         "$ref": "../types/AnalysisSpectrogram.json"
@@ -85,7 +89,8 @@
       "durationSeconds",
       "sampleRate",
       "levels",
-      "spectrum"
+      "spectrum",
+      "description"
     ],
     "additionalProperties": false
   }

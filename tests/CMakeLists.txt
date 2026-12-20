@@ -53,7 +53,8 @@ target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
                                          juce::juce_recommended_warning_flags)
 target_compile_definitions(vibe-tests PRIVATE VIBE_EXPECTED_VERSION="${PROJECT_VERSION}"
-                                              VIBE_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/goldens")
+                                              VIBE_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/goldens"
+                                              VIBE_SCHEMA_DIR="${PROJECT_SOURCE_DIR}/schema")
 # MSVC deprecates std::getenv (C4996); the tests only read variables on the main thread.
 target_compile_definitions(vibe-tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
@@ -200,6 +201,8 @@ target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
 # T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
+# T-064: text description of analysis results (rules, determinism, length, schema sync).
+target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

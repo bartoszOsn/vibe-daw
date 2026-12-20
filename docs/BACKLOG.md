@@ -840,15 +840,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Available via RPC; `project.changed` is not sent (integration test)
 
 ### T-064: Text description of analysis results
-- Status: in_progress
+- Status: done
 - Depends: T-063
 - Attempts: 0/3
 - Milestone: M3
 - Description: Deterministic rule-based English text (2–5 sentences) generated from stats and bands, e.g. loudness class, clipping, dominant/weak bands, dynamics (crest factor), stereo width, silence; included as `description` in `analysis.analyze`. Thresholds documented in code and the schema description.
 - Acceptance:
-  - [ ] AC1: Fixture stats map to expected phrases: clipping > 0 → mentions clipping; integrated > -9 LUFS → "very loud"; bass band ≥ 6 dB above mid → "bass-heavy"; silence → "silent" (Catch2 table test)
-  - [ ] AC2: Same input always gives the same text (Catch2)
-  - [ ] AC3: Description of every fixture is ≤ 600 characters (Catch2)
+  - [x] AC1: Fixture stats map to expected phrases: clipping > 0 → mentions clipping; integrated > -9 LUFS → "very loud"; bass band ≥ 6 dB above mid → "bass-heavy"; silence → "silent" (Catch2 table test)
+  - [x] AC2: Same input always gives the same text (Catch2)
+  - [x] AC3: Description of every fixture is ≤ 600 characters (Catch2)
 
 ### T-065: Plugin and preset audition
 - Status: todo

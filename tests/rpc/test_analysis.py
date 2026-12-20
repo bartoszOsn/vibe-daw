@@ -87,6 +87,13 @@ class AnalysisTests(unittest.TestCase):
         self.assertGreaterEqual(levels["truePeakDb"], levels["samplePeakDb"])
         self.assertEqual([band["name"] for band in result["spectrum"]["bands"]], BANDS)
         self.assertGreater(result["spectrum"]["centroidHz"], 0)
+        # T-064: a plain-English description of the numbers (loudness first, then peaks, spectrum, stereo).
+        description = result["description"]
+        self.assertIsInstance(description, str)
+        self.assertTrue(description.startswith("Integrated loudness "), description)
+        self.assertIn("Spectrum: ", description)
+        self.assertIn("Stereo: ", description)
+        self.assertLessEqual(len(description), 600)
 
         image = result["spectrogram"]
         self.assertEqual((image["width"], image["height"]), (512, 256))
@@ -104,6 +111,11 @@ class AnalysisTests(unittest.TestCase):
         tracks = self.result(read, "analysis.analyze", {"target": "tracks", "trackIds": ids, "start": 4, "end": 8})
         self.assertEqual(tracks["trackIds"], ids)
         self.assertNotIn("spectrogram", tracks)
+        self.assertTrue(tracks["description"].startswith("Integrated loudness "), tracks["description"])
+
+        # T-064: a range of silence (after the clips) is described as silent.
+        silent = self.result(read, "analysis.analyze", {"start": 32, "end": 36})
+        self.assertTrue(silent["description"].startswith("Silent: "), silent["description"])
 
         # Nothing changed, so nobody received project.changed.
         full.expect_nothing(QUIET_S)

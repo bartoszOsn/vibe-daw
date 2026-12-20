@@ -1,5 +1,6 @@
 #include "AnalysisCommands.h"
 
+#include "vibe/analysis/AnalysisDescription.h"
 #include "vibe/analysis/AnalysisRender.h"
 #include "vibe/analysis/LevelStats.h"
 #include "vibe/analysis/Spectrogram.h"
@@ -274,6 +275,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             result.sampleRate = std::llround (rendered.sampleRate);
             result.levels = toSchema (measured.levels);
             result.spectrum = toSchema (measured.spectrum);
+            result.description = analysis::describeAnalysis (measured.levels, measured.spectrum);
 
             if (spectrogram)
             {

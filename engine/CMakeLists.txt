@@ -80,6 +80,8 @@ target_sources(vibe_engine_lib PRIVATE analysis/AnalysisRender.cpp)
 target_sources(vibe_engine_lib PRIVATE analysis/Spectrogram.cpp analysis/MagmaColourMap.cpp)
 # T-063: analysis.analyze (loudness, bands and spectrogram of the master or tracks; engine-owned output folder).
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisOutputs.cpp commands/AnalysisCommands.cpp)
+# T-064: rule-based text description of the analysis results.
+target_sources(vibe_engine_lib PRIVATE analysis/AnalysisDescription.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

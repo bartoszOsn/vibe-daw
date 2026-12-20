@@ -4,10 +4,12 @@
 // AC2: analysing a 4-bar project with 2 tracks finishes within 10 s.
 // AC3: an unknown track id and an empty range return invalid_params.
 // AC4 (RPC, no project.changed) is covered by tests/rpc/test_analysis.py.
+// T-064: the result's `description` is describeAnalysis() of the same statistics; a silent range reads "Silent".
 // Also: context before the range (ADR-061 edges), the engine-owned output folder and its retention, other
 // invalid_params cases, and that the project and its undo history are not touched.
 
 #include "support/TestEngine.h"
+#include "vibe/analysis/AnalysisDescription.h"
 #include "vibe/analysis/AnalysisOutputs.h"
 #include "vibe/analysis/AnalysisRender.h"
 #include "vibe/analysis/LevelStats.h"
@@ -179,6 +181,12 @@ void checkMatchesReference (const vibe::schema::AnalysisAnalyzeResult& result,
     CHECK_THAT (result.spectrum.totalPowerDb, WithinAbs (powerDb (spectrum.totalPower), tol));
     CHECK_THAT (result.spectrum.centroidHz, WithinAbs (spectrum.centroidHz, 1e-6));
     CHECK_THAT (result.spectrum.rolloffHz, WithinAbs (spectrum.rolloffHz, 1e-6));
+
+    // T-064: the description is describeAnalysis() of the same statistics.
+    INFO (result.description);
+    CHECK (result.description == vibe::analysis::describeAnalysis (levels, spectrum));
+    CHECK (result.description.starts_with ("Integrated loudness "));
+    CHECK (result.description.size() <= 600);
 }
 
 bool hasPngSignature (const juce::MemoryBlock& data)
@@ -412,6 +420,8 @@ TEST_CASE ("T-063 AC3 unknown track id and empty range return invalid_params", "
     REQUIRE (silence.ok());
     CHECK (silence.value().at ("levels").at ("integratedLufs") == -160.0);
     CHECK (silence.value().at ("spectrum").at ("centroidHz") == 0.0);
+    // T-064: a silent range is described as silent.
+    CHECK (silence.value().at ("description").get<std::string>().starts_with ("Silent: digital silence"));
 }
 
 TEST_CASE ("T-063 analysis.analyze without a project returns no_project", "[analysis][commands]")

@@ -68,6 +68,17 @@ describe("tool name mapping", () => {
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("analyze_analysis");
   });
 
+  it("T-064 analyze_analysis returns a required plain-English description with its rules", () => {
+    const tool = buildTools().find((t) => t.name === "analyze_analysis");
+    const output = tool?.outputSchema as
+      | { properties: Record<string, { type?: string; description?: string } | undefined>; required: string[] }
+      | undefined;
+    expect(output?.required).toContain("description");
+    expect(output?.properties.description?.type).toBe("string");
+    expect(output?.properties.description?.description).toContain("very loud above -9 LUFS");
+    expect(output?.properties.description?.description).toContain("Bass-heavy when bass is at least 6 dB above mid");
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);
