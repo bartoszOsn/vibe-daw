@@ -725,7 +725,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: During playback the meter of a playing track is visibly above its idle height (Playwright pixel/height check + screenshot)
 
 ### T-056: Mixer view UI (returns, sends, master)
-- Status: todo
+- Status: in_progress
 - Depends: T-055, T-048, T-049
 - Attempts: 0/3
 - Milestone: M2
