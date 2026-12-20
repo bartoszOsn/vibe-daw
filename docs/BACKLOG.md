@@ -757,7 +757,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
 
 ### T-099: "Connect AI" instructions dialog
-- Status: todo
+- Status: in_progress
 - Depends: T-036, T-026
 - Attempts: 0/3
 - Milestone: M2
