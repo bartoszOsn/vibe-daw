@@ -1,8 +1,10 @@
 // One track header (T-029): kind icon and name, click to select, double-click to rename inline, context
 // menu, Delete key, Alt+Up/Down to move, and the pointer events for drag-to-reorder (handled by TrackList,
 // which knows all rows). Everything shown comes from the Track snapshot; edits go through TrackEditActions.
+// T-055 adds the mixer section (TrackMixer): mute/solo, volume, pan and the level meter.
 import type { Track } from "@vibe-daw/schema";
 import { type PointerEvent as ReactPointerEvent, memo, useEffect, useRef } from "react";
+import { TrackLevelMeter, TrackMixerControls, TrackMuteSolo } from "./TrackMixer";
 import type { TrackEditActions } from "./useTrackEditing";
 
 /** Maximum track name length accepted by track.rename. */
@@ -158,12 +160,17 @@ export const TrackHeader = memo(function TrackHeader({
         }
       }}
     >
-      <KindIcon kind={track.kind} />
-      {renaming ? (
-        <RenameInput track={track} actions={actions} />
-      ) : (
-        <span className="track-name">{track.name}</span>
-      )}
+      <div className="track-header-title">
+        <KindIcon kind={track.kind} />
+        {renaming ? (
+          <RenameInput track={track} actions={actions} />
+        ) : (
+          <span className="track-name">{track.name}</span>
+        )}
+        <TrackMuteSolo track={track} />
+      </div>
+      <TrackMixerControls track={track} />
+      <TrackLevelMeter trackId={track.id} />
     </div>
   );
 });

@@ -50,6 +50,16 @@
   --track-palette-7: #b5e655;
   --color-track-selected: #45413b;
 
+  /* Track header mixer (T-055) */
+  --color-mixer-mute: #f5c542;
+  --color-mixer-solo: #4fa3f7;
+  --color-mixer-volume-fill: #5d4a33;
+  --color-mixer-pan: #ff9f43;
+  --color-mixer-meter-bg: #151515;
+  --color-mixer-meter-low: #57d16a;
+  --color-mixer-meter-mid: #f5c542;
+  --color-mixer-meter-high: #ef5350;
+
   /* Overlays */
   --shadow-menu: 0 4px 14px #00000099;
 
@@ -128,6 +138,12 @@
   --size-playhead-marker: 5px;
   --size-track-header: 220px;
   --size-track-height: 44px;
+  --size-track-border: 1px;
+  --size-mixer-toggle: 16px;
+  --size-mixer-control: 18px;
+  --size-mixer-meter-bar: 3px;
+  /* Track height minus its bottom border, the header padding and the meter padding (2 x space-1 each). */
+  --size-mixer-meter-height: calc(var(--size-track-height) - var(--size-track-border) - 4 * var(--space-1));
   --size-ruler-tick: 6px;
   --size-clip-title: 14px;
 }

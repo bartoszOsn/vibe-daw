@@ -1,0 +1,33 @@
+// Orders project snapshots for the mixer controls (T-055). The engine answers a command before it
+// broadcasts the project.changed that carries the change, and both travel in order on the same socket, so
+// "the first snapshot received after the answer" always contains the sent change (or a newer one). The
+// clock counts the project.changed notifications as they are received and remembers which count each
+// Track object arrived with. A control can then tell whether the snapshot it renders is newer than the
+// answer to its command, even when React renders the snapshots later than they were received (several
+// quick commands can be answered before the first snapshot is rendered).
+import type { Project } from "@vibe-daw/schema";
+
+export class SnapshotClock {
+  private count = 0;
+  private readonly receivedAt = new WeakMap<object, number>();
+
+  /** Records a received project.changed notification (its project snapshot, if any). */
+  received(project: Project | undefined): void {
+    this.count += 1;
+    if (project !== undefined) for (const track of project.tracks) this.receivedAt.set(track, this.count);
+  }
+
+  /** The number of project.changed notifications received so far. */
+  now(): number {
+    return this.count;
+  }
+
+  /**
+   * True if `snapshot` (a Track object) arrived after the clock read `time`, false if it arrived at or
+   * before it, null if it did not come with a project.changed notification (e.g. a project.get result).
+   */
+  isNewer(snapshot: object, time: number): boolean | null {
+    const at = this.receivedAt.get(snapshot);
+    return at === undefined ? null : at > time;
+  }
+}

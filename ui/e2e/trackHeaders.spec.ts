@@ -5,6 +5,8 @@ import type { EngineClient } from "../src/engine/rpcClient";
 import { expect, openUi, test } from "./fixtures";
 
 const rows = (page: Page) => page.getByRole("list", { name: "Tracks" }).getByRole("listitem");
+// The row text also holds the mixer controls (T-055); names are compared on the name labels.
+const rowNames = (page: Page) => rows(page).locator(".track-name");
 const header = (page: Page, trackId: string) => page.getByTestId(`track-header-${trackId}`);
 
 async function trackNames(agent: EngineClient): Promise<{ name: string; kind: string }[]> {
@@ -64,7 +66,7 @@ test("T-029 AC1 add: context menu and Ctrl+Shift+T / Ctrl+T add tracks below the
       { name: "MIDI 2", kind: "midi" },
       { name: "Audio 1", kind: "audio" },
     ]);
-  await expect(rows(page)).toHaveText(["MIDI 1", "Audio 2", "MIDI 2", "Audio 1"]);
+  await expect(rowNames(page)).toHaveText(["MIDI 1", "Audio 2", "MIDI 2", "Audio 1"]);
   // Each header shows its kind icon.
   await expect(header(page, first.id).getByRole("img", { name: "MIDI track" })).toBeVisible();
   await expect(rows(page).nth(1).getByRole("img", { name: "Audio track" })).toBeVisible();
@@ -133,7 +135,7 @@ test("T-029 AC1 delete: context menu Delete and the Delete key delete tracks", a
       { name: "Alpha", kind: "midi" },
       { name: "Gamma", kind: "midi" },
     ]);
-  await expect(rows(page)).toHaveText(["Alpha", "Gamma"]);
+  await expect(rowNames(page)).toHaveText(["Alpha", "Gamma"]);
   // The track that took its place is selected and focused, so Delete continues there.
   await expect(header(page, cId)).toBeFocused();
   await page.keyboard.press("Delete");
@@ -163,7 +165,7 @@ test("T-029 AC1 reorder: dragging a header moves the track", async ({ page, agen
   await expect(rows(page).first()).toHaveAttribute("data-drag-source", "true");
   await page.mouse.up();
   await expect.poll(names).toEqual(["Two", "Three", "One", "Four"]);
-  await expect(rows(page)).toHaveText(["Two", "Three", "One", "Four"]);
+  await expect(rowNames(page)).toHaveText(["Two", "Three", "One", "Four"]);
   await expect(page.locator("[data-drop]")).toHaveCount(0);
 
   // Drag "Four" up to the top.
@@ -196,5 +198,5 @@ test("T-029 AC2 a track renamed via RPC updates the header within 500 ms", async
   test.info().annotations.push({ type: "AC2 latency", description: `${elapsedMs.toFixed(1)} ms` });
   console.log(`T-029 AC2: header renamed ${elapsedMs.toFixed(1)} ms after track.rename was sent`);
   expect(elapsedMs).toBeLessThan(500);
-  await expect(rows(page)).toHaveText(["Agent Pad"]);
+  await expect(rowNames(page)).toHaveText(["Agent Pad"]);
 });

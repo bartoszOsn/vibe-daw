@@ -694,14 +694,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: A parameter changed via RPC updates the control within 500 ms (Playwright)
 
 ### T-055: Track mixer controls UI
-- Status: in_progress
+- Status: done
 - Depends: T-029, T-047, T-050
 - Attempts: 0/3
 - Milestone: M2
 - Description: Arrangement track header mixer section: volume slider (dB readout), pan knob, mute and solo buttons, level meter fed by `mixer.meters`.
 - Acceptance:
-  - [ ] AC1: Each control produces the expected `project.get` mixer value (Playwright, one test per control)
-  - [ ] AC2: During playback the meter of a playing track is visibly above its idle height (Playwright pixel/height check + screenshot)
+  - [x] AC1: Each control produces the expected `project.get` mixer value (Playwright, one test per control)
+  - [x] AC2: During playback the meter of a playing track is visibly above its idle height (Playwright pixel/height check + screenshot)
 
 ### T-056: Mixer view UI (returns, sends, master)
 - Status: todo

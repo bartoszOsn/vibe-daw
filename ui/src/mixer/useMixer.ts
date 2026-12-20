@@ -1,0 +1,168 @@
+// Track mixer commands for the header controls (T-055): volume, pan, mute and solo. Each user gesture
+// sends exactly one command, so it is one undo step. The values shown always come from the engine
+// (project.get / project.changed); the controls only keep a preview while dragging and the sent value
+// until a snapshot newer than the command's answer is rendered (see usePendingValue).
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { EngineClient } from "../engine/rpcClient";
+import type { MeterStore } from "./meterStore";
+import { SnapshotClock } from "./snapshotClock";
+
+/** Stable callbacks; the promises resolve to the engine's value after the change, or null on failure. */
+export interface MixerActions {
+  setVolume(trackId: string, volumeDb: number): Promise<number | null>;
+  setPan(trackId: string, pan: number): Promise<number | null>;
+  setMute(trackId: string, muted: boolean): Promise<boolean | null>;
+  setSolo(trackId: string, soloed: boolean): Promise<boolean | null>;
+}
+
+export interface Mixer {
+  actions: MixerActions;
+  meters: MeterStore;
+  /** Orders the received project snapshots (see usePendingValue). */
+  snapshots: SnapshotClock;
+  canEdit: boolean;
+}
+
+/** Provided by App around the arrangement; null (no controls work) outside it. */
+export const MixerContext = createContext<Mixer | null>(null);
+
+export function useMixerContext(): Mixer | null {
+  return useContext(MixerContext);
+}
+
+function errorText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+
+export function useMixer({
+  client,
+  meters,
+  canEdit,
+  onError,
+}: {
+  client: EngineClient;
+  meters: MeterStore;
+  canEdit: boolean;
+  onError: (message: string) => void;
+}): Mixer {
+  // Updated before the browser can deliver the next event, so a callback never sees a stale client.
+  const latest = useRef({ client, canEdit, onError });
+  useLayoutEffect(() => {
+    latest.current = { client, canEdit, onError };
+  });
+
+  const [snapshots] = useState(() => new SnapshotClock());
+  useEffect(
+    () => client.onNotification("project.changed", ({ project }) => snapshots.received(project)),
+    [client, snapshots],
+  );
+
+  const actions = useMemo<MixerActions>(() => {
+    const run = <T, R>(label: string, call: () => Promise<T>, pick: (result: T) => R): Promise<R | null> => {
+      if (!latest.current.canEdit) return Promise.resolve(null);
+      return call().then(pick, (reason: unknown) => {
+        latest.current.onError(`${label}: ${errorText(reason)}`);
+        return null;
+      });
+    };
+    return {
+      setVolume: (trackId, volumeDb) =>
+        run(
+          "Could not set the volume",
+          () => latest.current.client.call("mixer.setVolume", { trackId, volumeDb }),
+          ({ track }) => track.volumeDb,
+        ),
+      setPan: (trackId, pan) =>
+        run(
+          "Could not set the pan",
+          () => latest.current.client.call("mixer.setPan", { trackId, pan }),
+          ({ track }) => track.pan,
+        ),
+      setMute: (trackId, muted) =>
+        run(
+          "Could not mute the track",
+          () => latest.current.client.call("track.setMute", { trackId, muted }),
+          ({ track }) => track.muted,
+        ),
+      setSolo: (trackId, soloed) =>
+        run(
+          "Could not solo the track",
+          () => latest.current.client.call("track.setSolo", { trackId, soloed }),
+          ({ track }) => track.soloed,
+        ),
+    };
+  }, []);
+
+  return useMemo(() => ({ actions, meters, snapshots, canEdit }), [actions, meters, snapshots, canEdit]);
+}
+
+interface Pending<T> {
+  value: T;
+  id: number;
+  /** Clock time when the engine answered, null while the command is in flight. */
+  answeredAt: number | null;
+  /** The snapshot rendered when the engine answered (fallback for snapshots the clock does not know). */
+  answeredSnapshot: object | null;
+}
+
+/**
+ * The value a control shows: the drag preview while dragging, then the value it sent (the engine's
+ * answer once it arrived) until a snapshot received after that answer is rendered; otherwise always the
+ * engine's value, so an agent's change shows up at once and is never reverted by the UI. Snapshots are
+ * ordered by the mixer's SnapshotClock rather than compared by value or by "the next render": React may
+ * render two quick snapshots at once, and several quick commands may be answered before the snapshot of
+ * the first one is rendered. `snapshot` is the Track object (a new one per snapshot).
+ */
+export function usePendingValue<T>(
+  engineValue: T,
+  snapshot: object,
+  clock: SnapshotClock | null,
+): {
+  value: T;
+  /** Shows `value` while dragging (null ends the preview). */
+  preview(value: T | null): void;
+  /** Shows `value` until `sent` settled and a snapshot newer than its answer is rendered. */
+  commit(value: T, sent: Promise<T | null>): void;
+} {
+  const [dragValue, setDragValue] = useState<{ value: T } | null>(null);
+  const [pending, setPending] = useState<Pending<T> | null>(null);
+  const latest = useRef({ snapshot, clock });
+  const nextId = useRef(0);
+  useLayoutEffect(() => {
+    latest.current = { snapshot, clock };
+  }, [snapshot, clock]);
+
+  // Adjusting state while rendering, as React recommends.
+  if (pending !== null && pending.answeredAt !== null) {
+    const newer = clock?.isNewer(snapshot, pending.answeredAt) ?? null;
+    if (newer === true || (newer === null && snapshot !== pending.answeredSnapshot)) setPending(null);
+  }
+
+  const controls = useMemo(
+    () => ({
+      preview: (value: T | null) => setDragValue(value === null ? null : { value }),
+      commit: (value: T, sent: Promise<T | null>) => {
+        nextId.current += 1;
+        const id = nextId.current;
+        setDragValue(null);
+        setPending({ value, id, answeredAt: null, answeredSnapshot: null });
+        void sent.then((result) => {
+          // Read now, not in the updater: by the time React runs it, more snapshots may have arrived.
+          const { snapshot: shown, clock: shownClock } = latest.current;
+          const answeredAt = shownClock?.now() ?? 0;
+          setPending((current) => {
+            if (current?.id !== id) return current; // a newer command replaced it
+            if (result === null) return null; // failed: show the engine value
+            return { value: result, id, answeredAt, answeredSnapshot: shown };
+          });
+        });
+      },
+    }),
+    [],
+  );
+
+  let value = engineValue;
+  if (dragValue !== null) value = dragValue.value;
+  else if (pending !== null) value = pending.value;
+  return { value, ...controls };
+}

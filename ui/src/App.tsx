@@ -17,6 +17,8 @@ import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
 import { useElementSize } from "./layout/useElementSize";
 import { MenuBar } from "./menu/MenuBar";
+import { useMeterStore } from "./mixer/meterStore";
+import { MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
 import { useTransportStore } from "./transport/transportStore";
@@ -79,6 +81,10 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const { actions: trackActions, menu: trackMenu } = trackEditing;
 
   const message = commandError ?? error;
+
+  // Track header mixer controls and level meters (T-055).
+  const meters = useMeterStore(client);
+  const mixer = useMixer({ client, meters, canEdit, onError: showCommandError });
 
   // "Import audio…" (T-033) and File > Open / Save As (T-034): the desktop app's native dialogs when the
   // bridge (window.vibeNative, T-035) is there, otherwise a path field. The hook always runs so the hook
@@ -213,43 +219,45 @@ export function App({ engineUrl }: { engineUrl: string }) {
             if (layout.detailCollapsed) updateLayout({ detailCollapsed: false });
           }}
         >
-          <ArrangementView
-            client={client}
-            status={status}
-            project={project}
-            trackEditing={trackEditing}
-            transport={transport}
-            onError={showCommandError}
-          >
-            <div
-              className="add-buttons"
-              role="group"
-              aria-label="Add track"
-              onContextMenu={(event) => {
-                event.preventDefault();
-                trackActions.openMenu({ x: event.clientX, y: event.clientY, trackId: null });
-              }}
+          <MixerContext.Provider value={mixer}>
+            <ArrangementView
+              client={client}
+              status={status}
+              project={project}
+              trackEditing={trackEditing}
+              transport={transport}
+              onError={showCommandError}
             >
-              <button
-                type="button"
-                onClick={() => trackActions.add("midi")}
-                disabled={!canEdit}
-                aria-keyshortcuts="Control+Shift+T"
-                title="Ctrl+Shift+T"
+              <div
+                className="add-buttons"
+                role="group"
+                aria-label="Add track"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  trackActions.openMenu({ x: event.clientX, y: event.clientY, trackId: null });
+                }}
               >
-                Add MIDI track
-              </button>
-              <button
-                type="button"
-                onClick={() => trackActions.add("audio")}
-                disabled={!canEdit}
-                aria-keyshortcuts="Control+T"
-                title="Ctrl+T"
-              >
-                Add audio track
-              </button>
-            </div>
-          </ArrangementView>
+                <button
+                  type="button"
+                  onClick={() => trackActions.add("midi")}
+                  disabled={!canEdit}
+                  aria-keyshortcuts="Control+Shift+T"
+                  title="Ctrl+Shift+T"
+                >
+                  Add MIDI track
+                </button>
+                <button
+                  type="button"
+                  onClick={() => trackActions.add("audio")}
+                  disabled={!canEdit}
+                  aria-keyshortcuts="Control+T"
+                  title="Ctrl+T"
+                >
+                  Add audio track
+                </button>
+              </div>
+            </ArrangementView>
+          </MixerContext.Provider>
           {layout.detailCollapsed ? null : (
             <Splitter
               orientation="horizontal"
