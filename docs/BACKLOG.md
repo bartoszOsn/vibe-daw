@@ -494,7 +494,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-096: Non-ASCII text in shell events on Linux
 - Status: in_progress
 - Depends: T-034
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M2
 - Description: On Linux (WebKitGTK) JUCE builds a `juce::String` from raw UTF-8 bytes of WebView messages (`juce_WebBrowserComponent_linux.cpp`), so the window title "Untitled — Vibe DAW" (em dash, T-034) hits JUCE debug assertions in `juce_String.cpp`. Make shell events and native-function payloads safe for non-ASCII text on all platforms (e.g. escape non-ASCII as `\uXXXX` in JSON before it crosses the bridge), and convert the injected T-035 bridge script with `CharPointer_UTF8` or reject non-ASCII at build time.
 - Acceptance:
