@@ -1,11 +1,82 @@
 #include "vibe/model/Devices.h"
 
 #include "vibe/audio/BuiltinSynth.h"
+#include "vibe/audio/TrackFader.h"
+#include "vibe/model/Mixer.h"
+#include "vibe/model/Tracks.h"
 
 #include <stdexcept>
 
 namespace vibe::model
 {
+namespace
+{
+const BuiltinDeviceType* builtinTypeOf (tracktion::Plugin& plugin)
+{
+    const auto pluginType = plugin.getPluginType().toStdString();
+    for (const auto& type : builtinDeviceTypes())
+        if (type.pluginType == pluginType)
+            return &type;
+    return nullptr;
+}
+
+/** A hosted VST3 plugin; also one whose file is missing (its format is then unknown). Other formats (e.g. an AU
+    plugin in a foreign Edit on macOS) are not devices. */
+tracktion::ExternalPlugin* vst3PluginOf (tracktion::Plugin& plugin)
+{
+    auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
+    if (external == nullptr)
+        return nullptr;
+    const auto& format = external->desc.pluginFormatName;
+    return format.isEmpty() || format == "VST3" ? external : nullptr;
+}
+
+bool isDevice (tracktion::Plugin& plugin)
+{
+    return builtinTypeOf (plugin) != nullptr || vst3PluginOf (plugin) != nullptr;
+}
+
+std::string toStd (const juce::String& text)
+{
+    return text.toStdString();
+}
+
+/** The bus layout as Tracktion stores it in a plugin's IDs::layout property: a copy of the private
+    createBusesLayoutProperty() in tracktion_ExternalPlugin.cpp (v3.2.0; re-check on Tracktion upgrades, T-040 AC2
+    fails with a JUCE assertion if the format drifts). */
+juce::MemoryBlock busesLayoutProperty (const juce::AudioProcessor::BusesLayout& layout)
+{
+    namespace IDs = tracktion::IDs;
+    const auto busList = [] (const juce::Array<juce::AudioChannelSet>& buses, const juce::Identifier& type)
+    {
+        juce::ValueTree list (type);
+        for (int i = 0; i < buses.size(); ++i)
+        {
+            const auto& set = buses.getReference (i);
+            juce::ValueTree bus (IDs::BUS);
+            bus.setProperty (IDs::index, i, nullptr);
+            bus.setProperty (IDs::layout, set.isDisabled() ? "disabled" : set.getSpeakerArrangementAsString(), nullptr);
+            list.appendChild (bus, nullptr);
+        }
+        return list;
+    };
+
+    juce::MemoryBlock block;
+    if (layout.inputBuses.isEmpty() && layout.outputBuses.isEmpty())
+        return block;
+
+    juce::ValueTree tree (IDs::LAYOUT);
+    // Tracktion adds an invalid tree for a side without buses, which appendChild ignores.
+    if (!layout.inputBuses.isEmpty())
+        tree.appendChild (busList (layout.inputBuses, IDs::INPUTS), nullptr);
+    if (!layout.outputBuses.isEmpty())
+        tree.appendChild (busList (layout.outputBuses, IDs::OUTPUTS), nullptr);
+    juce::MemoryOutputStream stream (block, false);
+    tree.writeToStream (stream);
+    return block;
+}
+} // namespace
+
 const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
 {
     static const std::vector<BuiltinDeviceType> types{
@@ -22,52 +93,218 @@ const BuiltinDeviceType* findBuiltinDevice (std::string_view pluginId)
     return nullptr;
 }
 
+std::string vst3PluginId (int uniqueId)
+{
+    return "vst3:" + toStd (juce::String::toHexString (uniqueId).toLowerCase().paddedLeft ('0', 8));
+}
+
 std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin)
 {
-    const auto pluginType = plugin.getPluginType().toStdString();
-    for (const auto& type : builtinDeviceTypes())
+    schema::Device device;
+    if (const auto* type = builtinTypeOf (plugin))
     {
-        if (type.pluginType == pluginType)
-        {
-            schema::Device device;
-            device.id = plugin.itemID.toString().toStdString();
-            device.kind = schema::DeviceKind::builtin;
-            device.pluginId = std::string (type.pluginId);
-            device.name = plugin.getName().toStdString();
-            return device;
-        }
+        device.kind = schema::DeviceKind::builtin;
+        device.pluginId = std::string (type->pluginId);
     }
-    return std::nullopt;
+    else if (const auto* external = vst3PluginOf (plugin))
+    {
+        device.kind = schema::DeviceKind::vst3;
+        device.pluginId = vst3PluginId (external->desc.uniqueId);
+    }
+    else
+    {
+        return std::nullopt;
+    }
+    device.id = toStd (plugin.itemID.toString());
+    device.name = toStd (plugin.getName());
+    device.bypassed = isDeviceBypassed (plugin);
+    return device;
+}
+
+std::vector<tracktion::Plugin*> devicePlugins (tracktion::AudioTrack& track)
+{
+    std::vector<tracktion::Plugin*> result;
+    for (auto* plugin : track.pluginList)
+        if (isDevice (*plugin))
+            result.push_back (plugin);
+    return result;
 }
 
 std::vector<schema::Device> deviceList (tracktion::AudioTrack& track)
 {
     std::vector<schema::Device> result;
-    for (auto* plugin : track.pluginList)
+    for (auto* plugin : devicePlugins (track))
         if (auto device = toSchemaDevice (*plugin))
             result.push_back (std::move (*device));
     return result;
 }
 
+bool isInstrumentDevice (tracktion::Plugin& plugin)
+{
+    if (const auto* type = builtinTypeOf (plugin))
+        return type->instrument;
+    if (auto* external = vst3PluginOf (plugin))
+        return external->isSynth();
+    return false;
+}
+
 tracktion::Plugin* findInstrument (tracktion::AudioTrack& track)
 {
-    for (auto* plugin : track.pluginList)
-        if (plugin->isSynth())
+    for (auto* plugin : devicePlugins (track))
+        if (isInstrumentDevice (*plugin))
             return plugin;
     return nullptr;
 }
 
-tracktion::Plugin::Ptr insertDevice (tracktion::AudioTrack& track, std::string_view pluginType, int index)
+std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_view deviceId)
 {
-    const juce::String type (pluginType.data(), pluginType.size());
-    auto plugin = track.edit.getPluginCache().createNewPlugin (type, {});
-    if (plugin == nullptr)
-        throw std::runtime_error ("Tracktion could not create a plugin of type " + std::string (pluginType));
+    const auto wanted = juce::String::fromUTF8 (deviceId.data(), static_cast<int> (deviceId.size()));
+    if (wanted.isEmpty())
+        return std::nullopt;
+    for (auto* track : arrangementTracks (edit))
+    {
+        const auto devices = devicePlugins (*track);
+        for (std::size_t i = 0; i < devices.size(); ++i)
+            if (devices[i]->itemID.toString() == wanted)
+                return DeviceLocation{track, devices[i], static_cast<int> (i)};
+    }
+    return std::nullopt;
+}
 
-    track.pluginList.insertPlugin (plugin, index, nullptr);
+tracktion::Plugin::Ptr createBuiltinDevice (tracktion::Edit& edit, const BuiltinDeviceType& type)
+{
+    const juce::String pluginType (type.pluginType.data(), type.pluginType.size());
+    auto plugin = edit.getPluginCache().createNewPlugin (pluginType, {});
+    if (plugin == nullptr)
+        throw std::runtime_error ("Tracktion could not create a plugin of type " + std::string (type.pluginType));
+    return plugin;
+}
+
+tracktion::Plugin::Ptr createVst3Device (tracktion::Edit& edit, const juce::PluginDescription& description)
+{
+    auto plugin = edit.getPluginCache().createNewPlugin (tracktion::ExternalPlugin::create (edit.engine, description));
+    auto* external = dynamic_cast<tracktion::ExternalPlugin*> (plugin.get());
+    if (external == nullptr)
+        throw std::runtime_error ("Tracktion could not create a VST3 plugin for " + toStd (description.name));
+    // Instances are created synchronously on Windows and Linux (Tracktion loads only AUs asynchronously).
+    if (external->getAudioPluginInstance() == nullptr)
+    {
+        auto error = external->getLoadError();
+        throw std::runtime_error ("Could not load the VST3 plugin \"" + toStd (description.name) +
+                                  "\": " + toStd (error.isEmpty() ? juce::String ("unknown error") : error));
+    }
+
+    // The new plugin's state has no bus layout yet; insertDevice() flushes one through the UndoManager. Undoing
+    // that would remove the property, and Tracktion then applies an empty layout to the loaded plugin (JUCE
+    // assertion in AudioProcessor::setBusesLayout). Store the current layout first, outside the undo history.
+    storeBusLayoutOutsideUndo (*plugin);
+    return plugin;
+}
+
+void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin)
+{
+    auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
+    if (external == nullptr)
+        return;
+    auto* instance = external->getAudioPluginInstance();
+    if (instance == nullptr)
+        return;
+
+    // Same value as ExternalPlugin::flushBusesLayoutToValueTree() writes, so that flush records nothing for it.
+    // Tracktion's listener on IDs::layout applies the stored layout only if it differs from the plugin's, which
+    // it does not here.
+    const auto layout = busesLayoutProperty (instance->getBusesLayout());
+    // (Neither call notifies listeners if nothing changes.)
+    if (layout.getSize() > 0)
+        external->state.setProperty (tracktion::IDs::layout, layout, nullptr);
+    else
+        external->state.removeProperty (tracktion::IDs::layout, nullptr);
+}
+
+void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
+{
+    // Plugin-list index: in front of the device currently at deviceIndex, or in front of the fader (always last,
+    // ADR-057) when appending; at the end if the track has no fader yet (it is appended after it later).
+    const auto devices = devicePlugins (track);
+    int listIndex = -1;
+    if (deviceIndex >= 0 && deviceIndex < static_cast<int> (devices.size()))
+        listIndex = track.pluginList.indexOf (devices[static_cast<std::size_t> (deviceIndex)]);
+    else if (auto* fader = findFader (track))
+        listIndex = track.pluginList.indexOf (fader);
+
+    track.pluginList.insertPlugin (plugin, listIndex, nullptr);
     if (track.pluginList.indexOf (plugin.get()) < 0)
         throw std::runtime_error ("Tracktion did not add the plugin to the track (plugin limit reached?)");
 
-    return plugin;
+    // ExternalPlugin::flushPluginStateToValueTree() writes the plugin's description, state chunk and bus layout
+    // through the Edit's UndoManager. Write them now, as part of the command's undo step, so that undo + redo
+    // of the insertion recreates the plugin with its state. (project.save flushes again but leaves no undo
+    // actions, see saveProject.)
+    if (vst3PluginOf (*plugin) != nullptr)
+        plugin->flushPluginStateToValueTree();
+}
+
+void storePluginStateOutsideUndo (tracktion::Plugin& plugin)
+{
+    storeBusLayoutOutsideUndo (plugin);
+
+    auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
+    if (external == nullptr)
+        return;
+    auto* instance = external->getAudioPluginInstance();
+    if (instance == nullptr)
+        return;
+
+    // The properties ExternalPlugin::restorePluginStateFromValueTree() reads, written as
+    // ExternalPlugin::flushPluginStateToValueTree() writes them, but without undo actions.
+    if (instance->getNumPrograms() > 0)
+        external->state.setProperty (tracktion::IDs::programNum, instance->getCurrentProgram(), nullptr);
+
+    juce::MemoryBlock chunk;
+    instance->suspendProcessing (true);
+    instance->getStateInformation (chunk);
+    instance->suspendProcessing (false);
+    if (chunk.getSize() > 0)
+        external->state.setProperty (tracktion::IDs::state, chunk.toBase64Encoding(), nullptr);
+    else
+        external->state.removeProperty (tracktion::IDs::state, nullptr);
+}
+
+void removeDevice (tracktion::Plugin& plugin)
+{
+    // A hosted plugin's state is written into its tree only on flushes, so the tree may still hold the state from
+    // insertion. Store the current state first, outside the undo history: undoing the removal then brings the
+    // plugin back as it was when it was removed. (Inside this command's undo step the write would be undone
+    // together with the removal.)
+    storePluginStateOutsideUndo (plugin);
+    plugin.removeFromParent();
+}
+
+void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int deviceIndex)
+{
+    const auto devices = devicePlugins (track);
+    jassert (deviceIndex >= 0 && deviceIndex < static_cast<int> (devices.size()));
+    auto* target = devices[static_cast<std::size_t> (deviceIndex)];
+    if (target == &plugin)
+        return;
+
+    // juce::ValueTree::moveChild puts the child at the target's tree index, i.e. just before the target when
+    // moving up and just after it when moving down: exactly device position deviceIndex either way.
+    // Project's PluginOrderWatcher rebuilds the playback graph (Tracktion ignores child order changes).
+    auto parent = plugin.state.getParent();
+    parent.moveChild (parent.indexOf (plugin.state), parent.indexOf (target->state), &track.edit.getUndoManager());
+}
+
+bool isDeviceBypassed (tracktion::Plugin& plugin)
+{
+    return !plugin.isEnabled();
+}
+
+void setDeviceBypassed (tracktion::Plugin& plugin, bool bypassed)
+{
+    // Plugin::enabled is a CachedValue on IDs::enabled with the Edit's UndoManager; the Edit rebuilds the
+    // playback graph when it changes.
+    if (isDeviceBypassed (plugin) != bypassed)
+        plugin.setEnabled (!bypassed);
 }
 } // namespace vibe::model

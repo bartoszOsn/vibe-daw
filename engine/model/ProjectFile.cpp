@@ -4,6 +4,7 @@
 
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/Devices.h"
 
 #include "vibe/Version.h"
 
@@ -220,6 +221,36 @@ std::variant<juce::File, ProjectFileFailure> projectFolderFromPath (std::string_
     return folder;
 }
 
+/** The Edit as XML, with the current plugin and track state flushed into it, leaving no undo actions.
+
+    Edit::flushState() writes state that the Edit does not keep in its tree all the time (plugin chunks, plugin
+    descriptions, programs, track state, ...) through the Edit's UndoManager. That state changes outside
+    commands: Tracktion rewrites a hosted plugin's description when it prepares it for playback or rendering
+    (ExternalPlugin::initialise), and plugins change their own chunks. So the flush is recorded in a transaction of
+    its own, the XML is taken, and the transaction is undone: the live tree and the undo history are as before,
+    for any plugin. Undoing a bus layout would make Tracktion apply that layout to the running plugin, so the
+    current layouts are stored outside the undo history first and the flush records none.
+    Exception-safe: the flush is reverted on any exit. */
+static std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project)
+{
+    auto& edit = project.edit();
+    auto& undoManager = project.undoManager();
+
+    for (auto* plugin : tracktion::getAllPlugins (edit, true))
+        storeBusLayoutOutsideUndo (*plugin);
+
+    struct RevertFlush
+    {
+        juce::UndoManager& undoManager;
+        ~RevertFlush() { undoManager.undoCurrentTransactionOnly(); } // no-op if the flush recorded nothing
+    };
+
+    undoManager.beginNewTransaction();
+    const RevertFlush revert{undoManager};
+    edit.flushState();
+    return edit.state.createXml();
+}
+
 std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, const juce::File& folder)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
@@ -251,8 +282,7 @@ std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, 
     if (const auto problem = copyAudioStore (project.audioRoot(), folder))
         return failure (ProjectFileError::ioError, problem->message, juce::File (problem->path));
 
-    auto& edit = project.edit();
-    edit.flushState(); // plugin and track state into the ValueTree; not recorded in the undo history
+    const auto xml = flushedEditXml (project);
 
     // Manifest first: if the save is interrupted before the Edit file is written, the folder is still
     // recognisably ours (see checkExistingFolderForSave) and the next save to it succeeds.
@@ -263,7 +293,6 @@ std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, 
                           }))
         return failure (ProjectFileError::ioError, "Cannot write the project manifest", manifestFile);
 
-    const auto xml = edit.state.createXml();
     const auto editFile = folder.getChildFile (projectFiles::editFileName);
     if (xml == nullptr || !writeAtomically (editFile, [&xml] (const juce::File& f) { return xml->writeTo (f); }))
         return failure (ProjectFileError::ioError, "Cannot write the Edit file", editFile);

@@ -92,11 +92,29 @@ private:
 
     void pointEditAt (const juce::File& root);
 
+    /** Rebuilds the playback graph when plugins change order in a plugin list (device.move, its undo/redo):
+        Tracktion restarts playback when plugins are added or removed, not when they are reordered (T-040). */
+    class PluginOrderWatcher final : private juce::ValueTree::Listener
+    {
+    public:
+        explicit PluginOrderWatcher (tracktion::Edit& edit);
+        ~PluginOrderWatcher() override;
+        PluginOrderWatcher (const PluginOrderWatcher&) = delete;
+        PluginOrderWatcher& operator= (const PluginOrderWatcher&) = delete;
+
+    private:
+        void valueTreeChildOrderChanged (juce::ValueTree& parent, int oldIndex, int newIndex) override;
+
+        tracktion::Edit& edit;
+        juce::ValueTree state;
+    };
+
     StagingFolder stagingFolder; // declared first: destroyed after the Edit has released its files
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
     SavePoint savedState;
     std::unique_ptr<LoopTimeSync> loopTimeSync;             // destroyed before the Edit
     std::unique_ptr<PlaybackController> playbackController; // destroyed before the Edit
+    std::unique_ptr<PluginOrderWatcher> pluginOrderWatcher; // destroyed before the Edit
 };
 } // namespace vibe::model

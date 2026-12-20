@@ -34,7 +34,7 @@
             "trackId": "<track:1>"
           }
         ],
-        "devices": [{ "id": "<device:1>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
+        "devices": [{ "bypassed": false, "id": "<device:1>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
         "id": "<track:1>",
         "kind": "midi",
         "muted": false,
@@ -58,7 +58,7 @@
             "trackId": "<track:2>"
           }
         ],
-        "devices": [{ "id": "<device:2>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
+        "devices": [{ "bypassed": false, "id": "<device:2>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
         "id": "<track:2>",
         "kind": "midi",
         "muted": false,

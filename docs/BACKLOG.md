@@ -526,23 +526,23 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: After restarting the engine with the same settings folder `plugins.list` still contains the scanned plugins without rescanning (integration test)
 
 ### T-040: Device chain commands
-- Status: in_progress
+- Status: done
 - Depends: T-017, T-039
 - Attempts: 0/3
 - Milestone: M2
 - Description: Generalise T-017's `device.addInstrument` to accept any instrument id from `plugins.list` (built-in or VST3); add `device.addEffect {trackId, pluginId, index?}`, `device.remove`, `device.move`, `device.setBypass`. Each track's devices (id, pluginId, name, bypassed) appear in `project.get`. Undoable.
 - Acceptance:
-  - [ ] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
-  - [ ] AC2: Each command is undoable (Catch2)
-  - [ ] AC3: A MIDI track with `VibeTestSynth` + `VibeTestGain` renders a golden; with the gain device bypassed it renders the synth golden (golden test)
-  - [ ] AC4: Adding an effect id as instrument, or an unknown id, returns `invalid_params` (Catch2)
+  - [x] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
+  - [x] AC2: Each command is undoable (Catch2)
+  - [x] AC3: A MIDI track with `VibeTestSynth` + `VibeTestGain` renders a golden; with the gain device bypassed it renders the synth golden (golden test)
+  - [x] AC4: Adding an effect id as instrument, or an unknown id, returns `invalid_params` (Catch2)
 
 ### T-041: Device parameters
 - Status: todo
 - Depends: T-040
 - Attempts: 0/3
 - Milestone: M2
-- Description: Commands `device.listParameters` (id, name, normalized value, display text, range, unit), `device.getParameter`, `device.setParameter` (normalized 0–1 or a plain value in the parameter's unit). `setParameter` undoable; consecutive changes of one parameter coalesce into one undo step within one command call only.
+- Description: Commands `device.listParameters` (id, name, normalized value, display text, range, unit), `device.getParameter`, `device.setParameter` (normalized 0–1 or a plain value in the parameter's unit). `setParameter` undoable; consecutive changes of one parameter coalesce into one undo step within one command call only. Follow ADR-063: parameter changes from plugin UIs are persisted at save time without undo actions; store plugin state outside undo before any plugin removal (incl. `track.delete`).
 - Acceptance:
   - [ ] AC1: Setting `VibeTestGain.gainDb` to -6 lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
   - [ ] AC2: `listParameters` for a built-in synth and for `VibeTestSynth` returns ≥ 1 parameter with name, value and display text (Catch2)
@@ -632,7 +632,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Depends: T-047, T-040
 - Attempts: 0/3
 - Milestone: M2
-- Description: The master appears in `project.get` with volume, pan and a device chain; mixer and device commands accept `trackId: "master"`. New projects start with master volume 0 dB (Tracktion's default `Edit::Options::defaultMasterVolumedB` is -3 dB, which made every render 3 dB low; found in the T-047 review); saved projects keep their stored master volume. Correct the comments that attribute the -3 dB to the pan law (tests/goldens/README.md, tests/unit/AudioImportTests.cpp, tests/unit/AudioClipPropertiesTests.cpp) and update affected goldens.
+- Description: The master appears in `project.get` with volume, pan and a device chain; mixer and device commands accept `trackId: "master"`. New projects start with master volume 0 dB (Tracktion's default `Edit::Options::defaultMasterVolumedB` is -3 dB, which made every render 3 dB low; found in the T-047 review); saved projects keep their stored master volume. Correct the comments that attribute the -3 dB to the pan law (tests/goldens/README.md, tests/unit/AudioImportTests.cpp, tests/unit/AudioClipPropertiesTests.cpp) and update affected goldens (incl. the T-040 VST3 goldens).
 - Acceptance:
   - [ ] AC1: Master volume -6 dB lowers the full-mix peak by 6.0 ± 0.1 dB (Catch2 on render)
   - [ ] AC2: `VibeTestGain` on the master at -12 dB lowers the render by 12.0 ± 0.1 dB (Catch2 on render)

@@ -137,6 +137,8 @@ TEST_CASE ("T-007 JSON-RPC protocol errors", "[rpc]")
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::clipNotFound) == -32008);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::noteNotFound) == -32009);
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::clipOverlap) == -32011);
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::deviceNotFound) == -32013); // T-040
+        CHECK (vibe::commands::toString (ErrorCode::deviceNotFound) == "device_not_found");
     }
 }
 

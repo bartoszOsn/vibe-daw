@@ -84,6 +84,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "clip_overlap";
     case ErrorCode::permissionDenied: // T-024
         return "permission_denied";
+    case ErrorCode::deviceNotFound: // T-040
+        return "device_not_found";
     }
     return "internal_error";
 }

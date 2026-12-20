@@ -21,6 +21,19 @@ describe("tool name mapping", () => {
     expect(() => toolNameForCommand("track.")).toThrow(/<noun>.<verb>/);
   });
 
+  it("exposes the T-040 device chain commands as tools", () => {
+    const names = buildTools().map((t) => t.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "add_instrument_device",
+        "add_effect_device",
+        "remove_device",
+        "move_device",
+        "set_bypass_device",
+      ]),
+    );
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);

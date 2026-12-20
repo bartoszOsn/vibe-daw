@@ -1,6 +1,6 @@
 {
   "title": "DeviceKind",
-  "description": "Where a device (instrument or effect) comes from: \"builtin\" = shipped with Vibe DAW. Plugin formats such as VST3 will be added later.",
+  "description": "Where a device (instrument or effect) comes from: \"builtin\" = shipped with Vibe DAW, \"vst3\" = a VST3 plugin from the plugin catalogue (plugins.list / plugins.scan). Same values as PluginFormat.",
   "type": "string",
-  "enum": ["builtin"]
+  "enum": ["builtin", "vst3"]
 }

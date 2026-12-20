@@ -103,7 +103,7 @@ void persist (tracktion::Engine& engine)
 schema::PluginInfo toPluginInfo (const juce::PluginDescription& description)
 {
     schema::PluginInfo info;
-    info.id = "vst3:" + toStd (juce::String::toHexString (description.uniqueId).toLowerCase().paddedLeft ('0', 8));
+    info.id = model::vst3PluginId (description.uniqueId);
     info.name = toStd (description.name);
     info.vendor = toStd (description.manufacturerName);
     info.format = schema::PluginFormat::vst3;
@@ -136,6 +136,29 @@ std::vector<schema::PluginInfo> listPlugins (tracktion::Engine& engine)
 
     builtins.insert (builtins.end(), scanned.begin(), scanned.end());
     return builtins;
+}
+
+std::optional<CatalogueEntry> findPlugin (tracktion::Engine& engine, std::string_view id)
+{
+    if (const auto* type = model::findBuiltinDevice (id))
+    {
+        for (auto& info : listPlugins (engine))
+            if (info.id == type->pluginId)
+                return CatalogueEntry{std::move (info), std::nullopt};
+        return std::nullopt;
+    }
+
+    // The entry listPlugins() keeps for this id: the first in name order (sortUnique()).
+    std::optional<CatalogueEntry> best;
+    for (const auto& description : engine.getPluginManager().knownPluginList.getTypes())
+    {
+        if (!isVst3 (description))
+            continue;
+        auto info = toPluginInfo (description);
+        if (info.id == id && (!best || byName (info, best->info)))
+            best = CatalogueEntry{std::move (info), description};
+    }
+    return best;
 }
 
 std::vector<juce::File> searchPaths (tracktion::Engine& engine)

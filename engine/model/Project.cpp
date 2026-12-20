@@ -63,6 +63,25 @@ void Project::settlePendingChanges()
     trackEdit->dispatchPendingUpdatesSynchronously();
 }
 
+Project::PluginOrderWatcher::PluginOrderWatcher (tracktion::Edit& editToWatch)
+    : edit (editToWatch)
+    , state (editToWatch.state)
+{
+    state.addListener (this);
+}
+
+Project::PluginOrderWatcher::~PluginOrderWatcher()
+{
+    state.removeListener (this);
+}
+
+void Project::PluginOrderWatcher::valueTreeChildOrderChanged (juce::ValueTree& parent, int oldIndex, int newIndex)
+{
+    if (parent.getChild (oldIndex).hasType (tracktion::IDs::PLUGIN) ||
+        parent.getChild (newIndex).hasType (tracktion::IDs::PLUGIN))
+        edit.restartPlayback();
+}
+
 Project::StagingFolder::StagingFolder()
     : path (juce::File::getSpecialLocation (juce::File::tempDirectory)
                 .getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
@@ -80,6 +99,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     : trackEdit (std::move (edit))
     , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))
+    , pluginOrderWatcher (std::make_unique<PluginOrderWatcher> (*trackEdit))
 {
     pointEditAt (stagingFolder.path);
 }

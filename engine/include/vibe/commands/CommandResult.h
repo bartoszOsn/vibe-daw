@@ -29,6 +29,9 @@ enum class ErrorCode
 
     // T-024: per-connection access levels (vibe/commands/AccessLevel.h).
     permissionDenied, ///< "permission_denied": a mutating command on a read-only connection (data.method)
+
+    // T-040: device chain commands.
+    deviceNotFound, ///< "device_not_found": no device has the given id (data.deviceId)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

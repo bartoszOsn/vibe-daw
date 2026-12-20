@@ -3,6 +3,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Tracks.h"
+#include "vibe/plugins/PluginCatalogue.h"
 
 #include <optional>
 #include <stdexcept>
@@ -19,60 +20,233 @@ CommandFailure invalidParam (const std::string& path, const std::string& reason)
     return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
 }
 
-std::string builtinInstrumentNames()
+tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& trackId)
 {
-    std::string names;
-    for (const auto& type : model::builtinDeviceTypes())
-    {
-        if (!type.instrument)
-            continue;
-        if (!names.empty())
-            names += ", ";
-        names += "\"" + std::string (type.pluginId) + "\"";
-    }
-    return names;
+    auto* track = model::findTrack (edit, trackId);
+    if (track == nullptr)
+        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
+                              nlohmann::json{{"trackId", trackId}});
+    return *track;
 }
-} // namespace
 
-void registerDeviceCommands (CommandDispatcher& dispatcher)
+model::DeviceLocation requireDevice (tracktion::Edit& edit, const std::string& deviceId)
+{
+    auto location = model::findDevice (edit, deviceId);
+    if (!location)
+        throw CommandFailure (ErrorCode::deviceNotFound, "No device with id \"" + deviceId + "\"",
+                              nlohmann::json{{"deviceId", deviceId}});
+    return *location;
+}
+
+/** The catalogue ids of the given category, quoted and comma-separated, for error messages. */
+std::string catalogueIds (tracktion::Engine& engine, schema::PluginCategory category)
+{
+    std::string ids;
+    for (const auto& info : plugins::listPlugins (engine))
+    {
+        if (info.category != category)
+            continue;
+        if (!ids.empty())
+            ids += ", ";
+        ids += "\"" + info.id + "\"";
+    }
+    return ids.empty() ? "none" : ids;
+}
+
+/** The catalogue entry of `pluginId` if it is of `category`; invalid_params (params.pluginId) otherwise. */
+plugins::CatalogueEntry requireCataloguePlugin (tracktion::Engine& engine, const std::string& pluginId,
+                                                schema::PluginCategory category)
+{
+    const bool wantInstrument = category == schema::PluginCategory::instrument;
+    const std::string what = wantInstrument ? "instrument" : "effect";
+    auto entry = plugins::findPlugin (engine, pluginId);
+    if (!entry)
+        throw invalidParam ("params.pluginId", "unknown " + what + " \"" + pluginId +
+                                                   "\" (not in plugins.list; scan new VST3 plugins with "
+                                                   "plugins.scan); available: " +
+                                                   catalogueIds (engine, category));
+    if (entry->info.category != category)
+        throw invalidParam ("params.pluginId",
+                            "\"" + pluginId + "\" is " + (wantInstrument ? "an effect" : "an instrument") +
+                                ", not an " + what +
+                                (wantInstrument ? " (use device.addEffect)" : " (use device.addInstrument)") +
+                                "; available: " + catalogueIds (engine, category));
+    return *entry;
+}
+
+/** Creates the device of a catalogue entry (VST3 plugins are loaded here). */
+tracktion::Plugin::Ptr createDevice (tracktion::Edit& edit, const plugins::CatalogueEntry& entry)
+{
+    if (!entry.vst3)
+    {
+        const auto* type = model::findBuiltinDevice (entry.info.id);
+        if (type == nullptr)
+            throw std::runtime_error ("Built-in device \"" + entry.info.id + "\" is not in the device table");
+        return model::createBuiltinDevice (edit, *type);
+    }
+
+    if (const auto path = entry.info.path.value_or (""); !path.empty() && !juce::File (path).exists())
+        throw CommandFailure (ErrorCode::notFound,
+                              "The plugin file of \"" + entry.info.name + "\" (" + entry.info.id +
+                                  ") no longer exists; run plugins.scan to update the catalogue: " + path,
+                              nlohmann::json{{"path", path}});
+    try
+    {
+        return model::createVst3Device (edit, *entry.vst3);
+    }
+    catch (const std::runtime_error& error)
+    {
+        throw CommandFailure (ErrorCode::internalError, error.what(), nlohmann::json{{"pluginId", entry.info.id}});
+    }
+}
+
+schema::Device reported (tracktion::Plugin& plugin)
+{
+    auto device = model::toSchemaDevice (plugin);
+    if (!device)
+        throw std::runtime_error ("The plugin is not a known device");
+    return std::move (*device);
+}
+
+int deviceCount (tracktion::AudioTrack& track)
+{
+    return static_cast<int> (model::devicePlugins (track).size());
+}
+
+/** Lowest device index an effect may take: 1 behind an instrument (which stays first), else 0. */
+int firstEffectIndex (tracktion::AudioTrack& track)
+{
+    const auto devices = model::devicePlugins (track);
+    return !devices.empty() && model::isInstrumentDevice (*devices.front()) ? 1 : 0;
+}
+
+void registerAddInstrument (CommandDispatcher& dispatcher)
 {
     dispatcher.registerHandler<sc::DeviceAddInstrument> (
         [] (CommandContext& context, const schema::DeviceAddInstrumentParams& params)
         {
             auto& edit = context.requireProject().edit();
-
-            auto* track = model::findTrack (edit, params.trackId);
-            if (track == nullptr)
-                throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + params.trackId + "\"",
-                                      nlohmann::json{{"trackId", params.trackId}});
-            if (model::trackKind (*track) != schema::TrackKind::midi)
+            auto& track = requireTrack (edit, params.trackId);
+            if (model::trackKind (track) != schema::TrackKind::midi)
                 throw invalidParam ("params.trackId",
                                     "track \"" + params.trackId +
                                         "\" is an audio track; instruments can only be on MIDI tracks");
 
-            // kind: only "builtin" exists so far (the schema rejects anything else).
-            const auto pluginId = params.pluginId.value_or ("synth");
-            const auto* type = model::findBuiltinDevice (pluginId);
-            if (type == nullptr || !type->instrument)
-                throw invalidParam ("params.pluginId", "unknown built-in instrument \"" + pluginId +
-                                                           "\"; available: " + builtinInstrumentNames());
+            if (!params.pluginId && params.kind && *params.kind != schema::DeviceKind::builtin)
+                throw invalidParam ("params.kind", "kind \"" + nlohmann::json (*params.kind).get<std::string>() +
+                                                       "\" needs a pluginId (from plugins.list)");
 
-            // One instrument per track: replace the current one in place.
+            const auto pluginId = params.pluginId.value_or ("synth");
+            const auto entry = requireCataloguePlugin (context.engine(), pluginId, schema::PluginCategory::instrument);
+            const auto kind = entry.vst3 ? schema::DeviceKind::vst3 : schema::DeviceKind::builtin;
+            if (params.kind && *params.kind != kind)
+                throw invalidParam ("params.kind", "\"" + pluginId + "\" is of kind \"" +
+                                                       nlohmann::json (kind).get<std::string>() + "\", not \"" +
+                                                       nlohmann::json (*params.kind).get<std::string>() + "\"");
+
+            const auto plugin = createDevice (edit, entry);
+
+            // One instrument per track: replace the current one in place (it is first in the chain).
             int index = 0;
             std::optional<std::string> replacedId;
-            if (const tracktion::Plugin::Ptr previous = model::findInstrument (*track))
+            if (const tracktion::Plugin::Ptr previous = model::findInstrument (track))
             {
-                index = track->pluginList.indexOf (previous.get());
+                const auto devices = model::devicePlugins (track);
+                for (std::size_t i = 0; i < devices.size(); ++i)
+                    if (devices[i] == previous.get())
+                        index = static_cast<int> (i);
                 replacedId = previous->itemID.toString().toStdString();
-                previous->removeFromParent();
+                model::removeDevice (*previous);
             }
 
-            const auto plugin = model::insertDevice (*track, type->pluginType, index);
-            auto device = model::toSchemaDevice (*plugin);
-            if (!device)
-                throw std::runtime_error ("The new instrument is not a known device");
-
-            return schema::DeviceAddInstrumentResult{std::move (*device), replacedId};
+            model::insertDevice (track, plugin, index);
+            return schema::DeviceAddInstrumentResult{reported (*plugin), replacedId};
         });
+}
+
+void registerAddEffect (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceAddEffect> (
+        [] (CommandContext& context, const schema::DeviceAddEffectParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& track = requireTrack (edit, params.trackId);
+            const auto entry =
+                requireCataloguePlugin (context.engine(), params.pluginId, schema::PluginCategory::effect);
+
+            const auto count = deviceCount (track);
+            const auto first = firstEffectIndex (track);
+            const auto index = params.index.has_value() ? static_cast<int> (*params.index) : count;
+            if (index < first || index > count)
+                throw invalidParam ("params.index", "must be from " + std::to_string (first) + " to " +
+                                                        std::to_string (count) + " (the track has " +
+                                                        std::to_string (count) + " devices" +
+                                                        (first > 0 ? "; its instrument stays first)" : ")"));
+
+            const auto plugin = createDevice (edit, entry);
+            model::insertDevice (track, plugin, index);
+            return schema::DeviceAddEffectResult{reported (*plugin), index};
+        });
+}
+
+void registerRemove (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceRemove> (
+        [] (CommandContext& context, const schema::DeviceRemoveParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            const auto location = requireDevice (edit, params.deviceId);
+            const auto trackId = location.track->itemID.toString().toStdString();
+            model::removeDevice (*location.plugin);
+            return schema::DeviceRemoveResult{params.deviceId, trackId};
+        });
+}
+
+void registerMove (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceMove> (
+        [] (CommandContext& context, const schema::DeviceMoveParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            const auto location = requireDevice (edit, params.deviceId);
+            auto& track = *location.track;
+            const auto count = deviceCount (track);
+            const auto index = static_cast<int> (params.index);
+            if (index >= count)
+                throw invalidParam ("params.index", "must be from 0 to " + std::to_string (count - 1) +
+                                                        " (the track has " + std::to_string (count) + " devices)");
+
+            const auto first = firstEffectIndex (track);
+            if (first > 0 && location.index == 0 && index != 0)
+                throw invalidParam ("params.index", "the instrument stays first in the chain (index 0)");
+            if (first > 0 && location.index != 0 && index == 0)
+                throw invalidParam ("params.index", "must be from 1 to " + std::to_string (count - 1) +
+                                                        ": the track's instrument stays first in the chain");
+
+            model::moveDevice (track, *location.plugin, index);
+            return schema::DeviceMoveResult{reported (*location.plugin), index};
+        });
+}
+
+void registerSetBypass (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceSetBypass> (
+        [] (CommandContext& context, const schema::DeviceSetBypassParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            const auto location = requireDevice (edit, params.deviceId);
+            model::setDeviceBypassed (*location.plugin, params.bypassed);
+            return schema::DeviceSetBypassResult{reported (*location.plugin)};
+        });
+}
+} // namespace
+
+void registerDeviceCommands (CommandDispatcher& dispatcher)
+{
+    registerAddInstrument (dispatcher);
+    registerAddEffect (dispatcher);
+    registerRemove (dispatcher);
+    registerMove (dispatcher);
+    registerSetBypass (dispatcher);
 }
 } // namespace vibe::commands

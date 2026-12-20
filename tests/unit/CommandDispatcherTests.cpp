@@ -96,7 +96,22 @@ struct UndoCase
     json params;
     /** Commands run before the snapshot (not undone), e.g. to create a track a command edits. */
     std::vector<std::pair<std::string, json>> setup;
+    /** T-040: scan the test VST3 plugins before project.new (prepareTestPlugins()); "$plugin:<name>" is then
+        replaced by the catalogue id of the plugin with that name and "$device<N>" by the id of the N-th device
+        (all tracks top to bottom, each track's chain in order). */
+    bool testPlugins = false;
 };
+
+/** T-040: puts the test VST3 plugins into the catalogue (vibe-engine is the scanner child). */
+void prepareTestPlugins (CommandDispatcher& dispatcher)
+{
+    dispatcher.context().pluginScanner().workerExecutable = juce::File (juce::String::fromUTF8 (VIBE_ENGINE_EXE));
+    const auto result = dispatcher.dispatch (
+        "plugins.scan", {{"paths", {juce::String::fromUTF8 (VIBE_TEST_PLUGINS_DIR).toStdString()}}});
+    INFO (result.toJson().dump());
+    REQUIRE (result.ok());
+    REQUIRE (result.value().at ("plugins").size() == 2);
+}
 
 /**
     AC3 cases. Every undoable schema command must be listed here (checked below), so tasks adding
@@ -237,6 +252,50 @@ std::vector<UndoCase> undoCases()
         {"device.addInstrument",
          {{"trackId", "$track0"}, {"kind", "builtin"}, {"pluginId", "synth"}},
          {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}}},
+        // T-040: device chain with the test VST3 plugins.
+        {"device.addInstrument",
+         {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestSynth"}},
+         {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}},
+         true},
+        {"device.addEffect",
+         {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}},
+         {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}},
+         true},
+        {"device.addEffect",
+         {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}, {"index", 0}},
+         audioClipSetup(),
+         true},
+        {"device.remove",
+         {{"deviceId", "$device0"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}}},
+         true},
+        {"device.remove",
+         {{"deviceId", "$device1"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestSynth"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}}},
+         true},
+        {"device.move",
+         {{"deviceId", "$device2"}, {"index", 0}},
+         {{"track.create", {{"kind", "audio"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}}},
+         true},
+        {"device.setBypass",
+         {{"deviceId", "$device1"}, {"bypassed", true}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}}},
+         true},
+        {"device.setBypass",
+         {{"deviceId", "$device0"}, {"bypassed", false}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}}},
+          {"device.setBypass", {{"deviceId", "$device0"}, {"bypassed", true}}}},
+         false},
         // T-016: transport (project state only; play/stop/setPosition are not undoable).
         {"transport.setTempo", {{"tempoBpm", 87.5}}, {}},
         {"transport.setTempo",
@@ -289,9 +348,14 @@ json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
 {
     const auto tracks = call (dispatcher, "project.get").at ("tracks");
     json clips = json::array();
+    json devices = json::array();
     for (const auto& track : tracks)
+    {
         for (const auto& clip : track.at ("clips"))
             clips.push_back (clip);
+        for (const auto& device : track.at ("devices"))
+            devices.push_back (device);
+    }
 
     const std::function<void (json&)> resolve = [&] (json& value)
     {
@@ -309,6 +373,16 @@ json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
             value = tracks.at (std::stoul (text.substr (6))).at ("id");
         else if (text.rfind ("$clip", 0) == 0)
             value = clips.at (std::stoul (text.substr (5))).at ("id");
+        else if (text.rfind ("$device", 0) == 0)
+            value = devices.at (std::stoul (text.substr (7))).at ("id");
+        else if (text.rfind ("$plugin:", 0) == 0)
+        {
+            const auto plugins = call (dispatcher, "plugins.list").at ("plugins");
+            for (const auto& plugin : plugins)
+                if (plugin.at ("name") == text.substr (8))
+                    value = plugin.at ("id");
+            REQUIRE (value != text);
+        }
         else if (text.rfind ("$note", 0) == 0)
             value = call (dispatcher, "notes.list", {{"clipId", clips.at (0).at ("id")}})
                         .at ("notes")
@@ -391,6 +465,8 @@ TEST_CASE ("T-005 AC3 any undoable command followed by edit.undo restores projec
             // project.get, which is what the RPC server runs for its project.changed notification).
             using vibe::test::pumpMessageLoop;
 
+            if (undoCase.testPlugins)
+                prepareTestPlugins (dispatcher);
             call (dispatcher, "project.new");
             pumpMessageLoop();
             for (const auto& [method, params] : undoCase.setup)
@@ -650,6 +726,8 @@ TEST_CASE ("T-034 AC3 dirty is false after project.new, save and open and true a
             registerTestCommands (dispatcher);
             using vibe::test::pumpMessageLoop;
 
+            if (undoCase.testPlugins)
+                prepareTestPlugins (dispatcher);
             CHECK (call (dispatcher, "project.new").at ("project").at ("dirty") == false);
             CHECK_FALSE (isDirty (dispatcher));
             for (const auto& [method, params] : undoCase.setup)

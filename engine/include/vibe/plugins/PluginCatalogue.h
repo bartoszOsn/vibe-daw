@@ -5,7 +5,9 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vibe::plugins
@@ -28,6 +30,17 @@ namespace vibe::plugins
 /** The catalogue as plugins.list reports it: built-in devices (model::builtinDeviceTypes() order), then scanned
     VST3 plugins sorted by name (case-insensitive), then id; the first entry wins if two files share an id. */
 [[nodiscard]] std::vector<schema::PluginInfo> listPlugins (tracktion::Engine& engine);
+
+/** A catalogue entry with what is needed to create it: the VST3 description (absent for built-in devices). */
+struct CatalogueEntry
+{
+    schema::PluginInfo info;
+    std::optional<juce::PluginDescription> vst3;
+};
+
+/** The plugins.list entry with this id (T-040), or nullopt. For a VST3 id that several scanned files share, the
+    same entry as listPlugins() reports. */
+[[nodiscard]] std::optional<CatalogueEntry> findPlugin (tracktion::Engine& engine, std::string_view id);
 
 /** Folders remembered from earlier scans with explicit paths (engine settings), in the order first used. */
 [[nodiscard]] std::vector<juce::File> searchPaths (tracktion::Engine& engine);

@@ -1,25 +1,29 @@
 {
   "title": "Device",
-  "description": "A device (instrument or effect) in a track's device chain.",
+  "description": "A device (instrument or effect) in a track's device chain. The track's volume/pan fader is not a device: it always comes after the chain.",
   "type": "object",
   "properties": {
     "id": {
-      "description": "Stable device identifier, unique within the project. It stays the same when the project is saved and opened again.",
+      "description": "Stable device identifier, unique within the project. It stays the same when the project is saved and opened again. Pass it to device.remove, device.move and device.setBypass.",
       "type": "string"
     },
     "kind": {
       "$ref": "DeviceKind.json",
-      "description": "Where the device comes from (\"builtin\")."
+      "description": "Where the device comes from (\"builtin\" or \"vst3\")."
     },
     "pluginId": {
-      "description": "Which device this is within its kind, e.g. \"synth\" for the built-in synth. Pass kind and pluginId to device.addInstrument to add the same device elsewhere.",
+      "description": "The plugin catalogue id (plugins.list) of the device, e.g. \"synth\" for the built-in synth or \"vst3:1a2b3c4d\" for a VST3 plugin. Pass it to device.addInstrument or device.addEffect to add the same device elsewhere.",
       "type": "string"
     },
     "name": {
-      "description": "Display name, e.g. \"Synth\".",
+      "description": "Display name, e.g. \"Synth\" or \"VibeTestGain\".",
       "type": "string"
+    },
+    "bypassed": {
+      "description": "True if the device is bypassed (device.setBypass): an effect then passes its input through unchanged, an instrument is silent. New devices are not bypassed.",
+      "type": "boolean"
     }
   },
-  "required": ["id", "kind", "pluginId", "name"],
+  "required": ["id", "kind", "pluginId", "name", "bypassed"],
   "additionalProperties": false
 }

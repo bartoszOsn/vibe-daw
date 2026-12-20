@@ -1,0 +1,38 @@
+{
+  "name": "device.move",
+  "description": "Move a device to another position in its own track's device chain and return it with its new index; the devices in between shift by one. index is the position in the track's devices array in project.get after the move (0 = first, number of devices - 1 = last). A MIDI track's instrument always stays first: it cannot be moved, and an effect cannot be moved in front of it. Moving a device to its current index changes nothing and adds no undo step. Fails with device_not_found for an unknown deviceId and with invalid_params (data.path = \"params.index\") for an index out of range or one that would move the instrument from the first position. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      },
+      "index": {
+        "description": "New position in the track's device chain (0-based).",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": ["deviceId", "index"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "$ref": "../types/Device.json",
+        "description": "The moved device."
+      },
+      "index": {
+        "description": "Its position in the track's devices array after the move.",
+        "type": "integer"
+      }
+    },
+    "required": ["device", "index"],
+    "additionalProperties": false
+  }
+}

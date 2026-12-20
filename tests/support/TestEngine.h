@@ -47,8 +47,9 @@ private:
 class TestEngine final
 {
 public:
-    TestEngine()
-        : host (makeOptions (settings))
+    /** `audioDevice`: AudioDeviceMode::nullRealtime plays in real time, as `vibe-engine --headless`. */
+    explicit TestEngine (AudioDeviceMode audioDevice = AudioDeviceMode::none)
+        : host (makeOptions (settings, audioDevice))
     {
     }
 
@@ -60,11 +61,12 @@ public:
     [[nodiscard]] const TempDir& tempDir() const noexcept { return scratch; }
 
 private:
-    static EngineHostOptions makeOptions (const TempDir& dir)
+    static EngineHostOptions makeOptions (const TempDir& dir, AudioDeviceMode audioDevice)
     {
         EngineHostOptions options;
         options.applicationName = "VibeDAWTests";
         options.settingsDirectory = dir.path();
+        options.audioDevice = audioDevice;
         return options;
     }
 

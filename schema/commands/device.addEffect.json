@@ -1,0 +1,42 @@
+{
+  "name": "device.addEffect",
+  "description": "Insert an audio effect into a track's device chain (MIDI or audio track) and return the device and its index. pluginId is any effect from plugins.list (category \"effect\"), e.g. a scanned VST3 effect (\"vst3:...\"). index is the position in the track's devices array in project.get: 0 = first, the number of devices (the default) = last, just before the track's fader. On a track with an instrument the instrument stays first, so index must be at least 1 there. Fails with track_not_found for an unknown trackId; with invalid_params (data.path = \"params.pluginId\") for an id that is not in plugins.list or is an instrument (use device.addInstrument); with invalid_params (data.path = \"params.index\") for an index outside the allowed range; with not_found (data.path = the plugin file) if a VST3 plugin's file is gone, and with internal_error if the plugin cannot be loaded. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get or track.list).",
+        "type": "string"
+      },
+      "pluginId": {
+        "description": "Catalogue id of an effect from plugins.list, e.g. \"vst3:1a2b3c4d\".",
+        "type": "string"
+      },
+      "index": {
+        "description": "Position in the track's device chain (0-based, see project.get devices). Default: the end of the chain.",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": ["trackId", "pluginId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "$ref": "../types/Device.json",
+        "description": "The added effect."
+      },
+      "index": {
+        "description": "Its position in the track's devices array.",
+        "type": "integer"
+      }
+    },
+    "required": ["device", "index"],
+    "additionalProperties": false
+  }
+}

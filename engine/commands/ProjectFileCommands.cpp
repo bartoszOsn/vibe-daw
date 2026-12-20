@@ -59,6 +59,13 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
                 const auto* problem = std::get_if<model::ProjectFileFailure> (&result))
                 fail (*problem);
 
+            // saveProject leaves no undo actions. If it ever did, the dispatcher would revert them and report
+            // internal_error; the project must then not count as saved (its state would not match the file).
+            if (project.undoManager().getNumActionsInCurrentTransaction() > 0)
+                throw CommandFailure (ErrorCode::internalError,
+                                      "project.save changed undoable project state while saving",
+                                      nlohmann::json{{"method", "project.save"}});
+
             project.savePoint().markSaved(); // T-034: dirty is false until the next change
             return schema::ProjectSaveResult{folder.getFullPathName().toStdString()};
         });

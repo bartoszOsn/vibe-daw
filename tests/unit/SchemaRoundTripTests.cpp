@@ -82,17 +82,17 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}, {}, {}, {}, {}};
     const schema::Clip take{
         "c2",      "t2",  schema::ClipKind::audio, "Take", 0.0, 2.0, {},  {},
-        "#FF0000", false, "audio/ab.wav",          -6.0,   1.0, 0.5, 0.25}; // T-022: gain, fades, offset
-    const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth"};
+        "#FF0000", false, "audio/ab.wav",          -6.0,   1.0, 0.5, 0.25};                // T-022: gain, fades, offset
+    const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true}; // T-040: bypassed
     project.tracks = {{"t1", "Drums", schema::TrackKind::midi, {clip}, {synth}, -6.5, 0.25, true, false},
                       {"t2", "Vocals", schema::TrackKind::audio, {take}, {}, -100.0, -1.0, false, true}}; // T-047 mixer
-    project.dirty = true; // T-034
+    project.dirty = true;                                                                                 // T-034
 
     const json j = project;
     CHECK (j == json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
         "loop":{"enabled":true,"start":8.0,"length":4.0},"tracks":[{"id":"t1","name":"Drums","kind":"midi","clips":[{"id":"c1","trackId":"t1","kind":"midi",
         "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff","color":"#3FA9F5","muted":true}],
-        "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth"}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false},
+        "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false},
         {"id":"t2","name":"Vocals","kind":"audio","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
         "fadeOut":0.5,"offset":0.25}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true}],"dirty":true})"));

@@ -21,7 +21,7 @@
       "items": { "$ref": "Clip.json" }
     },
     "devices": {
-      "description": "The track's devices in signal-flow order (instrument first), e.g. the instrument added with device.addInstrument. Empty for a new track.",
+      "description": "The track's device chain in signal-flow order: the instrument first (MIDI tracks), then the effects; the position in this array is the device index used by device.addEffect and device.move. The track's fader (volumeDb, pan) is not listed and always comes after the chain. Empty for a new track.",
       "type": "array",
       "items": { "$ref": "Device.json" }
     },

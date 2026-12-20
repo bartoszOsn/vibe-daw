@@ -143,6 +143,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::clipOverlap;
     case commands::ErrorCode::permissionDenied: // T-024
         return errorCodes::permissionDenied;
+    case commands::ErrorCode::deviceNotFound: // T-040
+        return errorCodes::deviceNotFound;
     }
     return errorCodes::internalError;
 }

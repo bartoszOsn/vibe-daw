@@ -1,0 +1,33 @@
+{
+  "name": "device.remove",
+  "description": "Remove a device (instrument or effect) from its track's device chain; the devices after it move up by one. Removing a MIDI track's instrument silences the track until another instrument is added. Fails with device_not_found for an unknown deviceId. Undoable (one edit.undo puts the device back with the same id, position and settings).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "removedDeviceId": {
+        "description": "Id of the removed device.",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "Id of the track the device was on.",
+        "type": "string"
+      }
+    },
+    "required": ["removedDeviceId", "trackId"],
+    "additionalProperties": false
+  }
+}
