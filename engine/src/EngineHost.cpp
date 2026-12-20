@@ -2,6 +2,7 @@
 
 #include "vibe/EngineInfo.h"
 #include "vibe/audio/BuiltinEffects.h"
+#include "vibe/audio/BuiltinSampler.h"
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/NullAudioDevice.h"
@@ -139,8 +140,9 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();
-    trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>(); // T-047 track fader
-    audio::registerBuiltinEffects (trackEngine->getPluginManager());              // T-046 built-in effects
+    trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>();     // T-047 track fader
+    trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSamplerPlugin>(); // T-045 sampler
+    audio::registerBuiltinEffects (trackEngine->getPluginManager());                  // T-046 built-in effects
 
     if (options.audioDevice == AudioDeviceMode::nullRealtime)
     {

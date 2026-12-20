@@ -62,6 +62,9 @@ target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
 target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginCatalogue.cpp
                                        commands/PluginCommands.cpp)
 
+# T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
+target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
+
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
 

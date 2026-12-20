@@ -32,7 +32,8 @@ json call (CommandDispatcher& dispatcher, std::string_view method, const json& p
 }
 
 /** project.get output as the exact string a client would receive (nlohmann sorts object keys), followed by the
-    device.listParameters output of every device (T-041: parameter values are not part of project.get). */
+    device.listParameters output of every device (T-041: parameter values are not part of project.get) and the
+    sampler.getSounds output of every sampler (T-045). */
 std::string projectJson (CommandDispatcher& dispatcher)
 {
     auto project = call (dispatcher, "project.get");
@@ -40,7 +41,12 @@ std::string projectJson (CommandDispatcher& dispatcher)
     if (project.contains ("tracks"))
         for (const auto& track : project.at ("tracks"))
             for (const auto& device : track.at ("devices"))
+            {
                 text += "\n" + call (dispatcher, "device.listParameters", {{"deviceId", device.at ("id")}}).dump();
+                // T-045: a sampler's sounds are not part of project.get either.
+                if (device.at ("pluginId") == "sampler")
+                    text += "\n" + call (dispatcher, "sampler.getSounds", {{"deviceId", device.at ("id")}}).dump();
+            }
     return text;
 }
 
@@ -320,6 +326,20 @@ std::vector<UndoCase> undoCases()
          {{"track.create", {{"kind", "midi"}}},
           {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestSynth"}}}},
          true},
+        // T-045: built-in Sampler sounds (AC4): set on an empty sampler, and replaced.
+        {"sampler.setSounds",
+         {{"deviceId", "$device0"},
+          {"sounds", {{{"filePath", importFixturePath()}, {"rootNote", 69}, {"lowNote", 48}, {"highNote", 84}}}}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}}}},
+        {"sampler.setSounds",
+         {{"deviceId", "$device0"},
+          {"sounds",
+           {{{"filePath", importFixturePath()}, {"rootNote", 36}, {"lowNote", 36}, {"highNote", 36}},
+            {{"filePath", importFixturePath()}, {"rootNote", 38}, {"lowNote", 38}, {"highNote", 38}, {"gainDb", -6}}}}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}},
+          {"sampler.setSounds", {{"deviceId", "$device0"}, {"sounds", {{{"filePath", importFixturePath()}}}}}}}},
         // T-016: transport (project state only; play/stop/setPosition are not undoable).
         {"transport.setTempo", {{"tempoBpm", 87.5}}, {}},
         {"transport.setTempo",

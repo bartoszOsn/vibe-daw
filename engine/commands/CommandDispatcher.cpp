@@ -9,6 +9,7 @@
 #include "PluginCommands.h"
 #include "ProjectFileCommands.h"
 #include "RenderCommands.h"
+#include "SamplerCommands.h"
 #include "SendCommands.h"
 #include "TrackCommands.h"
 #include "TransportCommands.h"
@@ -136,6 +137,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerMixerCommands (*this);     // T-047
     registerPluginCommands (*this);    // T-039
     registerSendCommands (*this);      // T-048
+    registerSamplerCommands (*this);   // T-045
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (

@@ -1,6 +1,7 @@
 #include "vibe/analysis/OfflineRender.h"
 
 #include "vibe/model/Project.h"
+#include "vibe/model/Sampler.h"
 
 #include <atomic>
 #include <memory>
@@ -58,6 +59,8 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
     transport.stop (false, true);
     transport.freePlaybackContext();
     deinitialiseAllPlugins (edit);
+    // T-045: samplers load changed sounds asynchronously (e.g. after undo/redo); render the current ones.
+    model::loadPendingSamplerSounds (edit);
 
     auto& engine = edit.engine;
 

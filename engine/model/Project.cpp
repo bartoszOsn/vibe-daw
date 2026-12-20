@@ -3,6 +3,7 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/ProjectFile.h"
+#include "vibe/model/Sampler.h"
 #include "vibe/model/Tracks.h"
 
 namespace vibe::model
@@ -64,6 +65,9 @@ void Project::settlePendingChanges()
     // Edit's own pending timer work (playback-graph restart); not recorded in the UndoManager, but keeps
     // the Edit consistent before the next command reads it.
     trackEdit->dispatchPendingUpdatesSynchronously();
+
+    // T-045: samplers load changed sounds (read their files) from the message loop; load them now. Records nothing.
+    loadPendingSamplerSounds (*trackEdit);
 }
 
 Project::PluginOrderWatcher::PluginOrderWatcher (tracktion::Edit& editToWatch)
@@ -125,6 +129,7 @@ void Project::setFolder (const juce::File& newFolder)
             for (auto* clip : track->getClips())
                 if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (clip))
                     audioClip->sourceMediaChanged();
+        reloadSamplerFiles (*trackEdit); // T-045: sampler sounds resolve their files the same way
         trackEdit->restartPlayback();
     }
 }

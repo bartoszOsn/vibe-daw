@@ -1,9 +1,9 @@
 // Integration tests: real headless engine + real MCP server process (dist/main.js) + SDK MCP client.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { commandRegistry, type DeviceParameter, type DevicePreset } from "@vibe-daw/schema";
+import { commandRegistry, type DeviceParameter, type DevicePreset, type SamplerSound } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toolNameForCommand } from "../src/tools.js";
 import {
@@ -368,6 +368,60 @@ describe("T-039 plugin catalogue tools", () => {
       expect(await call(session, "undo_edit")).toEqual({ applied: true, description: "device.loadPreset" });
       expect(await gain()).toBeCloseTo(0.5, 6);
     } finally {
+      await session.close();
+      await engine.stop();
+    }
+  });
+  it("T-045 set_sounds_sampler and get_sounds_sampler: a sampler keeps its imported sample, undoable", async () => {
+    const engine = await startEngine();
+    const session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-sampler-"));
+    try {
+      const { tools } = await session.client.listTools();
+      expect(tools.find((t) => t.name === "set_sounds_sampler")?.annotations?.readOnlyHint).toBe(false);
+      expect(tools.find((t) => t.name === "get_sounds_sampler")?.annotations?.readOnlyHint).toBe(true);
+
+      // 0.1 s of a 48 kHz mono 16-bit square wave.
+      const frames = 4800;
+      const wav = Buffer.alloc(44 + frames * 2);
+      wav.write("RIFF", 0, "ascii");
+      wav.writeUInt32LE(36 + frames * 2, 4);
+      wav.write("WAVEfmt ", 8, "ascii");
+      wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20);
+      wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(48000, 24);
+      wav.writeUInt32LE(96000, 28);
+      wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34);
+      wav.write("data", 36, "ascii");
+      wav.writeUInt32LE(frames * 2, 40);
+      for (let i = 0; i < frames; i++) wav.writeInt16LE(Math.floor(i / 24) % 2 === 0 ? 8000 : -8000, 44 + i * 2);
+      const filePath = join(dir, "snare.wav");
+      writeFileSync(filePath, wav);
+
+      await call(session, "new_project", {});
+      const created = (await call(session, "create_track", { kind: "midi", name: "Drums" })) as { track: Track };
+      const added = (await call(session, "add_instrument_device", {
+        trackId: created.track.id,
+        pluginId: "sampler",
+      })) as { device: { id: string; pluginId: string; name: string } };
+      expect(added.device).toMatchObject({ pluginId: "sampler", name: "Sampler" });
+      const deviceId = added.device.id;
+
+      const set = (await call(session, "set_sounds_sampler", {
+        deviceId,
+        sounds: [{ filePath, rootNote: 38, lowNote: 38, highNote: 38 }],
+      })) as { sounds: SamplerSound[] };
+      expect(set.sounds).toHaveLength(1);
+      expect(set.sounds[0]).toMatchObject({ name: "snare", rootNote: 38, lowNote: 38, highNote: 38, gainDb: 0 });
+      expect(set.sounds[0]?.audioFile).toMatch(/^audio\/[0-9a-f]{64}\.wav$/);
+      expect(await call(session, "get_sounds_sampler", { deviceId })).toEqual({ deviceId, sounds: set.sounds });
+
+      expect(await call(session, "undo_edit")).toEqual({ applied: true, description: "sampler.setSounds" });
+      expect(await call(session, "get_sounds_sampler", { deviceId })).toEqual({ deviceId, sounds: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
       await session.close();
       await engine.stop();
     }

@@ -56,6 +56,11 @@ describe("tool name mapping", () => {
     expect(names).toEqual(expect.arrayContaining(["list_presets_device", "load_preset_device"]));
   });
 
+  it("exposes the T-045 sampler commands as tools", () => {
+    const names = buildTools().map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["set_sounds_sampler", "get_sounds_sampler"]));
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);

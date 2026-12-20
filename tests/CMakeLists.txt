@@ -168,6 +168,10 @@ target_sources(vibe-tests PRIVATE unit/ReturnSendTests.cpp)
 target_sources(vibe-tests PRIVATE unit/DevicePresetTests.cpp)
 # T-046: built-in audio effects (goldens, EQ and compressor measurements, parameters).
 target_sources(vibe-tests PRIVATE unit/BuiltinEffectsTests.cpp)
+# T-045: built-in instruments (Sampler: sampler.setSounds, sampler.getSounds).
+target_sources(vibe-tests PRIVATE unit/SamplerTests.cpp)
+# T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
+target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 
 # T-039 AC1-AC3 against a real `vibe-engine --headless` process (crash isolation, restart with --settings-dir).
 # On Linux also: a scanner child stuck in a hanging plugin (VibeTestHang) does not outlive a killed engine.

@@ -118,8 +118,8 @@ TEST_CASE ("T-039 AC1 scanning the test plugin folder lists VibeTestSynth as ins
                     testPluginsDir().getChildFile ("VibeTestSynth.vst3"));
     CHECK (scanned.at ("plugins")[0].at ("name") == "VibeTestGain"); // sorted by name
 
-    // plugins.list: the built-in devices first (the synth, then the built-in effects, T-046), then the scanned
-    // plugins by name; no project is needed.
+    // plugins.list: the built-in devices first (the synth, the sampler (T-045), then the built-in effects, T-046), then
+    // the scanned plugins by name; no project is needed.
     REQUIRE (dispatcher.context().project() == nullptr);
     const auto plugins = call (dispatcher, "plugins.list").at ("plugins");
     REQUIRE (plugins.size() == builtins() + 2);
@@ -129,6 +129,8 @@ TEST_CASE ("T-039 AC1 scanning the test plugin folder lists VibeTestSynth as ins
                                 {"format", "builtin"},
                                 {"category", "instrument"},
                                 {"builtIn", true}}));
+    for (std::size_t i = 0; i < builtins(); ++i)
+        CHECK (plugins[i].at ("builtIn") == true);
     CHECK (plugins[builtins()] == scanned.at ("plugins")[0]);
     CHECK (plugins[builtins() + 1] == scanned.at ("plugins")[1]);
     CHECK (plugins[builtins()].at ("id") != plugins[builtins() + 1].at ("id"));

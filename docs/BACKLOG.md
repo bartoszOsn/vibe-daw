@@ -603,16 +603,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Manual check on Windows by PM listed for "Questions for PM" (not blocking `done`)
 
 ### T-045: Built-in instruments
-- Status: in_progress
+- Status: done
 - Depends: T-040, T-041, T-021
 - Attempts: 0/3
 - Milestone: M2
-- Description: Built-in instrument set: the T-017 synth (Tracktion 4OSC) and a Sampler (Tracktion SamplerPlugin) usable as a single-sample instrument or a drum kit. Command `sampler.setSounds {deviceId, sounds: [{filePath, rootNote, lowNote, highNote, gainDb}]}` (files imported into the project's `audio/` like T-021). Undoable.
+- Description: Built-in instrument set: the T-017 synth (Tracktion 4OSC) and a Sampler (Vibe's own lock-free `BuiltinSamplerPlugin`, ADR-071; originally planned as Tracktion SamplerPlugin) usable as a single-sample instrument or a drum kit. Command `sampler.setSounds {deviceId, sounds: [{filePath, rootNote, lowNote, highNote, gainDb}]}` (files imported into the project's `audio/` like T-021). Undoable.
 - Acceptance:
-  - [ ] AC1: A sampler with a sine sample at root C4 played at C5 renders an octave higher (fundamental ratio 2.0 ± 0.01) (Catch2 on render)
-  - [ ] AC2: A drum-kit mapping of three samples on C1, D1, F#1 renders a golden for a one-bar pattern (golden test)
-  - [ ] AC3: Sampler sounds survive save/open with the source files deleted (Catch2 + golden)
-  - [ ] AC4: `sampler.setSounds` is undoable (Catch2)
+  - [x] AC1: A sampler with a sine sample at root C4 played at C5 renders an octave higher (fundamental ratio 2.0 ± 0.01) (Catch2 on render)
+  - [x] AC2: A drum-kit mapping of three samples on C1, D1, F#1 renders a golden for a one-bar pattern (golden test)
+  - [x] AC3: Sampler sounds survive save/open with the source files deleted (Catch2 + golden)
+  - [x] AC4: `sampler.setSounds` is undoable (Catch2)
 
 ### T-046: Built-in audio effects
 - Status: done

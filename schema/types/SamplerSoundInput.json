@@ -1,0 +1,42 @@
+{
+  "title": "SamplerSoundInput",
+  "description": "A sample to load into a built-in Sampler device (see sampler.setSounds).",
+  "type": "object",
+  "properties": {
+    "filePath": {
+      "description": "Absolute path of a WAV, AIFF or FLAC file (copied into the project's audio/ folder like clip.importAudio), or the `audioFile` of a sound the project already has (`audio/<sha256>.wav`, from sampler.getSounds or Clip.audioFile). `~` is not expanded.",
+      "type": "string",
+      "examples": ["/home/me/Samples/kick.wav", "C:\\Samples\\kick.wav"]
+    },
+    "rootNote": {
+      "description": "MIDI note (0..127, 60 = C4) at which the sample plays at its original pitch. Default: 60.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127,
+      "examples": [60, 36]
+    },
+    "lowNote": {
+      "description": "Lowest MIDI note (0..127) that plays the sample. Default: 0. For a drum kit set lowNote = highNote = rootNote (one key per sample).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127,
+      "examples": [0, 36]
+    },
+    "highNote": {
+      "description": "Highest MIDI note (0..127, >= lowNote) that plays the sample. Default: 127.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127,
+      "examples": [127, 36]
+    },
+    "gainDb": {
+      "description": "Gain of the sample in dB (-48..48). Default: 0.",
+      "type": "number",
+      "minimum": -48,
+      "maximum": 48,
+      "examples": [0, -6]
+    }
+  },
+  "required": ["filePath"],
+  "additionalProperties": false
+}

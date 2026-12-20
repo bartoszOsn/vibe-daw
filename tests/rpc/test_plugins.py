@@ -153,8 +153,8 @@ class PluginScanTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in self.result(client, "plugins.list")["plugins"]], BUILTIN_IDS)
 
 
-# The built-in devices in plugins.list order: the synth (T-017), then the built-in effects (T-046).
-BUILTIN_IDS = ["synth", "eq", "compressor", "reverb", "delay", "chorus", "filter"]
+# The built-in devices in plugins.list order: the synth (T-017), the sampler (T-045), then the built-in effects (T-046).
+BUILTIN_IDS = ["synth", "sampler", "eq", "compressor", "reverb", "delay", "chorus", "filter"]
 
 
 def worker_pids(parent: int) -> list[int]:

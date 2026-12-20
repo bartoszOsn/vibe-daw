@@ -21,9 +21,10 @@ namespace vibe::model
     | kind      | pluginId          | Tracktion plugin                                        |
     |-----------|-------------------|---------------------------------------------------------|
     | "builtin" | "synth"           | vibe::audio::BuiltinSynthPlugin ("vibeSynth")           |
-    | "builtin" | "eq", "compressor", "reverb", "delay", "chorus", "filter" | built-in effects (BuiltinEffects.h, T-046)
-   | | "vst3"    | "vst3:<8 hex>"    | tracktion::ExternalPlugin hosting a VST3 plugin          | Later tasks add more
-   built-in devices to the table.
+    | "builtin" | "sampler"         | vibe::audio::BuiltinSamplerPlugin ("vibeSampler", T-045) |
+    | "builtin" | "eq", "compressor", "reverb", "delay", "chorus", "filter" | built-in effects (BuiltinEffects.h, T-046) |
+    | "vst3"    | "vst3:<8 hex>"    | tracktion::ExternalPlugin hosting a VST3 plugin          |
+    Later tasks add more built-in devices to the table.
 
     The device chain (project.get `devices`) lists only these plugins, in plugin-list order; device indexes count
     only them. Other plugins are not reported and keep their place: the track's fader (TrackFaderPlugin, always

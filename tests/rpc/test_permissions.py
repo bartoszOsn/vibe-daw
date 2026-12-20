@@ -92,11 +92,16 @@ class PermissionTests(unittest.TestCase):
         self.drain_changed(full)
         device = self.result(full, "device.addInstrument", {"trackId": track["track"]["id"]})  # T-041
         self.drain_changed(full)
+        sampler_track = self.result(full, "track.create", {"kind": "midi"})  # T-045
+        self.drain_changed(full)
+        sampler = self.result(full, "device.addInstrument", {"trackId": sampler_track["track"]["id"], "pluginId": "sampler"})
+        self.drain_changed(full)
         return {
             "trackId": track["track"]["id"],
             "clipId": clip["clip"]["id"],
             "audioClipId": audio_clip["clip"]["id"],
             "deviceId": device["device"]["id"],
+            "samplerId": sampler["device"]["id"],
         }
 
     def query_params(self, method: str, ids: dict) -> dict:
@@ -108,6 +113,8 @@ class PermissionTests(unittest.TestCase):
             return {"deviceId": ids["deviceId"]}
         if method == "device.getParameter":
             return {"deviceId": ids["deviceId"], "parameterId": "level"}
+        if method == "sampler.getSounds":
+            return {"deviceId": ids["samplerId"]}
         return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:
