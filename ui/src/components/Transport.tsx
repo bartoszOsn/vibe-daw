@@ -30,6 +30,16 @@ function isSpace(event: KeyboardEvent): boolean {
   return event.code === "Space" || event.key === " ";
 }
 
+/** Space on a menu item activates it (WAI-ARIA menu pattern) instead of toggling playback. */
+function isInMenu(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[role="menu"]') !== null;
+}
+
+/** Space is left to the focused element: text entry and menus. */
+function ownsSpace(target: EventTarget | null): boolean {
+  return isEditableTarget(target) || isInMenu(target);
+}
+
 /** What a field sends: the text to show until the engine answers, and the command's outcome. */
 interface Commit {
   /** The entry as the engine will report it (e.g. "128.50" for "128.5"). */
@@ -188,31 +198,48 @@ export function Transport({
     else void run("transport.play", {}, "start playback");
   }, [run, store]);
 
+  // The newest loop state the engine reported: from the project snapshot (project.changed, e.g. an
+  // agent's toggle) or from the transport store (polls and command results), whichever arrived last. Both
+  // come over the same connection in order, so the last one is the engine's current state.
+  const loopLatest = useRef<boolean>(loopEnabled);
+  const projectLoop = project?.loop ?? null;
+  useEffect(() => {
+    if (projectLoop !== null) loopLatest.current = projectLoop.enabled;
+  }, [projectLoop]);
+  useEffect(
+    () =>
+      store.subscribe(() => {
+        const state = store.getSnapshot();
+        if (state !== null) loopLatest.current = state.loop.enabled;
+      }),
+    [store],
+  );
+
   // The loop state the last Loop click asked for, until its command is answered. A second click before
   // the project snapshot (or even the first command's result) arrives toggles from this value, so two
   // quick clicks switch looping on and off again instead of sending "on" twice.
   const loopRequested = useRef<boolean | null>(null);
   const toggleLoop = useCallback((): void => {
-    const current = loopRequested.current ?? store.getSnapshot()?.loop.enabled ?? loopEnabled;
+    const current = loopRequested.current ?? loopLatest.current;
     const next = !current;
     loopRequested.current = next;
     void run("transport.setLoop", { enabled: next }, "switch the loop").then(() => {
       if (loopRequested.current === next) loopRequested.current = null;
     });
-  }, [run, store, loopEnabled]);
+  }, [run]);
 
-  // Space toggles playback anywhere except while typing. Handled on keydown and its default prevented on
+  // Space toggles playback anywhere except while typing or in a menu. Handled on keydown and its default prevented on
   // keyup too, so a focused button is not also clicked and a scroll container does not scroll.
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!isSpace(event) || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
-      if (isEditableTarget(event.target)) return;
+      if (ownsSpace(event.target)) return;
       event.preventDefault();
       if (!event.repeat) togglePlay();
     };
     const onKeyUp = (event: KeyboardEvent): void => {
-      if (isSpace(event) && !isEditableTarget(event.target)) event.preventDefault();
+      if (isSpace(event) && !ownsSpace(event.target)) event.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);

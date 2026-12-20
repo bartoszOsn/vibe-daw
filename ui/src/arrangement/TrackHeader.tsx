@@ -101,8 +101,10 @@ export const TrackHeader = memo(function TrackHeader({
 }) {
   const headerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (focusSequence !== 0) headerRef.current?.focus({ preventScroll: false });
-  }, [focusSequence]);
+    if (focusSequence === 0) return;
+    headerRef.current?.focus({ preventScroll: false });
+    actions.focusApplied(focusSequence);
+  }, [focusSequence, actions]);
 
   return (
     <div

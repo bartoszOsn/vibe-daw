@@ -481,15 +481,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Tempo change + fade change is undoable step by step (Catch2)
 
 ### T-095: Transport and track header interaction polish
-- Status: in_progress
+- Status: done
 - Depends: T-032, T-029
 - Attempts: 0/3
 - Milestone: M1
 - Description: Follow-ups from T-029/T-032 reviews. (1) Move the loop by dragging the brace body with Alt held (plain drag in the strip still draws a new range, as T-032 AC3 requires). (2) Space must activate a focused context-menu item instead of toggling playback (skip targets inside `[role="menu"]`). (3) Loop button uses the newest of project and transport-store state so a click right after an agent toggle is not a no-op. (4) T-029 minors: clear the header focus request once applied; ignore key repeat for Ctrl+T/Ctrl+Shift+T; recompute the drag source index at drop; focusable fallback in a context menu with all items disabled; clear rename state on disconnect.
 - Acceptance:
-  - [ ] AC1: Alt+dragging the loop brace from bar 1 to bar 2 moves a 0–16 loop to 4–20 in `transport.get` (Playwright)
-  - [ ] AC2: With a track context menu open and an item focused, Space activates the item and `transport.get.playing` stays false (Playwright)
-  - [ ] AC3: Holding Ctrl+T (key repeat) adds exactly one track (Playwright)
+  - [x] AC1: Alt+dragging the loop brace from bar 1 to bar 2 moves a 0–16 loop to 4–20 in `transport.get` (Playwright)
+  - [x] AC2: With a track context menu open and an item focused, Space activates the item and `transport.get.playing` stays false (Playwright)
+  - [x] AC3: Holding Ctrl+T (key repeat) adds exactly one track (Playwright)
 
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 

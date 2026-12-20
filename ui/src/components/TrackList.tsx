@@ -79,6 +79,17 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
   const [draggedTrackId, setDraggedTrackId] = useState<string | null>(null);
 
   const handlers = useMemo<TrackDragHandlers>(() => {
+    /**
+     * Updates the drag's source index and drop target from the current track list and rows. Returns false
+     * if the dragged track no longer exists.
+     */
+    const aim = (state: DragState, clientY: number): boolean => {
+      const from = tracksRef.current.findIndex((track) => track.id === state.trackId);
+      if (from < 0) return false;
+      state.from = from;
+      state.target = dropIndex(Array.from(listRef.current?.children ?? []), from, clientY);
+      return true;
+    };
     const end = (): void => {
       drag.current = null;
       setMarker(null);
@@ -106,15 +117,20 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
           state.active = true;
           setDraggedTrackId(state.trackId);
         }
-        const rows = Array.from(listRef.current?.children ?? []);
-        state.target = dropIndex(rows, state.from, event.clientY);
-        setMarker(markerFor(state.trackId, state.target, state.from, rows.length));
+        if (!aim(state, event.clientY)) {
+          end();
+          return;
+        }
+        setMarker(markerFor(state.trackId, state.target, state.from, tracksRef.current.length));
       },
       onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
         const state = drag.current;
         if (state === null || state.pointerId !== event.pointerId) return;
         end();
-        if (state.active && state.target !== state.from) actions.move(state.trackId, state.target);
+        // The track list may have changed since the last move (an agent added, deleted or moved tracks):
+        // aim again against the current rows.
+        if (state.active && aim(state, event.clientY) && state.target !== state.from)
+          actions.move(state.trackId, state.target);
       },
       onPointerCancel: end,
     };

@@ -37,7 +37,9 @@ export function ContextMenu({
       left: Math.max(0, Math.min(x, window.innerWidth - width)),
       top: Math.max(0, Math.min(y, window.innerHeight - height)),
     });
-    menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+    // With every item disabled (e.g. while disconnected) the menu itself takes focus, so Escape and the
+    // arrow keys still reach it.
+    (menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])') ?? menu).focus();
   }, [x, y]);
 
   useEffect(() => {
@@ -77,6 +79,7 @@ export function ContextMenu({
       className="context-menu"
       role="menu"
       aria-label={label}
+      tabIndex={-1}
       style={{ left: position.left, top: position.top }}
       onContextMenu={(event) => event.preventDefault()}
       onKeyDown={(event) => {

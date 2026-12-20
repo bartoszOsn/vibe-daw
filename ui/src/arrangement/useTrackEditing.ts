@@ -29,6 +29,8 @@ export interface TrackEditActions {
   openMenu(menu: TrackMenuState): void;
   /** Closes the menu; with `restoreFocus` the menu's track header gets keyboard focus back. */
   closeMenu(restoreFocus: boolean): void;
+  /** A header took the focus request `sequence`; clears it so a header mounted later does not take it. */
+  focusApplied(sequence: number): void;
 }
 
 export interface TrackEditing {
@@ -67,6 +69,12 @@ export function useTrackEditing({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<TrackMenuState | null>(null);
   const [focusRequest, setFocusRequest] = useState<TrackEditing["focusRequest"]>(null);
+  // Focus request numbers keep growing after a request is cleared, so every request is a new value.
+  const focusSequence = useRef(0);
+
+  // Disconnected (or no project): end an inline rename, so it does not come back on reconnect. Adjusting
+  // state while rendering, as React recommends.
+  if (!canEdit && renaming !== null) setRenaming(null);
 
   // Latest values for the stable callbacks below (updated after every render).
   const latest = useRef({ client, tracks, canEdit, onError, selected, menu });
@@ -75,7 +83,8 @@ export function useTrackEditing({
   });
 
   const requestFocus = useCallback((trackId: string) => {
-    setFocusRequest((previous) => ({ trackId, sequence: (previous?.sequence ?? 0) + 1 }));
+    focusSequence.current += 1;
+    setFocusRequest({ trackId, sequence: focusSequence.current });
   }, []);
 
   const actions = useMemo<TrackEditActions>(() => {
@@ -135,10 +144,13 @@ export function useTrackEditing({
         if (restoreFocus && owner !== null) requestFocus(owner);
         setMenu(null);
       },
+      focusApplied: (sequence) =>
+        setFocusRequest((current) => (current?.sequence === sequence ? null : current)),
     };
   }, [requestFocus]);
 
-  // Add-track shortcuts work anywhere except while typing in a text field.
+  // Add-track shortcuts work anywhere except while typing in a text field. Holding the keys adds one track
+  // (key repeats are swallowed, so the browser does not act on them either).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
@@ -146,6 +158,7 @@ export function useTrackEditing({
       if (kind === null) return;
       if (isEditableTarget(event.target)) return;
       event.preventDefault();
+      if (event.repeat) return;
       actions.add(kind);
     };
     window.addEventListener("keydown", onKeyDown);

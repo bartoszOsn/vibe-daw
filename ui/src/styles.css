@@ -933,6 +933,11 @@ button:disabled {
   box-shadow: var(--shadow-menu);
 }
 
+/* Focused only as a fallback when every item is disabled; the menu itself needs no ring. */
+.context-menu:focus {
+  outline: none;
+}
+
 .context-menu-item {
   display: flex;
   justify-content: space-between;

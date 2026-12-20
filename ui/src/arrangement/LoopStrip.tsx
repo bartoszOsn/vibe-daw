@@ -1,6 +1,8 @@
 // Loop strip above the ruler (T-032): shows the loop brace (project.loop) and edits it with the mouse.
 //  - Dragging anywhere in the strip draws a new loop range from the press to the release point.
 //  - Dragging one of the brace's grips (small tabs just outside its ends) moves that end.
+//  - Alt+dragging the brace body moves the whole loop (same length; the start moves by whole grid steps).
+//    A plain drag on the body still draws a new range, so drawing works over an existing loop too.
 // Positions snap to the grid drawn at the current zoom (snapStepBeats). While dragging, the brace shows a
 // preview; the release sends one transport.setLoop (one undo step) and the brace keeps showing the sent
 // range until the next project snapshot arrives (or the command fails), so it does not flicker back.
@@ -15,15 +17,17 @@ const MIN_LOOP_BEATS = 0.25;
 /** A press that moves less than this does not draw a new loop (it was a click). */
 const DRAG_THRESHOLD_PX = 3;
 
-type DragMode = "draw" | "start" | "end";
+type DragMode = "draw" | "start" | "end" | "move";
 
 type Range = { start: number; length: number };
 
 interface Drag {
   mode: DragMode;
   pointerId: number;
-  /** Snapped beat where a "draw" drag started. */
+  /** Snapped beat where a "draw" drag started; unsnapped press beat for a "move". */
   anchor: number;
+  /** The loop when the drag started (for "move"). */
+  origin: Range | null;
   pressClientX: number;
   moved: boolean;
   preview: { start: number; length: number };
@@ -62,6 +66,11 @@ export function LoopStrip({
       const end = Math.max(current.anchor, snapped);
       return { start, length: Math.max(end - start, minLength) };
     }
+    if (current.mode === "move") {
+      if (current.origin === null) return current.preview;
+      const delta = snapBeat(Math.abs(beat - current.anchor), snapStep) * Math.sign(beat - current.anchor);
+      return { start: Math.max(0, current.origin.start + delta), length: current.origin.length };
+    }
     if (loop === null) return current.preview;
     const end = loop.start + loop.length;
     if (current.mode === "start") {
@@ -73,16 +82,21 @@ export function LoopStrip({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (disabled || event.button !== 0 || drag !== null) return;
-    const grip = (event.target as HTMLElement).dataset["grip"];
-    const mode: DragMode = grip === "start" || grip === "end" ? grip : "draw";
+    const target = event.target as HTMLElement;
+    const grip = target.dataset["grip"];
+    const onBody = target.dataset["testid"] === "loop-brace";
+    const mode: DragMode =
+      grip === "start" || grip === "end" ? grip : event.altKey && onBody ? "move" : "draw";
     if (mode !== "draw" && loop === null) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const anchor = snapBeat(beatAt(event), snapStep);
+    const pressBeat = beatAt(event);
+    const anchor = mode === "move" ? pressBeat : snapBeat(pressBeat, snapStep);
     setDrag({
       mode,
       pointerId: event.pointerId,
       anchor,
+      origin: loop === null ? null : { start: loop.start, length: loop.length },
       pressClientX: event.clientX,
       moved: mode !== "draw",
       preview:
@@ -125,7 +139,7 @@ export function LoopStrip({
     <div
       className="loop-strip"
       data-testid="loop-strip"
-      title="Drag to set the loop range"
+      title="Drag to set the loop range, Alt+drag the loop to move it"
       data-dragging={drag !== null}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
