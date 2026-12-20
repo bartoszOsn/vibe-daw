@@ -494,15 +494,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 
 ### T-038: Test VST3 plugins
-- Status: in_progress
+- Status: done
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M2
 - Description: JUCE-built VST3 plugins in `tests/plugins/`, built with the test target on Linux/Windows/macOS: `VibeTestSynth` (instrument, deterministic sine per note, velocity-scaled, one `gain` parameter, two factory programs), `VibeTestGain` (effect, `gainDb` parameter -60..+12 dB, state save/restore), `VibeTestCrash` (crashes on instantiation, only for scan robustness tests).
 - Acceptance:
-  - [ ] AC1: `cmake --build` produces the three `.vst3` bundles in a known build path on Linux (command output) and on Windows CI (Actions run URL)
-  - [ ] AC2: `VibeTestGain` loaded with JUCE's VST3 format and set to -6 dB attenuates a 0 dBFS sine by 6.0 ± 0.05 dB (Catch2)
-  - [ ] AC3: Note A4 rendered through `VibeTestSynth` has a 440 ± 2 Hz fundamental (Catch2)
+  - [x] AC1: `cmake --build` produces the three `.vst3` bundles in a known build path on Linux (command output) and on Windows CI (Actions run URL)
+  - [x] AC2: `VibeTestGain` loaded with JUCE's VST3 format and set to -6 dB attenuates a 0 dBFS sine by 6.0 ± 0.05 dB (Catch2)
+  - [x] AC3: Note A4 rendered through `VibeTestSynth` has a 440 ± 2 Hz fundamental (Catch2)
 
 ### T-039: Plugin scanning and catalogue
 - Status: todo
