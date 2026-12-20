@@ -7,11 +7,16 @@
 //   --exit-on-stdin-eof  (with --headless) also shut down cleanly when stdin reaches end-of-file, so a
 //               parent process that holds the write end of a stdin pipe takes the engine down with it
 //               even if the parent is killed (used by the MCP server's --spawn-engine)
+//   --settings-dir PATH  (with --headless) folder for the engine settings (e.g. the plugin catalogue, T-039)
+//               instead of the platform default (~/.config/VibeDAW on Linux); created if missing
 //   --version   print version information
+//   --plugin-scan-worker FORMAT FILE OUTPUT  internal: scan one plugin file in this (child) process and write
+//               the result to OUTPUT (vibe::plugins::scanFileInChildProcess starts the engine like this, T-039)
 
 #include "vibe/EngineHost.h"
 #include "vibe/EngineInfo.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/plugins/PluginScanner.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <atomic>
@@ -24,7 +29,19 @@
 #include <thread>
 
 #if JUCE_WINDOWS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <io.h>
+#include <windows.h>
+
+#include <shellapi.h> // after windows.h
+#if defined(_MSC_VER)
+#pragma comment(lib, "shell32.lib")
+#endif
 #else
 #include <unistd.h>
 #endif
@@ -95,7 +112,7 @@ void watchStdinUntilEof()
     stdinClosed.store (true);
 }
 
-int runHeadless (int port, bool exitOnStdinEof)
+int runHeadless (int port, bool exitOnStdinEof, const juce::File& settingsDirectory)
 {
     if (std::signal (SIGINT, onTerminationSignal) == SIG_ERR || std::signal (SIGTERM, onTerminationSignal) == SIG_ERR)
     {
@@ -111,6 +128,7 @@ int runHeadless (int port, bool exitOnStdinEof)
     {
         vibe::EngineHostOptions hostOptions;
         hostOptions.audioDevice = vibe::AudioDeviceMode::nullRealtime; // 48 kHz / 256 samples
+        hostOptions.settingsDirectory = settingsDirectory;
         vibe::EngineHost host (hostOptions);
         if (!host.audioDeviceError().empty())
         {
@@ -163,14 +181,38 @@ int runHeadless (int port, bool exitOnStdinEof)
 
 void printUsage()
 {
-    std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof]] [--version] [--help]\n"
+    std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof] [--settings-dir PATH]] [--version] "
+                 "[--help]\n"
                  "  --headless  run the engine without window or audio hardware (stop with SIGINT/SIGTERM)\n"
                  "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
                  "  --port N    RPC port (default "
               << vibe::rpc::defaultRpcPort
               << "; 0 = any free port, printed as VIBE_RPC_PORT=<port>)\n"
                  "  --exit-on-stdin-eof  with --headless: also stop cleanly when stdin reaches end-of-file\n"
+                 "  --settings-dir PATH  with --headless: keep the engine settings (plugin catalogue) in this\n"
+                 "              absolute folder instead of the platform default\n"
                  "  --version   print version information\n";
+}
+
+/** The command-line arguments without the executable name, as Unicode. On Windows `argv` is in the ANSI code page,
+    which cannot hold every character of a path (e.g. a user profile folder with Polish letters), so the arguments
+    are read from the UTF-16 command line instead. */
+juce::StringArray commandLineArguments ([[maybe_unused]] int argc, [[maybe_unused]] char* argv[])
+{
+    juce::StringArray arguments;
+#if JUCE_WINDOWS
+    int count = 0;
+    if (auto** wide = ::CommandLineToArgvW (::GetCommandLineW(), &count))
+    {
+        for (int i = 1; i < count; ++i)
+            arguments.add (juce::String (wide[i]));
+        ::LocalFree (wide);
+        return arguments;
+    }
+#endif
+    for (int i = 1; i < argc; ++i)
+        arguments.add (juce::String::fromUTF8 (argv[i]));
+    return arguments;
 }
 
 std::optional<int> parsePort (std::string_view text)
@@ -186,13 +228,21 @@ std::optional<int> parsePort (std::string_view text)
 
 int main (int argc, char* argv[])
 {
+    const auto arguments = commandLineArguments (argc, argv);
+
+    // Scanner child process of plugins.scan (T-039): must not start an engine or touch the settings.
+    if (const auto exitCode = vibe::plugins::runScanWorkerIfRequested (arguments); exitCode >= 0)
+        return exitCode;
+
     bool headless = false;
+    juce::File settingsDirectory;
     bool exitOnStdinEof = false;
     int port = vibe::rpc::defaultRpcPort;
 
-    for (int i = 1; i < argc; ++i)
+    for (int i = 0; i < arguments.size(); ++i)
     {
-        const std::string_view arg (argv[i]);
+        const auto argText = arguments[i].toStdString();
+        const std::string_view arg (argText);
 
         if (arg == "--version" || arg == "-v")
         {
@@ -220,7 +270,7 @@ int main (int argc, char* argv[])
 
         if (arg == "--port")
         {
-            const auto parsed = i + 1 < argc ? parsePort (argv[i + 1]) : std::nullopt;
+            const auto parsed = i + 1 < arguments.size() ? parsePort (arguments[i + 1].toStdString()) : std::nullopt;
             if (!parsed.has_value())
             {
                 std::cerr << "vibe-engine: --port needs a number between 0 and 65535\n";
@@ -231,13 +281,26 @@ int main (int argc, char* argv[])
             continue;
         }
 
+        if (arg == "--settings-dir")
+        {
+            const auto path = i + 1 < arguments.size() ? arguments[i + 1] : juce::String();
+            if (!juce::File::isAbsolutePath (path))
+            {
+                std::cerr << "vibe-engine: --settings-dir needs an absolute folder path\n";
+                return 2;
+            }
+            settingsDirectory = juce::File (path);
+            ++i;
+            continue;
+        }
+
         std::cerr << "vibe-engine: unknown argument '" << arg << "'\n";
         printUsage();
         return 2;
     }
 
     if (headless)
-        return runHeadless (port, exitOnStdinEof);
+        return runHeadless (port, exitOnStdinEof, settingsDirectory);
 
     // The windowed desktop app lives in app/ (later milestone); this executable is headless only.
     std::cout << "vibe-engine: windowed mode is provided by the desktop app; use --headless.\n";

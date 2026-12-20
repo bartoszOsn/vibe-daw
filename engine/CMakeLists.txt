@@ -50,6 +50,9 @@ target_sources(vibe_engine_lib PRIVATE audio/LevelMeter.cpp model/Meters.cpp)
 # T-023: waveform peaks (clip.getPeaks) from an in-memory per-file peak cache.
 target_sources(vibe_engine_lib PRIVATE model/AudioPeaks.cpp)
 target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
+# T-039: plugin scanning (scanner child processes) and the plugin catalogue (plugins.scan, plugins.list).
+target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginCatalogue.cpp
+                                       commands/PluginCommands.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

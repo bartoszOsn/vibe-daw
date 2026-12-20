@@ -9,7 +9,7 @@ namespace vibe::model
 const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
 {
     static const std::vector<BuiltinDeviceType> types{
-        {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true},
+        {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true, "Synth", "Vibe DAW"},
     };
     return types;
 }

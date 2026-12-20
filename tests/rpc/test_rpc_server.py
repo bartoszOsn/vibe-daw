@@ -37,7 +37,7 @@ KERNEL_BUFFER_ALLOWANCE = 16 * MIB  # loopback send + receive buffers (Linux aut
 class Engine:
     """A running `vibe-engine --headless --port 0`; the port is read from its VIBE_RPC_PORT line."""
 
-    def __init__(self) -> None:
+    def __init__(self, extra_args: list[str] | None = None) -> None:
         self._home = tempfile.TemporaryDirectory(prefix="vibe-rpc-")
         self.home = self._home.name
         env = dict(os.environ)
@@ -49,7 +49,7 @@ class Engine:
             env[name] = self._home.name
         env.pop("DISPLAY", None)
         self.proc = subprocess.Popen(
-            [ENGINE_EXE, "--headless", "--port", "0"],
+            [ENGINE_EXE, "--headless", "--port", "0", *(extra_args or [])],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=env,

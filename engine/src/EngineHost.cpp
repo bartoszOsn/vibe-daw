@@ -82,6 +82,10 @@ public:
 
     juce::String getApplicationVersion() override { return vibe::versionString(); }
 
+    // Tracktion's PropertiesFile saves 2 s after a change (and on destruction); callers that must not lose a change
+    // to a crash or kill (the plugin catalogue after a scan, T-039) flush it explicitly.
+    void flushSettingsToDisk() override { getPropertiesFile().saveIfNeeded(); }
+
 private:
     juce::File settingsFolder;
 };

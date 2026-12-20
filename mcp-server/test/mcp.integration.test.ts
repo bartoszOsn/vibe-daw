@@ -1,7 +1,7 @@
 // Integration tests: real headless engine + real MCP server process (dist/main.js) + SDK MCP client.
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { commandRegistry } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -235,6 +235,50 @@ describe("T-089 render_project", () => {
     } finally {
       await session.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("T-039 plugin catalogue tools", () => {
+  interface PluginInfo {
+    id: string;
+    name: string;
+    category: string;
+    format: string;
+    builtIn: boolean;
+  }
+
+  /** The test VST3 folder of the build the engine binary belongs to (single-config Debug build). */
+  function testPluginsDir(): string {
+    return (
+      process.env["VIBE_TEST_PLUGINS_DIR"] ?? join(dirname(dirname(engineBinary())), "test-plugins", "Debug", "VST3")
+    );
+  }
+
+  it("T-039 scan_plugins and list_plugins: VibeTestSynth is an instrument, VibeTestGain an effect", async () => {
+    const engine = await startEngine();
+    const session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+    try {
+      const { tools } = await session.client.listTools();
+      expect(tools.find((t) => t.name === "scan_plugins")?.annotations?.readOnlyHint).toBe(false);
+      expect(tools.find((t) => t.name === "list_plugins")?.annotations?.readOnlyHint).toBe(true);
+
+      const scanned = (await call(session, "scan_plugins", { paths: [testPluginsDir()] })) as {
+        plugins: PluginInfo[];
+        failed: unknown[];
+        complete: boolean;
+        remaining: string[];
+      };
+      expect(scanned.failed).toEqual([]);
+      expect(scanned.complete).toBe(true);
+      expect(scanned.remaining).toEqual([]);
+      const { plugins } = (await call(session, "list_plugins")) as { plugins: PluginInfo[] };
+      expect(plugins[0]).toMatchObject({ id: "synth", format: "builtin", category: "instrument", builtIn: true });
+      expect(plugins.find((p) => p.name === "VibeTestSynth")).toMatchObject({ format: "vst3", category: "instrument" });
+      expect(plugins.find((p) => p.name === "VibeTestGain")).toMatchObject({ format: "vst3", category: "effect" });
+    } finally {
+      await session.close();
+      await engine.stop();
     }
   });
 });

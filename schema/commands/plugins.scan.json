@@ -1,0 +1,64 @@
+{
+  "name": "plugins.scan",
+  "description": "Scan folders for VST3 plugins and update the plugin catalogue (plugins.list), which is saved in the engine settings. Without paths: the system's standard VST3 folders plus every folder passed to an earlier plugins.scan. With paths: only those folders (or .vst3 files), which are then remembered for later scans without paths (unless they lie inside a standard or remembered folder). Each plugin file is examined in a separate child process, so a plugin that crashes or hangs (killed after 15 s) cannot take the engine down; it is reported in `failed` and left out of the catalogue. One call scans for at most about 40 s: if the time runs out, the result has complete: false and lists the plugin files not scanned yet in `remaining`; call plugins.scan again with paths = remaining to continue (their catalogue entries are kept until then). Catalogue entries from files inside the scanned folders that are gone or failed are removed (a scan without paths also removes entries under remembered folders that no longer exist); plugins elsewhere are kept. The engine does not answer other requests while the scan runs (about 0.1-1 s per plugin file). Fails with invalid_params (data.path = \"params.paths[i]\") for a relative path or a filesystem root (\"/\", \"C:\\\\\") and with not_found (data.path) for a path that does not exist; then nothing is scanned. Not undoable; does not need an open project.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "paths": {
+        "description": "Absolute paths of folders to search recursively, or of single .vst3 plugin files, e.g. [\"/home/me/.vst3\"] or [\"C:\\\\Program Files\\\\Common Files\\\\VST3\"]. Default: the standard VST3 folders plus the remembered folders.",
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "scannedPaths": {
+        "description": "The folders and files that were searched, in order.",
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "plugins": {
+        "description": "Plugins found in this scan (now in plugins.list), sorted by name.",
+        "type": "array",
+        "items": { "$ref": "../types/PluginInfo.json" }
+      },
+      "failed": {
+        "description": "Plugin files that could not be scanned: the plugin crashed, hung or contained no plugin.",
+        "type": "array",
+        "items": {
+          "title": "PluginScanFailure",
+          "type": "object",
+          "properties": {
+            "path": {
+              "description": "Absolute path of the plugin file.",
+              "type": "string"
+            },
+            "reason": {
+              "description": "What went wrong, e.g. \"the plugin crashed the scanner process\", \"timed out after 15 s\" or \"no plugin found in the file\".",
+              "type": "string"
+            }
+          },
+          "required": ["path", "reason"],
+          "additionalProperties": false
+        }
+      },
+      "complete": {
+        "description": "true if every plugin file was scanned; false if the time budget of the call (about 40 s) ran out first.",
+        "type": "boolean"
+      },
+      "remaining": {
+        "description": "Plugin files not scanned because the time budget ran out (empty if complete). Pass them as paths to a new plugins.scan to continue.",
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "required": ["scannedPaths", "plugins", "failed", "complete", "remaining"],
+    "additionalProperties": false
+  }
+}

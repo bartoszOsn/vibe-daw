@@ -18,6 +18,7 @@
 #include "vibe/app/UiResources.h"
 #include "vibe/app/WindowBounds.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/plugins/PluginScanner.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -257,6 +258,19 @@ public:
 
     void initialise (const juce::String&) override
     {
+        // Scanner child process of plugins.scan (T-039): the engine starts its own executable to scan each plugin
+        // file, so a crashing plugin takes down only the child. No window, no engine, no Dock icon (macOS).
+#if JUCE_MAC
+        if (getCommandLineParameterArray()[0] == vibe::plugins::scanWorkerFlag)
+            juce::Process::setDockIconVisible (false);
+#endif
+        if (const auto exitCode = vibe::plugins::runScanWorkerIfRequested (getCommandLineParameterArray());
+            exitCode >= 0)
+        {
+            finish (exitCode);
+            return;
+        }
+
         const auto parsed = parseAppOptions (getCommandLineParameterArray());
         for (const auto& ignored : parsed.ignored)
             log ("ignoring unknown argument '" + juce::String (ignored) + "'");

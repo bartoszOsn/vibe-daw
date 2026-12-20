@@ -146,3 +146,21 @@ if(TARGET juce_vst3_helper)
                    "${PROJECT_BINARY_DIR}/test-plugins-crash/$<CONFIG>/VST3/VibeTestCrash.vst3")
   set_tests_properties("T-038 VibeTestCrash crashes on instantiation in a child process" PROPERTIES TIMEOUT 120)
 endif()
+
+# T-039: plugin scanning in child processes and the plugin catalogue (plugins.scan, plugins.list). The scanner child
+# is vibe-engine (its --plugin-scan-worker mode), so the tests need it built.
+target_sources(vibe-tests PRIVATE unit/PluginCatalogueTests.cpp)
+add_dependencies(vibe-tests vibe-engine)
+target_compile_definitions(vibe-tests PRIVATE VIBE_ENGINE_EXE="$<TARGET_FILE:vibe-engine>")
+
+# T-039 AC1-AC3 against a real `vibe-engine --headless` process (crash isolation, restart with --settings-dir).
+# On Linux also: a scanner child stuck in a hanging plugin (VibeTestHang) does not outlive a killed engine.
+set(VIBE_T039_HANG_ARGS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(VIBE_T039_HANG_ARGS --hang-plugins "${PROJECT_BINARY_DIR}/test-plugins-hang/VST3")
+endif()
+add_test(NAME "T-039 plugin scan RPC integration (AC1 AC2 AC3)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_plugins.py" $<TARGET_FILE:vibe-engine>
+                 "${PROJECT_BINARY_DIR}/test-plugins/$<CONFIG>/VST3"
+                 "${PROJECT_BINARY_DIR}/test-plugins-crash/$<CONFIG>/VST3" ${VIBE_T039_HANG_ARGS})
+set_tests_properties("T-039 plugin scan RPC integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 300)

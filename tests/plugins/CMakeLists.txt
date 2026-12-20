@@ -65,4 +65,20 @@ function(vibe_add_test_plugin_paths target)
   target_compile_definitions(
     ${target} PRIVATE VIBE_TEST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins/$<CONFIG>/VST3"
                       VIBE_TEST_CRASH_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins-crash/$<CONFIG>/VST3")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(${target} PRIVATE VIBE_TEST_HANG_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins-hang/VST3")
+  endif()
 endfunction()
+
+# VibeTestHang (Linux only, T-039): a "VST3 bundle" whose library hangs forever while it is loaded, for scanner
+# watchdog and orphan tests. Built as a plain shared library straight into the bundle layout
+# <build>/test-plugins-hang/VST3/VibeTestHang.vst3/Contents/<arch>-linux/VibeTestHang.so (VIBE_TEST_HANG_PLUGINS_DIR).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(VibeTestHang MODULE VibeTestHang.cpp)
+  set_target_properties(
+    VibeTestHang
+    PROPERTIES PREFIX ""
+               LIBRARY_OUTPUT_DIRECTORY
+               "${PROJECT_BINARY_DIR}/test-plugins-hang/VST3/VibeTestHang.vst3/Contents/${CMAKE_SYSTEM_PROCESSOR}-linux")
+  add_dependencies(vibe-test-plugins VibeTestHang)
+endif()

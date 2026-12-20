@@ -34,6 +34,8 @@ struct BuiltinDeviceType
     std::string_view pluginId;   ///< e.g. "synth"
     std::string_view pluginType; ///< Tracktion plugin type (xmlTypeName)
     bool instrument = false;
+    std::string_view name;   ///< display name in plugins.list (T-039), e.g. "Synth"
+    std::string_view vendor; ///< manufacturer in plugins.list
 };
 
 /** All built-in devices clients can add. */

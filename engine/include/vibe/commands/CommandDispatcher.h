@@ -4,6 +4,7 @@
 #include "vibe/commands/CommandResult.h"
 #include "vibe/model/AudioPeaks.h"
 #include "vibe/model/Project.h"
+#include "vibe/plugins/PluginScanner.h"
 #include "vibe/schema/Commands.h"
 
 #include <functional>
@@ -38,10 +39,15 @@ public:
     /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
     [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
 
+    /** How plugins.scan runs its scanner child processes (T-039). Tests that do not run inside the engine
+        executable point workerExecutable at it. */
+    [[nodiscard]] plugins::ScannerOptions& pluginScanner() noexcept { return scannerOptions; }
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
     model::AudioPeakCache peaks;
+    plugins::ScannerOptions scannerOptions;
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */
