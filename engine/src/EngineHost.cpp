@@ -351,10 +351,30 @@ int EngineHost::stopBackgroundJobThreads (int timeoutMilliseconds)
     return static_cast<int> (threads.size());
 }
 
+bool EngineHost::stopThumbnailCacheThread (int timeoutMilliseconds)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    // juce::AudioThumbnailCache starts this thread in its constructor and never restarts it.
+    auto& thread = trackEngine->getAudioFileManager().getAudioThumbnailCache().getTimeSliceThread();
+    if (!thread.isThreadRunning())
+        return true;
+
+    // What stopThread() does, minus killing the thread on a timeout. The thread leaves its loop after the time
+    // slice it may be running, or at once when it is waiting for the next one.
+    thread.signalThreadShouldExit();
+    thread.notify();
+    return thread.waitForThreadToExit (timeoutMilliseconds);
+}
+
 EngineHost::~EngineHost()
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    // Stop the engine's threads that Tracktion/JUCE would otherwise stop with a short timeout and kill (T-017,
+    // T-097). The audio device thread and Tracktion's own threads with long timeouts (CacheMapper/CacheRefresher:
+    // 15 s) are left to the engine's destructor.
     stopBackgroundJobThreads();
+    stopThumbnailCacheThread();
     trackEngine.reset();
 }
 } // namespace vibe

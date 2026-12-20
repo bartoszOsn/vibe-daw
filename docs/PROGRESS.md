@@ -37,6 +37,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-097 merged (review APPROVE; root cause: JUCE thumbnail cache thread 2 s stop timeout on loaded Windows runners), stays in_progress until 3 green Windows CI runs (AC2). Follow-up T-098 added.
 - 2026-12-20 — T-049 done: master channel, new projects at 0 dB master, goldens +3.000 dB (ADR-065).
 - 2026-12-20 — T-055 done: mixer controls and meters in the track headers (ADR-064).
 - 2026-12-20 — T-040 done: device chain commands; plugin state persisted at save time without undo (ADR-063).

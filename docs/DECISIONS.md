@@ -239,6 +239,7 @@ Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no
 - Date: 2026-12-19 · PM approval: no (autonomous)
 - Decision: `~EngineHost` calls `stopBackgroundJobThreads()` before destroying `tracktion::Engine`: stops running jobs, then makes each BackgroundJobManager pool thread exit and waits up to 30 s, instead of JUCE ThreadPool's 500 ms stop timeout which asserted on loaded Windows runners. Reproduced on Linux by starving the pool threads; Windows confirmation pending on CI.
 - Consequence: bare `tracktion::Engine` in the T-002 test and the 2 s "thumb cache"/"Preview Buffer" threads can still hit the assertion under extreme stalls; parallel realtime tests may cause the stalls (not investigated).
+- Update 2026-12-20 (T-097): the JUCE `AudioThumbnailCache` "thumb cache" TimeSliceThread (owned by Tracktion's AudioFileManager, stopped with a 2 s kill timeout in `~TimeSliceThread`) also missed its timeout on loaded Windows runners (`juce_Thread.cpp:265`). `~EngineHost` now stops the job pool, then signals and waits up to 30 s for the thumbnail cache thread (never kills it), then destroys the engine. Tracktion's private "Preview Buffer" and "Audio file decompressing" threads have the same 2 s kill and need a follow-up (T-098) if they start in tests; the Windows null device raising the process to REALTIME priority likely amplifies starvation (T-098).
 
 ## ADR-043: Waveform peaks query and peak cache (T-023)
 - Date: 2026-12-19 · PM approval: no (autonomous)

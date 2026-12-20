@@ -121,6 +121,17 @@ public:
         longer than that to be scheduled (Windows CI), which aborted tests while their engine was destroyed. */
     int stopBackgroundJobThreads (int timeoutMilliseconds = 30000);
 
+    /** Stops the thread of the engine's audio thumbnail cache (JUCE's "thumb cache" juce::TimeSliceThread, owned
+        by tracktion::AudioFileManager) and waits up to `timeoutMilliseconds` for it to exit, so that destroying
+        the engine does not have to. No thumbnail is built afterwards, so call it only when the engine is about to
+        be destroyed (the destructor does). Call on the message thread. Returns true if the thread is not running
+        (any more); false if it did not exit in time, which leaves it to the engine's destructor.
+
+        Why (T-097): ~TimeSliceThread gives the thread only 2000 ms to exit and otherwise kills it (jassertfalse in
+        juce_Thread.cpp). The thread runs at low priority in every engine; on a loaded Windows CI runner it can
+        wait longer than that to be scheduled, which aborted tests while their engine was destroyed. */
+    bool stopThumbnailCacheThread (int timeoutMilliseconds = 30000);
+
 private:
     void openSystemDevice (const EngineHostOptions& options);
     /** Registers the null device type and initialises Tracktion's DeviceManager (0 inputs, 2 outputs). */
