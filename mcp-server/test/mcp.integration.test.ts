@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { commandRegistry } from "@vibe-daw/schema";
+import { commandRegistry, type DeviceParameter } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toolNameForCommand } from "../src/tools.js";
 import {
@@ -92,6 +92,49 @@ describe("MCP server against a headless engine", () => {
     // Nothing plays: the new track is silent (-160 dBFS = -inf).
     expect(meter?.peakDb).toBe(-160);
     expect(meters.master.channels).toHaveLength(2);
+  });
+
+  it("T-041 device parameter tools list, set and undo a parameter of the built-in synth", async () => {
+    const created = (await call(mcp(), "create_track", { kind: "midi", name: "Params" })) as { track: Track };
+    const added = (await call(mcp(), "add_instrument_device", { trackId: created.track.id })) as {
+      device: { id: string; pluginId: string };
+    };
+    expect(added.device.pluginId).toBe("synth");
+    const deviceId = added.device.id;
+
+    const listed = (await call(mcp(), toolNameForCommand("device.listParameters"), { deviceId })) as {
+      parameters: DeviceParameter[];
+    };
+    const level = listed.parameters.find((p) => p.id === "level");
+    // One name per meaning: `value` is the plain value (dB), `normalized` the 0..1 position, as in setParameter.
+    expect(level).toMatchObject({ name: "Level", text: "0.0 dB", value: 0, minValue: -60, maxValue: 6 });
+    expect(level?.normalized).toBeCloseTo(60 / 66, 6);
+
+    const set = (await call(mcp(), toolNameForCommand("device.setParameter"), {
+      deviceId,
+      parameterId: "level",
+      value: -6,
+    })) as { parameter: DeviceParameter };
+    expect(set.parameter).toMatchObject({ value: -6, text: "-6.0 dB" });
+    expect(set.parameter.normalized).toBeCloseTo(54 / 66, 6);
+    expect(await call(mcp(), toolNameForCommand("device.getParameter"), { deviceId, parameterId: "level" })).toEqual(
+      set,
+    );
+
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "device.setParameter" });
+    const after = (await call(mcp(), toolNameForCommand("device.getParameter"), {
+      deviceId,
+      parameterId: "level",
+    })) as { parameter: DeviceParameter };
+    expect(after.parameter.value).toBe(0);
+
+    // Sending a reported `normalized` back as `normalized` restores the same setting.
+    const renormalized = (await call(mcp(), toolNameForCommand("device.setParameter"), {
+      deviceId,
+      parameterId: "level",
+      normalized: set.parameter.normalized,
+    })) as { parameter: DeviceParameter };
+    expect(renormalized.parameter.value).toBeCloseTo(-6, 4);
   });
 
   it("T-028 batch_edit runs several commands as one undo step", async () => {

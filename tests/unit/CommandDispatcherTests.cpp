@@ -31,10 +31,17 @@ json call (CommandDispatcher& dispatcher, std::string_view method, const json& p
     return result.value();
 }
 
-/** project.get output as the exact string a client would receive (nlohmann sorts object keys). */
+/** project.get output as the exact string a client would receive (nlohmann sorts object keys), followed by the
+    device.listParameters output of every device (T-041: parameter values are not part of project.get). */
 std::string projectJson (CommandDispatcher& dispatcher)
 {
-    return call (dispatcher, "project.get").dump();
+    auto project = call (dispatcher, "project.get");
+    auto text = project.dump();
+    if (project.contains ("tracks"))
+        for (const auto& track : project.at ("tracks"))
+            for (const auto& device : track.at ("devices"))
+                text += "\n" + call (dispatcher, "device.listParameters", {{"deviceId", device.at ("id")}}).dump();
+    return text;
 }
 
 /** Test-only undoable commands. They mutate the Edit like real handlers would (through its
@@ -296,6 +303,17 @@ std::vector<UndoCase> undoCases()
           {"device.addInstrument", {{"trackId", "$track0"}}},
           {"device.setBypass", {{"deviceId", "$device0"}, {"bypassed", true}}}},
          false},
+        // T-041: device parameters (built-in synth level; VibeTestGain's gain, whose VST3 parameter id is JUCE's
+        // hash of "gainDb" and the same on every platform).
+        {"device.setParameter",
+         {{"deviceId", "$device0"}, {"parameterId", "level"}, {"value", -6}},
+         {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}},
+         true},
+        {"device.setParameter",
+         {{"deviceId", "$device0"}, {"parameterId", "894136413"}, {"normalized", 0.25}},
+         {{"track.create", {{"kind", "audio"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}}},
+         true},
         // T-016: transport (project state only; play/stop/setPosition are not undoable).
         {"transport.setTempo", {{"tempoBpm", 87.5}}, {}},
         {"transport.setTempo",

@@ -38,6 +38,7 @@ struct ProjectIds
 {
     std::string midiClip;
     std::string audioClip;
+    std::string device; // T-041: the MIDI track's built-in synth
 };
 
 /** A project with a MIDI track, a clip and a note, and an audio track with a clip (T-023), so every query has
@@ -64,7 +65,10 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
                                       {"filePath", wav.getFullPathName().toStdString()},
                                       {"start", 0}});
     vibe::test::pumpMessageLoop();
-    return {clip.at ("clip").at ("id").get<std::string>(), audioClip.at ("clip").at ("id").get<std::string>()};
+    const auto device = call (dispatcher, "device.addInstrument", json{{"trackId", track.at ("track").at ("id")}});
+    vibe::test::pumpMessageLoop();
+    return {clip.at ("clip").at ("id").get<std::string>(), audioClip.at ("clip").at ("id").get<std::string>(),
+            device.at ("device").at ("id").get<std::string>()};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
@@ -74,6 +78,10 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"clipId", ids.midiClip}};
     if (method == "clip.getPeaks")
         return json{{"clipId", ids.audioClip}, {"pointsPerBeat", 4}};
+    if (method == "device.listParameters")
+        return json{{"deviceId", ids.device}};
+    if (method == "device.getParameter")
+        return json{{"deviceId", ids.device}, {"parameterId", "level"}};
     return json::object();
 }
 } // namespace
@@ -82,8 +90,9 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
 {
     // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
-    const std::set<std::string> queries{"clip.getPeaks", "edit.getHistory", "mixer.getMeters", "notes.list",
-                                        "plugins.list",  "project.get",     "track.list",      "transport.get"};
+    const std::set<std::string> queries{
+        "clip.getPeaks", "device.getParameter", "device.listParameters", "edit.getHistory", "mixer.getMeters",
+        "notes.list",    "plugins.list",        "project.get",           "track.list",      "transport.get"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

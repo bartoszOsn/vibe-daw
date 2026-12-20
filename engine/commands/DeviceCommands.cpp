@@ -1,11 +1,14 @@
 #include "DeviceCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/DeviceParameters.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Tracks.h"
 #include "vibe/plugins/PluginCatalogue.h"
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -251,6 +254,91 @@ void registerSetBypass (CommandDispatcher& dispatcher)
             return schema::DeviceSetBypassResult{reported (*location.plugin)};
         });
 }
+/** The device's parameter as reported; invalid_params (params.parameterId) for an unknown id. */
+schema::DeviceParameter requireParameter (tracktion::Plugin& plugin, const std::string& parameterId)
+{
+    auto parameter = model::deviceParameter (plugin, parameterId);
+    if (!parameter)
+        throw invalidParam ("params.parameterId", "the device has no parameter \"" + parameterId +
+                                                      "\" (see device.listParameters); its parameters: " +
+                                                      model::deviceParameterIds (plugin));
+    return std::move (*parameter);
+}
+
+std::string number (double value)
+{
+    return juce::String (value).toStdString();
+}
+
+void registerListParameters (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceListParameters> (
+        [] (CommandContext& context, const schema::DeviceListParametersParams& params)
+        {
+            const auto location = requireDevice (context.requireProject().edit(), params.deviceId);
+            return schema::DeviceListParametersResult{params.deviceId, model::deviceParameters (*location.plugin)};
+        });
+}
+
+void registerGetParameter (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceGetParameter> (
+        [] (CommandContext& context, const schema::DeviceGetParameterParams& params)
+        {
+            const auto location = requireDevice (context.requireProject().edit(), params.deviceId);
+            return schema::DeviceGetParameterResult{requireParameter (*location.plugin, params.parameterId)};
+        });
+}
+
+void registerSetParameter (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceSetParameter> (
+        [] (CommandContext& context, const schema::DeviceSetParameterParams& params)
+        {
+            const auto location = requireDevice (context.requireProject().edit(), params.deviceId);
+            auto& plugin = *location.plugin;
+            const auto parameter = requireParameter (plugin, params.parameterId);
+
+            if (params.value_.has_value() == params.normalized.has_value())
+                throw invalidParam ("params.value", "give exactly one of value (plain value in the parameter's unit) "
+                                                    "or normalized (0..1)");
+
+            float normalized = 0.0f;
+            if (params.normalized)
+            {
+                const auto value = *params.normalized;
+                if (!std::isfinite (value) || value < 0.0 || value > 1.0)
+                    throw invalidParam ("params.normalized", "must be from 0 to 1 (got " + number (value) + ")");
+                normalized = static_cast<float> (value);
+            }
+            else
+            {
+                const auto value = *params.value_;
+                if (!parameter.value_ || !parameter.minValue || !parameter.maxValue)
+                    throw invalidParam ("params.value", "parameter \"" + parameter.name +
+                                                            "\" has no plain value (its display text is \"" +
+                                                            parameter.text + "\"); use normalized (0..1)");
+                const auto low = std::min (*parameter.minValue, *parameter.maxValue);
+                const auto high = std::max (*parameter.minValue, *parameter.maxValue);
+                if (!std::isfinite (value) || value < low || value > high)
+                    throw invalidParam ("params.value", "must be from " + number (low) + " to " + number (high) +
+                                                            (parameter.unit.empty() ? "" : " " + parameter.unit) +
+                                                            " (got " + number (value) + ")");
+                const auto converted = model::normalizedForPlainValue (plugin, params.parameterId, value);
+                if (!converted)
+                    throw invalidParam (
+                        "params.value",
+                        "parameter \"" + parameter.name + "\" cannot be set to the plain value " + number (value) +
+                            " exactly (the device does not show the converted value as " + number (value) +
+                            (parameter.unit.empty() ? "" : " " + parameter.unit) + "); use normalized (0..1)");
+                normalized = *converted;
+            }
+
+            if (!model::setDeviceParameter (plugin, params.parameterId, normalized))
+                throw std::runtime_error ("Parameter " + params.parameterId + " disappeared");
+            return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
+        });
+}
 } // namespace
 
 void registerDeviceCommands (CommandDispatcher& dispatcher)
@@ -260,5 +348,8 @@ void registerDeviceCommands (CommandDispatcher& dispatcher)
     registerRemove (dispatcher);
     registerMove (dispatcher);
     registerSetBypass (dispatcher);
+    registerListParameters (dispatcher);
+    registerGetParameter (dispatcher);
+    registerSetParameter (dispatcher);
 }
 } // namespace vibe::commands

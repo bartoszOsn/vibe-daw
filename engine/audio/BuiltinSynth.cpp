@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace vibe::audio
 {
@@ -29,6 +30,23 @@ double polyBlep (double t, double dt) noexcept
     return 0.0;
 }
 
+/** An AutomatableParameter with a unit label (Tracktion's base class reports none). */
+class LabelledParameter final : public tracktion::AutomatableParameter
+{
+public:
+    LabelledParameter (const juce::String& id, const juce::String& name, tracktion::AutomatableEditItem& owner,
+                       juce::NormalisableRange<float> range, juce::String unitLabel)
+        : AutomatableParameter (id, name, owner, range)
+        , label (std::move (unitLabel))
+    {
+    }
+
+    juce::String getLabel() override { return label; }
+
+private:
+    const juce::String label;
+};
+
 double noteToHz (int note) noexcept
 {
     return 440.0 * std::pow (2.0, (note - 69) / 12.0);
@@ -36,15 +54,58 @@ double noteToHz (int note) noexcept
 } // namespace
 
 const char* BuiltinSynthPlugin::xmlTypeName = "vibeSynth";
+const char* BuiltinSynthPlugin::levelParameterId = "level";
+
+const juce::Identifier& BuiltinSynthPlugin::levelDbProperty()
+{
+    static const juce::Identifier id ("vibeLevelDb");
+    return id;
+}
 
 BuiltinSynthPlugin::BuiltinSynthPlugin (tracktion::PluginCreationInfo info)
     : tracktion::Plugin (info)
 {
+    // Reference counted: the Ptr owns the parameter (as in Tracktion's Plugin::addParam).
+    levelParam = std::make_unique<LabelledParameter> (levelParameterId, "Level", *this,
+                                                      juce::NormalisableRange<float> (minLevelDb, maxLevelDb), "dB")
+                     .release();
+    levelParam->valueToStringFunction = [] (float value) { return juce::String (value, 1) + " dB"; };
+    levelParam->stringToValueFunction = [] (const juce::String& text)
+    { return text.retainCharacters ("0123456789.-+eE").getFloatValue(); };
+    addAutomatableParameter (levelParam);
+    // The property always exists (written without undo here): undoing the first change then restores the old
+    // value instead of removing the property, and the parameter's write-back of that value records nothing
+    // (recording during undo is not allowed).
+    if (!state.hasProperty (levelDbProperty()))
+        state.setProperty (levelDbProperty(), 0.0f, nullptr);
+    levelDb.referTo (state, levelDbProperty(), getUndoManager(), 0.0f);
+    levelParam->attachToCurrentValue (levelDb);
 }
 
 BuiltinSynthPlugin::~BuiltinSynthPlugin()
 {
     notifyListenersOfDeletion();
+    levelParam->detachFromCurrentValue();
+}
+
+void BuiltinSynthPlugin::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
+{
+    // Undo/redo and loading change the property, not the parameter: bring the parameter (which the audio thread
+    // reads) up to date. Setting the parameter writes the same value back, which records nothing.
+    if (tree == state && property == levelDbProperty())
+    {
+        levelDb.forceUpdateOfCachedValue();
+        levelParam->updateFromAttachedValue();
+    }
+    tracktion::Plugin::valueTreePropertyChanged (tree, property);
+}
+
+void BuiltinSynthPlugin::restorePluginStateFromValueTree (const juce::ValueTree& source)
+{
+    // Explicit 0 dB default: copyPropertiesToCachedValues would resetToDefault() a missing property, removing it
+    // from the state, but the property must always exist (see the constructor).
+    levelDb = static_cast<float> (source.getProperty (levelDbProperty(), 0.0f));
+    levelParam->updateFromAttachedValue();
 }
 
 void BuiltinSynthPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
@@ -88,6 +149,9 @@ void BuiltinSynthPlugin::prepare (double newSampleRate) noexcept
     filterA1 = 1.0 / (1.0 + g * (g + k));
     filterA2 = g * filterA1;
     filterA3 = g * filterA2;
+
+    levelGain.reset (currentRate, levelSmoothingSeconds);
+    levelGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (levelParam->getCurrentValue()));
 }
 
 void BuiltinSynthPlugin::startNote (int note, float velocity) noexcept
@@ -267,5 +331,36 @@ void BuiltinSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext& co
     }
 
     render (buffer, start + done, numSamples - done);
+    applyLevel (buffer, start, numSamples);
+}
+
+void BuiltinSynthPlugin::applyLevel (juce::AudioBuffer<float>& buffer, int startSample, int numSamples) noexcept
+{
+    const auto target = juce::Decibels::decibelsToGain (levelParam->getCurrentValue());
+    levelGain.setTargetValue (target);
+    const auto numChannels = buffer.getNumChannels();
+
+    if (!levelGain.isSmoothing())
+    {
+        // 0 dB is exactly unity: leave the buffer untouched (bit-exact renders at the default level).
+        if (!juce::exactlyEqual (target, 1.0f))
+            for (int channel = 0; channel < numChannels; ++channel)
+                buffer.applyGain (channel, startSample, numSamples, target);
+        return;
+    }
+
+    // Every channel follows the same ramp: run a copy of the smoother per channel, then keep the advanced copy.
+    auto ramp = levelGain;
+    for (int channel = 0; channel < numChannels; ++channel)
+    {
+        ramp = levelGain;
+        auto* samples = buffer.getWritePointer (channel, startSample);
+        for (int i = 0; i < numSamples; ++i)
+            samples[i] *= ramp.getNextValue();
+    }
+    if (numChannels > 0)
+        levelGain = ramp;
+    else
+        levelGain.skip (numSamples);
 }
 } // namespace vibe::audio

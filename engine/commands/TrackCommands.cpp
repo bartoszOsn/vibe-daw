@@ -1,6 +1,7 @@
 #include "TrackCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Tracks.h"
 
@@ -85,6 +86,11 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
             auto& edit = context.requireProject().edit();
             rejectMaster (params.trackId, "the master cannot be deleted");
             const tracktion::AudioTrack::Ptr track = &requireTrack (edit, params.trackId); // alive until done
+            // ADR-063: a hosted plugin's tree may hold older state than the plugin (state chunks are written only
+            // on flushes). Store the current state outside undo first, so undoing the deletion brings the plugins
+            // back as they are now.
+            for (auto* plugin : track->pluginList)
+                model::storePluginStateOutsideUndo (*plugin);
             edit.deleteTrack (track.get());
             return schema::TrackDeleteResult{params.trackId};
         });

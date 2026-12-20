@@ -1,0 +1,353 @@
+#include "vibe/model/DeviceParameters.h"
+
+#include "vibe/model/Devices.h"
+
+// Tracktion declares ExternalAutomatableParameter (a hosted plugin's parameter) only in its plugins translation
+// unit; this header-only class is needed to map a parameter to the hosted plugin's own parameter (its index).
+#include <tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+namespace vibe::model
+{
+namespace
+{
+juce::String toJuce (std::string_view text)
+{
+    return juce::String::fromUTF8 (text.data(), static_cast<int> (text.size()));
+}
+
+/** A reported parameter: Tracktion's parameter and, for a hosted plugin, the plugin's own parameter. */
+struct ParameterRef
+{
+    tracktion::AutomatableParameter* parameter = nullptr;
+    juce::AudioProcessorParameter* hosted = nullptr; ///< VST3 only
+};
+
+std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
+{
+    std::vector<ParameterRef> result;
+    auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
+    juce::AudioPluginInstance* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
+
+    for (auto* parameter : plugin.getAutomatableParameters())
+    {
+        if (external == nullptr)
+        {
+            result.push_back (ParameterRef{parameter, nullptr});
+            continue;
+        }
+
+        // Hosted plugins: only the plugin's own parameters, not Tracktion's host-side dry/wet.
+        auto* hostedParameter = dynamic_cast<tracktion::ExternalAutomatableParameter*> (parameter);
+        if (hostedParameter == nullptr || instance == nullptr)
+            continue;
+        const auto& parameters = instance->getParameters();
+        const auto index = hostedParameter->getParameterIndex();
+        if (index < 0 || index >= parameters.size())
+            continue;
+        // The plugin's own bypass switch is not reported: device.setBypass bypasses devices.
+        auto* hosted = parameters.getUnchecked (index);
+        if (hosted == instance->getBypassParameter())
+            continue;
+        result.push_back (ParameterRef{parameter, hosted});
+    }
+    return result;
+}
+
+std::string idOf (const ParameterRef& ref)
+{
+    if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (ref.hosted))
+        if (const auto id = hosted->getParameterID(); id.isNotEmpty())
+            return id.toStdString();
+    return ref.parameter->paramID.toStdString();
+}
+
+std::optional<ParameterRef> findParameter (tracktion::Plugin& plugin, std::string_view parameterId)
+{
+    for (const auto& ref : reportedParameters (plugin))
+        if (idOf (ref) == parameterId)
+            return ref;
+    return std::nullopt;
+}
+
+std::optional<detail::PlainValues> plainValuesOf (const ParameterRef& ref)
+{
+    if (ref.hosted == nullptr)
+    {
+        const auto& range = ref.parameter->valueRange;
+        return detail::PlainValues{ref.parameter->getCurrentValue(), range.start, range.end, {}};
+    }
+    return detail::hostedPlainValues (*ref.hosted);
+}
+
+float normalizedOf (const ParameterRef& ref)
+{
+    const auto value = ref.hosted != nullptr ? ref.hosted->getValue() : ref.parameter->getCurrentNormalisedValue();
+    return std::clamp (value, 0.0f, 1.0f);
+}
+
+schema::DeviceParameter toSchema (const ParameterRef& ref)
+{
+    auto& parameter = *ref.parameter;
+    schema::DeviceParameter result;
+    result.id = idOf (ref);
+    result.name = parameter.getParameterName().toStdString();
+    result.normalized = normalizedOf (ref);
+
+    if (ref.hosted != nullptr)
+    {
+        result.text = ref.hosted->getText (ref.hosted->getValue(), 1024).toStdString();
+        result.unit = ref.hosted->getLabel().toStdString();
+        result.defaultNormalized = std::clamp (ref.hosted->getDefaultValue(), 0.0f, 1.0f);
+        if (ref.hosted->isDiscrete())
+            result.steps = ref.hosted->getNumSteps();
+    }
+    else
+    {
+        result.text = parameter.getCurrentValueAsString().toStdString();
+        result.unit = parameter.getLabel().toStdString();
+        if (const auto defaultValue = parameter.getDefaultValue())
+            result.defaultNormalized = std::clamp (parameter.valueRange.convertTo0to1 (*defaultValue), 0.0f, 1.0f);
+        if (parameter.isDiscrete())
+            result.steps = parameter.getNumberOfStates();
+    }
+
+    if (const auto plain = plainValuesOf (ref))
+    {
+        result.value_ = plain->value;
+        result.minValue = plain->min;
+        result.maxValue = plain->max;
+    }
+    return result;
+}
+
+/** Applies a normalized value to a parameter of a hosted plugin, found by ids (see ParameterChangeAction). */
+void applyHostedValue (tracktion::Edit& edit, const juce::String& deviceId, const std::string& parameterId,
+                       float normalized)
+{
+    const auto location = findDevice (edit, deviceId.toStdString());
+    if (!location)
+        return;
+    if (const auto ref = findParameter (*location->plugin, parameterId))
+        ref->parameter->setParameter (normalized, juce::sendNotificationSync); // hosted range is 0..1
+}
+
+/**
+    Undo action of a VST3 parameter change (see DeviceParameters.h). Tracktion records nothing for a hosted
+    parameter, so this action sets the value on the live plugin; it looks the plugin and parameter up by id each
+    time, so it still works after the plugin was recreated (e.g. by undoing device.remove).
+*/
+class ParameterChangeAction final : public juce::UndoableAction
+{
+public:
+    ParameterChangeAction (tracktion::Edit& editToUse, juce::String device, std::string parameter, float before,
+                           float after)
+        : edit (editToUse)
+        , deviceId (std::move (device))
+        , parameterId (std::move (parameter))
+        , oldValue (before)
+        , newValue (after)
+    {
+    }
+
+    bool perform() override
+    {
+        applyHostedValue (edit, deviceId, parameterId, newValue);
+        return true;
+    }
+
+    bool undo() override
+    {
+        applyHostedValue (edit, deviceId, parameterId, oldValue);
+        return true;
+    }
+
+    int getSizeInUnits() override { return static_cast<int> (sizeof (*this) + parameterId.size()); }
+
+    // JUCE only offers actions of the same transaction for coalescing: one command call or one edit.batch.
+    juce::UndoableAction* createCoalescedAction (juce::UndoableAction* nextAction) override
+    {
+        if (auto* next = dynamic_cast<ParameterChangeAction*> (nextAction);
+            next != nullptr && &next->edit == &edit && next->deviceId == deviceId && next->parameterId == parameterId)
+            // The UndoManager takes ownership of the returned action.
+            return std::make_unique<ParameterChangeAction> (edit, deviceId, parameterId, oldValue, next->newValue)
+                .release();
+        return nullptr;
+    }
+
+private:
+    tracktion::Edit& edit;
+    const juce::String deviceId;
+    const std::string parameterId;
+    const float oldValue;
+    const float newValue;
+};
+} // namespace
+
+std::vector<schema::DeviceParameter> deviceParameters (tracktion::Plugin& plugin)
+{
+    std::vector<schema::DeviceParameter> result;
+    for (const auto& ref : reportedParameters (plugin))
+        result.push_back (toSchema (ref));
+    return result;
+}
+
+std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugin, std::string_view parameterId)
+{
+    if (const auto ref = findParameter (plugin, parameterId))
+        return toSchema (*ref);
+    return std::nullopt;
+}
+
+std::string deviceParameterIds (tracktion::Plugin& plugin)
+{
+    std::string ids;
+    for (const auto& ref : reportedParameters (plugin))
+    {
+        if (!ids.empty())
+            ids += ", ";
+        ids += "\"" + idOf (ref) + "\" (" + ref.parameter->getParameterName().toStdString() + ")";
+    }
+    return ids.empty() ? "none" : ids;
+}
+
+std::optional<float> normalizedForPlainValue (tracktion::Plugin& plugin, std::string_view parameterId,
+                                              double plainValue)
+{
+    const auto ref = findParameter (plugin, parameterId);
+    if (!ref)
+        return std::nullopt;
+    if (ref->hosted == nullptr)
+        return std::clamp (ref->parameter->valueRange.convertTo0to1 (static_cast<float> (plainValue)), 0.0f, 1.0f);
+    return detail::hostedNormalizedForPlainValue (*ref->hosted, plainValue);
+}
+
+bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized)
+{
+    const auto ref = findParameter (plugin, parameterId);
+    if (!ref)
+        return false;
+    normalized = std::clamp (normalized, 0.0f, 1.0f);
+    auto& parameter = *ref->parameter;
+
+    if (ref->hosted == nullptr)
+    {
+        // Attached to a state property with the Edit's UndoManager (e.g. BuiltinSynthPlugin): the property change
+        // is the undo action.
+        const auto plain = parameter.valueRange.convertFrom0to1 (normalized);
+        if (!juce::exactlyEqual (parameter.getCurrentValue(), plain))
+            parameter.setParameter (plain, juce::sendNotificationSync);
+        return true;
+    }
+
+    const auto before = ref->hosted->getValue();
+    if (juce::exactlyEqual (before, normalized))
+        return true;
+    auto& edit = plugin.edit;
+    // The UndoManager takes ownership and performs the action.
+    edit.getUndoManager().perform (std::make_unique<ParameterChangeAction> (
+                                       edit, plugin.itemID.toString(), std::string (parameterId), before, normalized)
+                                       .release());
+    return true;
+}
+
+namespace detail
+{
+std::optional<DisplayNumber> parseDisplayNumber (const juce::String& displayText)
+{
+    const auto text = displayText.trim();
+    auto p = text.getCharPointer();
+    const auto start = p;
+    if (*p == '-' || *p == '+')
+        ++p;
+    int digits = 0;
+    int decimals = 0;
+    while (p.isDigit())
+        ++p, ++digits;
+    if (*p == '.')
+    {
+        ++p;
+        while (p.isDigit())
+            ++p, ++digits, ++decimals;
+    }
+    if (digits == 0)
+        return std::nullopt;
+    const auto numberLength = static_cast<int> (p - start);
+
+    for (auto rest = p; !rest.isEmpty(); ++rest)
+    {
+        const auto c = *rest;
+        if (!(juce::CharacterFunctions::isLetter (c) || juce::CharacterFunctions::isWhitespace (c) || c == '%' ||
+              c == 0xb0 /* degree sign */))
+            return std::nullopt;
+    }
+
+    const auto value = text.substring (0, numberLength).getDoubleValue();
+    if (!std::isfinite (value))
+        return std::nullopt;
+    return DisplayNumber{value, text.substring (numberLength).trim(), decimals};
+}
+
+namespace
+{
+std::optional<DisplayNumber> displayed (const juce::AudioProcessorParameter& parameter, float normalized)
+{
+    return parseDisplayNumber (parameter.getText (normalized, 1024));
+}
+
+/** A plain value as text for a plugin's parser: fixed-point, no exponent, no trailing zeros ("-6", "0.25"). */
+juce::String plainText (double value)
+{
+    auto text = juce::String (value, 6);
+    if (text.containsChar ('.'))
+        text = text.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+    return text == "-0" ? juce::String ("0") : text;
+}
+} // namespace
+
+std::optional<PlainValues> hostedPlainValues (const juce::AudioProcessorParameter& parameter)
+{
+    const auto min = displayed (parameter, 0.0f);
+    const auto max = displayed (parameter, 1.0f);
+    const auto value = displayed (parameter, parameter.getValue());
+    if (!min || !max || !value)
+        return std::nullopt;
+    // One unit over the whole range: "50 Hz" .. "15.0 kHz" has no linear plain value in one unit.
+    if (min->unit != max->unit || min->unit != value->unit)
+        return std::nullopt;
+    if (const auto label = parameter.getLabel().trim();
+        label.isNotEmpty() && min->unit.isNotEmpty() && min->unit != label)
+        return std::nullopt;
+    if (juce::exactlyEqual (min->number, max->number))
+        return std::nullopt;
+    return PlainValues{value->number, min->number, max->number, min->unit};
+}
+
+std::optional<float> hostedNormalizedForPlainValue (const juce::AudioProcessorParameter& parameter, double plainValue)
+{
+    const auto plain = hostedPlainValues (parameter);
+    if (!plain || !std::isfinite (plainValue))
+        return std::nullopt;
+    const auto converted = parameter.getValueForText (plainText (plainValue));
+    if (!std::isfinite (converted))
+        return std::nullopt;
+    const auto normalized = std::clamp (converted, 0.0f, 1.0f);
+
+    // Check the conversion: the plugin must display the converted value as the requested one, in the same unit.
+    // This rejects parsers that read the number in another unit, fail to a default or do not exist (return 0).
+    const auto shown = displayed (parameter, normalized);
+    if (!shown || shown->unit != plain->unit)
+        return std::nullopt;
+    auto tolerance = 0.5 * std::pow (10.0, -shown->decimals);
+    if (parameter.isDiscrete() && parameter.getNumSteps() > 1)
+        tolerance = std::max (tolerance, std::abs (plain->max - plain->min) / (parameter.getNumSteps() - 1) / 2.0);
+    tolerance += 1e-9 * std::max (1.0, std::abs (plainValue)); // float rounding
+    if (std::abs (shown->number - plainValue) > tolerance)
+        return std::nullopt;
+    return normalized;
+}
+} // namespace detail
+} // namespace vibe::model

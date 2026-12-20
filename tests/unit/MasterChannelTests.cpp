@@ -290,6 +290,45 @@ TEST_CASE ("T-049 AC2 VibeTestGain on the master at -12 dB lowers the render by 
     checkPeakChange (before, f.render ("gain-restored"), -12.0);
 }
 
+TEST_CASE ("T-041 the master's devices accept parameters (VibeTestGain on the master via device.setParameter)",
+           "[master][render][devices][parameters][vst3]")
+{
+    Fixture f (2, 0.25f, true);
+    const auto before = f.render ("before-parameter");
+    REQUIRE (peakOf (before, 0) > 0.1f);
+
+    const auto gainId = call (f.dispatcher, "device.addEffect", {{"trackId", "master"}, {"pluginId", f.testGain}})
+                            .at ("device")
+                            .at ("id")
+                            .get<std::string>();
+    std::string parameterId;
+    const auto parameters = call (f.dispatcher, "device.listParameters", {{"deviceId", gainId}}).at ("parameters");
+    for (const auto& parameter : parameters)
+        if (parameter.at ("name") == "Gain")
+            parameterId = parameter.at ("id").get<std::string>();
+    INFO ("parameters " << parameters.dump());
+    REQUIRE_FALSE (parameterId.empty());
+
+    const auto stepsBefore = f.undoSteps();
+    const auto changed = call (f.dispatcher, "device.setParameter",
+                               {{"deviceId", gainId}, {"parameterId", parameterId}, {"value", -12.0}})
+                             .at ("parameter");
+    CHECK (is (changed.at ("value"), -12.0));
+    CHECK (f.undoSteps() == stepsBefore + 1);
+    const auto got = call (f.dispatcher, "device.getParameter", {{"deviceId", gainId}, {"parameterId", parameterId}})
+                         .at ("parameter");
+    CHECK (got == changed);
+    checkPeakChange (before, f.render ("parameter-minus12"), -12.0);
+
+    // Undo restores 0 dB: the mix as before.
+    call (f.dispatcher, "edit.undo");
+    CHECK (is (call (f.dispatcher, "device.getParameter", {{"deviceId", gainId}, {"parameterId", parameterId}})
+                   .at ("parameter")
+                   .at ("value"),
+               0.0));
+    CHECK (maxDifference (f.render ("parameter-undone"), before) < 1.0e-6f);
+}
+
 TEST_CASE ("T-049 master devices: order, move, master pan fader stays last, instruments refused",
            "[master][devices][vst3]")
 {

@@ -34,6 +34,18 @@ describe("tool name mapping", () => {
     );
   });
 
+  it("exposes the T-041 device parameter commands as tools", () => {
+    const names = buildTools().map((t) => t.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["list_parameters_device", "get_parameter_device", "set_parameter_device"]),
+    );
+    // set_parameter_device takes the same names as the reported DeviceParameter: value (plain) and normalized.
+    const setTool = buildTools().find((t) => t.name === "set_parameter_device");
+    const properties = setTool?.inputSchema.properties as Record<string, { description: string } | undefined>;
+    expect(properties.value?.description).toContain("DeviceParameter.value");
+    expect(properties.normalized?.description).toContain("DeviceParameter.normalized");
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);

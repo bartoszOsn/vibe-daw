@@ -160,6 +160,8 @@ target_compile_definitions(vibe-tests PRIVATE VIBE_ENGINE_EXE="$<TARGET_FILE:vib
 target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)
 # T-049: the master channel (volume, pan, device chain; trackId "master").
 target_sources(vibe-tests PRIVATE unit/MasterChannelTests.cpp)
+# T-041: device parameters (built-in synth and test VST3 plugins).
+target_sources(vibe-tests PRIVATE unit/DeviceParameterTests.cpp)
 
 # T-039 AC1-AC3 against a real `vibe-engine --headless` process (crash isolation, restart with --settings-dir).
 # On Linux also: a scanner child stuck in a hanging plugin (VibeTestHang) does not outlive a killed engine.

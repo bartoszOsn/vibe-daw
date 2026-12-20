@@ -248,8 +248,9 @@ void addC4Clip (Fixture& f)
     pumpMessageLoop();
 }
 
-/** Sets VibeTestGain's `gainDb` parameter directly on the hosted plugin: there is no device parameter command
-    before T-041 (device.setParameter). The range is -60..+12 dB, linear, so -6 dB is 0.75 normalised. */
+/** Sets VibeTestGain's `gainDb` parameter directly on the hosted plugin, outside the command layer (as a change in
+    the plugin's own UI would; device.setParameter is T-041). The range is -60..+12 dB, linear, so -6 dB is 0.75
+    normalised. */
 void setTestGainMinus6Db (Fixture& f, const std::string& deviceId)
 {
     const auto location = vibe::model::findDevice (f.edit(), deviceId);

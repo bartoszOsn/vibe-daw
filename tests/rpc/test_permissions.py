@@ -90,13 +90,24 @@ class PermissionTests(unittest.TestCase):
             full, "clip.importAudio", {"trackId": audio["track"]["id"], "filePath": self.write_wav(), "start": 0}
         )
         self.drain_changed(full)
-        return {"trackId": track["track"]["id"], "clipId": clip["clip"]["id"], "audioClipId": audio_clip["clip"]["id"]}
+        device = self.result(full, "device.addInstrument", {"trackId": track["track"]["id"]})  # T-041
+        self.drain_changed(full)
+        return {
+            "trackId": track["track"]["id"],
+            "clipId": clip["clip"]["id"],
+            "audioClipId": audio_clip["clip"]["id"],
+            "deviceId": device["device"]["id"],
+        }
 
     def query_params(self, method: str, ids: dict) -> dict:
         if method == "notes.list":
             return {"clipId": ids["clipId"]}
         if method == "clip.getPeaks":
             return {"clipId": ids["audioClipId"], "pointsPerBeat": 4}
+        if method == "device.listParameters":
+            return {"deviceId": ids["deviceId"]}
+        if method == "device.getParameter":
+            return {"deviceId": ids["deviceId"], "parameterId": "level"}
         return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:

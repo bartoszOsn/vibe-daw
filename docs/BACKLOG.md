@@ -559,15 +559,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Adding an effect id as instrument, or an unknown id, returns `invalid_params` (Catch2)
 
 ### T-041: Device parameters
-- Status: in_progress
+- Status: done
 - Depends: T-040
 - Attempts: 0/3
 - Milestone: M2
 - Description: Commands `device.listParameters` (id, name, normalized value, display text, range, unit), `device.getParameter`, `device.setParameter` (normalized 0–1 or a plain value in the parameter's unit). `setParameter` undoable; consecutive changes of one parameter coalesce into one undo step within one command call only. Follow ADR-063: parameter changes from plugin UIs are persisted at save time without undo actions; store plugin state outside undo before any plugin removal (incl. `track.delete`).
 - Acceptance:
-  - [ ] AC1: Setting `VibeTestGain.gainDb` to -6 lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
-  - [ ] AC2: `listParameters` for a built-in synth and for `VibeTestSynth` returns ≥ 1 parameter with name, value and display text (Catch2)
-  - [ ] AC3: `setParameter` is undoable; an out-of-range value returns `invalid_params` (Catch2)
+  - [x] AC1: Setting `VibeTestGain.gainDb` to -6 lowers the rendered peak by 6.0 ± 0.1 dB (Catch2 on render)
+  - [x] AC2: `listParameters` for a built-in synth and for `VibeTestSynth` returns ≥ 1 parameter with name, value and display text (Catch2)
+  - [x] AC3: `setParameter` is undoable; an out-of-range value returns `invalid_params` (Catch2)
 
 ### T-042: Plugin state persistence and presets
 - Status: todo
