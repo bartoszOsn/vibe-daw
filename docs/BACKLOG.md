@@ -502,22 +502,22 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A window title with non-ASCII characters (e.g. "Piosenka żółw — Vibe DAW") reaches the native window unchanged (Catch2 on the payload decoding helper)
 
 ### T-097: Flaky JUCE thread-stop assertion at test shutdown on Windows
-- Status: in_progress
+- Status: done
 - Depends: T-017
 - Attempts: 0/3
 - Milestone: M2
 - Description: Windows CI run 50591124669 (develop fa3526c) failed two unrelated Catch2 tests ("T-040 AC1 device.addInstrument accepts any instrument ..." and "T-015 AC1 notes.remove removes notes by id") with `JUCE Assertion failure in threads/juce_Thread.cpp:265` during engine teardown (after "Cleaning up temp files.."), followed by "Detected memory leaks!". ADR-042 already stops Tracktion's job pool explicitly; some other thread (candidates: MIDI device scanning/"Updating MIDI I/O devices", plugin scanning, audio device, VST3 hosting threads) still misses its stop timeout under load. Find which thread, make engine shutdown deterministic, and keep the assertion-as-failure policy.
 - Acceptance:
-  - [ ] AC1: Root cause identified and documented in the report (which thread, why it misses the timeout)
-  - [ ] AC2: Three consecutive Windows CI runs of the full ctest suite on develop show no `juce_Thread.cpp` assertion (Actions run URLs)
-  - [ ] AC3: A Linux test that tears down an engine while the suspected thread is busy passes 50 runs in a row (Catch2, `--repeat` or loop)
+  - [x] AC1: Root cause identified and documented in the report (which thread, why it misses the timeout)
+  - [x] AC2: Three consecutive Windows CI runs of the full ctest suite on develop show no `juce_Thread.cpp` assertion (Actions run URLs)
+  - [x] AC3: A Linux test that tears down an engine while the suspected thread is busy passes 50 runs in a row (Catch2, `--repeat` or loop)
 
 ### T-098: Windows test engine priority and remaining 2 s Tracktion threads
 - Status: todo
 - Depends: T-097
 - Attempts: 0/3
 - Milestone: M2
-- Description: Follow-up of T-097 (ADR-042 update). (1) On Windows `Thread::startRealtimeThread` (used by the null audio device) calls `Process::setPriority(RealtimePriority)`, moving whole test processes into the realtime priority class, which can starve low-priority threads of parallel ctest processes. In tests/headless, start the null device thread without raising the process priority class (e.g. `Priority::highest` on Windows) and record the decision; keep real-device playback unchanged unless measured. (2) Tracktion's private "Preview Buffer" (`AudioFileCache` background reader) and "Audio file decompressing" (`BufferedAudioFileManager`) TimeSliceThreads also stop with a 2 s kill; find whether any path (e.g. FLAC clips) starts them and stop them deterministically before engine destruction (Tracktion patch or public API) if so.
+- Description: Follow-up of T-097 (ADR-042 update). (1) On Windows `Thread::startRealtimeThread` (used by the null audio device) calls `Process::setPriority(RealtimePriority)`, moving whole test processes into the realtime priority class, which can starve low-priority threads of parallel ctest processes. In tests/headless, start the null device thread without raising the process priority class (e.g. `Priority::highest` on Windows) and record the decision; keep real-device playback unchanged unless measured. (2) Tracktion's private "Preview Buffer" (`AudioFileCache` background reader) and "Audio file decompressing" (`BufferedAudioFileManager`) TimeSliceThreads also stop with a 2 s kill; find whether any path (e.g. FLAC clips) starts them and stop them deterministically before engine destruction (Tracktion patch or public API) if so. (3) Strengthen the T-097 AC3 test: block the thumbnail client until a timestamp taken at the start of teardown + 2600 ms, so it cannot pass without the fix on a slow machine.
 - Acceptance:
   - [ ] AC1: On Windows the test process priority class stays NORMAL after the null device starts (Catch2, `GetPriorityClass`)
   - [ ] AC2: A test playing a FLAC clip and tearing down the engine under a busy background thread passes 50 runs on Linux without a `juce_Thread.cpp` assertion, or the report shows these threads are never started (Catch2/report)
