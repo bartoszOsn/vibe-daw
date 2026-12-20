@@ -780,7 +780,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: The uploaded Windows artifact contains the bundle at the expected path (Actions artifact listing in the report)
 
 ### T-101: Live audible feedback while dragging level controls
-- Status: todo
+- Status: in_progress
 - Depends: T-055, T-054, T-056
 - Attempts: 0/3
 - Milestone: M2
