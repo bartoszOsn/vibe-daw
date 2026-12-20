@@ -52,6 +52,15 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
         return defaults;
     }
 
+    // The master's device chain (T-049) may hold as many plugins as a track's (devices + fader; Tracktion's
+    // default master limit is 4).
+    tracktion::EditLimits getEditLimits() override
+    {
+        auto limits = tracktion::EngineBehaviour::getEditLimits();
+        limits.maxNumMasterPlugins = limits.maxPluginsOnTrack;
+        return limits;
+    }
+
     /** The master output meter of this engine (T-050); see masterOutputMeter(). */
     const std::shared_ptr<audio::LevelMeter> masterMeter = std::make_shared<audio::LevelMeter>();
 

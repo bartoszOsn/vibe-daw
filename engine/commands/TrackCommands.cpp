@@ -1,6 +1,7 @@
 #include "TrackCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Master.h"
 #include "vibe/model/Tracks.h"
 
 #include <cstdint>
@@ -29,6 +30,13 @@ tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& t
 
     throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
                           nlohmann::json{{"trackId", trackId}});
+}
+
+/** invalid_params for trackId "master": the master is not an arrangement track (T-049). */
+void rejectMaster (const std::string& trackId, const std::string& reason)
+{
+    if (model::isMasterId (trackId))
+        throw invalidParam ("params.trackId", reason);
 }
 
 juce::String requireValidName (const std::string& name, const std::string& path)
@@ -75,6 +83,7 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::TrackDeleteParams& params)
         {
             auto& edit = context.requireProject().edit();
+            rejectMaster (params.trackId, "the master cannot be deleted");
             const tracktion::AudioTrack::Ptr track = &requireTrack (edit, params.trackId); // alive until done
             edit.deleteTrack (track.get());
             return schema::TrackDeleteResult{params.trackId};
@@ -83,6 +92,7 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
     dispatcher.registerHandler<sc::TrackRename> (
         [] (CommandContext& context, const schema::TrackRenameParams& params)
         {
+            rejectMaster (params.trackId, "the master cannot be renamed");
             const auto name = requireValidName (params.name, "params.name");
             auto& edit = context.requireProject().edit();
             auto& track = requireTrack (edit, params.trackId);
@@ -98,6 +108,7 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::TrackMoveParams& params)
         {
             auto& edit = context.requireProject().edit();
+            rejectMaster (params.trackId, "the master cannot be moved (it is not in the track list)");
             auto& track = requireTrack (edit, params.trackId);
             const auto trackCount = model::arrangementTracks (edit).size();
             model::moveTrack (edit, track, requireIndex (params.index, trackCount - 1, "params.index"));

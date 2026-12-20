@@ -23,7 +23,7 @@
         "type": "string"
       },
       "trackId": {
-        "description": "Id of the track the device was on.",
+        "description": "Id of the track the device was on (\"master\" for a master device).",
         "type": "string"
       }
     },

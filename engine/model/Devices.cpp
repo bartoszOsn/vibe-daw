@@ -2,6 +2,7 @@
 
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/TrackFader.h"
+#include "vibe/model/Master.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Tracks.h"
 
@@ -121,22 +122,32 @@ std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin)
     return device;
 }
 
-std::vector<tracktion::Plugin*> devicePlugins (tracktion::AudioTrack& track)
+std::vector<tracktion::Plugin*> devicePlugins (tracktion::PluginList& plugins)
 {
     std::vector<tracktion::Plugin*> result;
-    for (auto* plugin : track.pluginList)
+    for (auto* plugin : plugins)
         if (isDevice (*plugin))
             result.push_back (plugin);
     return result;
 }
 
-std::vector<schema::Device> deviceList (tracktion::AudioTrack& track)
+std::vector<tracktion::Plugin*> devicePlugins (tracktion::AudioTrack& track)
+{
+    return devicePlugins (track.pluginList);
+}
+
+std::vector<schema::Device> deviceList (tracktion::PluginList& plugins)
 {
     std::vector<schema::Device> result;
-    for (auto* plugin : devicePlugins (track))
+    for (auto* plugin : devicePlugins (plugins))
         if (auto device = toSchemaDevice (*plugin))
             result.push_back (std::move (*device));
     return result;
+}
+
+std::vector<schema::Device> deviceList (tracktion::AudioTrack& track)
+{
+    return deviceList (track.pluginList);
 }
 
 bool isInstrumentDevice (tracktion::Plugin& plugin)
@@ -161,14 +172,20 @@ std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_vie
     const auto wanted = juce::String::fromUTF8 (deviceId.data(), static_cast<int> (deviceId.size()));
     if (wanted.isEmpty())
         return std::nullopt;
-    for (auto* track : arrangementTracks (edit))
+    const auto search = [&wanted] (tracktion::PluginList& plugins, tracktion::AudioTrack* track,
+                                   std::string trackId) -> std::optional<DeviceLocation>
     {
-        const auto devices = devicePlugins (*track);
+        const auto devices = devicePlugins (plugins);
         for (std::size_t i = 0; i < devices.size(); ++i)
             if (devices[i]->itemID.toString() == wanted)
-                return DeviceLocation{track, devices[i], static_cast<int> (i)};
-    }
-    return std::nullopt;
+                return DeviceLocation{track, devices[i], static_cast<int> (i), &plugins, std::move (trackId)};
+        return std::nullopt;
+    };
+
+    for (auto* track : arrangementTracks (edit))
+        if (auto found = search (track->pluginList, track, track->itemID.toString().toStdString()))
+            return found;
+    return search (edit.getMasterPluginList(), nullptr, std::string (masterId));
 }
 
 tracktion::Plugin::Ptr createBuiltinDevice (tracktion::Edit& edit, const BuiltinDeviceType& type)
@@ -221,20 +238,20 @@ void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin)
         external->state.removeProperty (tracktion::IDs::layout, nullptr);
 }
 
-void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
+void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
 {
     // Plugin-list index: in front of the device currently at deviceIndex, or in front of the fader (always last,
-    // ADR-057) when appending; at the end if the track has no fader yet (it is appended after it later).
-    const auto devices = devicePlugins (track);
+    // ADR-057) when appending; at the end if the list has no fader yet (it is appended after it later).
+    const auto devices = devicePlugins (plugins);
     int listIndex = -1;
     if (deviceIndex >= 0 && deviceIndex < static_cast<int> (devices.size()))
-        listIndex = track.pluginList.indexOf (devices[static_cast<std::size_t> (deviceIndex)]);
-    else if (auto* fader = findFader (track))
-        listIndex = track.pluginList.indexOf (fader);
+        listIndex = plugins.indexOf (devices[static_cast<std::size_t> (deviceIndex)]);
+    else if (auto* fader = findFader (plugins))
+        listIndex = plugins.indexOf (fader);
 
-    track.pluginList.insertPlugin (plugin, listIndex, nullptr);
-    if (track.pluginList.indexOf (plugin.get()) < 0)
-        throw std::runtime_error ("Tracktion did not add the plugin to the track (plugin limit reached?)");
+    plugins.insertPlugin (plugin, listIndex, nullptr);
+    if (plugins.indexOf (plugin.get()) < 0)
+        throw std::runtime_error ("Tracktion did not add the plugin to the device chain (plugin limit reached?)");
 
     // ExternalPlugin::flushPluginStateToValueTree() writes the plugin's description, state chunk and bus layout
     // through the Edit's UndoManager. Write them now, as part of the command's undo step, so that undo + redo
@@ -242,6 +259,11 @@ void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& p
     // actions, see saveProject.)
     if (vst3PluginOf (*plugin) != nullptr)
         plugin->flushPluginStateToValueTree();
+}
+
+void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
+{
+    insertDevice (track.pluginList, plugin, deviceIndex);
 }
 
 void storePluginStateOutsideUndo (tracktion::Plugin& plugin)
@@ -280,9 +302,9 @@ void removeDevice (tracktion::Plugin& plugin)
     plugin.removeFromParent();
 }
 
-void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int deviceIndex)
+void moveDevice (tracktion::PluginList& plugins, tracktion::Plugin& plugin, int deviceIndex)
 {
-    const auto devices = devicePlugins (track);
+    const auto devices = devicePlugins (plugins);
     jassert (deviceIndex >= 0 && deviceIndex < static_cast<int> (devices.size()));
     auto* target = devices[static_cast<std::size_t> (deviceIndex)];
     if (target == &plugin)
@@ -292,7 +314,13 @@ void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int de
     // moving up and just after it when moving down: exactly device position deviceIndex either way.
     // Project's PluginOrderWatcher rebuilds the playback graph (Tracktion ignores child order changes).
     auto parent = plugin.state.getParent();
-    parent.moveChild (parent.indexOf (plugin.state), parent.indexOf (target->state), &track.edit.getUndoManager());
+    parent.moveChild (parent.indexOf (plugin.state), parent.indexOf (target->state),
+                      &plugins.getEdit().getUndoManager());
+}
+
+void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int deviceIndex)
+{
+    moveDevice (track.pluginList, plugin, deviceIndex);
 }
 
 bool isDeviceBypassed (tracktion::Plugin& plugin)

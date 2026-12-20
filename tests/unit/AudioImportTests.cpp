@@ -133,12 +133,13 @@ void checkSineGolden (Fixture& f, const juce::String& name)
 
     // Independent of the golden: the mono file plays identically on both channels, is silent before 2 s and from
     // 3 s on, and in between it is the source sine (440 Hz, 0.5 amplitude) at the level of a centre-panned mono
-    // source (Tracktion's default -3 dB pan law), sample-exact: no latency and no onset glitch (T-022: audio clips
+    // source on a track and master at 0 dB (unity; before T-049 Tracktion's default -3 dB master volume, not a pan
+    // law, made it -3 dB), sample-exact: no latency and no onset glitch (T-022: audio clips
     // play their file directly, see EngineHost.cpp; before, Tracktion's proxy WaveNode played 2 samples late).
     const auto clipStart = static_cast<int> (std::llround (0.1 * renderRate));
     const auto clipEnd = clipStart + static_cast<int> (renderRate);
     const auto source = vibe::test::sineBuffer (1.0, 440.0, renderRate, 1);
-    const auto centreGain = juce::Decibels::decibelsToGain (-3.0f);
+    const auto centreGain = 1.0f;
 
     float peakOutside = 0.0f;
     float maxDiff = 0.0f;

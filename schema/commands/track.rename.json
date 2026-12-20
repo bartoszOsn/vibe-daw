@@ -1,6 +1,6 @@
 {
   "name": "track.rename",
-  "description": "Change the display name of a track and return the updated track. Undoable. Fails with track_not_found if no track has this id, or invalid_params if the name is not allowed. Renaming a track to its current name changes nothing and adds no undo step.",
+  "description": "Change the display name of a track and return the updated track. Undoable. Fails with track_not_found if no track has this id, or invalid_params if the name is not allowed or trackId is \"master\" (the master cannot be renamed). Renaming a track to its current name changes nothing and adds no undo step.",
   "undoable": true,
   "mutates": true,
   "mcp": true,

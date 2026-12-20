@@ -5,6 +5,7 @@
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Master.h"
 
 #include "vibe/Version.h"
 
@@ -345,6 +346,9 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
     options.role = tracktion::Edit::forEditing;
     options.editFileRetriever = [editFile] { return editFile; };
     options.numAudioTracks = 0; // load exactly the saved tracks
+    // Only used if the file has no master volume; a stored master volume (e.g. -3 dB, Tracktion's default for
+    // projects saved before T-049) is kept.
+    options.defaultMasterVolumedB = newProjectMasterVolumeDb;
 
     auto edit = tracktion::Edit::createEdit (std::move (options));
     if (edit == nullptr)

@@ -2,6 +2,7 @@
   "project": {
     "dirty": false,
     "loop": { "enabled": true, "length": 8, "start": 0 },
+    "master": { "devices": [], "id": "master", "pan": 0, "volumeDb": 0 },
     "name": "demo",
     "path": "<projectDir>/demo.vibe",
     "tempoBpm": 96,

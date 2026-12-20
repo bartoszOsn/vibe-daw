@@ -25,11 +25,14 @@ namespace vibe::model
     (command handlers do); setting the current value records nothing. Message thread only.
 */
 
-/** The track's fader, or nullptr if it has none yet. */
+/** The fader of a plugin list (a track's, or the master plugin list, which holds the master's pan fader, see
+    Master.h), or nullptr if it has none yet. */
+[[nodiscard]] audio::TrackFaderPlugin* findFader (tracktion::PluginList& plugins);
 [[nodiscard]] audio::TrackFaderPlugin* findFader (tracktion::AudioTrack& track);
 
-/** The track's fader, appended to the end of its plugin list first if it has none. Throws std::runtime_error if
-    Tracktion cannot insert it. */
+/** The list's fader, appended to the end of the list first if it has none (recorded in the Edit's UndoManager).
+    Throws std::runtime_error if Tracktion cannot insert it. */
+audio::TrackFaderPlugin& ensureFader (tracktion::PluginList& plugins);
 audio::TrackFaderPlugin& ensureFader (tracktion::AudioTrack& track);
 
 /** Fader volume in dB (-100 = -inf) and pan (-1..1); 0 / 0 for a track without a fader. */

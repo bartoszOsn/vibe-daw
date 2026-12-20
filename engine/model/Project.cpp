@@ -1,6 +1,7 @@
 #include "vibe/model/Project.h"
 
 #include "vibe/model/Clips.h"
+#include "vibe/model/Master.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
@@ -15,6 +16,8 @@ std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const 
     tracktion::Edit::Options options{engine, tracktion::loadEditFromFile (engine, {}, id), id};
     options.role = tracktion::Edit::forEditing;
     options.numAudioTracks = 0; // an empty project has no tracks
+    // Tracktion's default (-3 dB) would make every render 3 dB low (T-049).
+    options.defaultMasterVolumedB = newProjectMasterVolumeDb;
 
     auto edit = tracktion::Edit::createEdit (std::move (options));
 
@@ -100,6 +103,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))
     , pluginOrderWatcher (std::make_unique<PluginOrderWatcher> (*trackEdit))
+    , masterVolumeSync (std::make_unique<MasterVolumeSync> (*trackEdit))
 {
     pointEditAt (stagingFolder.path);
 }
@@ -156,6 +160,7 @@ schema::Project Project::snapshot() const
 
     // Arrangement order. MIDI and audio tracks are both tracktion::AudioTrack; the kind is a track property.
     result.tracks = trackList (editRef);
+    result.master = toSchemaMaster (editRef);
 
     result.dirty = savedState.isDirty();
 

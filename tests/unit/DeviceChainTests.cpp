@@ -592,13 +592,12 @@ TEST_CASE ("T-040 AC3 VibeTestSynth + VibeTestGain renders a golden; with the ga
     f.addInstrument (f.midi, f.testSynth);
     addC4Clip (f);
 
-    // VibeTestSynth alone: C4 (261.63 Hz) sine at amplitude 0.5 (gain 0.5 x velocity 127/127), through the
-    // master at Tracktion's default -3 dB (see ADR-057; until T-049 sets new projects to 0 dB the level is 0.354).
+    // VibeTestSynth alone: C4 (261.63 Hz) sine at amplitude 0.5 (gain 0.5 x velocity 127/127), through track and
+    // master at 0 dB (re-recorded in T-049; before, Tracktion's default -3 dB master made it 0.354).
     const auto synthOnly = renderMaster (f, f.testEngine.tempDir().file ("synth-stereo.wav"));
     const auto noteEnd = static_cast<int> (0.5 * renderRate);
     const auto synthPeak = peakOf (synthOnly, 0, noteEnd);
-    CHECK (synthPeak > 0.3f);
-    CHECK (synthPeak <= 0.5f);
+    CHECK (std::abs (synthPeak - 0.5f) < 0.001f);
     CHECK (juce::exactlyEqual (
         peakOf (synthOnly, noteEnd + static_cast<int> (0.02 * renderRate), synthOnly.getNumSamples()), 0.0f));
     checkGolden (monoGoldenCandidate (synthOnly, f.testEngine.tempDir().file ("synth-mono.wav")),

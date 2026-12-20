@@ -6,25 +6,35 @@
 
 namespace vibe::model
 {
+audio::TrackFaderPlugin* findFader (tracktion::PluginList& plugins)
+{
+    return plugins.findFirstPluginOfType<audio::TrackFaderPlugin>();
+}
+
 audio::TrackFaderPlugin* findFader (tracktion::AudioTrack& track)
 {
-    return track.pluginList.findFirstPluginOfType<audio::TrackFaderPlugin>();
+    return findFader (track.pluginList);
+}
+
+audio::TrackFaderPlugin& ensureFader (tracktion::PluginList& plugins)
+{
+    if (auto* fader = findFader (plugins))
+        return *fader;
+
+    auto plugin = plugins.getEdit().getPluginCache().createNewPlugin (audio::TrackFaderPlugin::create());
+    if (plugin == nullptr)
+        throw std::runtime_error ("Tracktion could not create the fader");
+
+    plugins.insertPlugin (plugin, -1, nullptr);
+    auto* fader = findFader (plugins);
+    if (fader == nullptr)
+        throw std::runtime_error ("Tracktion did not add the fader (plugin limit reached?)");
+    return *fader;
 }
 
 audio::TrackFaderPlugin& ensureFader (tracktion::AudioTrack& track)
 {
-    if (auto* fader = findFader (track))
-        return *fader;
-
-    auto plugin = track.edit.getPluginCache().createNewPlugin (audio::TrackFaderPlugin::create());
-    if (plugin == nullptr)
-        throw std::runtime_error ("Tracktion could not create the track fader");
-
-    track.pluginList.insertPlugin (plugin, -1, nullptr);
-    auto* fader = findFader (track);
-    if (fader == nullptr)
-        throw std::runtime_error ("Tracktion did not add the fader to the track (plugin limit reached?)");
-    return *fader;
+    return ensureFader (track.pluginList);
 }
 
 float trackVolumeDb (tracktion::AudioTrack& track)

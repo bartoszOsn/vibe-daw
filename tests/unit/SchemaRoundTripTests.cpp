@@ -86,6 +86,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true}; // T-040: bypassed
     project.tracks = {{"t1", "Drums", schema::TrackKind::midi, {clip}, {synth}, -6.5, 0.25, true, false},
                       {"t2", "Vocals", schema::TrackKind::audio, {take}, {}, -100.0, -1.0, false, true}}; // T-047 mixer
+    project.master = {"master", {synth}, -3.5, -0.5};                                                     // T-049
     project.dirty = true;                                                                                 // T-034
 
     const json j = project;
@@ -95,7 +96,9 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false},
         {"id":"t2","name":"Vocals","kind":"audio","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
-        "fadeOut":0.5,"offset":0.25}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true}],"dirty":true})"));
+        "fadeOut":0.5,"offset":0.25}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true}],
+        "master":{"id":"master","devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true}],
+        "volumeDb":-3.5,"pan":-0.5},"dirty":true})"));
     CHECK (roundTrip (project) == project);
 
     schema::ProjectNewResult result{project};

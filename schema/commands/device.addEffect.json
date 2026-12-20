@@ -1,6 +1,6 @@
 {
   "name": "device.addEffect",
-  "description": "Insert an audio effect into a track's device chain (MIDI or audio track) and return the device and its index. pluginId is any effect from plugins.list (category \"effect\"), e.g. a scanned VST3 effect (\"vst3:...\"). index is the position in the track's devices array in project.get: 0 = first, the number of devices (the default) = last, just before the track's fader. On a track with an instrument the instrument stays first, so index must be at least 1 there. Fails with track_not_found for an unknown trackId; with invalid_params (data.path = \"params.pluginId\") for an id that is not in plugins.list or is an instrument (use device.addInstrument); with invalid_params (data.path = \"params.index\") for an index outside the allowed range; with not_found (data.path = the plugin file) if a VST3 plugin's file is gone, and with internal_error if the plugin cannot be loaded. Undoable (one step).",
+  "description": "Insert an audio effect into a track's device chain (MIDI or audio track), or into the master's with trackId \"master\", and return the device and its index. pluginId is any effect from plugins.list (category \"effect\"), e.g. a scanned VST3 effect (\"vst3:...\"). index is the position in the track's devices array in project.get: 0 = first, the number of devices (the default) = last, just before the track's (or master's) fader. On a track with an instrument the instrument stays first, so index must be at least 1 there. Fails with track_not_found for an unknown trackId; with invalid_params (data.path = \"params.pluginId\") for an id that is not in plugins.list or is an instrument (use device.addInstrument); with invalid_params (data.path = \"params.index\") for an index outside the allowed range; with not_found (data.path = the plugin file) if a VST3 plugin's file is gone, and with internal_error if the plugin cannot be loaded. Undoable (one step).",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -8,7 +8,7 @@
     "type": "object",
     "properties": {
       "trackId": {
-        "description": "Id of the track (from project.get or track.list).",
+        "description": "Id of the track (from project.get or track.list), or \"master\" for the master channel.",
         "type": "string"
       },
       "pluginId": {

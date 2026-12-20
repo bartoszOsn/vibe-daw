@@ -1,0 +1,26 @@
+{
+  "title": "Master",
+  "description": "The master channel. All tracks are summed into it; the sum goes through the master's devices (effects), then its pan and volume, to the output and to renders. A project always has exactly one master: it is not in tracks and cannot be deleted, moved, renamed, muted or soloed (invalid_params).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Always \"master\". Pass it as trackId to mixer.setVolume, mixer.setPan and device.addEffect.",
+      "type": "string"
+    },
+    "devices": {
+      "description": "The master's device chain (effects only) in signal-flow order; the position in this array is the device index used by device.addEffect and device.move. Pan and volume always come after the chain. Empty for a new project.",
+      "type": "array",
+      "items": { "$ref": "Device.json" }
+    },
+    "volumeDb": {
+      "description": "Master volume in dB, -100 to +6, applied last. -100 means -inf (silence); 0 dB (the value of a new project) leaves the level unchanged. Reported rounded to 0.0001 dB. Change it with mixer.setVolume {trackId: \"master\"}.",
+      "type": "number"
+    },
+    "pan": {
+      "description": "Master pan, -1 (hard left) to 1 (hard right), 0 = centre; the same constant-power law with unity gain at the centre as a track's pan. Change it with mixer.setPan {trackId: \"master\"}.",
+      "type": "number"
+    }
+  },
+  "required": ["id", "devices", "volumeDb", "pan"],
+  "additionalProperties": false
+}

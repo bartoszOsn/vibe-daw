@@ -196,8 +196,10 @@ struct Fixture
     }
 };
 
-/** Level of a centre-panned mono clip (Tracktion's default -3 dB pan law). */
-const float centreGain = juce::Decibels::decibelsToGain (-3.0f);
+/** Level of a centre-panned mono clip on a track at 0 dB through a new project's master at 0 dB: unity (the track
+    pan law is unity at the centre, ADR-057). Before T-049 it was -3 dB because of Tracktion's default master volume
+    for new Edits, not because of a pan law. */
+const float centreGain = 1.0f;
 
 /** Largest |rendered[at + i] - centreGain * source[from + i]| for i in [0, count). */
 float maxDiffFromSource (const juce::AudioBuffer<float>& rendered, int at, const juce::AudioBuffer<float>& source,
@@ -539,8 +541,8 @@ TEST_CASE ("T-022 clip.move, clip.resize, clip.duplicate and clip.update work on
                                  ErrorCode::invalidParams);
     CHECK (result.error().data.at ("path") == "params.trackId");
 
-    // The copy plays: the source from 3000 samples on at -6 dB (+ -3 dB pan law), fading out over its last 0.125
-    // beat. Copy starts at beat 2.375 = 1.1875 s.
+    // The copy plays: the source from 3000 samples on at -6 dB (track and master at 0 dB), fading out over its last
+    // 0.125 beat. Copy starts at beat 2.375 = 1.1875 s.
     const auto rendered = f.render (1.1875, 1.1875 + 0.1875, "duplicate");
     const auto gain = juce::Decibels::decibelsToGain (-6.0f);
     float maxDiff = 0.0f;

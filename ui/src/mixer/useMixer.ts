@@ -70,13 +70,13 @@ export function useMixer({
         run(
           "Could not set the volume",
           () => latest.current.client.call("mixer.setVolume", { trackId, volumeDb }),
-          ({ track }) => track.volumeDb,
+          (result) => (result.track ?? result.master)?.volumeDb ?? null, // `master` for trackId "master" (T-049)
         ),
       setPan: (trackId, pan) =>
         run(
           "Could not set the pan",
           () => latest.current.client.call("mixer.setPan", { trackId, pan }),
-          ({ track }) => track.pan,
+          (result) => (result.track ?? result.master)?.pan ?? null, // `master` for trackId "master" (T-049)
         ),
       setMute: (trackId, muted) =>
         run(

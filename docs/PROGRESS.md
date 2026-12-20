@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-20
-- Phase: M0 done (16/16). M3 started (T-060 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-096 (awaiting Windows CI), T-041, T-049, T-097 (flaky Windows shutdown assertion)
+- Phase: M0 done (16/16). M3 started (T-060 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-096 (awaiting Windows CI), T-041, T-097 (flaky Windows shutdown assertion)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -37,6 +37,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-049 done: master channel, new projects at 0 dB master, goldens +3.000 dB (ADR-065).
 - 2026-12-20 — T-055 done: mixer controls and meters in the track headers (ADR-064).
 - 2026-12-20 — T-040 done: device chain commands; plugin state persisted at save time without undo (ADR-063).
 - 2026-12-20 — T-096 attempt 1 failed on Windows CI (run 50583836954): MSVC compiled UTF-8 test literals in the ANSI code page. Fix: `/utf-8` for MSVC on our targets.

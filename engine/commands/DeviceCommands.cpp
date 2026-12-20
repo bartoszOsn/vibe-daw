@@ -2,6 +2,7 @@
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Master.h"
 #include "vibe/model/Tracks.h"
 #include "vibe/plugins/PluginCatalogue.h"
 
@@ -108,15 +109,23 @@ schema::Device reported (tracktion::Plugin& plugin)
     return std::move (*device);
 }
 
-int deviceCount (tracktion::AudioTrack& track)
+/** The device chain of a track, or the master's for trackId "master" (T-049); track_not_found otherwise. */
+tracktion::PluginList& requireChain (tracktion::Edit& edit, const std::string& trackId)
 {
-    return static_cast<int> (model::devicePlugins (track).size());
+    if (model::isMasterId (trackId))
+        return edit.getMasterPluginList();
+    return requireTrack (edit, trackId).pluginList;
+}
+
+int deviceCount (tracktion::PluginList& chain)
+{
+    return static_cast<int> (model::devicePlugins (chain).size());
 }
 
 /** Lowest device index an effect may take: 1 behind an instrument (which stays first), else 0. */
-int firstEffectIndex (tracktion::AudioTrack& track)
+int firstEffectIndex (tracktion::PluginList& chain)
 {
-    const auto devices = model::devicePlugins (track);
+    const auto devices = model::devicePlugins (chain);
     return !devices.empty() && model::isInstrumentDevice (*devices.front()) ? 1 : 0;
 }
 
@@ -126,6 +135,10 @@ void registerAddInstrument (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::DeviceAddInstrumentParams& params)
         {
             auto& edit = context.requireProject().edit();
+            if (model::isMasterId (params.trackId))
+                throw invalidParam ("params.trackId",
+                                    "the master takes effects only (use device.addEffect); instruments can only be "
+                                    "on MIDI tracks");
             auto& track = requireTrack (edit, params.trackId);
             if (model::trackKind (track) != schema::TrackKind::midi)
                 throw invalidParam ("params.trackId",
@@ -170,12 +183,12 @@ void registerAddEffect (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::DeviceAddEffectParams& params)
         {
             auto& edit = context.requireProject().edit();
-            auto& track = requireTrack (edit, params.trackId);
+            auto& chain = requireChain (edit, params.trackId);
             const auto entry =
                 requireCataloguePlugin (context.engine(), params.pluginId, schema::PluginCategory::effect);
 
-            const auto count = deviceCount (track);
-            const auto first = firstEffectIndex (track);
+            const auto count = deviceCount (chain);
+            const auto first = firstEffectIndex (chain);
             const auto index = params.index.has_value() ? static_cast<int> (*params.index) : count;
             if (index < first || index > count)
                 throw invalidParam ("params.index", "must be from " + std::to_string (first) + " to " +
@@ -184,7 +197,7 @@ void registerAddEffect (CommandDispatcher& dispatcher)
                                                         (first > 0 ? "; its instrument stays first)" : ")"));
 
             const auto plugin = createDevice (edit, entry);
-            model::insertDevice (track, plugin, index);
+            model::insertDevice (chain, plugin, index);
             return schema::DeviceAddEffectResult{reported (*plugin), index};
         });
 }
@@ -196,9 +209,8 @@ void registerRemove (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             const auto location = requireDevice (edit, params.deviceId);
-            const auto trackId = location.track->itemID.toString().toStdString();
             model::removeDevice (*location.plugin);
-            return schema::DeviceRemoveResult{params.deviceId, trackId};
+            return schema::DeviceRemoveResult{params.deviceId, location.trackId};
         });
 }
 
@@ -209,21 +221,21 @@ void registerMove (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             const auto location = requireDevice (edit, params.deviceId);
-            auto& track = *location.track;
-            const auto count = deviceCount (track);
+            auto& chain = *location.chain;
+            const auto count = deviceCount (chain);
             const auto index = static_cast<int> (params.index);
             if (index >= count)
                 throw invalidParam ("params.index", "must be from 0 to " + std::to_string (count - 1) +
                                                         " (the track has " + std::to_string (count) + " devices)");
 
-            const auto first = firstEffectIndex (track);
+            const auto first = firstEffectIndex (chain);
             if (first > 0 && location.index == 0 && index != 0)
                 throw invalidParam ("params.index", "the instrument stays first in the chain (index 0)");
             if (first > 0 && location.index != 0 && index == 0)
                 throw invalidParam ("params.index", "must be from 1 to " + std::to_string (count - 1) +
                                                         ": the track's instrument stays first in the chain");
 
-            model::moveDevice (track, *location.plugin, index);
+            model::moveDevice (chain, *location.plugin, index);
             return schema::DeviceMoveResult{reported (*location.plugin), index};
         });
 }

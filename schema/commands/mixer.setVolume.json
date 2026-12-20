@@ -1,6 +1,6 @@
 {
   "name": "mixer.setVolume",
-  "description": "Set a track's fader level in dB and return the track. Range -100 to +6 dB; -100 means -inf (fader fully down, the track is silent). 0 dB leaves the level unchanged, -6 dB halves the amplitude. The fader comes after the track's devices. Setting the current level changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step).",
+  "description": "Set the fader level in dB of a track, or of the master with trackId \"master\", and return the track (result.track) or the master (result.master). Range -100 to +6 dB; -100 means -inf (fader fully down, silence). 0 dB leaves the level unchanged, -6 dB halves the amplitude. The fader comes after the track's (or master's) devices; the master volume applies to the sum of all tracks. Setting the current level changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step).",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -8,7 +8,7 @@
     "type": "object",
     "properties": {
       "trackId": {
-        "description": "Id of the track (from project.get or track.list).",
+        "description": "Id of the track (from project.get or track.list), or \"master\" for the master channel.",
         "type": "string"
       },
       "volumeDb": {
@@ -27,10 +27,13 @@
     "properties": {
       "track": {
         "$ref": "../types/Track.json",
-        "description": "The track after the change."
+        "description": "The track after the change; absent for trackId \"master\"."
+      },
+      "master": {
+        "$ref": "../types/Master.json",
+        "description": "The master after the change; present only for trackId \"master\"."
       }
     },
-    "required": ["track"],
     "additionalProperties": false
   }
 }
