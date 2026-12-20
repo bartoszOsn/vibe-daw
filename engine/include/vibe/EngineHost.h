@@ -140,6 +140,24 @@ public:
         wait longer than that to be scheduled, which aborted tests while their engine was destroyed. */
     bool stopThumbnailCacheThread (int timeoutMilliseconds = 30000);
 
+    /** Stops Tracktion's two audio file reader threads, "Preview Buffer" (AudioFileCache's background reader, low
+        priority) and "Audio file decompressing" (BufferedAudioFileManager, normal priority), and waits up to
+        `timeoutMilliseconds` in total for them to exit, so that destroying the engine does not have to. Both start
+        when a clip whose file is not WAV/AIFF (FLAC) plays or renders. Nothing is read through them afterwards, so
+        call it only when the engine is about to be destroyed (the destructor does) and after every Edit of the
+        engine has been destroyed. Call on the message thread. Returns true if neither thread is running (any more);
+        false if one did not exit in time, which leaves it to the engine's destructor.
+
+        Why (T-098): as the thumbnail cache thread (T-097), ~TimeSliceThread gives each only 2000 ms to exit and
+        otherwise kills it (jassertfalse in juce_Thread.cpp). */
+    bool stopAudioFileReaderThreads (int timeoutMilliseconds = 30000);
+
+    /** Tracktion's private "Preview Buffer" thread (tracktion::AudioFileCache; T-098, for tests and shutdown). */
+    [[nodiscard]] juce::TimeSliceThread& previewBufferThread() noexcept;
+    /** Tracktion's private "Audio file decompressing" thread (tracktion::BufferedAudioFileManager, which this creates
+        if it does not exist yet; T-098, for tests and shutdown). Call on the message thread. */
+    [[nodiscard]] juce::TimeSliceThread& audioFileDecompressingThread();
+
 private:
     void openSystemDevice (const EngineHostOptions& options);
     /** Registers the null device type and initialises Tracktion's DeviceManager (0 inputs, 2 outputs). */

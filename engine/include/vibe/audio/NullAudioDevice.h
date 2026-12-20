@@ -83,7 +83,9 @@ public:
     [[nodiscard]] std::uint64_t getOverrunCount() const noexcept;
     /** Times the pacing fell too far behind and restarted its timeline, since the last open(). Thread-safe. */
     [[nodiscard]] std::uint64_t getResyncCount() const noexcept;
-    /** True if the audio thread got real-time scheduling (not possible in some containers). */
+    /** True if the audio thread got real-time scheduling (not possible in some containers). Always false on
+        Windows, where the thread runs at the highest normal priority so that the process priority class is not
+        raised to REALTIME (T-098). */
     [[nodiscard]] bool hasRealtimePriority() const noexcept;
 
 private:

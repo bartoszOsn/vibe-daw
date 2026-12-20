@@ -100,6 +100,49 @@ public:
 private:
     juce::File settingsFolder;
 };
+
+//==============================================================================
+// T-098: access to two private juce::TimeSliceThread members of Tracktion v3.2.0 that have no accessor:
+// AudioFileCache::backgroundReaderThread ("Preview Buffer") and BufferedAudioFileManager::readThread ("Audio file
+// decompressing"). Both stop in their destructor with a 2 s kill (~TimeSliceThread -> stopThread (2000)), like the
+// thumbnail cache thread (T-097), and both start when a FLAC (any non-WAV/AIFF) clip plays.
+//
+// Access checking does not apply to names in explicit template instantiations ([temp.spec] in C++20), so
+// PrivateMember below hands out a pointer-to-member through a friend function found by argument-dependent lookup.
+// Standard C++ (GCC, Clang, MSVC), no change to Tracktion's sources; if Tracktion renames or retypes a member, this
+// fails to compile instead of misbehaving. Alternative considered: patching Tracktion's sources (none are patched
+// yet; it is a JUCE module, so the patch would have to copy the module into the build tree).
+template <typename Tag, typename Tag::Type member>
+struct PrivateMember
+{
+    friend typename Tag::Type memberPointer (Tag) { return member; }
+};
+
+struct PreviewBufferThreadTag
+{
+    using Type = juce::TimeSliceThread tracktion::AudioFileCache::*;
+    friend Type memberPointer (PreviewBufferThreadTag);
+};
+template struct PrivateMember<PreviewBufferThreadTag, &tracktion::AudioFileCache::backgroundReaderThread>;
+
+struct DecompressingThreadTag
+{
+    using Type = juce::TimeSliceThread tracktion::BufferedAudioFileManager::*;
+    friend Type memberPointer (DecompressingThreadTag);
+};
+template struct PrivateMember<DecompressingThreadTag, &tracktion::BufferedAudioFileManager::readThread>;
+
+/** What juce::Thread::stopThread() does, minus killing the thread on a timeout. A TimeSliceThread leaves its loop
+    after the time slice it may be running, or at once when it is waiting for the next one. */
+bool stopTimeSliceThread (juce::TimeSliceThread& thread, int timeoutMilliseconds)
+{
+    if (!thread.isThreadRunning())
+        return true;
+
+    thread.signalThreadShouldExit();
+    thread.notify();
+    return thread.waitForThreadToExit (timeoutMilliseconds);
+}
 } // namespace
 
 const audio::LevelMeter* masterOutputMeter (tracktion::Engine& engine) noexcept
@@ -366,25 +409,44 @@ bool EngineHost::stopThumbnailCacheThread (int timeoutMilliseconds)
     JUCE_ASSERT_MESSAGE_THREAD
 
     // juce::AudioThumbnailCache starts this thread in its constructor and never restarts it.
-    auto& thread = trackEngine->getAudioFileManager().getAudioThumbnailCache().getTimeSliceThread();
-    if (!thread.isThreadRunning())
-        return true;
+    return stopTimeSliceThread (trackEngine->getAudioFileManager().getAudioThumbnailCache().getTimeSliceThread(),
+                                timeoutMilliseconds);
+}
 
-    // What stopThread() does, minus killing the thread on a timeout. The thread leaves its loop after the time
-    // slice it may be running, or at once when it is waiting for the next one.
-    thread.signalThreadShouldExit();
-    thread.notify();
-    return thread.waitForThreadToExit (timeoutMilliseconds);
+juce::TimeSliceThread& EngineHost::previewBufferThread() noexcept
+{
+    return trackEngine->getAudioFileManager().cache.*memberPointer (PreviewBufferThreadTag{});
+}
+
+juce::TimeSliceThread& EngineHost::audioFileDecompressingThread()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    return trackEngine->getBufferedAudioFileManager().*memberPointer (DecompressingThreadTag{});
+}
+
+bool EngineHost::stopAudioFileReaderThreads (int timeoutMilliseconds)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    // One deadline for both: the second thread may have been busy (and so exits) while waiting for the first.
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + timeoutMilliseconds;
+    const auto remaining = [deadline]
+    { return static_cast<int> (std::max (0.0, deadline - juce::Time::getMillisecondCounterHiRes())); };
+
+    const bool previewStopped = stopTimeSliceThread (previewBufferThread(), timeoutMilliseconds);
+    const bool decompressingStopped = stopTimeSliceThread (audioFileDecompressingThread(), remaining());
+    return previewStopped && decompressingStopped;
 }
 
 EngineHost::~EngineHost()
 {
     JUCE_ASSERT_MESSAGE_THREAD
     // Stop the engine's threads that Tracktion/JUCE would otherwise stop with a short timeout and kill (T-017,
-    // T-097). The audio device thread and Tracktion's own threads with long timeouts (CacheMapper/CacheRefresher:
-    // 15 s) are left to the engine's destructor.
+    // T-097, T-098). The audio device thread and Tracktion's own threads with long timeouts
+    // (CacheMapper/CacheRefresher: 15 s) are left to the engine's destructor.
     stopBackgroundJobThreads();
     stopThumbnailCacheThread();
+    stopAudioFileReaderThreads();
     trackEngine.reset();
 }
 } // namespace vibe

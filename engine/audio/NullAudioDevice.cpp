@@ -126,12 +126,21 @@ juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& /*inputCha
     resyncCount.store (0);
 
     audioThread = std::make_unique<AudioThread> (*this);
+
+#if JUCE_WINDOWS
+    // T-098: on Windows, Thread::startRealtimeThread also calls Process::setPriority (RealtimePriority), which moves
+    // the whole process into REALTIME_PRIORITY_CLASS for good. Every test process (and `--headless`) would then
+    // starve the low-priority threads of other processes. The output is discarded, so the highest normal thread
+    // priority (THREAD_PRIORITY_HIGHEST, process class unchanged) is enough. System devices are not affected.
+    realtimePriority = false;
+#else
     const auto realtimeOptions =
         juce::Thread::RealtimeOptions{}.withPriority (8).withApproximateAudioProcessingTime (bufferSize, sampleRate);
 
     // Real-time scheduling needs privileges that containers often lack; fall back to the highest normal
     // priority (pacing is by absolute deadlines, so only jitter grows).
     realtimePriority = audioThread->startRealtimeThread (realtimeOptions);
+#endif
     if (!realtimePriority && !audioThread->startThread (juce::Thread::Priority::highest))
     {
         audioThread.reset();
