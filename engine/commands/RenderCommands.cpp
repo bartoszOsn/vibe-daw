@@ -68,17 +68,6 @@ juce::File destinationFromParam (const std::string& path)
     return file;
 }
 
-/** End of the last clip on any arrangement track (Edit time), or nothing if there are no clips. */
-std::optional<tracktion::TimePosition> songEnd (tracktion::Edit& edit)
-{
-    std::optional<tracktion::TimePosition> end;
-    for (auto* track : model::arrangementTracks (edit))
-        for (auto* clip : track->getClips())
-            if (const auto clipEnd = clip->getPosition().getEnd(); !end || clipEnd > *end)
-                end = clipEnd;
-    return end;
-}
-
 double checkedBeats (tracktion::Edit& edit, double beats, const std::string& path)
 {
     if (!std::isfinite (beats))
@@ -130,7 +119,7 @@ tracktion::TimeRange renderRange (tracktion::Edit& edit, const schema::ProjectRe
             "params.range", "the loop range");
     }
 
-    const auto end = songEnd (edit);
+    const auto end = model::songEnd (edit);
     if (!end || *end <= tracktion::TimePosition())
         throw invalidParam ("params.range",
                             "the song is empty (no clips), so there is nothing to render; pass start and end (beats) "

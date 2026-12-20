@@ -135,15 +135,16 @@ std::vector<std::array<double, truePeakTapsPerPhase>> makeTruePeakTaps (int fact
     return taps;
 }
 
-/** Highest absolute value of the interpolated phases 1..factor-1 of `x` (phase 0 is the sample peak), with the
-    signal taken as zero outside [0, numSamples). */
-double interpolatedPeak (const std::vector<float>& x, const std::vector<std::array<double, truePeakTapsPerPhase>>& taps)
+/** Highest absolute value of the interpolated phases 1..factor-1 of `x` (phase 0 is the sample peak) at the output
+    positions m + phase/factor for m in [firstPosition, endPosition), with the signal taken as zero outside
+    [0, numSamples). */
+double interpolatedPeak (const std::vector<float>& x, const std::vector<std::array<double, truePeakTapsPerPhase>>& taps,
+                         std::int64_t firstPosition, std::int64_t endPosition)
 {
     constexpr std::int64_t half = truePeakTapsPerPhase / 2;
     const auto numSamples = static_cast<std::int64_t> (x.size());
     double peak = 0.0;
-    // Output positions m + phase/factor for m in [-half, numSamples + half) cover the filter tails at both ends.
-    for (std::int64_t m = -half; m < numSamples + half; ++m)
+    for (std::int64_t m = firstPosition; m < endPosition; ++m)
     {
         const auto first = m - half + 1;
         const bool interior = first >= 0 && first + truePeakTapsPerPhase <= numSamples;
@@ -320,7 +321,9 @@ LevelStats measureLevels (std::span<const float* const> channels, std::int64_t n
             stepEnergy[step] += energy;
         }
 
-        const auto truePeak = std::max (peak, interpolatedPeak (clean, truePeakTaps));
+        // Output positions m in [-half, numSamples + half) cover the filter tails at both ends.
+        constexpr std::int64_t half = truePeakTapsPerPhase / 2;
+        const auto truePeak = std::max (peak, interpolatedPeak (clean, truePeakTaps, -half, numSamples + half));
 
         ChannelLevels levels;
         levels.samplePeakDb = toDb (peak);
@@ -376,5 +379,44 @@ LevelStats measureLevels (const juce::AudioBuffer<float>& buffer, double sampleR
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         pointers.push_back (buffer.getReadPointer (ch));
     return measureLevels (pointers, buffer.getNumSamples(), sampleRate);
+}
+
+LevelStats measureLevels (const juce::AudioBuffer<float>& buffer, double sampleRate, std::int64_t begin,
+                          std::int64_t count)
+{
+    const auto numSamples = static_cast<std::int64_t> (buffer.getNumSamples());
+    if (begin < 0 || count <= 0 || begin > numSamples - count)
+        return {};
+
+    std::vector<const float*> pointers;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        pointers.push_back (buffer.getReadPointer (ch) + begin);
+    auto stats = measureLevels (pointers, count, sampleRate);
+    if (stats.channels.empty())
+        return stats;
+
+    // True peak again, with the samples around the span as the interpolation filter's input instead of silence and
+    // only the inter-sample positions inside the span (between its first sample and the span's end) measured.
+    const auto truePeakTaps = makeTruePeakTaps (truePeakOversampling (sampleRate));
+    std::vector<float> clean (static_cast<std::size_t> (numSamples));
+    double overallTruePeak = 0.0;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        const auto* source = buffer.getReadPointer (ch);
+        double peak = 0.0;
+        for (std::int64_t i = 0; i < numSamples; ++i)
+        {
+            const auto value = std::isfinite (source[i]) ? source[i] : 0.0f;
+            clean[static_cast<std::size_t> (i)] = value;
+            if (i >= begin && i < begin + count)
+                peak = std::max (peak, static_cast<double> (std::abs (value)));
+        }
+        const auto truePeak = std::max (peak, interpolatedPeak (clean, truePeakTaps, begin, begin + count));
+        auto& levels = stats.channels[static_cast<std::size_t> (ch)];
+        levels.truePeakDb = toDb (truePeak);
+        overallTruePeak = std::max (overallTruePeak, truePeak);
+    }
+    stats.truePeakDb = toDb (overallTruePeak);
+    return stats;
 }
 } // namespace vibe::analysis

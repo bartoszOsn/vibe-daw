@@ -1,0 +1,62 @@
+{
+  "title": "AnalysisLevels",
+  "description": "Loudness and level statistics of an analysed render (ITU-R BS.1770-4 / EBU R128). Levels in dB; -160 means -inf (silence or too short to measure); never NaN.",
+  "type": "object",
+  "properties": {
+    "integratedLufs": {
+      "description": "Integrated loudness in LUFS (gated, BS.1770-4). -160 when silent or shorter than 400 ms. Streaming platforms normalise to about -14 LUFS; club masters are often -9 to -6.",
+      "type": "number"
+    },
+    "maxShortTermLufs": {
+      "description": "Highest short-term loudness (3 s window) in LUFS; -160 when shorter than 3 s.",
+      "type": "number"
+    },
+    "maxMomentaryLufs": {
+      "description": "Highest momentary loudness (400 ms window) in LUFS; -160 when shorter than 400 ms.",
+      "type": "number"
+    },
+    "loudnessRangeLu": {
+      "description": "Loudness range (EBU Tech 3342) in LU: how much the loudness varies over time (0 for material shorter than 3 s or steady material).",
+      "type": "number"
+    },
+    "samplePeakDb": {
+      "description": "Highest absolute sample value of all channels in dBFS.",
+      "type": "number"
+    },
+    "truePeakDb": {
+      "description": "Highest true (inter-sample) peak of all channels in dBTP. Measured inside the range only, with the audio around the range as context, so cutting the range does not invent overshoot.",
+      "type": "number"
+    },
+    "crestFactorDb": {
+      "description": "Sample peak minus RMS of all channels, in dB: high (> 15) = punchy, dynamic; low (< 8) = dense, heavily compressed. 0 for silence.",
+      "type": "number"
+    },
+    "clippedSamples": {
+      "description": "Number of samples (all channels) at or above full scale (|x| >= 1.0); in an exported fixed-point file these would clip.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "correlation": {
+      "description": "Stereo correlation of left and right, -1..1: +1 = mono (identical), 0 = unrelated or one side silent, negative = out of phase (problems when summed to mono).",
+      "type": "number"
+    },
+    "channels": {
+      "description": "Per-channel levels: left, right.",
+      "type": "array",
+      "items": { "$ref": "AnalysisChannelLevels.json" }
+    }
+  },
+  "required": [
+    "integratedLufs",
+    "maxShortTermLufs",
+    "maxMomentaryLufs",
+    "loudnessRangeLu",
+    "samplePeakDb",
+    "truePeakDb",
+    "crestFactorDb",
+    "clippedSamples",
+    "correlation",
+    "channels"
+  ],
+  "additionalProperties": false
+}

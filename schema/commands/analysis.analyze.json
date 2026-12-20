@@ -1,0 +1,92 @@
+{
+  "name": "analysis.analyze",
+  "description": "Listen to the project (the agent's \"ears\"): renders the master mix or a set of tracks offline and returns loudness and level statistics (integrated/short-term/momentary LUFS, loudness range, sample and true peak, crest factor, clipped samples, stereo correlation), seven spectral band energies with centroid and rolloff, and optionally a spectrogram PNG. target \"master\" (default) is the full mix as playback sounds, including returns, the master chain and mute/solo; target \"tracks\" renders the listed tracks summed, each with its clips, devices and fader but without sends, returns, the master chain or any mute/solo state. The range is in beats (quarter notes): by default the whole song (0 to the end of the last clip; an empty project returns invalid_params, pass start/end then); at most 10 minutes of song time. Up to 2 s of audio before the range is rendered as context (so reverb and release tails reaching into the range are heard, and true peak is not distorted by the cut) but is not measured. Rendering runs at 48 kHz on a copy of the project: the project, its undo history and playback are not touched. Takes a few seconds (longer for long ranges and spectrograms); not undoable. Errors: invalid_params for an unknown track id, a track list with target \"master\", an empty or reversed range, a range longer than 10 minutes, or a spectrogram size outside the limits.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "description": "What to analyse: \"master\" (default; the full mix) or \"tracks\" (the tracks in trackIds, summed).",
+        "$ref": "../types/AnalysisTargetKind.json"
+      },
+      "trackIds": {
+        "description": "Ids of the tracks to analyse (from project.get), required with target \"tracks\" and not allowed otherwise; at least one. Duplicates are ignored. A return track alone renders silence (its senders are not included).",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "start": {
+        "description": "Range start in beats (quarter notes) from the song start; requires `end`. Default: the whole song.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 16]
+      },
+      "end": {
+        "description": "Range end in beats, greater than `start`; requires `start`. At most 10 minutes after start.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [16, 32]
+      },
+      "spectrogram": {
+        "description": "Also draw a spectrogram of the range (omit for none). {} gives the default 1024x512 image as a file path; add base64: true to get the PNG bytes in the result too.",
+        "$ref": "../types/SpectrogramRequest.json"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "description": "The analysed target.",
+        "$ref": "../types/AnalysisTargetKind.json"
+      },
+      "trackIds": {
+        "description": "The analysed track ids (target \"tracks\" only), without duplicates, in request order.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "start": {
+        "description": "Start of the analysed range in beats.",
+        "type": "number"
+      },
+      "end": {
+        "description": "End of the analysed range in beats.",
+        "type": "number"
+      },
+      "durationSeconds": {
+        "description": "Length of the analysed range in seconds.",
+        "type": "number"
+      },
+      "sampleRate": {
+        "description": "Sample rate of the analysis render in Hz (48000).",
+        "type": "integer"
+      },
+      "levels": {
+        "$ref": "../types/AnalysisLevels.json"
+      },
+      "spectrum": {
+        "$ref": "../types/AnalysisSpectrum.json"
+      },
+      "spectrogram": {
+        "description": "The spectrogram, when requested.",
+        "$ref": "../types/AnalysisSpectrogram.json"
+      }
+    },
+    "required": [
+      "target",
+      "start",
+      "end",
+      "durationSeconds",
+      "sampleRate",
+      "levels",
+      "spectrum"
+    ],
+    "additionalProperties": false
+  }
+}

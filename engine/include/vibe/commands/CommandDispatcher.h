@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/McpInfo.h"
+#include "vibe/analysis/AnalysisOutputs.h"
 #include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/CommandResult.h"
 #include "vibe/model/AudioPeaks.h"
@@ -43,6 +44,10 @@ public:
     /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
     [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
 
+    /** Engine-owned folder for analysis output files such as spectrogram PNGs (analysis.analyze, T-063); deleted
+        with this context (engine exit). */
+    [[nodiscard]] analysis::AnalysisOutputs& analysisOutputs() noexcept { return analysisFiles; }
+
     /** How plugins.scan runs its scanner child processes (T-039). Tests that do not run inside the engine
         executable point workerExecutable at it. */
     [[nodiscard]] plugins::ScannerOptions& pluginScanner() noexcept { return scannerOptions; }
@@ -73,6 +78,7 @@ private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
     model::AudioPeakCache peaks;
+    analysis::AnalysisOutputs analysisFiles;
     plugins::ScannerOptions scannerOptions;
     std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
     int servedRpcPort = 0;

@@ -76,6 +76,10 @@ struct BeatSpan
 /** Converts a beat position to Edit time (seconds). */
 [[nodiscard]] tracktion::TimePosition beatsToTime (tracktion::Edit& edit, double beats);
 
+/** End of the last clip on any arrangement track (Edit time), or nothing if there are no clips: the end of the
+    "song" range of project.render and analysis.analyze. */
+[[nodiscard]] std::optional<tracktion::TimePosition> songEnd (tracktion::Edit& edit);
+
 /** True if [start, end) in beats ends no later than the Edit's maximum length. */
 [[nodiscard]] bool fitsInEdit (tracktion::Edit& edit, const BeatSpan& span);
 

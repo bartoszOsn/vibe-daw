@@ -83,4 +83,13 @@ struct LevelStats
 
 /** measureLevels() over every channel of `buffer`. */
 [[nodiscard]] LevelStats measureLevels (const juce::AudioBuffer<float>& buffer, double sampleRate);
+
+/** measureLevels() of the span [begin, begin + count) of every channel of `buffer`, with the rest of the buffer as
+    context for the true peak (T-063, ADR-061): the oversampling filter reads the real samples around the span instead
+    of assuming silence, and only the inter-sample positions inside the span (from its first sample to its end) are
+    measured, so a span cut out of continuous material shows no overshoot that the material does not contain. Every
+    other statistic covers the span only and equals measureLevels() of the span. Returns floor values (and no
+    channels) when the span is empty or does not lie inside the buffer. */
+[[nodiscard]] LevelStats measureLevels (const juce::AudioBuffer<float>& buffer, double sampleRate, std::int64_t begin,
+                                        std::int64_t count);
 } // namespace vibe::analysis

@@ -153,7 +153,15 @@ class PermissionTests(unittest.TestCase):
         read = self.connect("/?access=read")
 
         queries = [c["name"] for c in schema_commands() if not c["mutates"]]
-        for method in ("project.get", "track.list", "transport.get", "notes.list", "clip.getPeaks", "edit.getHistory"):
+        for method in (
+            "project.get",
+            "track.list",
+            "transport.get",
+            "notes.list",
+            "clip.getPeaks",
+            "edit.getHistory",
+            "analysis.analyze",  # T-063: the "ears" are a query (master, whole song with the default params)
+        ):
             self.assertIn(method, queries)
         for method in queries:
             with self.subTest(method=method):

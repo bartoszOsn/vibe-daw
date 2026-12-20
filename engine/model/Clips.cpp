@@ -125,6 +125,16 @@ tracktion::AudioTrack* trackOf (tracktion::Clip& clip)
     return dynamic_cast<tracktion::AudioTrack*> (clip.getClipTrack());
 }
 
+std::optional<tracktion::TimePosition> songEnd (tracktion::Edit& edit)
+{
+    std::optional<tracktion::TimePosition> end;
+    for (auto* track : arrangementTracks (edit))
+        for (auto* clip : track->getClips())
+            if (const auto clipEnd = clip->getPosition().getEnd(); !end || clipEnd > *end)
+                end = clipEnd;
+    return end;
+}
+
 tracktion::TimePosition beatsToTime (tracktion::Edit& edit, double beats)
 {
     return edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (beats));

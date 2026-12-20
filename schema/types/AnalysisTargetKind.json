@@ -1,0 +1,5 @@
+{
+  "title": "AnalysisTargetKind",
+  "description": "What an analysis renders: \"master\" (the full mix) or \"tracks\" (a set of tracks, summed).",
+  "enum": ["master", "tracks"]
+}

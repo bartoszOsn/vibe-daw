@@ -828,16 +828,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Generated on Linux CI without a display (CI log) and the sample image is attached to the report (reviewer check)
 
 ### T-063: `analysis.analyze` command
-- Status: in_progress
+- Status: done
 - Depends: T-059, T-060, T-061, T-062
 - Attempts: 0/3
 - Milestone: M3
 - Description: Command `analysis.analyze {target: master | tracks [ids], range?, spectrogram?: {width, height}}` returning loudness/level stats, band energies and the spectrogram (path of a PNG in the engine temp folder, plus base64 when requested). `mutates: false` (writing only into the engine-owned temp folder does not count as writing files under the ADR-021 `mutates` rule), not undoable, `mcp: true`. Range defaults to the whole song. Note (ADR-061): `measureLevels` treats the outside of the buffer as silence, so for a range analysis render some context around the range or ignore the edges for true peak.
 - Acceptance:
-  - [ ] AC1: Result fields validate against the schema and match the T-060/T-061 values for the same render (Catch2)
-  - [ ] AC2: Analysing a 4-bar project with 2 tracks finishes within 10 s on CI Linux (Catch2 timing)
-  - [ ] AC3: Unknown track id returns `invalid_params`; an empty range returns `invalid_params` (Catch2)
-  - [ ] AC4: Available via RPC; `project.changed` is not sent (integration test)
+  - [x] AC1: Result fields validate against the schema and match the T-060/T-061 values for the same render (Catch2)
+  - [x] AC2: Analysing a 4-bar project with 2 tracks finishes within 10 s on CI Linux (Catch2 timing)
+  - [x] AC3: Unknown track id returns `invalid_params`; an empty range returns `invalid_params` (Catch2)
+  - [x] AC4: Available via RPC; `project.changed` is not sent (integration test)
 
 ### T-064: Text description of analysis results
 - Status: todo

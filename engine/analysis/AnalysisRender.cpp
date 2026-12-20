@@ -6,6 +6,7 @@
 #include "vibe/model/Project.h"
 #include "vibe/model/Tracks.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -195,5 +196,31 @@ AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisT
     if (temporary.file == juce::File{})
         result.wavFile = destination;
     return result;
+}
+
+AnalysisWindow analysisWindow (model::Project& project, double startBeat, double endBeat, double sampleRate)
+{
+    const auto& tempo = project.edit().tempoSequence;
+    const auto toSeconds = [&tempo] (double beats)
+    { return tempo.toTime (tracktion::BeatPosition::fromBeats (beats)).inSeconds(); };
+    const auto toBeats = [&tempo] (double seconds)
+    { return tempo.toBeats (tracktion::TimePosition::fromSeconds (seconds)).inBeats(); };
+
+    const auto startSeconds = toSeconds (startBeat);
+    const auto endSeconds = toSeconds (endBeat);
+
+    AnalysisWindow window;
+    const auto contextStart = startSeconds - analysisContextBeforeSeconds;
+    window.renderStartBeat = contextStart > 0.0 ? std::clamp (toBeats (contextStart), 0.0, startBeat) : 0.0;
+    window.renderEndBeat = std::max (endBeat, toBeats (endSeconds + analysisContextAfterSeconds));
+
+    // renderForAnalysis() renders round((end - start) seconds * sampleRate) samples from renderStartBeat.
+    const auto renderStartSeconds = toSeconds (window.renderStartBeat);
+    const auto renderLength = std::llround ((toSeconds (window.renderEndBeat) - renderStartSeconds) * sampleRate);
+    window.length = std::llround ((endSeconds - startSeconds) * sampleRate);
+    window.offset = std::clamp<std::int64_t> (std::llround ((startSeconds - renderStartSeconds) * sampleRate), 0,
+                                              std::max<std::int64_t> (0, renderLength - window.length));
+    window.length = std::min<std::int64_t> (window.length, renderLength - window.offset);
+    return window;
 }
 } // namespace vibe::analysis

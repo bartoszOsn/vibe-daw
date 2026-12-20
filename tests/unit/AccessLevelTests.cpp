@@ -98,11 +98,13 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
 {
     // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
-    // Opening or closing a plugin editor window changes none of these (ADR-021, T-044).
+    // Opening or closing a plugin editor window changes none of these (ADR-021, T-044); neither does writing a
+    // spectrogram into the engine-owned temp folder (analysis.analyze, T-063).
     const std::set<std::string> queries{
-        "app.getMcpInfo",    "clip.getPeaks",   "device.getParameter", "device.listParameters", "device.listPresets",
-        "edit.getHistory",   "mixer.getMeters", "notes.list",          "plugins.list",          "project.get",
-        "sampler.getSounds", "track.list",      "transport.get",       "device.openEditor",     "device.closeEditor"};
+        "analysis.analyze",   "app.getMcpInfo",    "clip.getPeaks",   "device.getParameter", "device.listParameters",
+        "device.listPresets", "edit.getHistory",   "mixer.getMeters", "notes.list",          "plugins.list",
+        "project.get",        "sampler.getSounds", "track.list",      "transport.get",       "device.openEditor",
+        "device.closeEditor"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

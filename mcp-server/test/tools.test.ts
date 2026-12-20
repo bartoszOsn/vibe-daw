@@ -61,6 +61,13 @@ describe("tool name mapping", () => {
     expect(names).toEqual(expect.arrayContaining(["set_sounds_sampler", "get_sounds_sampler"]));
   });
 
+  it("exposes the T-063 analysis command as a read-only tool", () => {
+    const tool = buildTools().find((t) => t.name === "analyze_analysis");
+    expect(tool?.command).toBe("analysis.analyze");
+    expect(tool?.annotations.readOnlyHint).toBe(true);
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("analyze_analysis");
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);

@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -118,4 +119,30 @@ struct AnalysisRenderResult
 [[nodiscard]] AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisTarget& target,
                                                       double startBeat, double endBeat,
                                                       const AnalysisRenderOptions& options = {});
+
+/** Context rendered before an analysed range (T-063, analysis.analyze): up to this much song time before the range
+    start (less near the song start) is rendered and then left out of the statistics, so tails of earlier notes and
+    effects reaching into the range are heard and the true peak at the range start sees the real signal. (Tracktion's
+    renderer itself pre-rolls only about a quarter of a second before the render start, enough for synth releases
+    but not for delay or reverb tails.) */
+inline constexpr double analysisContextBeforeSeconds = 2.0;
+
+/** Context rendered after an analysed range: only for the true-peak interpolation filter at the range end (ADR-061);
+    much longer than the filter (24 taps per phase) at any supported sample rate. */
+inline constexpr double analysisContextAfterSeconds = 0.01;
+
+/** Where an analysed range lies inside its render with context (see analysisWindow()). */
+struct AnalysisWindow
+{
+    double renderStartBeat = 0.0; ///< Render range for renderForAnalysis(): the range widened by the context.
+    double renderEndBeat = 0.0;
+    std::int64_t offset = 0; ///< First sample of the analysed range in the render.
+    std::int64_t length = 0; ///< Samples of the analysed range: round(range seconds * sampleRate).
+};
+
+/** The render range (the beat range [startBeat, endBeat) widened by analysisContextBeforeSeconds, never before 0, and
+    analysisContextAfterSeconds) and the position of the range in that render at `sampleRate`, using the project's
+    tempo map. Expects 0 <= startBeat < endBeat (finite); offset + length never exceeds the render's length. */
+[[nodiscard]] AnalysisWindow analysisWindow (model::Project& project, double startBeat, double endBeat,
+                                             double sampleRate);
 } // namespace vibe::analysis

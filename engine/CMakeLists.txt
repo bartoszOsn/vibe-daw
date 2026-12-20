@@ -78,6 +78,8 @@ target_sources(vibe_engine_lib PRIVATE analysis/SpectrumStats.cpp)
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisRender.cpp)
 # T-062: spectrogram PNG (STFT, log-frequency axis, magma colour map, built-in bitmap font; headless).
 target_sources(vibe_engine_lib PRIVATE analysis/Spectrogram.cpp analysis/MagmaColourMap.cpp)
+# T-063: analysis.analyze (loudness, bands and spectrogram of the master or tracks; engine-owned output folder).
+target_sources(vibe_engine_lib PRIVATE analysis/AnalysisOutputs.cpp commands/AnalysisCommands.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

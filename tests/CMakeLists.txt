@@ -151,6 +151,11 @@ add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-024 read-only RPC connections integration (AC1 AC3)" PROPERTIES TIMEOUT 120)
 
+# T-063 AC3 AC4: analysis.analyze over RPC (full and read-only connections), no project.changed, folder cleanup.
+add_test(NAME "T-063 analysis.analyze RPC integration (AC3 AC4)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_analysis.py" $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-063 analysis.analyze RPC integration (AC3 AC4)" PROPERTIES TIMEOUT 180)
+
 # T-091: default audio output (AudioDeviceMode::system, null fallback, transport.get audioOutput).
 target_sources(vibe-tests PRIVATE unit/AudioOutputTests.cpp)
 
@@ -193,6 +198,8 @@ target_sources(vibe-tests PRIVATE unit/SamplerTests.cpp)
 target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
 # T-059: analysis render targets (a track, a set of tracks, the master) on a copy of the Edit.
 target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
+# T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
+target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

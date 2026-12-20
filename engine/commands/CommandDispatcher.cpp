@@ -1,5 +1,6 @@
 #include "vibe/commands/CommandDispatcher.h"
 
+#include "AnalysisCommands.h"
 #include "AppCommands.h"
 #include "AudioClipCommands.h"
 #include "ClipCommands.h"
@@ -162,6 +163,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerSamplerCommands (*this);      // T-045
     registerPluginEditorCommands (*this); // T-044
     registerAppCommands (*this);          // T-099
+    registerAnalysisCommands (*this);     // T-063
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (
