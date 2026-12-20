@@ -515,7 +515,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-098: Windows test engine priority and remaining 2 s Tracktion threads
 - Status: in_progress
 - Depends: T-097
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M2
 - Description: Follow-up of T-097 (ADR-042 update). (1) On Windows `Thread::startRealtimeThread` (used by the null audio device) calls `Process::setPriority(RealtimePriority)`, moving whole test processes into the realtime priority class, which can starve low-priority threads of parallel ctest processes. In tests/headless, start the null device thread without raising the process priority class (e.g. `Priority::highest` on Windows) and record the decision; keep real-device playback unchanged unless measured. (2) Tracktion's private "Preview Buffer" (`AudioFileCache` background reader) and "Audio file decompressing" (`BufferedAudioFileManager`) TimeSliceThreads also stop with a 2 s kill; find whether any path (e.g. FLAC clips) starts them and stop them deterministically before engine destruction (Tracktion patch or public API) if so. (3) Strengthen the T-097 AC3 test: block the thumbnail client until a timestamp taken at the start of teardown + 2600 ms, so it cannot pass without the fix on a slow machine.
 - Acceptance:
