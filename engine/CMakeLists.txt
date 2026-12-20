@@ -54,6 +54,9 @@ target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
 target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginCatalogue.cpp
                                        commands/PluginCommands.cpp)
 
+# T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
+target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
+
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
                          "${CMAKE_CURRENT_BINARY_DIR}/generated")

@@ -116,6 +116,8 @@ target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
+# T-060: loudness and level statistics (EBU Tech 3341/3342 reference cases).
+target_sources(vibe-tests PRIVATE unit/LevelStatsTests.cpp)
 
 # T-050 AC1 AC2: meters and the mixer.meters notification over RPC against `vibe-engine --headless` (real-time null
 # device): synth track loud, silent track -inf; 15-30 notifications per second while playing, none 500 ms after stop.

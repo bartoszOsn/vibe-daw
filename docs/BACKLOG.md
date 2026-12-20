@@ -750,16 +750,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: `project.get` and the undo history are unchanged after any analysis render (Catch2)
 
 ### T-060: Loudness and level statistics
-- Status: in_progress
+- Status: done
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M3
 - Description: Pure DSP module on audio buffers: integrated LUFS (ITU-R BS.1770-4 with gating), max short-term and momentary LUFS, loudness range, sample peak and true peak (≥ 4× oversampling) in dBFS, RMS per channel, crest factor, clipped-sample count, stereo correlation.
 - Acceptance:
-  - [ ] AC1: A 20 s 1 kHz stereo sine at -23 dBFS per channel (EBU Tech 3341 test 1) measures -23.0 ± 0.1 LUFS integrated (Catch2)
-  - [ ] AC2: An amplitude-1.0 sine at fs/4 with 45° phase has sample peak -3.01 ± 0.05 dBFS and true peak 0.0 ± 0.5 dBTP (Catch2)
-  - [ ] AC3: RMS of a full-scale sine is -3.01 ± 0.01 dBFS, silence returns -inf/floor value without NaN (Catch2)
-  - [ ] AC4: Correlation is +1 for identical channels and -1 for inverted channels (±0.01) (Catch2)
+  - [x] AC1: A 20 s 1 kHz stereo sine at -23 dBFS per channel (EBU Tech 3341 test 1) measures -23.0 ± 0.1 LUFS integrated (Catch2)
+  - [x] AC2: An amplitude-1.0 sine at fs/4 with 45° phase has sample peak -3.01 ± 0.05 dBFS and true peak 0.0 ± 0.5 dBTP (Catch2)
+  - [x] AC3: RMS of a full-scale sine is -3.01 ± 0.01 dBFS, silence returns -inf/floor value without NaN (Catch2)
+  - [x] AC4: Correlation is +1 for identical channels and -1 for inverted channels (±0.01) (Catch2)
 
 ### T-061: Spectral band analysis
 - Status: todo
@@ -788,7 +788,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Depends: T-059, T-060, T-061, T-062
 - Attempts: 0/3
 - Milestone: M3
-- Description: Command `analysis.analyze {target: master | tracks [ids], range?, spectrogram?: {width, height}}` returning loudness/level stats, band energies and the spectrogram (path of a PNG in the engine temp folder, plus base64 when requested). `mutates: false` (writing only into the engine-owned temp folder does not count as writing files under the ADR-021 `mutates` rule), not undoable, `mcp: true`. Range defaults to the whole song.
+- Description: Command `analysis.analyze {target: master | tracks [ids], range?, spectrogram?: {width, height}}` returning loudness/level stats, band energies and the spectrogram (path of a PNG in the engine temp folder, plus base64 when requested). `mutates: false` (writing only into the engine-owned temp folder does not count as writing files under the ADR-021 `mutates` rule), not undoable, `mcp: true`. Range defaults to the whole song. Note (ADR-061): `measureLevels` treats the outside of the buffer as silence, so for a range analysis render some context around the range or ignore the edges for true peak.
 - Acceptance:
   - [ ] AC1: Result fields validate against the schema and match the T-060/T-061 values for the same render (Catch2)
   - [ ] AC2: Analysing a 4-bar project with 2 tracks finishes within 10 s on CI Linux (Catch2 timing)
