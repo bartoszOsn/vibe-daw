@@ -595,7 +595,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Compressor at threshold -20 dB, ratio 4:1, attack ≤ 1 ms, release 100 ms, no make-up gain: a 2 s 1 kHz sine at 0 dBFS peak has a steady-state output peak (last 500 ms) of -15.0 ± 1.5 dBFS (static curve: 20 dB over threshold × (1 − 1/4) = 15 dB gain reduction), and a -30 dBFS sine changes by < 0.5 dB (Catch2 on render)
 
 ### T-047: Mixer channel commands
-- Status: todo
+- Status: in_progress
 - Depends: T-017
 - Attempts: 0/3
 - Milestone: M2
