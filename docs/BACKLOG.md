@@ -863,16 +863,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Description of every fixture is ≤ 600 characters (Catch2)
 
 ### T-065: Plugin and preset audition
-- Status: in_progress
+- Status: done
 - Depends: T-063, T-064, T-042, T-045, T-046
 - Attempts: 0/3
 - Milestone: M3
 - Description: Command `analysis.audition {pluginId, presetId?, parameters?, phrase?}`: instruments play a built-in reference MIDI phrase (bass note, chord, short melody over 2 bars at 120 BPM) or given notes; effects process a built-in reference signal (drum-like transients + pink noise + sine chord). Rendered in a temporary edit that never touches the open project; returns `analysis.analyze`-style results. `mutates: false`.
 - Acceptance:
-  - [ ] AC1: Auditioning `VibeTestSynth` returns non-silent stats and its spectrum has its strongest band where the phrase's fundamentals are (Catch2)
-  - [ ] AC2: Auditioning `VibeTestGain` at -12 dB returns integrated loudness 12 ± 0.2 LU below the reference signal's (Catch2)
-  - [ ] AC3: Two presets of `VibeTestSynth` give different descriptions/stats (Catch2)
-  - [ ] AC4: `project.get` and undo history are unchanged after audition (Catch2)
+  - [x] AC1: Auditioning `VibeTestSynth` returns non-silent stats and its spectrum has its strongest band where the phrase's fundamentals are (Catch2)
+  - [x] AC2: Auditioning `VibeTestGain` at -12 dB returns integrated loudness 12 ± 0.2 LU below the reference signal's (Catch2)
+  - [x] AC3: Two presets of `VibeTestSynth` give different descriptions/stats (Catch2)
+  - [x] AC4: `project.get` and undo history are unchanged after audition (Catch2)
 
 ### T-066: MCP image content for analysis
 - Status: todo

@@ -203,6 +203,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
 # T-064: text description of analysis results (rules, determinism, length, schema sync).
 target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
+# T-065: analysis.audition (a plugin or preset alone in a temporary edit; reference phrase and signal).
+target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

@@ -159,6 +159,28 @@ AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisT
     if (copy == nullptr)
         return failure (AnalysisRenderError::renderFailed, "Cannot create the render copy of the project");
 
+    const auto useMasterPlugins = target.kind == AnalysisTarget::Kind::master;
+    return renderEditForAnalysis (*copy, range, options, useMasterPlugins);
+}
+
+AnalysisRenderResult renderEditForAnalysis (tracktion::Edit& edit, tracktion::TimeRange range,
+                                            const AnalysisRenderOptions& options, bool useMasterPlugins)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    if (!(options.sampleRate >= minAnalysisSampleRate && options.sampleRate <= maxAnalysisSampleRate))
+        return failure (AnalysisRenderError::invalidArgument,
+                        "Unsupported sample rate: " + std::to_string (options.sampleRate));
+    if (options.blockSize < minAnalysisBlockSize || options.blockSize > maxAnalysisBlockSize)
+        return failure (AnalysisRenderError::invalidArgument,
+                        "Unsupported block size: " + std::to_string (options.blockSize));
+    if (std::llround (range.getLength().inSeconds() * options.sampleRate) < 1)
+        return failure (AnalysisRenderError::invalidRange, "The range is shorter than one sample");
+    if (range.getLength().inSeconds() > maxAnalysisRangeSeconds)
+        return failure (AnalysisRenderError::invalidRange,
+                        "The range is longer than " + std::to_string (static_cast<int> (maxAnalysisRangeSeconds)) +
+                            " seconds");
+
     // Output file: kept where the caller wants it, else a uniquely named temporary file.
     DeleteOnExit temporary;
     auto destination = options.keepWavAt;
@@ -175,10 +197,9 @@ AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisT
     renderOptions.sampleRate = options.sampleRate;
     renderOptions.blockSize = options.blockSize;
     renderOptions.bitDepth = 32;
-    renderOptions.useMasterPlugins = target.kind == AnalysisTarget::Kind::master;
+    renderOptions.useMasterPlugins = useMasterPlugins;
 
-    const auto rendered = renderToWav (*copy, range, destination, renderOptions);
-    copy.reset();
+    const auto rendered = renderToWav (edit, range, destination, renderOptions);
     if (!rendered.ok)
         return failure (AnalysisRenderError::renderFailed, rendered.error);
 

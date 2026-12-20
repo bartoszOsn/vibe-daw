@@ -82,6 +82,8 @@ target_sources(vibe_engine_lib PRIVATE analysis/Spectrogram.cpp analysis/MagmaCo
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisOutputs.cpp commands/AnalysisCommands.cpp)
 # T-064: rule-based text description of the analysis results.
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisDescription.cpp)
+# T-065: analysis.audition (a plugin or preset alone in a temporary edit); device helpers shared with it.
+target_sources(vibe_engine_lib PRIVATE analysis/Audition.cpp commands/DeviceCommandSupport.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

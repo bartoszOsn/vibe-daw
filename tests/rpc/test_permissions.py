@@ -115,6 +115,8 @@ class PermissionTests(unittest.TestCase):
             return {"deviceId": ids["deviceId"], "parameterId": "level"}
         if method == "sampler.getSounds":
             return {"deviceId": ids["samplerId"]}
+        if method == "analysis.audition":
+            return {"pluginId": "synth"}
         return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:
@@ -161,6 +163,7 @@ class PermissionTests(unittest.TestCase):
             "clip.getPeaks",
             "edit.getHistory",
             "analysis.analyze",  # T-063: the "ears" are a query (master, whole song with the default params)
+            "analysis.audition",  # T-065: a plugin alone in a temporary edit
         ):
             self.assertIn(method, queries)
         for method in queries:

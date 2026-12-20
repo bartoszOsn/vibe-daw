@@ -2,6 +2,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
+#include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
 #include <string>
@@ -119,6 +120,14 @@ struct AnalysisRenderResult
 [[nodiscard]] AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisTarget& target,
                                                       double startBeat, double endBeat,
                                                       const AnalysisRenderOptions& options = {});
+
+/** Renders the time range of an Edit the caller owns (e.g. a temporary Edit, analysis.audition T-065) offline into
+    memory, as renderForAnalysis() does with its copy: stereo 32-bit float, written to a WAV (options.keepWavAt or a
+    deleted temporary file) and read back. `useMasterPlugins` includes the master chain. Refuses the same settings and
+    range lengths as renderForAnalysis(). Stops and releases any playback context of `edit` (renderToWav). Message
+    thread only; blocks while running a nested message loop. */
+[[nodiscard]] AnalysisRenderResult renderEditForAnalysis (tracktion::Edit& edit, tracktion::TimeRange range,
+                                                          const AnalysisRenderOptions& options, bool useMasterPlugins);
 
 /** Context rendered before an analysed range (T-063, analysis.analyze): up to this much song time before the range
     start (less near the song start) is rendered and then left out of the statistics, so tails of earlier notes and

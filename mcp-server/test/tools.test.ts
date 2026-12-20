@@ -68,6 +68,18 @@ describe("tool name mapping", () => {
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("analyze_analysis");
   });
 
+  it("T-065 exposes analysis.audition as the read-only tool audition_analysis", () => {
+    const tool = buildTools().find((t) => t.name === "audition_analysis");
+    expect(tool?.command).toBe("analysis.audition");
+    expect(tool?.annotations.readOnlyHint).toBe(true);
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("audition_analysis");
+    const input = tool?.inputSchema as { properties: Record<string, unknown>; required?: string[] } | undefined;
+    expect(input?.required).toEqual(["pluginId"]);
+    expect(Object.keys(input?.properties ?? {})).toEqual(
+      expect.arrayContaining(["pluginId", "presetId", "parameters", "phrase"]),
+    );
+  });
+
   it("T-064 analyze_analysis returns a required plain-English description with its rules", () => {
     const tool = buildTools().find((t) => t.name === "analyze_analysis");
     const output = tool?.outputSchema as

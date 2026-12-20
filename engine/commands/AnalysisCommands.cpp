@@ -1,12 +1,18 @@
 #include "AnalysisCommands.h"
 
+#include "DeviceCommandSupport.h"
+
 #include "vibe/analysis/AnalysisDescription.h"
 #include "vibe/analysis/AnalysisRender.h"
+#include "vibe/analysis/Audition.h"
 #include "vibe/analysis/LevelStats.h"
 #include "vibe/analysis/Spectrogram.h"
 #include "vibe/analysis/SpectrumStats.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/DeviceParameters.h"
+#include "vibe/model/DevicePresets.h"
+#include "vibe/model/Devices.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -215,6 +221,34 @@ schema::AnalysisSpectrum toSchema (const analysis::SpectrumStats& stats)
     spectrum.rolloffHz = stats.rolloffHz;
     return spectrum;
 }
+
+/** invalid_params unless the caller's phrase (analysis.audition) has 1..auditionMaxPhraseNotes notes, each longer than
+    0 beats and ending by auditionMaxPhraseBeats. */
+void validatePhrase (const std::vector<schema::NoteInput>& notes)
+{
+    if (notes.empty())
+        throw invalidParam ("params.phrase", "must contain at least one note (omit it for the reference phrase)");
+    if (notes.size() > analysis::auditionMaxPhraseNotes)
+        throw invalidParam ("params.phrase", "has " + std::to_string (notes.size()) + " notes; at most " +
+                                                 std::to_string (analysis::auditionMaxPhraseNotes) + " are allowed");
+    for (std::size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto path = "params.phrase[" + std::to_string (i) + "]";
+        const auto& note = notes[i];
+        if (!std::isfinite (note.start) || !std::isfinite (note.length) || !(note.length > 0.0))
+            throw invalidParam (path + ".length", "must be a finite number of beats > 0");
+        if (note.start + note.length > analysis::auditionMaxPhraseBeats)
+            throw invalidParam (path, "ends at beat " + juce::String (note.start + note.length).toStdString() +
+                                          "; every note must end by beat 64 (32 s at 120 BPM)");
+    }
+}
+
+/** The audition's analysis of `audio` (whole buffer). */
+struct AuditionMeasurements
+{
+    Measurements output;
+    std::optional<Measurements> reference;
+};
 } // namespace
 
 void registerAnalysisCommands (CommandDispatcher& dispatcher)
@@ -297,5 +331,117 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             }
             return result;
         });
+
+    dispatcher.registerHandler<sc::AnalysisAudition> (
+        [] (CommandContext& context, const schema::AnalysisAuditionParams& params)
+        {
+            auto& engine = context.engine();
+            const auto entry = device_support::requireAnyCataloguePlugin (engine, params.pluginId);
+            const bool instrument = entry.info.category == schema::PluginCategory::instrument;
+            if (params.phrase && !instrument)
+                throw invalidParam ("params.phrase", "\"" + params.pluginId +
+                                                         "\" is an effect: effects process the built-in reference "
+                                                         "signal, only instruments play a phrase");
+            if (params.phrase)
+                validatePhrase (*params.phrase);
+            const auto& notes = params.phrase ? *params.phrase : analysis::auditionReferencePhrase();
+
+            auto& outputs = context.analysisOutputs();
+            if (!outputs.ensureFolder())
+                throw CommandFailure (ErrorCode::ioError,
+                                      "Cannot create the analysis folder " +
+                                          outputs.folder().getFullPathName().toStdString(),
+                                      nlohmann::json{{"path", outputs.folder().getFullPathName().toStdString()}});
+
+            // A temporary Edit that belongs to no project (ADR-078 spirit: the project is only ever read, here not
+            // even that).
+            analysis::AuditionEdit audition (engine, instrument ? schema::TrackKind::midi : schema::TrackKind::audio,
+                                             outputs.folder());
+            const auto plugin = device_support::createDevice (audition.edit(), entry);
+            audition.addDevice (plugin);
+
+            std::optional<schema::DevicePreset> preset;
+            if (params.presetId)
+            {
+                preset = device_support::requirePreset (*plugin, *params.presetId, context.vst3PresetRoots(),
+                                                        "params.presetId");
+                if (!model::loadDevicePreset (*plugin, *preset))
+                    throw invalidParam ("params.presetId", "the plugin could not load preset \"" + preset->name + "\"");
+            }
+            if (params.parameters)
+            {
+                for (std::size_t i = 0; i < params.parameters->size(); ++i)
+                {
+                    const auto& parameter = (*params.parameters)[i];
+                    const auto path = "params.parameters[" + std::to_string (i) + "]";
+                    device_support::requireParameter (*plugin, parameter.parameterId, path + ".parameterId");
+                    device_support::setParameter (*plugin, parameter.parameterId, parameter.value_,
+                                                  parameter.normalized, path);
+                }
+            }
+            // The tree of the temporary Edit holds the hosted plugin's state as it is now (as a save flush would).
+            model::storePluginStateOutsideUndo (*plugin);
+
+            double contentSeconds = 0.0;
+            juce::AudioBuffer<float> reference;
+            if (instrument)
+            {
+                audition.setPhrase (notes);
+                contentSeconds = analysis::AuditionEdit::beatsToSeconds (analysis::phraseEndBeats (notes));
+            }
+            else
+            {
+                reference = analysis::auditionReferenceSignal (analysis::auditionSampleRate);
+                if (!audition.setAudio (reference, analysis::auditionSampleRate))
+                    throw CommandFailure (ErrorCode::ioError,
+                                          "Cannot write the reference signal into " +
+                                              outputs.folder().getFullPathName().toStdString(),
+                                          nlohmann::json{{"path", outputs.folder().getFullPathName().toStdString()}});
+                contentSeconds = analysis::auditionReferenceSignalSeconds;
+            }
+
+            analysis::AnalysisRenderOptions renderOptions;
+            renderOptions.sampleRate = analysis::auditionSampleRate;
+            renderOptions.scratchFolder = outputs.folder();
+            const auto rendered = audition.render (contentSeconds + analysis::auditionTailSeconds, renderOptions);
+            if (!rendered.ok())
+                throw CommandFailure (ErrorCode::internalError, "The audition render failed: " + rendered.message);
+
+            const auto length = rendered.audio.getNumSamples();
+            const analysis::AnalysisWindow window{0.0, 0.0, 0, length};
+            const auto measured = runOffMessageThread (
+                [&]
+                {
+                    AuditionMeasurements m{measure (rendered.audio, rendered.sampleRate, window, std::nullopt), {}};
+                    if (!instrument)
+                    {
+                        // The dry signal over the same length (the tail is silence), measured the same way.
+                        juce::AudioBuffer<float> dry (2, length);
+                        dry.clear();
+                        for (int ch = 0; ch < 2; ++ch)
+                            dry.copyFrom (ch, 0, reference, ch, 0, std::min (length, reference.getNumSamples()));
+                        m.reference = measure (dry, rendered.sampleRate, window, std::nullopt);
+                    }
+                    return m;
+                });
+
+            schema::AnalysisAuditionResult result;
+            result.pluginId = entry.info.id;
+            result.category = entry.info.category;
+            result.preset = preset;
+            result.presets = model::devicePresets (*plugin, context.vst3PresetRoots());
+            result.parameters = model::deviceParameters (*plugin);
+            result.durationSeconds = static_cast<double> (length) / rendered.sampleRate;
+            result.sampleRate = std::llround (rendered.sampleRate);
+            result.levels = toSchema (measured.output.levels);
+            result.spectrum = toSchema (measured.output.spectrum);
+            result.description = analysis::describeAnalysis (measured.output.levels, measured.output.spectrum);
+            if (measured.reference)
+                result.reference = schema::AuditionReference{
+                    toSchema (measured.reference->levels), toSchema (measured.reference->spectrum),
+                    analysis::describeAnalysis (measured.reference->levels, measured.reference->spectrum)};
+            return result;
+        },
+        ProjectRequirement::none);
 }
 } // namespace vibe::commands
