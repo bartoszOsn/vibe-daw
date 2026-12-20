@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/SavePoint.h"
 #include "vibe/model/Transport.h"
 #include "vibe/schema/Commands.h"
 
@@ -57,6 +58,9 @@ public:
         that command's transaction (ADR-015: one command = one undo step). */
     void settlePendingChanges();
 
+    /** Unsaved-changes tracking (`dirty` in the snapshot, T-034). A new or opened project is clean. */
+    [[nodiscard]] SavePoint& savePoint() noexcept { return savedState; }
+
     /** Snapshot as returned by `project.get`. Deterministic for a given Edit state. */
     [[nodiscard]] schema::Project snapshot() const;
 
@@ -91,6 +95,7 @@ private:
     StagingFolder stagingFolder; // declared first: destroyed after the Edit has released its files
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
+    SavePoint savedState;
     std::unique_ptr<LoopTimeSync> loopTimeSync;             // destroyed before the Edit
     std::unique_ptr<PlaybackController> playbackController; // destroyed before the Edit
 };

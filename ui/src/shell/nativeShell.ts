@@ -11,7 +11,9 @@ export type ShellEvent =
   | { type: "connectionStatus"; status: ConnectionStatus }
   /** The UI received a project.get response from the engine over the WebSocket bridge. */
   | { type: "projectLoaded"; trackCount: number }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** The window title (project name and unsaved-changes marker, T-034); the app shows it in its title bar. */
+  | { type: "title"; title: string };
 
 interface JuceBackend {
   emitEvent(eventId: string, payload: unknown): void;

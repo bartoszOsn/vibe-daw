@@ -380,15 +380,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot of audio and MIDI clips side by side attached to the report (reviewer check)
 
 ### T-034: Undo/redo and file operations in the UI
-- Status: in_progress
+- Status: done
 - Depends: T-026, T-008
 - Attempts: 1/3
 - Milestone: M1
 - Description: Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) and Edit menu calling `edit.undo`/`edit.redo`; File menu New/Open/Save/Save As (path prompt in browser mode, native dialog through the T-035 bridge in the app); window/page title shows project name and an unsaved-changes marker (engine exposes `dirty` in `project.get`). Note from T-022: `project.open` writes `proxyAllowed = 0` on legacy audio clips without undo; this must not leave `dirty: true` after open.
 - Acceptance:
-  - [ ] AC1: Create track, Ctrl+Z, Ctrl+Shift+Z leaves exactly the states before/after in `track.list` (Playwright)
-  - [ ] AC2: Save As to a temp path, New, Open restores the project (`project.get` equal apart from path) (Playwright)
-  - [ ] AC3: `dirty` is false after save/open/new and true after any mutating command (Catch2 + Playwright title check)
+  - [x] AC1: Create track, Ctrl+Z, Ctrl+Shift+Z leaves exactly the states before/after in `track.list` (Playwright)
+  - [x] AC2: Save As to a temp path, New, Open restores the project (`project.get` equal apart from path) (Playwright)
+  - [x] AC3: `dirty` is false after save/open/new and true after any mutating command (Catch2 + Playwright title check)
 
 ### T-035: Desktop shell native file bridge
 - Status: todo

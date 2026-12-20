@@ -59,6 +59,7 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
                 const auto* problem = std::get_if<model::ProjectFileFailure> (&result))
                 fail (*problem);
 
+            project.savePoint().markSaved(); // T-034: dirty is false until the next change
             return schema::ProjectSaveResult{folder.getFullPathName().toStdString()};
         });
 

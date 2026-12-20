@@ -172,9 +172,10 @@ TEST_CASE ("T-028 edit.batch refuses commands that are not undoable or are batch
     const auto before = projectJson (dispatcher);
     const auto valid = entry ("clip.move", {{"clipId", f.clipB}, {"start", 12}});
 
-    for (const auto* method : {"edit.batch", "edit.undo", "edit.redo", "project.new", "project.open", "project.save",
-                               "project.get", "project.render", "track.list", "notes.list", "clip.getPeaks",
-                               "transport.play", "transport.stop", "transport.setPosition", "transport.get"})
+    for (const auto* method :
+         {"edit.batch", "edit.undo", "edit.redo", "project.new", "project.open", "project.save", "project.get",
+          "project.render", "track.list", "notes.list", "clip.getPeaks", "edit.getHistory", "transport.play",
+          "transport.stop", "transport.setPosition", "transport.get"})
     {
         INFO (method);
         const auto result =

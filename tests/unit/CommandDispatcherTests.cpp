@@ -322,9 +322,9 @@ TEST_CASE ("T-005 AC2 project.new then project.get returns an empty project at 1
     const auto project = call (dispatcher, "project.get");
 
     const auto expected = json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
-            "loop":{"enabled":false,"start":0.0,"length":16.0},"tracks":[]})");
+            "loop":{"enabled":false,"start":0.0,"length":16.0},"tracks":[],"dirty":false})");
     CHECK (project == expected);
-    CHECK (project.dump() == R"({"loop":{"enabled":false,"length":16.0,"start":0.0},"tempoBpm":120.0,)"
+    CHECK (project.dump() == R"({"dirty":false,"loop":{"enabled":false,"length":16.0,"start":0.0},"tempoBpm":120.0,)"
                              R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
     CHECK (created.at ("project") == project);
 
@@ -594,5 +594,258 @@ TEST_CASE ("T-005 errors are structured results, never exceptions", "[commands]"
 
         // Schema command names and duplicates cannot be registered as custom commands.
         CHECK_FALSE (dispatcher.registerCustomCommand (CommandSpec{"test.needsBpm"}, {}));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// T-034: unsaved-changes flag (`dirty` in project.get) and edit.getHistory.
+
+namespace
+{
+bool isDirty (CommandDispatcher& dispatcher)
+{
+    return call (dispatcher, "project.get").at ("dirty").get<bool>();
+}
+
+std::string pathOf (const juce::File& file)
+{
+    return file.getFullPathName().toStdString();
+}
+} // namespace
+
+TEST_CASE ("T-034 AC3 dirty is false after project.new, save and open and true after every undoable command",
+           "[commands][undo][dirty]")
+{
+    for (const auto& undoCase : undoCases())
+    {
+        DYNAMIC_SECTION (undoCase.method << " " << undoCase.params.dump() << " (setup: " << undoCase.setup.size()
+                                         << ")")
+        {
+            vibe::test::TestEngine testEngine;
+            vibe::test::TempDir dir;
+            CommandDispatcher dispatcher (testEngine.engine());
+            registerTestCommands (dispatcher);
+            using vibe::test::pumpMessageLoop;
+
+            CHECK (call (dispatcher, "project.new").at ("project").at ("dirty") == false);
+            CHECK_FALSE (isDirty (dispatcher));
+            for (const auto& [method, params] : undoCase.setup)
+            {
+                call (dispatcher, method, resolveTrackRefs (dispatcher, params));
+                CHECK (isDirty (dispatcher));
+                pumpMessageLoop();
+            }
+
+            const auto folder = dir.file ("dirty.vibe");
+            call (dispatcher, "project.save", {{"path", pathOf (folder)}});
+            CHECK_FALSE (isDirty (dispatcher));
+            pumpMessageLoop();
+
+            call (dispatcher, undoCase.method, resolveTrackRefs (dispatcher, undoCase.params));
+            CHECK (isDirty (dispatcher));
+            pumpMessageLoop();
+            CHECK (isDirty (dispatcher));
+
+            // Undo back to the saved state is clean again (Ableton-like); redo is a change again.
+            call (dispatcher, "edit.undo");
+            CHECK_FALSE (isDirty (dispatcher));
+            call (dispatcher, "edit.redo");
+            CHECK (isDirty (dispatcher));
+
+            // Saving the changed project, opening it and a new project are all clean.
+            call (dispatcher, "project.save");
+            CHECK_FALSE (isDirty (dispatcher));
+            pumpMessageLoop();
+            call (dispatcher, "project.new");
+            CHECK_FALSE (isDirty (dispatcher));
+            CHECK (call (dispatcher, "project.open", {{"path", pathOf (folder)}}).at ("project").at ("dirty") == false);
+            pumpMessageLoop();
+            CHECK_FALSE (isDirty (dispatcher));
+        }
+    }
+}
+
+TEST_CASE ("T-034 AC3 dirty follows the undo position relative to the save point", "[commands][undo][dirty]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+    registerTestCommands (dispatcher);
+    call (dispatcher, "project.new");
+
+    call (dispatcher, "test.setTempo", {{"bpm", 100.0}});
+    call (dispatcher, "test.setTempo", {{"bpm", 110.0}});
+    call (dispatcher, "project.save", {{"path", pathOf (dir.file ("point.vibe"))}});
+    CHECK_FALSE (isDirty (dispatcher));
+
+    SECTION ("undo before the save point is dirty; redo back to it is clean")
+    {
+        call (dispatcher, "edit.undo");
+        CHECK (isDirty (dispatcher));
+        call (dispatcher, "edit.undo");
+        CHECK (isDirty (dispatcher));
+        call (dispatcher, "edit.redo");
+        CHECK (isDirty (dispatcher));
+        call (dispatcher, "edit.redo");
+        CHECK_FALSE (isDirty (dispatcher));
+    }
+
+    SECTION ("a new step after undoing past the save point drops the save point")
+    {
+        call (dispatcher, "edit.undo");
+        call (dispatcher, "test.setTempo", {{"bpm", 120.0}});
+        CHECK (isDirty (dispatcher));
+        call (dispatcher, "edit.undo"); // the state before the saved step
+        CHECK (isDirty (dispatcher));
+        CHECK (call (dispatcher, "edit.redo").at ("applied") == true);
+        CHECK (isDirty (dispatcher));
+    }
+
+    SECTION ("failing and no-op commands do not make the project dirty")
+    {
+        CHECK_FALSE (dispatcher.dispatch ("test.failAfterChange").ok());
+        CHECK_FALSE (isDirty (dispatcher));
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", 110.0}}); // unchanged tempo: no undo step
+        CHECK_FALSE (isDirty (dispatcher));
+        call (dispatcher, "edit.batch", {{"commands", json::array()}});
+        CHECK_FALSE (isDirty (dispatcher));
+    }
+
+    SECTION ("transport playback and position are not unsaved changes")
+    {
+        call (dispatcher, "transport.setPosition", {{"position", 4.0}});
+        call (dispatcher, "transport.play");
+        call (dispatcher, "transport.stop");
+        CHECK_FALSE (isDirty (dispatcher));
+    }
+
+    SECTION ("nothing to undo or redo changes nothing")
+    {
+        call (dispatcher, "project.new");
+        CHECK (call (dispatcher, "edit.undo") == json ({{"applied", false}}));
+        CHECK (call (dispatcher, "edit.redo") == json ({{"applied", false}}));
+        CHECK_FALSE (isDirty (dispatcher));
+    }
+}
+
+TEST_CASE ("T-034 AC3 opening a legacy audio project (no proxyAllowed flag) is not dirty", "[commands][dirty][project]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+    call (dispatcher, "project.new");
+    const auto track = call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id");
+    call (dispatcher, "clip.importAudio", {{"trackId", track}, {"filePath", importFixturePath()}, {"start", 0}});
+    const auto folder = dir.file ("legacy.vibe");
+    call (dispatcher, "project.save", {{"path", pathOf (folder)}});
+
+    // As written before T-022: the audio clip has no proxyAllowed="0"; project.open sets it without undo.
+    const auto editFile = folder.getChildFile ("project.tracktionedit");
+    const auto text = editFile.loadFileAsString();
+    REQUIRE (text.contains ("proxyAllowed=\"0\""));
+    REQUIRE (editFile.replaceWithText (text.replace ("proxyAllowed=\"0\"", "")));
+
+    call (dispatcher, "project.new");
+    CHECK (call (dispatcher, "project.open", {{"path", pathOf (folder)}}).at ("project").at ("dirty") == false);
+    vibe::test::pumpMessageLoop();
+    CHECK_FALSE (isDirty (dispatcher));
+    CHECK (call (dispatcher, "edit.getHistory") == json ({{"canUndo", false}, {"canRedo", false}}));
+}
+
+TEST_CASE ("T-034 edit.getHistory reports what undo and redo would do", "[commands][undo]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    CHECK (dispatcher.dispatch ("edit.getHistory").error().code == ErrorCode::noProject);
+    CHECK_FALSE (dispatcher.isMutating ("edit.getHistory"));
+
+    call (dispatcher, "project.new");
+    CHECK (call (dispatcher, "edit.getHistory") == json ({{"canUndo", false}, {"canRedo", false}}));
+
+    call (dispatcher, "track.create", {{"kind", "midi"}});
+    vibe::test::pumpMessageLoop();
+    call (dispatcher, "edit.batch",
+          {{"label", "Rename track"},
+           {"commands",
+            json::array (
+                {json{{"method", "track.rename"},
+                      {"params", json{{"trackId", call (dispatcher, "project.get").at ("tracks").at (0).at ("id")},
+                                      {"name", "Lead"}}}}})}});
+    CHECK (call (dispatcher, "edit.getHistory") ==
+           json ({{"canUndo", true}, {"canRedo", false}, {"undoDescription", "Rename track"}}));
+
+    call (dispatcher, "edit.undo");
+    CHECK (call (dispatcher, "edit.getHistory") == json ({{"canUndo", true},
+                                                          {"canRedo", true},
+                                                          {"undoDescription", "track.create"},
+                                                          {"redoDescription", "Rename track"}}));
+    call (dispatcher, "edit.undo");
+    CHECK (call (dispatcher, "edit.getHistory") ==
+           json ({{"canUndo", false}, {"canRedo", true}, {"redoDescription", "track.create"}}));
+}
+
+TEST_CASE ("T-034 review 1 a failed command does not bring back redo steps an earlier command dropped",
+           "[commands][undo][dirty][batch]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+    registerTestCommands (dispatcher);
+    using vibe::test::pumpMessageLoop;
+
+    // The reviewer's sequence: undo, then a new step drops the redo history (JUCE stashes it), then save.
+    call (dispatcher, "project.new");
+    const auto track = call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "One"}}).at ("track").at ("id");
+    pumpMessageLoop();
+    call (dispatcher, "track.rename", {{"trackId", track}, {"name", "A"}});
+    pumpMessageLoop();
+    call (dispatcher, "edit.undo");
+    pumpMessageLoop();
+    call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Two"}});
+    pumpMessageLoop();
+    call (dispatcher, "project.save", {{"path", pathOf (dir.file ("stash.vibe"))}});
+    pumpMessageLoop();
+    const auto history = call (dispatcher, "edit.getHistory");
+    CHECK (history.at ("canRedo") == false);
+    const auto saved = projectJson (dispatcher);
+
+    // The history is exactly as before the failure: nothing to redo, project unchanged and clean.
+    const auto checkHistoryAsBefore = [&]
+    {
+        pumpMessageLoop();
+        CHECK (call (dispatcher, "edit.getHistory") == history);
+        CHECK (call (dispatcher, "edit.redo") == json ({{"applied", false}}));
+        pumpMessageLoop();
+        CHECK (projectJson (dispatcher) == saved);
+        CHECK_FALSE (isDirty (dispatcher));
+
+        // Undo and redo still walk the real history, and dirty follows them.
+        call (dispatcher, "edit.undo");
+        pumpMessageLoop();
+        CHECK (isDirty (dispatcher));
+        CHECK (call (dispatcher, "edit.getHistory").at ("redoDescription") == "track.create");
+        CHECK (call (dispatcher, "edit.redo").at ("applied") == true);
+        pumpMessageLoop();
+        CHECK (projectJson (dispatcher) == saved);
+        CHECK_FALSE (isDirty (dispatcher));
+        CHECK (call (dispatcher, "edit.redo") == json ({{"applied", false}}));
+        CHECK (projectJson (dispatcher) == saved);
+    };
+
+    SECTION ("failing edit.batch")
+    {
+        const auto result = dispatcher.dispatch (
+            "edit.batch",
+            {{"commands",
+              json::array ({json{{"method", "track.rename"}, {"params", json{{"trackId", track}, {"name", "B"}}}},
+                            json{{"method", "clip.move"}, {"params", json{{"clipId", "nope"}, {"start", 1}}}}})}});
+        CHECK_FALSE (result.ok());
+        checkHistoryAsBefore();
+    }
+
+    SECTION ("failing single command")
+    {
+        CHECK_FALSE (dispatcher.dispatch ("test.failAfterChange").ok());
+        checkHistoryAsBefore();
     }
 }

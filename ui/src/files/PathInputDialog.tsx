@@ -1,18 +1,55 @@
-// Browser-mode AudioFilePicker (T-033): a modal dialog with an absolute path field. usePathInputPicker()
-// returns the picker plus the dialog element to render; pickAudioFile() opens the dialog and resolves with
-// the entered path (trimmed) on Import / Enter, or null on Cancel / Escape.
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AUDIO_FILE_EXTENSIONS, type AudioFilePicker } from "./filePicker";
+// Browser-mode FilePicker (T-033, T-034): a modal dialog with an absolute path field. usePathInputPicker()
+// returns the picker plus the dialog element to render; each pick opens the dialog and resolves with the
+// entered path (trimmed) on the action button / Enter, or null on Cancel / Escape. One dialog at a time: a new
+// request cancels an open one.
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { DialogFrame } from "./DialogFrame";
+import { AUDIO_FILE_EXTENSIONS, type FilePicker, PROJECT_FOLDER_EXTENSION } from "./filePicker";
+
+interface PathDialogText {
+  title: string;
+  fieldLabel: string;
+  action: string;
+  placeholder: string;
+  hint: string;
+}
+
+const AUDIO_TEXT: PathDialogText = {
+  title: "Import audio",
+  fieldLabel: "Audio file path",
+  action: "Import",
+  placeholder: "/home/me/Samples/kick.wav",
+  hint: `Absolute path of a ${AUDIO_FILE_EXTENSIONS.map((ext) => `.${ext}`).join(", ")} file on the computer running the engine.`,
+};
+
+const PROJECT_HINT = `Absolute path of the project folder (ending in .${PROJECT_FOLDER_EXTENSION}) on the computer running the engine.`;
+const PROJECT_PLACEHOLDER = `/home/me/Music/My Song.${PROJECT_FOLDER_EXTENSION}`;
+
+const OPEN_TEXT: PathDialogText = {
+  title: "Open project",
+  fieldLabel: "Project folder",
+  action: "Open",
+  placeholder: PROJECT_PLACEHOLDER,
+  hint: PROJECT_HINT,
+};
+
+const SAVE_AS_TEXT: PathDialogText = {
+  title: "Save project as",
+  fieldLabel: "Project folder",
+  action: "Save",
+  placeholder: PROJECT_PLACEHOLDER,
+  hint: PROJECT_HINT,
+};
 
 function PathInputDialog({
+  text,
   initialPath,
   onDone,
 }: {
+  text: PathDialogText;
   initialPath: string;
   onDone: (path: string | null) => void;
 }) {
-  const titleId = useId();
-  const hintId = useId();
   const [path, setPath] = useState(initialPath);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -20,89 +57,88 @@ function PathInputDialog({
   }, []);
   const trimmed = path.trim();
   return (
-    <div className="dialog-backdrop" onPointerDown={() => onDone(null)}>
-      <form
-        className="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={hintId}
-        onPointerDown={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          // Keys typed here are not shortcuts for the arrangement (Delete, Space, +/-).
-          event.stopPropagation();
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onDone(null);
-          }
-        }}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (trimmed !== "") onDone(trimmed);
-        }}
-      >
-        <h2 className="dialog-title" id={titleId}>
-          Import audio
-        </h2>
-        <label className="dialog-field">
-          <span>Audio file path</span>
-          <input
-            ref={inputRef}
-            type="text"
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            placeholder="/home/me/Samples/kick.wav"
-            spellCheck={false}
-            autoComplete="off"
-            // Opening the dialog is the request to type a path.
-            autoFocus
-          />
-        </label>
-        <p className="dialog-hint" id={hintId}>
-          Absolute path of a {AUDIO_FILE_EXTENSIONS.map((ext) => `.${ext}`).join(", ")} file on the computer
-          running the engine.
-        </p>
-        <div className="dialog-buttons">
-          <button type="button" onClick={() => onDone(null)}>
-            Cancel
-          </button>
-          <button type="submit" className="dialog-primary" disabled={trimmed === ""}>
-            Import
-          </button>
-        </div>
-      </form>
-    </div>
+    <DialogFrame
+      title={text.title}
+      description={text.hint}
+      onCancel={() => onDone(null)}
+      onSubmit={() => {
+        if (trimmed !== "") onDone(trimmed);
+      }}
+    >
+      <label className="dialog-field">
+        <span>{text.fieldLabel}</span>
+        <input
+          ref={inputRef}
+          type="text"
+          value={path}
+          onChange={(event) => setPath(event.target.value)}
+          placeholder={text.placeholder}
+          spellCheck={false}
+          autoComplete="off"
+          // Opening the dialog is the request to type a path.
+          autoFocus
+        />
+      </label>
+      <div className="dialog-buttons">
+        <button type="button" onClick={() => onDone(null)}>
+          Cancel
+        </button>
+        <button type="submit" className="dialog-primary" disabled={trimmed === ""}>
+          {text.action}
+        </button>
+      </div>
+    </DialogFrame>
   );
 }
 
-export function usePathInputPicker(): { picker: AudioFilePicker; dialog: ReactNode } {
-  // The pending request's resolver; a new request cancels an open one.
-  const [request, setRequest] = useState<{ resolve: (path: string | null) => void } | null>(null);
-  // The last entered path is offered again, so importing several files from one folder is quick.
-  const [lastPath, setLastPath] = useState("");
+type PathKind = "audio" | "project";
 
-  const picker = useMemo<AudioFilePicker>(
-    () => ({
-      pickAudioFile: () =>
-        new Promise<string | null>((resolve) => {
-          setRequest((previous) => {
-            previous?.resolve(null);
-            return { resolve };
-          });
-        }),
-    }),
-    [],
-  );
+interface PathRequest {
+  /** Unique per request: the dialog is remounted for each one, so no text carries over from a replaced one. */
+  id: number;
+  kind: PathKind;
+  text: PathDialogText;
+  /** Path shown first (the current project folder for Save As); "" = the last path of this kind. */
+  suggested: string;
+  resolve: (path: string | null) => void;
+}
 
-  const done = useCallback(
-    (path: string | null): void => {
-      request?.resolve(path);
-      if (path !== null) setLastPath(path);
-      setRequest(null);
-    },
-    [request],
-  );
+export function usePathInputPicker(): { picker: FilePicker; dialog: ReactNode } {
+  const [request, setRequest] = useState<PathRequest | null>(null);
+  // The last entered path per kind is offered again, so importing several files from one folder is quick.
+  const [lastPaths, setLastPaths] = useState<Record<PathKind, string>>({ audio: "", project: "" });
 
-  const dialog = request === null ? null : <PathInputDialog initialPath={lastPath} onDone={done} />;
+  const nextId = useRef(0);
+
+  const picker = useMemo<FilePicker>(() => {
+    const ask = (kind: PathKind, text: PathDialogText, suggested: string): Promise<string | null> =>
+      new Promise<string | null>((resolve) => {
+        nextId.current += 1;
+        const id = nextId.current;
+        setRequest((previous) => {
+          previous?.resolve(null);
+          return { id, kind, text, suggested, resolve };
+        });
+      });
+    return {
+      pickAudioFile: () => ask("audio", AUDIO_TEXT, ""),
+      pickProjectToOpen: () => ask("project", OPEN_TEXT, ""),
+      pickProjectSaveLocation: (suggestedPath) => ask("project", SAVE_AS_TEXT, suggestedPath ?? ""),
+    };
+  }, []);
+
+  const dialog =
+    request === null ? null : (
+      <PathInputDialog
+        key={request.id}
+        text={request.text}
+        initialPath={request.suggested !== "" ? request.suggested : lastPaths[request.kind]}
+        onDone={(path) => {
+          request.resolve(path);
+          if (path !== null) setLastPaths((paths) => ({ ...paths, [request.kind]: path }));
+          setRequest(null);
+        }}
+      />
+    );
   return { picker, dialog };
 }

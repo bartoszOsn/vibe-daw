@@ -86,6 +86,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth"};
     project.tracks = {{"t1", "Drums", schema::TrackKind::midi, {clip}, {synth}},
                       {"t2", "Vocals", schema::TrackKind::audio, {take}, {}}};
+    project.dirty = true; // T-034
 
     const json j = project;
     CHECK (j == json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
@@ -94,7 +95,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth"}]},
         {"id":"t2","name":"Vocals","kind":"audio","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
-        "fadeOut":0.5,"offset":0.25}],"devices":[]}]})"));
+        "fadeOut":0.5,"offset":0.25}],"devices":[]}],"dirty":true})"));
     CHECK (roundTrip (project) == project);
 
     schema::ProjectNewResult result{project};

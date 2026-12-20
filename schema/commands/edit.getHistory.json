@@ -1,0 +1,35 @@
+{
+  "name": "edit.getHistory",
+  "description": "Return whether edit.undo and edit.redo can do anything and the names of the steps they would undo or redo (the command name, or the label of an edit.batch).",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "canUndo": {
+        "description": "True if edit.undo would undo a step.",
+        "type": "boolean"
+      },
+      "canRedo": {
+        "description": "True if edit.redo would redo a step.",
+        "type": "boolean"
+      },
+      "undoDescription": {
+        "description": "Name of the step edit.undo would undo, if any.",
+        "type": "string"
+      },
+      "redoDescription": {
+        "description": "Name of the step edit.redo would redo, if any.",
+        "type": "string"
+      }
+    },
+    "required": ["canUndo", "canRedo"],
+    "additionalProperties": false
+  }
+}

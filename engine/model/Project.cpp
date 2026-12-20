@@ -137,6 +137,8 @@ schema::Project Project::snapshot() const
     // Arrangement order. MIDI and audio tracks are both tracktion::AudioTrack; the kind is a track property.
     result.tracks = trackList (editRef);
 
+    result.dirty = savedState.isDirty();
+
     if (projectFolder != juce::File{})
     {
         result.path = projectFolder.getFullPathName().toStdString();

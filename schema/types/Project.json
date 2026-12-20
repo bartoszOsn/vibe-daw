@@ -26,8 +26,12 @@
     "path": {
       "description": "Absolute path of the project folder (<name>.vibe). Absent until the project is saved or opened from a folder.",
       "type": "string"
+    },
+    "dirty": {
+      "description": "True if the project has unsaved changes: false right after project.new, project.open and project.save; true after any command that changes the project (every undoable command, including edit.batch). Undoing or redoing back to the saved state makes it false again. Transport playback and position do not count as changes.",
+      "type": "boolean"
     }
   },
-  "required": ["tempoBpm", "timeSignature", "loop", "tracks"],
+  "required": ["tempoBpm", "timeSignature", "loop", "tracks", "dirty"],
   "additionalProperties": false
 }

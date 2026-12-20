@@ -209,6 +209,7 @@ TEST_CASE ("T-008 project.save keeps the undo history and is a mutating, non-und
     auto expected = initial;
     expected["path"] = pathOf (dir.file ("undo.vibe"));
     expected["name"] = "undo";
+    expected["dirty"] = true; // T-034: undone past the saved state
     CHECK (call (dispatcher, "project.get") == expected);
 }
 

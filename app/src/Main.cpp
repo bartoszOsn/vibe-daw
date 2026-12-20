@@ -1,7 +1,8 @@
 // Vibe DAW desktop app: a JUCE window hosting the React UI (ui/) in a WebView (WebView2 on Windows, WKWebView on
 // macOS, WebKitGTK on Linux), with the engine (EngineHost + command layer + WebSocket JSON-RPC server) running
 // in-process. The UI talks to the engine over the same WebSocket JSON-RPC bridge as in a browser; the only native
-// channel is a one-way status event (`vibeShell`, ui/src/shell/nativeShell.ts) used by --smoke-test and for logging.
+// channel is a one-way status event (`vibeShell`, ui/src/shell/nativeShell.ts) used by --smoke-test, for logging and
+// for the window title (T-034).
 //
 // The built UI is served from disk through JUCE's WebBrowserComponent resource provider (origin
 // https://juce.backend on Windows, juce://juce.backend elsewhere), which the engine's Origin policy accepts
@@ -405,6 +406,13 @@ private:
         else if (type == "error")
         {
             log ("UI error: " + event.getProperty ("message", {}).toString());
+        }
+        else if (type == "title")
+        {
+            // T-034: project name and unsaved-changes marker, as in the page title.
+            const auto title = event.getProperty ("title", {}).toString().substring (0, 256);
+            if (window != nullptr && title.isNotEmpty())
+                window->setName (title);
         }
         else if (type == "projectLoaded")
         {

@@ -272,6 +272,8 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
         undoManager->beginNewTransaction (spec.undoable ? juce::String (spec.name) : juce::String());
 
     // Reverts whatever the command recorded in its transaction (only valid while the project is unchanged).
+    // The save point is not told: the undo history is as before. JUCE may bring back redo steps that an
+    // earlier command dropped (its stash, see model::SavePoint); edit.redo and edit.getHistory ignore them.
     const auto rollBack = [undoManager]
     {
         if (undoManager != nullptr)
@@ -303,6 +305,12 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
                                            nlohmann::json{{"method", spec.name}});
         }
     }
+
+    // T-034: a successful undoable command that recorded anything is a new undo step (a no-op records nothing
+    // and adds no step); the project's save point uses it for `dirty`.
+    if (spec.undoable && result.ok() && commandContext.project() == project && project != nullptr &&
+        undoManager->getNumActionsInCurrentTransaction() > 0)
+        project->savePoint().stepAdded();
 
     // A non-undoable command must not leave undo actions behind: they would form an undo step that
     // edit.undo could revert although the command claims not to be undoable. Treat it as a handler bug:

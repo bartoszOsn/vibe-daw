@@ -1,0 +1,74 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace vibe::model
+{
+/**
+    Tracks whether a project differs from its saved state (`dirty` in project.get, T-034).
+
+    Every undo step gets a unique id; the state of the project is identified by the id of the step on top of
+    the undo history (0 = no step). Saving remembers that id; the project is dirty whenever the current id
+    differs from it. So undoing (or redoing) back to the saved state makes the project clean again, as in
+    Ableton Live, while a new step after an undo past the save point drops the saved id with the redo history
+    and the project stays dirty until it is saved again.
+
+    The command dispatcher reports steps (stepAdded / undone / redone); project.save calls markSaved(). A new
+    or opened project starts clean. Not thread-safe: message thread only, like the Project that owns it.
+
+    The step lists are also the authority over what can be redone. JUCE 8's UndoManager moves the redo history
+    to a private stash when a new step drops it, and only replaces that stash when a later step drops a
+    non-empty redo history. Rolling back a failed command (undoCurrentTransactionOnly) restores the stash, so
+    a failure after an earlier step dropped the redo history brings those dropped steps back into JUCE's redo
+    list. JUCE has no public way to empty the stash, so they cannot be removed; instead edit.redo and
+    edit.getHistory only offer the redo steps listed here (always the nearest ones in JUCE's redo list), and a
+    failed command leaves the history exactly as it was (T-034 review finding 1).
+*/
+class SavePoint final
+{
+public:
+    /** A new undo step was recorded on top of the history; the redo history is gone. */
+    void stepAdded()
+    {
+        undoSteps.push_back (nextStepId++);
+        redoSteps.clear();
+    }
+
+    /** The top undo step was undone. Ignored if no step is known. */
+    void undone()
+    {
+        if (undoSteps.empty())
+            return;
+        redoSteps.push_back (undoSteps.back());
+        undoSteps.pop_back();
+    }
+
+    /** The last undone step was redone. Ignored if no step is known. */
+    void redone()
+    {
+        if (redoSteps.empty())
+            return;
+        undoSteps.push_back (redoSteps.back());
+        redoSteps.pop_back();
+    }
+
+    /** The number of redo steps that are really part of the history (see the class comment). */
+    [[nodiscard]] std::size_t redoStepCount() const noexcept { return redoSteps.size(); }
+
+    /** The project was saved in its current state. */
+    void markSaved() noexcept { savedStepId = currentStepId(); }
+
+    /** True if the project's state differs from the last saved one (or from the new/opened one). */
+    [[nodiscard]] bool isDirty() const noexcept { return currentStepId() != savedStepId; }
+
+private:
+    [[nodiscard]] std::uint64_t currentStepId() const noexcept { return undoSteps.empty() ? 0 : undoSteps.back(); }
+
+    std::vector<std::uint64_t> undoSteps; // bottom to top
+    std::vector<std::uint64_t> redoSteps; // the next step to redo is at the back
+    std::uint64_t nextStepId = 1;
+    std::uint64_t savedStepId = 0;
+};
+} // namespace vibe::model

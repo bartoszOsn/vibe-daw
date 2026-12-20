@@ -9,11 +9,14 @@ import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
 import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
-import { nativeAudioFilePicker } from "./files/filePicker";
+import { nativeAudioFilePicker, nativeProjectFilePicker } from "./files/filePicker";
 import { usePathInputPicker } from "./files/PathInputDialog";
+import { useUnsavedChangesDialog } from "./files/UnsavedChangesDialog";
 import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
 import { useElementSize } from "./layout/useElementSize";
+import { MenuBar } from "./menu/MenuBar";
+import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
 import { useTransportStore } from "./transport/transportStore";
 
@@ -76,15 +79,27 @@ export function App({ engineUrl }: { engineUrl: string }) {
 
   const message = commandError ?? error;
 
-  // "Import audio…" (T-033): the desktop app's native file dialog when the bridge offers one (T-035),
-  // otherwise a path field. The hook always runs so the hook order never changes.
+  // "Import audio…" (T-033) and File > Open / Save As (T-034): the desktop app's native dialogs when the
+  // bridge offers them (T-035), otherwise a path field. The hook always runs so the hook order never changes.
   const pathInput = usePathInputPicker();
-  const [nativePicker] = useState(nativeAudioFilePicker);
+  const [nativeAudioPicker] = useState(nativeAudioFilePicker);
+  const [nativeProjectPicker] = useState(nativeProjectFilePicker);
   const importAudio = useAudioImport({
     client,
     project,
     canEdit,
-    picker: nativePicker ?? pathInput.picker,
+    picker: nativeAudioPicker ?? pathInput.picker,
+    onError: setCommandError,
+  });
+
+  // File and Edit menus, Ctrl+Z / Ctrl+Shift+Z / Ctrl+S ... and the window title (T-034).
+  const unsavedChanges = useUnsavedChangesDialog();
+  const projectCommands = useProjectCommands({
+    client,
+    project: connected ? project : null,
+    canEdit,
+    picker: nativeProjectPicker ?? pathInput.picker,
+    confirmUnsaved: unsavedChanges.confirmUnsaved,
     onError: setCommandError,
   });
 
@@ -136,6 +151,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
           <span className="brand-mark" aria-hidden="true" />
           Vibe DAW
         </div>
+        <MenuBar commands={projectCommands} connected={connected} canEdit={canEdit} />
         <Transport
           client={client}
           project={canEdit ? project : null}
@@ -274,6 +290,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
       )}
 
       {pathInput.dialog}
+      {unsavedChanges.dialog}
 
       <footer className="statusbar">
         {message !== null ? (

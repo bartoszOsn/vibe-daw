@@ -30,12 +30,15 @@ function isSpace(event: KeyboardEvent): boolean {
   return event.code === "Space" || event.key === " ";
 }
 
-/** Space on a menu item activates it (WAI-ARIA menu pattern) instead of toggling playback. */
+/**
+ * Space on a menu item activates it (WAI-ARIA menu pattern) and on a menu button (e.g. File/Edit in the
+ * menu bar, `aria-haspopup`) opens its menu, instead of toggling playback.
+ */
 function isInMenu(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[role="menu"]') !== null;
+  return target instanceof Element && target.closest('[role="menu"], [aria-haspopup]') !== null;
 }
 
-/** Space is left to the focused element: text entry and menus. */
+/** Space is left to the focused element: text entry, menus and menu buttons. */
 function ownsSpace(target: EventTarget | null): boolean {
   return isEditableTarget(target) || isInMenu(target);
 }
@@ -228,8 +231,9 @@ export function Transport({
     });
   }, [run]);
 
-  // Space toggles playback anywhere except while typing or in a menu. Handled on keydown and its default prevented on
-  // keyup too, so a focused button is not also clicked and a scroll container does not scroll.
+  // Space toggles playback anywhere except while typing, in a menu or on a focused menu button (where it
+  // opens the menu). Handled on keydown and its default prevented on keyup too, so a focused button is not
+  // also clicked and a scroll container does not scroll.
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent): void => {

@@ -6,11 +6,11 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-19
-- Phase: M0 done (16/16). M2 started (T-038 done). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095 done).
-- In progress: T-034, T-037, T-047
+- Phase: M0 done (16/16). M2 started (T-038 done). M1 in progress (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034 done).
+- In progress: T-037, T-047
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
-- Next step: finish M1 (T-034, T-035, T-037), then give the PM the build + feature checklist and continue with M2 without waiting (PM decision 2026-12-19).
+- Next step: finish M1 (T-035, T-037), then give the PM the build + feature checklist and continue with M2 without waiting (PM decision 2026-12-19).
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
 <!-- current-state:end -->
 
@@ -36,6 +36,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-034 done (attempt 2; attempt 1 failed on the T-036 fixture lacking `dirty`): undo/redo and file operations in the UI (ADR-055).
 - 2026-12-20 — T-095 done: transport and track header interaction polish (ADR-053).
 - 2026-12-20 — T-038 done: test VST3 plugins (ADR-054), Windows CI run 50562420009. M2 started (PM: continue without waiting).
 - 2026-12-20 — T-036 done: scripted MCP scenario builds and renders a song through MCP tools only (fixture via VIBE_UPDATE_GOLDENS=1).

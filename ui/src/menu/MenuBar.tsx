@@ -1,0 +1,159 @@
+// App menu bar (T-034): File (New, Open…, Save, Save As…) and Edit (Undo, Redo with the names of the steps they
+// would undo or redo). The menus reuse the context menu (WAI-ARIA menu pattern) opened below their button.
+// The bar itself is a navigation landmark with plain menu buttons (aria-haspopup), not a WAI-ARIA menubar:
+// Tab moves between File and Edit, Enter/Space/ArrowDown open a menu.
+import type { EditGetHistoryResult } from "@vibe-daw/schema";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu";
+import "./menuBar.css";
+import { type ProjectCommands, shortcutLabel } from "./useProjectCommands";
+
+type MenuName = "File" | "Edit";
+
+interface OpenMenu {
+  name: MenuName;
+  x: number;
+  y: number;
+  /** Edit menu: what undo/redo would do (null = unknown). */
+  history: EditGetHistoryResult | null;
+}
+
+/** "Undo" plus the step's name, e.g. "Undo track.create" or "Undo Delete clips". */
+function stepLabel(action: "Undo" | "Redo", description: string | undefined): string {
+  return description === undefined ? action : `${action} ${description}`;
+}
+
+function menuItems(
+  open: OpenMenu,
+  commands: ProjectCommands,
+  connected: boolean,
+  canEdit: boolean,
+): ContextMenuItem[] {
+  if (open.name === "File") {
+    return [
+      {
+        label: "New",
+        shortcut: shortcutLabel("N"),
+        disabled: !connected,
+        onSelect: () => commands.run("new"),
+      },
+      {
+        label: "Open…",
+        shortcut: shortcutLabel("O"),
+        disabled: !connected,
+        onSelect: () => commands.run("open"),
+      },
+      {
+        label: "Save",
+        shortcut: shortcutLabel("S"),
+        disabled: !canEdit,
+        onSelect: () => commands.run("save"),
+      },
+      {
+        label: "Save As…",
+        shortcut: shortcutLabel("Shift+S"),
+        disabled: !canEdit,
+        onSelect: () => commands.run("saveAs"),
+      },
+    ];
+  }
+  const { history } = open;
+  return [
+    {
+      label: stepLabel("Undo", history?.undoDescription),
+      shortcut: shortcutLabel("Z"),
+      disabled: !canEdit || history?.canUndo === false,
+      onSelect: () => commands.run("undo"),
+    },
+    {
+      label: stepLabel("Redo", history?.redoDescription),
+      shortcut: shortcutLabel("Shift+Z"),
+      disabled: !canEdit || history?.canRedo === false,
+      onSelect: () => commands.run("redo"),
+    },
+  ];
+}
+
+export function MenuBar({
+  commands,
+  connected,
+  canEdit,
+}: {
+  commands: ProjectCommands;
+  connected: boolean;
+  canEdit: boolean;
+}) {
+  const [open, setOpen] = useState<OpenMenu | null>(null);
+  // A click on the button of the open menu closes it: the menu closes itself on the pointerdown outside it,
+  // so remember a pointerdown on that button to not reopen the menu on the click that follows.
+  const closedByPointer = useRef<{ name: MenuName; time: number } | null>(null);
+  // Latest request, so a slow edit.getHistory reply never opens a menu the user already left.
+  const request = useRef(0);
+  const buttons = useRef<Partial<Record<MenuName, HTMLButtonElement | null>>>({});
+
+  const show = async (name: MenuName, button: HTMLElement): Promise<void> => {
+    const sequence = ++request.current;
+    const history = name === "Edit" && canEdit ? await commands.history() : null;
+    if (sequence !== request.current) return;
+    const bounds = button.getBoundingClientRect();
+    setOpen({ name, x: bounds.left, y: bounds.bottom, history });
+  };
+
+  const openName = open?.name ?? null;
+  // A layout effect, so this capturing listener is registered before the menu's own (a passive effect) and
+  // still runs when the menu's listener closes the menu.
+  useLayoutEffect(() => {
+    if (openName === null) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Node && buttons.current[openName]?.contains(event.target))
+        closedByPointer.current = { name: openName, time: performance.now() };
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [openName]);
+
+  const close = (restoreFocus: boolean): void => {
+    if (open !== null && restoreFocus) buttons.current[open.name]?.focus();
+    request.current += 1;
+    setOpen(null);
+  };
+
+  return (
+    <nav className="menubar" aria-label="Application menu">
+      {(["File", "Edit"] as const).map((name) => (
+        <button
+          key={name}
+          ref={(element) => {
+            buttons.current[name] = element;
+          }}
+          type="button"
+          className="menubar-item"
+          aria-haspopup="menu"
+          aria-expanded={open?.name === name}
+          onClick={(event) => {
+            const closed = closedByPointer.current;
+            closedByPointer.current = null;
+            if (closed !== null && closed.name === name && performance.now() - closed.time < 500) return;
+            void show(name, event.currentTarget);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return;
+            event.preventDefault();
+            void show(name, event.currentTarget);
+          }}
+        >
+          {name}
+        </button>
+      ))}
+      {open === null ? null : (
+        <ContextMenu
+          x={open.x}
+          y={open.y}
+          label={open.name}
+          items={menuItems(open, commands, connected, canEdit)}
+          onClose={close}
+        />
+      )}
+    </nav>
+  );
+}

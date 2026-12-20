@@ -34,6 +34,13 @@ model::ProjectSettings settingsFrom (const schema::ProjectNewParams& params)
     return settings;
 }
 
+/** JUCE's redo list may hold steps that a failed command's rollback brought back (see model::SavePoint);
+    only the steps the save point knows can be redone. */
+bool canRedo (model::Project& project)
+{
+    return project.undoManager().canRedo() && project.savePoint().redoStepCount() > 0;
+}
+
 /** Shared by edit.undo and edit.redo (their results have the same shape). */
 template <typename Result>
 Result undoOrRedo (CommandContext& context, bool isUndo)
@@ -42,7 +49,7 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
     auto& undoManager = project.undoManager();
 
     Result result;
-    if (isUndo ? !undoManager.canUndo() : !undoManager.canRedo())
+    if (isUndo ? !undoManager.canUndo() : !canRedo (project))
     {
         result.applied = false;
         return result;
@@ -51,9 +58,15 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
     const auto description = isUndo ? undoManager.getUndoDescription() : undoManager.getRedoDescription();
 
     if (isUndo)
+    {
         project.edit().undo();
+        project.savePoint().undone();
+    }
     else
+    {
         project.edit().redo();
+        project.savePoint().redone();
+    }
 
     result.applied = true;
     if (description.isNotEmpty())
@@ -79,6 +92,21 @@ void registerCoreCommands (CommandDispatcher& dispatcher)
 
     dispatcher.registerHandler<sc::EditUndo> ([] (CommandContext& context, const schema::EditUndoParams&)
                                               { return undoOrRedo<schema::EditUndoResult> (context, true); });
+
+    dispatcher.registerHandler<sc::EditGetHistory> (
+        [] (CommandContext& context, const schema::EditGetHistoryParams&)
+        {
+            auto& project = context.requireProject();
+            auto& undoManager = project.undoManager();
+            schema::EditGetHistoryResult result;
+            result.canUndo = undoManager.canUndo();
+            result.canRedo = canRedo (project);
+            if (result.canUndo && undoManager.getUndoDescription().isNotEmpty())
+                result.undoDescription = undoManager.getUndoDescription().toStdString();
+            if (result.canRedo && undoManager.getRedoDescription().isNotEmpty())
+                result.redoDescription = undoManager.getRedoDescription().toStdString();
+            return result;
+        });
 
     dispatcher.registerHandler<sc::EditRedo> ([] (CommandContext& context, const schema::EditRedoParams&)
                                               { return undoOrRedo<schema::EditRedoResult> (context, false); });
