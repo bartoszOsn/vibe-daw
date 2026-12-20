@@ -570,15 +570,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `setParameter` is undoable; an out-of-range value returns `invalid_params` (Catch2)
 
 ### T-042: Plugin state persistence and presets
-- Status: in_progress
+- Status: done
 - Depends: T-041
 - Attempts: 0/3
 - Milestone: M2
 - Description: Device state (VST3 and built-in) is saved with the project and restored on open. Commands `device.listPresets` (factory programs and `.vstpreset` files from the standard VST3 preset folders) and `device.loadPreset` (undoable).
 - Acceptance:
-  - [ ] AC1: Set parameters on `VibeTestGain` and a built-in synth, save, open: `device.listParameters` values are identical and the render matches (Catch2 + golden)
-  - [ ] AC2: `device.listPresets` on `VibeTestSynth` lists its two programs; loading the second changes the rendered output (Catch2)
-  - [ ] AC3: `device.loadPreset` is undoable (Catch2)
+  - [x] AC1: Set parameters on `VibeTestGain` and a built-in synth, save, open: `device.listParameters` values are identical and the render matches (Catch2 + golden)
+  - [x] AC2: `device.listPresets` on `VibeTestSynth` lists its two programs; loading the second changes the rendered output (Catch2)
+  - [x] AC3: `device.loadPreset` is undoable (Catch2)
 
 ### T-043: Open-source VST3 hosting check
 - Status: todo
@@ -603,7 +603,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Manual check on Windows by PM listed for "Questions for PM" (not blocking `done`)
 
 ### T-045: Built-in instruments
-- Status: todo
+- Status: in_progress
 - Depends: T-040, T-041, T-021
 - Attempts: 0/3
 - Milestone: M2
@@ -615,7 +615,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: `sampler.setSounds` is undoable (Catch2)
 
 ### T-046: Built-in audio effects
-- Status: todo
+- Status: in_progress
 - Depends: T-040, T-041
 - Attempts: 0/3
 - Milestone: M2

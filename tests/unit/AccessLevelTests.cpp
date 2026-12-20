@@ -78,7 +78,7 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"clipId", ids.midiClip}};
     if (method == "clip.getPeaks")
         return json{{"clipId", ids.audioClip}, {"pointsPerBeat", 4}};
-    if (method == "device.listParameters")
+    if (method == "device.listParameters" || method == "device.listPresets")
         return json{{"deviceId", ids.device}};
     if (method == "device.getParameter")
         return json{{"deviceId", ids.device}, {"parameterId", "level"}};
@@ -90,9 +90,10 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
 {
     // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
-    const std::set<std::string> queries{
-        "clip.getPeaks", "device.getParameter", "device.listParameters", "edit.getHistory", "mixer.getMeters",
-        "notes.list",    "plugins.list",        "project.get",           "track.list",      "transport.get"};
+    const std::set<std::string> queries{"clip.getPeaks",      "device.getParameter", "device.listParameters",
+                                        "device.listPresets", "edit.getHistory",     "mixer.getMeters",
+                                        "notes.list",         "plugins.list",        "project.get",
+                                        "track.list",         "transport.get"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

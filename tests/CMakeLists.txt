@@ -164,6 +164,8 @@ target_sources(vibe-tests PRIVATE unit/MasterChannelTests.cpp)
 target_sources(vibe-tests PRIVATE unit/DeviceParameterTests.cpp)
 # T-048: return tracks and sends.
 target_sources(vibe-tests PRIVATE unit/ReturnSendTests.cpp)
+# T-042: plugin state persistence and presets (device.listPresets, device.loadPreset).
+target_sources(vibe-tests PRIVATE unit/DevicePresetTests.cpp)
 
 # T-039 AC1-AC3 against a real `vibe-engine --headless` process (crash isolation, restart with --settings-dir).
 # On Linux also: a scanner child stuck in a hanging plugin (VibeTestHang) does not outlive a killed engine.

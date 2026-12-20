@@ -104,7 +104,7 @@ class PermissionTests(unittest.TestCase):
             return {"clipId": ids["clipId"]}
         if method == "clip.getPeaks":
             return {"clipId": ids["audioClipId"], "pointsPerBeat": 4}
-        if method == "device.listParameters":
+        if method in ("device.listParameters", "device.listPresets"):
             return {"deviceId": ids["deviceId"]}
         if method == "device.getParameter":
             return {"deviceId": ids["deviceId"], "parameterId": "level"}

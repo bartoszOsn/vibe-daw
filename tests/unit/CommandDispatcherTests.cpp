@@ -314,6 +314,12 @@ std::vector<UndoCase> undoCases()
          {{"track.create", {{"kind", "audio"}}},
           {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestGain"}}}},
          true},
+        // T-042: loading VibeTestSynth's second program ("Quiet") changes its gain parameter.
+        {"device.loadPreset",
+         {{"deviceId", "$device0"}, {"presetId", "program:1"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "$plugin:VibeTestSynth"}}}},
+         true},
         // T-016: transport (project state only; play/stop/setPosition are not undoable).
         {"transport.setTempo", {{"tempoBpm", 87.5}}, {}},
         {"transport.setTempo",

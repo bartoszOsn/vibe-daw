@@ -1,0 +1,38 @@
+{
+  "name": "device.loadPreset",
+  "description": "Load a preset (from device.listPresets) into a device: a factory program or a .vstpreset file. Replaces the device's whole state (all its parameters); read the new values with device.listParameters. The state is saved with the project. Fails with device_not_found for an unknown deviceId, invalid_params (path params.presetId) for an id that is not one of the device's presets or a preset file made for another plugin, and not_found for a preset file in the plugin's preset folders that no longer exists (a missing path elsewhere is invalid_params). Undoable (one step; undo restores the device's state from before the load).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      },
+      "presetId": {
+        "description": "Id of the preset (DevicePreset.id from device.listPresets), e.g. \"program:1\".",
+        "type": "string",
+        "examples": ["program:1"]
+      }
+    },
+    "required": ["deviceId", "presetId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The device.",
+        "type": "string"
+      },
+      "preset": {
+        "$ref": "../types/DevicePreset.json",
+        "description": "The loaded preset."
+      }
+    },
+    "required": ["deviceId", "preset"],
+    "additionalProperties": false
+  }
+}

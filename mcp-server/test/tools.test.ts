@@ -51,6 +51,11 @@ describe("tool name mapping", () => {
     expect(names).toEqual(expect.arrayContaining(["add_send", "set_level_send", "remove_send"]));
   });
 
+  it("exposes the T-042 device preset commands as tools", () => {
+    const names = buildTools().map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["list_presets_device", "load_preset_device"]));
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);

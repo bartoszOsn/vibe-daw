@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { commandRegistry, type DeviceParameter } from "@vibe-daw/schema";
+import { commandRegistry, type DeviceParameter, type DevicePreset } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toolNameForCommand } from "../src/tools.js";
 import {
@@ -319,6 +319,54 @@ describe("T-039 plugin catalogue tools", () => {
       expect(plugins[0]).toMatchObject({ id: "synth", format: "builtin", category: "instrument", builtIn: true });
       expect(plugins.find((p) => p.name === "VibeTestSynth")).toMatchObject({ format: "vst3", category: "instrument" });
       expect(plugins.find((p) => p.name === "VibeTestGain")).toMatchObject({ format: "vst3", category: "effect" });
+    } finally {
+      await session.close();
+      await engine.stop();
+    }
+  });
+
+  it("T-042 list_presets_device and load_preset_device: VibeTestSynth's programs, undoable", async () => {
+    const engine = await startEngine();
+    const session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+    try {
+      const { tools } = await session.client.listTools();
+      expect(tools.find((t) => t.name === "list_presets_device")?.annotations?.readOnlyHint).toBe(true);
+      expect(tools.find((t) => t.name === "load_preset_device")?.annotations?.readOnlyHint).toBe(false);
+
+      await call(session, "scan_plugins", { paths: [testPluginsDir()] });
+      await call(session, "new_project", {});
+      const { plugins } = (await call(session, "list_plugins")) as { plugins: PluginInfo[] };
+      const synthId = plugins.find((p) => p.name === "VibeTestSynth")?.id;
+      expect(synthId).toBeDefined();
+      const created = (await call(session, "create_track", { kind: "midi", name: "Presets" })) as { track: Track };
+      const added = (await call(session, "add_instrument_device", {
+        trackId: created.track.id,
+        pluginId: synthId,
+      })) as { device: { id: string } };
+      const deviceId = added.device.id;
+
+      const listed = (await call(session, "list_presets_device", { deviceId })) as { presets: DevicePreset[] };
+      expect(listed.presets.filter((p) => p.kind === "program")).toEqual([
+        { id: "program:0", name: "Default", kind: "program" },
+        { id: "program:1", name: "Quiet", kind: "program" },
+      ]);
+
+      const gain = async (): Promise<number> => {
+        const { parameters } = (await call(session, "list_parameters_device", { deviceId })) as {
+          parameters: DeviceParameter[];
+        };
+        const found = parameters.find((p) => p.name === "Gain");
+        expect(found).toBeDefined();
+        return found?.normalized ?? -1;
+      };
+      expect(await gain()).toBeCloseTo(0.5, 6);
+      expect(await call(session, "load_preset_device", { deviceId, presetId: "program:1" })).toEqual({
+        deviceId,
+        preset: { id: "program:1", name: "Quiet", kind: "program" },
+      });
+      expect(await gain()).toBeCloseTo(0.125, 6);
+      expect(await call(session, "undo_edit")).toEqual({ applied: true, description: "device.loadPreset" });
+      expect(await gain()).toBeCloseTo(0.5, 6);
     } finally {
       await session.close();
       await engine.stop();

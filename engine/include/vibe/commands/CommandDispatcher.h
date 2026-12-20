@@ -3,6 +3,7 @@
 #include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/CommandResult.h"
 #include "vibe/model/AudioPeaks.h"
+#include "vibe/model/DevicePresets.h"
 #include "vibe/model/Project.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/schema/Commands.h"
@@ -43,11 +44,16 @@ public:
         executable point workerExecutable at it. */
     [[nodiscard]] plugins::ScannerOptions& pluginScanner() noexcept { return scannerOptions; }
 
+    /** Folders device.listPresets searches for .vstpreset files (T-042): the platform's standard VST3 preset
+        folders. Tests replace them with their own folder so they do not depend on the machine. */
+    [[nodiscard]] std::vector<juce::File>& vst3PresetRoots() noexcept { return presetRoots; }
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
     model::AudioPeakCache peaks;
     plugins::ScannerOptions scannerOptions;
+    std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */

@@ -2,6 +2,7 @@
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/DeviceParameters.h"
+#include "vibe/model/DevicePresets.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Tracks.h"
@@ -341,6 +342,63 @@ void registerSetParameter (CommandDispatcher& dispatcher)
             return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
         });
 }
+void registerListPresets (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceListPresets> (
+        [] (CommandContext& context, const schema::DeviceListPresetsParams& params)
+        {
+            const auto location = requireDevice (context.requireProject().edit(), params.deviceId);
+            return schema::DeviceListPresetsResult{params.deviceId,
+                                                   model::devicePresets (*location.plugin, context.vst3PresetRoots())};
+        });
+}
+
+void registerLoadPreset (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceLoadPreset> (
+        [] (CommandContext& context, const schema::DeviceLoadPresetParams& params)
+        {
+            const auto location = requireDevice (context.requireProject().edit(), params.deviceId);
+            auto& plugin = *location.plugin;
+            constexpr std::string_view programPrefix = "program:";
+            constexpr std::string_view filePrefix = "file:";
+            const bool isProgram = params.presetId.starts_with (programPrefix);
+            const bool isFile = params.presetId.starts_with (filePrefix);
+
+            // Only file ids need the preset folders scanned; program ids are resolved from the plugin alone.
+            const auto presets = isProgram ? model::deviceProgramPresets (plugin)
+                                 : isFile  ? model::devicePresetFiles (plugin, context.vst3PresetRoots())
+                                           : std::vector<schema::DevicePreset>{};
+            const auto preset = std::find_if (presets.begin(), presets.end(),
+                                              [&params] (const auto& p) { return p.id == params.presetId; });
+            if (preset == presets.end())
+            {
+                if (isFile)
+                {
+                    // not_found only inside the plugin's preset folders, so the error does not tell whether some
+                    // other file on disk exists.
+                    const auto path = params.presetId.substr (filePrefix.size());
+                    const auto name = juce::String::fromUTF8 (path.c_str());
+                    if (juce::File::isAbsolutePath (name) && !juce::File (name).existsAsFile() &&
+                        model::isInDevicePresetFolders (plugin, context.vst3PresetRoots(), juce::File (name)))
+                        throw CommandFailure (ErrorCode::notFound,
+                                              "The preset file no longer exists: " + path + " (see device.listPresets)",
+                                              nlohmann::json{{"path", path}});
+                }
+                std::string ids;
+                for (const auto& p : model::devicePresets (plugin, context.vst3PresetRoots()))
+                    ids += (ids.empty() ? "" : ", ") + ("\"" + p.id + "\" (" + p.name + ")");
+                throw invalidParam ("params.presetId",
+                                    "the device has no preset \"" + params.presetId +
+                                        "\" (see device.listPresets; a preset file must be in the plugin's VST3 "
+                                        "preset folder and made for this plugin); its presets: " +
+                                        (ids.empty() ? "none" : ids));
+            }
+            if (!model::loadDevicePreset (plugin, *preset))
+                throw invalidParam ("params.presetId", "the device could not load preset \"" + preset->name + "\"");
+            return schema::DeviceLoadPresetResult{params.deviceId, *preset};
+        });
+}
 } // namespace
 
 void registerDeviceCommands (CommandDispatcher& dispatcher)
@@ -353,5 +411,7 @@ void registerDeviceCommands (CommandDispatcher& dispatcher)
     registerListParameters (dispatcher);
     registerGetParameter (dispatcher);
     registerSetParameter (dispatcher);
+    registerListPresets (dispatcher);
+    registerLoadPreset (dispatcher);
 }
 } // namespace vibe::commands
