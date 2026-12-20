@@ -18,12 +18,40 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+
+namespace
+{
+// Restores the process priority class captured at construction (also when a REQUIRE throws).
+class ScopedPriorityClassRestore
+{
+public:
+    ScopedPriorityClassRestore() : originalClass_{GetPriorityClass (GetCurrentProcess())} {}
+    ~ScopedPriorityClassRestore()
+    {
+        if (originalClass_ != 0)
+            SetPriorityClass (GetCurrentProcess(), originalClass_);
+    }
+    ScopedPriorityClassRestore (const ScopedPriorityClassRestore&) = delete;
+    ScopedPriorityClassRestore& operator= (const ScopedPriorityClassRestore&) = delete;
+
+    [[nodiscard]] DWORD originalClass() const noexcept { return originalClass_; }
+
+private:
+    DWORD originalClass_;
+};
+} // namespace
 #endif
 
 TEST_CASE ("T-098 AC1 on Windows the process priority class stays NORMAL after the null device starts",
            "[audio][realtime][windows]")
 {
 #if JUCE_WINDOWS
+    // CI runners may start the test at another class (GitHub Actions: BELOW_NORMAL, inherited). Establish the
+    // NORMAL precondition explicitly; the guard restores the original class afterwards, also on failure.
+    // The guard is declared before the engine so the engine is torn down first.
+    const ScopedPriorityClassRestore priorityClassRestore;
+    REQUIRE (priorityClassRestore.originalClass() != 0);
+    REQUIRE (SetPriorityClass (GetCurrentProcess(), NORMAL_PRIORITY_CLASS) != 0);
     REQUIRE (GetPriorityClass (GetCurrentProcess()) == NORMAL_PRIORITY_CLASS);
 
     vibe::test::TestEngine testEngine{vibe::AudioDeviceMode::nullRealtime};
@@ -41,7 +69,10 @@ TEST_CASE ("T-098 AC1 on Windows the process priority class stays NORMAL after t
 
     // ... without real-time scheduling, so the process priority class is unchanged.
     CHECK_FALSE (device->hasRealtimePriority());
-    CHECK (GetPriorityClass (GetCurrentProcess()) == NORMAL_PRIORITY_CLASS);
+    const auto classAfterStart = GetPriorityClass (GetCurrentProcess());
+    CHECK (classAfterStart != REALTIME_PRIORITY_CLASS);
+    CHECK (classAfterStart != HIGH_PRIORITY_CLASS);
+    REQUIRE (classAfterStart == NORMAL_PRIORITY_CLASS);
     REQUIRE (dispatcher.dispatch ("transport.stop", nlohmann::json::object()).ok());
 #else
     SKIP ("Windows only: process priority classes (GetPriorityClass) do not exist on this platform");
