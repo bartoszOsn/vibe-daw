@@ -1431,7 +1431,9 @@ button:disabled {
 }
 
 .device-chain {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   overflow: auto;
   padding: var(--space-4) var(--space-6);
@@ -1457,23 +1459,75 @@ button:disabled {
   font-weight: var(--font-weight-bold);
 }
 
+/* Devices left to right (Ableton's device view, T-053); the list scrolls sideways when it is too wide. */
 .device-list {
   display: flex;
+  flex: 1;
+  align-items: stretch;
   gap: var(--space-4);
+  min-height: 0;
   margin: 0;
-  padding: 0;
+  padding: 0 0 var(--space-2);
+  overflow-x: auto;
   list-style: none;
 }
 
 .device {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 140px;
-  padding: var(--space-3) var(--space-4);
+  flex: none;
+  flex-direction: column;
+  width: 180px;
+  min-height: 72px;
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-sm);
   background: var(--color-device);
+  outline: none;
+}
+
+.device:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.device[data-dragging="true"] {
+  opacity: 0.6;
+}
+
+/* Drop marker while dragging a device: a bar on the edge it will be inserted at. */
+.device[data-drop-edge]::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  content: "";
+}
+
+.device[data-drop-edge="before"]::after {
+  left: calc(-1 * var(--space-2) - 2px);
+}
+
+.device[data-drop-edge="after"]::after {
+  right: calc(-1 * var(--space-2) - 2px);
+}
+
+.device-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border-control);
+  user-select: none;
+}
+
+.device-title[data-movable="true"] {
+  cursor: grab;
+}
+
+.device[data-dragging="true"] .device-title {
+  cursor: grabbing;
 }
 
 .device[data-bypassed="true"] .device-name {
@@ -1486,6 +1540,30 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.device-body {
+  flex: 1;
+  padding: var(--space-3);
+  color: var(--color-text-faint);
+  font-size: var(--font-size-sm);
+}
+
+/* A folded device: a narrow strip with its controls stacked and the name written vertically. */
+.device[data-collapsed="true"] {
+  width: 28px;
+}
+
+.device[data-collapsed="true"] .device-title {
+  flex: 1;
+  flex-direction: column;
+  padding: var(--space-2) 0;
+  border-bottom: none;
+}
+
+.device[data-collapsed="true"] .device-name {
+  flex: 1;
+  writing-mode: vertical-rl;
 }
 
 .device-power {
@@ -1502,6 +1580,7 @@ button:disabled {
   background: var(--color-device-on);
 }
 
+.device-fold,
 .device-remove {
   flex: none;
   padding: 0 var(--space-2);

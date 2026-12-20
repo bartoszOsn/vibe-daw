@@ -131,7 +131,7 @@ export const TrackHeader = memo(function TrackHeader({
       title="Double-click to rename, drag to reorder, right-click for more"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
-        actions.select(track.id);
+        actions.press(track.id);
         drag.onPointerDown(event, track.id);
       }}
       onPointerMove={drag.onPointerMove}

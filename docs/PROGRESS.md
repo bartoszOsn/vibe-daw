@@ -39,6 +39,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-053 done: device chain view (left-to-right devices, bypass, delete, drag/Alt+Arrow reorder, folding) (ADR-073).
 - 2026-12-20 — T-052 done: browser sidebar (Instruments, Audio Effects, Plugins, search, rescan, double-click and drag-and-drop onto tracks/device chain) (ADR-072).
 - 2026-12-20 — T-045 done: built-in Sampler as Vibe's own lock-free plugin (32 voices, 10 ms release), `sampler.setSounds`; drum-kit golden re-recorded (ADR-071).
 - 2026-12-20 — T-046 done: built-in effects (Tracktion EQ subclass, own compressor/delay/chorus/filter, juce::Reverb wrapper) with parameter smoothing; goldens per effect (ADR-070).

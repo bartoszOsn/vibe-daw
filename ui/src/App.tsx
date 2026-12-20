@@ -22,6 +22,7 @@ import { MenuBar } from "./menu/MenuBar";
 import { isEditableTarget } from "./keyboard/isEditableTarget";
 import { DeviceChain } from "./mixer/DeviceChain";
 import { useMeterStore } from "./mixer/meterStore";
+import { useDeviceFolding } from "./mixer/useDeviceFolding";
 import { MixerView } from "./mixer/MixerView";
 import { MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
@@ -75,6 +76,19 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const transport = useTransportStore(client, status);
   const showCommandError = useCallback((text: string) => setCommandError(text), []);
 
+  // MIDI clip shown in the detail panel's piano roll (T-030): view state, opened by double-clicking a clip.
+  const [openClipId, setOpenClipId] = useState<string | null>(null);
+  // Track or master ("master") whose device chain the detail panel shows (T-056); view state like the
+  // open clip. Opening one closes the other. Clicking a track header shows its devices (T-053, Ableton's
+  // device view), without taking the focus or switching the bottom panel's tab.
+  const [devicesChannelId, setDevicesChannelId] = useState<string | null>(null);
+  const showPressedTrackDevices = useCallback((trackId: string): void => {
+    setDevicesChannelId(trackId);
+    setOpenClipId(null);
+  }, []);
+  // Folded devices in the device chain view (T-053): view state for the session.
+  const deviceFolding = useDeviceFolding(client);
+
   // Track commands from the header column, buttons, menu and shortcuts. The project is not changed here:
   // every change arrives through project.changed like any other change.
   const trackEditing = useTrackEditing({
@@ -82,6 +96,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
     tracks: project?.tracks ?? NO_TRACKS,
     canEdit,
     onError: setCommandError,
+    onPressed: showPressedTrackDevices,
   });
   const { actions: trackActions, menu: trackMenu } = trackEditing;
 
@@ -119,8 +134,6 @@ export function App({ engineUrl }: { engineUrl: string }) {
     onError: setCommandError,
   });
 
-  // MIDI clip shown in the detail panel's piano roll (T-030): view state, opened by double-clicking a clip.
-  const [openClipId, setOpenClipId] = useState<string | null>(null);
   // Incremented when a clip is opened with the keyboard, so the piano roll takes the focus (T-031).
   const [pianoRollFocusRequest, setPianoRollFocusRequest] = useState(0);
   // The last request the note editor acted on: each request focuses it once, not every later mount.
@@ -130,9 +143,6 @@ export function App({ engineUrl }: { engineUrl: string }) {
     handledPianoRollFocusRequest.current = pianoRollFocusRequest;
     return true;
   }, [pianoRollFocusRequest]);
-  // Track or master ("master") whose device chain the detail panel shows (T-056); view state like the
-  // open clip. Opening one closes the other.
-  const [devicesChannelId, setDevicesChannelId] = useState<string | null>(null);
   // Incremented when the device chain is opened from the mixer, so it takes the focus once.
   const [deviceFocusRequest, setDeviceFocusRequest] = useState(0);
   const handledDeviceFocusRequest = useRef(0);
@@ -378,7 +388,10 @@ export function App({ engineUrl }: { engineUrl: string }) {
                   client={client}
                   project={project}
                   channelId={devicesChannelId}
+                  plugins={catalog.plugins}
                   canEdit={canEdit}
+                  collapsed={deviceFolding.collapsed}
+                  onToggleCollapsed={deviceFolding.toggle}
                   takeFocus={takeDeviceFocusRequest}
                   onClose={() => setDevicesChannelId(null)}
                   onError={showCommandError}

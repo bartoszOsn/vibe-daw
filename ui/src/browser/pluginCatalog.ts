@@ -58,6 +58,22 @@ export interface DeviceTarget {
   devices: readonly Device[];
 }
 
+/**
+ * True if the first device of `target` is a MIDI track's instrument, which always stays first (ADR-063).
+ * A first device missing from `catalogue` counts as an instrument (the engine has the final word).
+ */
+export function firstIsInstrument(
+  target: Pick<DeviceTarget, "kind" | "devices">,
+  catalogue: readonly PluginInfo[],
+): boolean {
+  const first = target.devices[0];
+  return (
+    target.kind === "midi" &&
+    first !== undefined &&
+    catalogue.find((entry) => entry.id === first.pluginId)?.category !== "effect"
+  );
+}
+
 /** The command that adds a catalogue item to a target, or why it cannot go there. */
 export type DeviceAddPlan =
   | { method: "device.addInstrument"; params: { trackId: string; pluginId: string } }
@@ -84,12 +100,10 @@ export function planDeviceAdd(
     return { method: "device.addInstrument", params: { trackId, pluginId: plugin.id } };
   }
   if (index === undefined) return { method: "device.addEffect", params: { trackId, pluginId: plugin.id } };
-  const first = target.devices[0];
-  const firstIsInstrument =
-    target.kind === "midi" &&
-    first !== undefined &&
-    catalogue.find((entry) => entry.id === first.pluginId)?.category !== "effect";
-  const clamped = Math.min(Math.max(index, firstIsInstrument ? 1 : 0), target.devices.length);
+  const clamped = Math.min(
+    Math.max(index, firstIsInstrument(target, catalogue) ? 1 : 0),
+    target.devices.length,
+  );
   return { method: "device.addEffect", params: { trackId, pluginId: plugin.id, index: clamped } };
 }
 

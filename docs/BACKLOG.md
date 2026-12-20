@@ -694,14 +694,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-053: Device chain view UI
-- Status: in_progress
+- Status: done
 - Depends: T-052, T-030
 - Attempts: 0/3
 - Milestone: M2
 - Description: Detail panel tab showing the selected track's devices left-to-right (Ableton device view): bypass toggle, delete, drag to reorder, collapsed/expanded state.
 - Acceptance:
-  - [ ] AC1: Bypass, delete and reorder each produce the expected `project.get` device list (Playwright, one test per action)
-  - [ ] AC2: A device added via RPC appears in the chain within 500 ms (Playwright)
+  - [x] AC1: Bypass, delete and reorder each produce the expected `project.get` device list (Playwright, one test per action)
+  - [x] AC2: A device added via RPC appears in the chain within 500 ms (Playwright)
 
 ### T-054: Device parameter controls UI
 - Status: todo

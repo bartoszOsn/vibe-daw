@@ -17,6 +17,8 @@ export interface TrackMenuState {
 /** Stable callbacks for the header column; safe to pass to memoised components. */
 export interface TrackEditActions {
   select(trackId: string): void;
+  /** A click on the track's header: selects it and reports it (the detail view shows its devices). */
+  press(trackId: string): void;
   /** Adds a track below the selected one (or at the end; return tracks always at the end) and selects it. */
   add(kind: TrackKind): void;
   startRename(trackId: string): void;
@@ -62,12 +64,15 @@ export function useTrackEditing({
   tracks,
   canEdit,
   onError,
+  onPressed,
 }: {
   client: EngineClient;
   tracks: readonly Track[];
   canEdit: boolean;
   /** Reports a failed command (null clears the last error). */
   onError: (message: string | null) => void;
+  /** Called when a track header is clicked (T-053: the detail view then shows the track's devices). */
+  onPressed?: (trackId: string) => void;
 }): TrackEditing {
   const [selected, setSelected] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -81,9 +86,9 @@ export function useTrackEditing({
   if (!canEdit && renaming !== null) setRenaming(null);
 
   // Latest values for the stable callbacks below (updated after every render).
-  const latest = useRef({ client, tracks, canEdit, onError, selected, menu });
+  const latest = useRef({ client, tracks, canEdit, onError, onPressed, selected, menu });
   useEffect(() => {
-    latest.current = { client, tracks, canEdit, onError, selected, menu };
+    latest.current = { client, tracks, canEdit, onError, onPressed, selected, menu };
   });
 
   const requestFocus = useCallback((trackId: string) => {
@@ -98,6 +103,10 @@ export function useTrackEditing({
     };
     return {
       select: (trackId) => setSelected(trackId),
+      press: (trackId) => {
+        setSelected(trackId);
+        latest.current.onPressed?.(trackId);
+      },
       add: (kind) => {
         const { client: engine, tracks: list, canEdit: editable, selected: current } = latest.current;
         if (!editable) return;
