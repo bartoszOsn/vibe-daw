@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-20
-- Phase: M0 done (16/16). M3 started (T-060, T-061, T-059, T-062, T-063, T-064 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-043 (pins committed, AC run pending, ADR-017), T-051 (benchmark dispatch pending, ADR-017)
+- Phase: M0 done (16/16). M3 started (T-060, T-061, T-059, T-062, T-063, T-064 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: none
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -127,3 +127,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-20 20:15 UTC: T-064 done (plain-English analysis description, ADR-082; review APPROVE after 1 fix round, tester PASS 459/459). T-043 workflow merged with empty pins; first dispatch (run 50673775417) failed safely: release tag release_xt_1.3.4 not found in surge-synthesizer/surge (404), no binary downloaded. T-098 fix f0e417b merged; its CI run was cancelled by the next push, checked in run 50673767839.
 - 2026-12-20 20:30 UTC: T-098 done: AC1 PASS on Windows CI (run 50673767839, attempt 3 succeeded after the BELOW_NORMAL runner fix). Develop CI green on Linux and Windows.
 - 2026-12-20 21:00 UTC: T-058 done (real-AI scenario m2-mix, A-T058; review APPROVE, tester PASS via bridge, 460/460 ctest, 130 mcp tests). T-043 second dispatch (run 50674720626) listed the releases-xt 1.3.4 assets; GitHub digest null, so hashes pinned TOFU (ADR-083). T-051 merged (review APPROVE, minors: per-track peak and resync assertions); benchmark.yml and oss-plugin.yml dispatched on develop.
+- 2026-12-20 21:20 UTC: T-043 done (Surge XT 1.3.4 scanned and played on Linux and Windows, run 50679669205; ADR-083) and T-051 done (benchmark run 50679671196: 19.9x real time, 0 overruns; A-T051).

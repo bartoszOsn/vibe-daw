@@ -581,15 +581,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `device.loadPreset` is undoable (Catch2)
 
 ### T-043: Open-source VST3 hosting check
-- Status: in_progress
+- Status: done
 - Depends: T-040
 - Attempts: 1/3
 - Milestone: M2
 - Description: ARCHITECTURE §8 "one open-source plugin". A CI job (Linux, Windows) downloads a pinned GPL-compatible open-source VST3 instrument (candidate: Surge XT, GPLv3; not committed to the repo), scans it, adds it to a track and renders a note. To save Actions minutes (ADR-014) the job runs only on a weekly schedule and on `workflow_dispatch`, never on push/PR.
 - Acceptance:
-  - [ ] AC1: The job downloads a pinned version verified by SHA-256 and is triggered only by `schedule` and `workflow_dispatch` (workflow file inspection)
-  - [ ] AC2: The render of one note is not silent (peak > -40 dBFS) and the engine exits cleanly (URL of a `workflow_dispatch` run, Linux and Windows)
-  - [ ] AC3: The plugin's license is recorded in DECISIONS.md by the orchestrator (assumption listed in the report)
+  - [x] AC1: The job downloads a pinned version verified by SHA-256 and is triggered only by `schedule` and `workflow_dispatch` (workflow file inspection)
+  - [x] AC2: The render of one note is not silent (peak > -40 dBFS) and the engine exits cleanly (URL of a `workflow_dispatch` run, Linux and Windows)
+  - [x] AC3: The plugin's license is recorded in DECISIONS.md by the orchestrator (assumption listed in the report)
 
 ### T-044: Plugin editor windows in the app
 - Status: done
@@ -672,15 +672,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Meter code on the audio thread has no locks or allocations (reviewer check)
 
 ### T-051: Playback performance benchmark
-- Status: in_progress
+- Status: done
 - Depends: T-046, T-047, T-090
 - Attempts: 0/3
 - Milestone: M2
 - Description: PRD §8 target "16 tracks, a few plugins, no dropouts" (assumption pending PM Q1). Benchmark: 16 MIDI tracks each with the built-in synth + EQ + compressor, 2 returns with reverb/delay; measures offline render speed and runs 30 s of real-time playback on the T-090 null device counting overruns. Built with the `linux-release` preset (debug timings are meaningless). Runs only on a weekly schedule and `workflow_dispatch` (ADR-014 Actions minutes), never on push/PR. Thresholds per ADR-021, tunable after Q1.
 - Acceptance:
-  - [ ] AC1: Offline render of 30 s of the benchmark project, `linux-release` build, finishes ≥ 4× faster than real time on the Linux CI runner (CTest benchmark output from a `workflow_dispatch` run)
-  - [ ] AC2: 30 s real-time headless playback, `linux-release` build, reports 0 audio-callback overruns (CTest output from a `workflow_dispatch` run)
-  - [ ] AC3: The benchmark is a separate workflow triggered only by `schedule` and `workflow_dispatch`, not by push/PR, and does not block merges (workflow file inspection + run URL)
+  - [x] AC1: Offline render of 30 s of the benchmark project, `linux-release` build, finishes ≥ 4× faster than real time on the Linux CI runner (CTest benchmark output from a `workflow_dispatch` run)
+  - [x] AC2: 30 s real-time headless playback, `linux-release` build, reports 0 audio-callback overruns (CTest output from a `workflow_dispatch` run)
+  - [x] AC3: The benchmark is a separate workflow triggered only by `schedule` and `workflow_dispatch`, not by push/PR, and does not block merges (workflow file inspection + run URL)
 
 ### T-052: Browser sidebar UI
 - Status: done
