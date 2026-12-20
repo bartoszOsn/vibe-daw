@@ -46,6 +46,11 @@ describe("tool name mapping", () => {
     expect(properties.normalized?.description).toContain("DeviceParameter.normalized");
   });
 
+  it("exposes the T-048 send commands as tools", () => {
+    const names = buildTools().map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["add_send", "set_level_send", "remove_send"]));
+  });
+
   it("every command of the registry maps to a unique valid tool name", () => {
     const names = Object.keys(commandRegistry).map(toolNameForCommand);
     expect(new Set(names).size).toBe(names.length);

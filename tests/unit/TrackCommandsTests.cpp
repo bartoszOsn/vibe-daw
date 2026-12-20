@@ -209,7 +209,8 @@ TEST_CASE ("T-009 AC1 track.rename changes the name in project.get", "[commands]
                              {"volumeDb", 0.0},
                              {"pan", 0.0},
                              {"muted", false},
-                             {"soloed", false}}));
+                             {"soloed", false},
+                             {"sends", json::array()}}));
     CHECK (tracks (d).at (1) == renamed);
     CHECK (tracks (d).at (0).at ("name") == "MIDI 1"); // others untouched
 
@@ -344,7 +345,8 @@ TEST_CASE ("T-009 AC2 track.delete is undoable and restores id, position and kin
                                        {"volumeDb", 0.0},
                                        {"pan", 0.0},
                                        {"muted", false},
-                                       {"soloed", false}}));
+                                       {"soloed", false},
+                                       {"sends", json::array()}}));
 }
 
 TEST_CASE ("T-009 AC2 track.rename is undoable", "[commands][tracks][undo]")
@@ -374,7 +376,8 @@ TEST_CASE ("T-009 AC2 track.rename to the current name changes nothing and adds 
                              {"volumeDb", 0.0},
                              {"pan", 0.0},
                              {"muted", false},
-                             {"soloed", false}}));
+                             {"soloed", false},
+                             {"sends", json::array()}}));
     CHECK (projectJson (d) == before);
 
     // The next undo reverts the previous real rename, then the create; nothing else is in between.

@@ -240,14 +240,28 @@ void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin)
 
 void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
 {
-    // Plugin-list index: in front of the device currently at deviceIndex, or in front of the fader (always last,
-    // ADR-057) when appending; at the end if the list has no fader yet (it is appended after it later).
+    // Plugin-list index: in front of the device currently at deviceIndex, or, when appending, in front of the
+    // track's sends and fader (T-048: devices, pre-fader sends, fader, post-fader sends; ADR-057); at the end if the
+    // list has none of them yet (a fader is appended after it later).
     const auto devices = devicePlugins (plugins);
     int listIndex = -1;
     if (deviceIndex >= 0 && deviceIndex < static_cast<int> (devices.size()))
+    {
         listIndex = plugins.indexOf (devices[static_cast<std::size_t> (deviceIndex)]);
-    else if (auto* fader = findFader (plugins))
-        listIndex = plugins.indexOf (fader);
+    }
+    else
+    {
+        for (int i = 0; i < plugins.size(); ++i)
+        {
+            auto* candidate = plugins[i];
+            if (dynamic_cast<audio::TrackFaderPlugin*> (candidate) != nullptr ||
+                dynamic_cast<tracktion::AuxSendPlugin*> (candidate) != nullptr)
+            {
+                listIndex = i;
+                break;
+            }
+        }
+    }
 
     plugins.insertPlugin (plugin, listIndex, nullptr);
     if (plugins.indexOf (plugin.get()) < 0)

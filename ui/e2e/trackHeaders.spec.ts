@@ -200,3 +200,22 @@ test("T-029 AC2 a track renamed via RPC updates the header within 500 ms", async
   expect(elapsedMs).toBeLessThan(500);
   await expect(rowNames(page)).toHaveText(["Agent Pad"]);
 });
+
+test("T-048 a return track created via RPC shows its header with the return icon and mixer controls", async ({
+  page,
+  agent,
+}) => {
+  const [bassId] = await createTracks(agent, ["Bass"]);
+  if (bassId === undefined) throw new Error("track not created");
+  const { track } = await agent.call("track.create", { kind: "return", name: "Reverb" });
+  await agent.call("send.add", { trackId: bassId, returnTrackId: track.id, levelDb: -6 });
+  await openUi(page);
+
+  await expect(rowNames(page)).toHaveText(["Bass", "Reverb"]);
+  const row = rows(page).nth(1);
+  await expect(row).toHaveAttribute("data-track-kind", "return");
+  await expect(header(page, track.id).getByRole("img", { name: "Return track" })).toBeVisible();
+  // The mixer controls work on a return track like on any track.
+  await page.getByRole("button", { name: "Mute Reverb" }).click();
+  await expect.poll(async () => (await agent.call("project.get", {})).tracks[1]?.muted).toBe(true);
+});

@@ -13,15 +13,15 @@
     },
     "kind": {
       "$ref": "TrackKind.json",
-      "description": "Track type (\"midi\" or \"audio\"); fixed when the track is created."
+      "description": "Track type (\"midi\", \"audio\" or \"return\"); fixed when the track is created."
     },
     "clips": {
-      "description": "Clips on this track, ordered by start (ties by id). Clips on one track never overlap. Notes are not included; read them with notes.list {clipId}.",
+      "description": "Clips on this track, ordered by start (ties by id). Clips on one track never overlap. Notes are not included; read them with notes.list {clipId}. Always empty for a return track.",
       "type": "array",
       "items": { "$ref": "Clip.json" }
     },
     "devices": {
-      "description": "The track's device chain in signal-flow order: the instrument first (MIDI tracks), then the effects; the position in this array is the device index used by device.addEffect and device.move. The track's fader (volumeDb, pan) is not listed and always comes after the chain. Empty for a new track.",
+      "description": "The track's device chain in signal-flow order: the instrument first (MIDI tracks), then the effects; the position in this array is the device index used by device.addEffect and device.move. The track's pre-fader sends, its fader (volumeDb, pan) and its post-fader sends are not listed and always come after the chain. A return track's chain processes the sum of the sends it receives. Empty for a new track.",
       "type": "array",
       "items": { "$ref": "Device.json" }
     },
@@ -38,10 +38,26 @@
       "type": "boolean"
     },
     "soloed": {
-      "description": "True if the track is soloed. While any track is soloed, only soloed tracks play and render. Change it with track.setSolo.",
+      "description": "True if the track is soloed. While any track is soloed, only soloed tracks and return tracks play and render (return tracks are never silenced by another track's solo, but they only receive sends from tracks that play). Change it with track.setSolo.",
       "type": "boolean"
+    },
+    "sends": {
+      "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send).",
+      "type": "array",
+      "items": { "$ref": "Send.json" }
     }
   },
-  "required": ["id", "name", "kind", "clips", "devices", "volumeDb", "pan", "muted", "soloed"],
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "clips",
+    "devices",
+    "volumeDb",
+    "pan",
+    "muted",
+    "soloed",
+    "sends"
+  ],
   "additionalProperties": false
 }

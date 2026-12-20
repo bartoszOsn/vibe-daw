@@ -1,6 +1,6 @@
 {
   "name": "track.delete",
-  "description": "Delete a track and everything on it (clips, devices). The tracks below it move up by one. Undoable (one edit.undo restores the track with the same id, position and content). Fails with track_not_found if no track has this id, and with invalid_params (data.path = \"params.trackId\") for \"master\" (the master cannot be deleted).",
+  "description": "Delete a track and everything on it (clips, devices, sends). Deleting a return track also removes every send to it from the other tracks. The tracks below it move up by one. Undoable (one edit.undo restores the track with the same id, position and content). Fails with track_not_found if no track has this id, and with invalid_params (data.path = \"params.trackId\") for \"master\" (the master cannot be deleted).",
   "undoable": true,
   "mutates": true,
   "mcp": true,

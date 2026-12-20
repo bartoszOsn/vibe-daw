@@ -3,6 +3,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/Sends.h"
 #include "vibe/model/Tracks.h"
 
 #include <cstdint>
@@ -91,6 +92,9 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
             // back as they are now.
             for (auto* plugin : track->pluginList)
                 model::storePluginStateOutsideUndo (*plugin);
+            // T-048: a deleted return track takes the sends to it along (in the same undo step).
+            if (const auto bus = model::returnBusNumber (*track); bus >= 0)
+                model::removeSendsTo (edit, bus);
             edit.deleteTrack (track.get());
             return schema::TrackDeleteResult{params.trackId};
         });

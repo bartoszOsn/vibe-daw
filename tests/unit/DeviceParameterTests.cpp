@@ -259,6 +259,44 @@ TEST_CASE ("T-041 AC1 setting VibeTestGain gainDb to -6 lowers the rendered peak
     }
 }
 
+TEST_CASE ("T-048 device.listParameters / setParameter work on an effect of a return track",
+           "[commands][devices][parameters][vst3][sends]")
+{
+    Fixture f;
+    auto& d = f.dispatcher;
+    f.addInstrument (f.testSynth);
+    addC4Clip (f);
+    const auto returnId =
+        call (d, "track.create", {{"kind", "return"}, {"name", "Return"}}).at ("track").at ("id").get<std::string>();
+    pumpMessageLoop();
+    const auto gain = call (d, "device.addEffect", {{"trackId", returnId}, {"pluginId", f.testGain}})
+                          .at ("device")
+                          .at ("id")
+                          .get<std::string>();
+    pumpMessageLoop();
+    // Only the return reaches the master: the MIDI track's fader is down, its pre-fader send feeds the return.
+    call (d, "mixer.setVolume", {{"trackId", f.midi}, {"volumeDb", -100}});
+    call (d, "send.add", {{"trackId", f.midi}, {"returnTrackId", returnId}, {"levelDb", 0}, {"preFader", true}});
+    pumpMessageLoop();
+
+    const auto parameter = f.parameterNamed (gain, "Gain");
+    CHECK (parameter.at ("value") == 0.0);
+    const auto id = parameter.at ("id").get<std::string>();
+
+    const auto before = renderedPeak (f, "return-before.wav");
+    REQUIRE (before > 0.1f);
+
+    const auto changed = f.set (gain, id, "value", -6.0);
+    CHECK (std::abs (changed.at ("value").get<double>() + 6.0) < 1e-6);
+    CHECK (f.get (gain, id) == changed);
+    const auto change = dbChange (before, renderedPeak (f, "return-after.wav"));
+    INFO ("peak change " << change << " dB");
+    CHECK (std::abs (change + 6.0) <= 0.1);
+
+    undo (d, "device.setParameter");
+    CHECK (f.get (gain, id).at ("value") == 0.0);
+}
+
 TEST_CASE ("T-041 AC1 setting the built-in synth's level to -6 lowers the rendered peak by 6.0 +/- 0.1 dB",
            "[commands][devices][parameters]")
 {

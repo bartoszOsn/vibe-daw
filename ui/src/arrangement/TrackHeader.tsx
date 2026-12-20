@@ -10,7 +10,7 @@ import type { TrackEditActions } from "./useTrackEditing";
 /** Maximum track name length accepted by track.rename. */
 const MAX_NAME_LENGTH = 64;
 
-const kindLabel: Record<Track["kind"], string> = { midi: "MIDI", audio: "Audio" };
+const kindLabel: Record<Track["kind"], string> = { midi: "MIDI", audio: "Audio", return: "Return" };
 
 /** Pointer handlers for drag-to-reorder, provided by TrackList. */
 export interface TrackDragHandlers {
@@ -25,7 +25,16 @@ function KindIcon({ kind }: { kind: Track["kind"] }) {
   return (
     <span className={`kind-icon kind-${kind}`} role="img" aria-label={label} title={label}>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-        {kind === "midi" ? (
+        {kind === "return" ? (
+          // Return arrow (T-048: return tracks receive sends)
+          <path
+            d="M13 3v5a2 2 0 0 1-2 2H4M7 6.5L3.5 10 7 13.5"
+            fill="none"
+            stroke="currentColor"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        ) : kind === "midi" ? (
           // Piano keys
           <>
             <rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor" />

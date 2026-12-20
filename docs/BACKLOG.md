@@ -638,15 +638,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Each command is undoable (Catch2)
 
 ### T-048: Return tracks and sends
-- Status: in_progress
+- Status: done
 - Depends: T-047, T-040
 - Attempts: 0/3
 - Milestone: M2
 - Description: `track.create` gains kind `return`; commands `send.add {trackId, returnTrackId, levelDb, preFader}`, `send.setLevel`, `send.remove`. Returns have volume/pan/mute/solo and a device chain. Sends and returns appear in `project.get`. Undoable.
 - Acceptance:
-  - [ ] AC1: A post-fader send at -6 dB to an empty return raises the master peak by 20·log10(1.501) = 3.53 ± 0.1 dB over the dry track alone (Catch2 on render)
-  - [ ] AC2: A pre-fader send still feeds the return when track volume is -inf; a post-fader send does not (Catch2 on render)
-  - [ ] AC3: Each command is undoable and a send to a non-return track returns `invalid_params` (Catch2)
+  - [x] AC1: A post-fader send at -6 dB to an empty return raises the master peak by 20·log10(1.501) = 3.53 ± 0.1 dB over the dry track alone (Catch2 on render)
+  - [x] AC2: A pre-fader send still feeds the return when track volume is -inf; a post-fader send does not (Catch2 on render)
+  - [x] AC3: Each command is undoable and a send to a non-return track returns `invalid_params` (Catch2)
 
 ### T-049: Master channel
 - Status: done

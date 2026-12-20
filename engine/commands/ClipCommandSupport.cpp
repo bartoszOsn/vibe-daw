@@ -19,6 +19,24 @@ CommandFailure invalidParam (const std::string& path, const std::string& reason)
     return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
 }
 
+namespace
+{
+/** "a MIDI track" / "an audio track" / "a return track", for error messages. */
+std::string kindPhrase (tracktion::AudioTrack& track)
+{
+    switch (model::trackKind (track))
+    {
+    case schema::TrackKind::midi:
+        return "a MIDI track";
+    case schema::TrackKind::return_:
+        return "a return track (return tracks hold no clips)";
+    case schema::TrackKind::audio:
+        break;
+    }
+    return "an audio track";
+}
+} // namespace
+
 tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& path)
 {
     auto* track = model::findTrack (edit, trackId);
@@ -27,7 +45,8 @@ tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::strin
                               nlohmann::json{{"trackId", trackId}});
 
     if (model::trackKind (*track) != schema::TrackKind::midi)
-        throw invalidParam (path, "track \"" + trackId + "\" is an audio track; MIDI clips can only be on MIDI tracks");
+        throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*track) +
+                                      "; MIDI clips can only be on MIDI tracks");
 
     return *track;
 }
@@ -67,7 +86,8 @@ tracktion::AudioTrack& requireAudioTrack (tracktion::Edit& edit, const std::stri
                               nlohmann::json{{"trackId", trackId}});
 
     if (model::trackKind (*track) != schema::TrackKind::audio)
-        throw invalidParam (path, "track \"" + trackId + "\" is a MIDI track; audio clips can only be on audio tracks");
+        throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*track) +
+                                      "; audio clips can only be on audio tracks");
 
     return *track;
 }

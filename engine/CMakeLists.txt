@@ -48,6 +48,8 @@ target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).
 target_sources(vibe_engine_lib PRIVATE model/Master.cpp)
+# T-048: return tracks and sends (send.add, send.setLevel, send.remove).
+target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp)
 # T-050: level metering (track/master meters, mixer.getMeters, mixer.meters notification).
 target_sources(vibe_engine_lib PRIVATE audio/LevelMeter.cpp model/Meters.cpp)
 # T-023: waveform peaks (clip.getPeaks) from an in-memory per-file peak cache.

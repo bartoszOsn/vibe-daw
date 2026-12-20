@@ -2,6 +2,7 @@
 
 #include "vibe/model/Master.h"
 #include "vibe/model/SavePoint.h"
+#include "vibe/model/Sends.h"
 #include "vibe/model/Transport.h"
 #include "vibe/schema/Commands.h"
 
@@ -118,5 +119,6 @@ private:
     std::unique_ptr<PlaybackController> playbackController; // destroyed before the Edit
     std::unique_ptr<PluginOrderWatcher> pluginOrderWatcher; // destroyed before the Edit
     std::unique_ptr<MasterVolumeSync> masterVolumeSync;     // destroyed before the Edit
+    std::unique_ptr<SendLevelSync> sendLevelSync;           // destroyed before the Edit
 };
 } // namespace vibe::model

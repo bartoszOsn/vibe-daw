@@ -25,9 +25,10 @@ namespace vibe::model
 
     The device chain (project.get `devices`) lists only these plugins, in plugin-list order; device indexes count
     only them. Other plugins are not reported and keep their place: the track's fader (TrackFaderPlugin, always
-    the last plugin, ADR-057) and whatever a foreign Edit may contain (e.g. Tracktion's volume/pan or level
-    meter). A MIDI track's instrument (a reported device that is an instrument) is kept first in the chain by the
-    command handlers. The master's chain holds effects only; its pan fader (a TrackFaderPlugin) is last there too.
+    the last plugin, ADR-057, except for post-fader sends), sends and returns (Sends.h, T-048) and whatever a
+    foreign Edit may contain (e.g. Tracktion's volume/pan or level meter). A MIDI track's instrument (a reported
+    device that is an instrument) is kept first in the chain by the command handlers. The master's chain holds
+    effects only; its pan fader (a TrackFaderPlugin) is last there too.
 
     Mutating functions record their changes in the Edit's UndoManager and do not validate their arguments
     (command handlers do). Message thread only.
@@ -105,8 +106,8 @@ void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin);
 void storePluginStateOutsideUndo (tracktion::Plugin& plugin);
 
 /** Inserts `plugin` into a device chain (a track's or the master's plugin list) so that it becomes device
-    `deviceIndex` (0..device count; the count = after the last device, before the fader). Throws std::runtime_error
-    if Tracktion refuses it. */
+    `deviceIndex` (0..device count; the count = after the last device, before the track's sends and fader,
+    Sends.h). Throws std::runtime_error if Tracktion refuses it. */
 void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr& plugin, int deviceIndex);
 void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex);
 

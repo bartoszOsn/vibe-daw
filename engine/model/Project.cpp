@@ -104,6 +104,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))
     , pluginOrderWatcher (std::make_unique<PluginOrderWatcher> (*trackEdit))
     , masterVolumeSync (std::make_unique<MasterVolumeSync> (*trackEdit))
+    , sendLevelSync (std::make_unique<SendLevelSync> (*trackEdit))
 {
     pointEditAt (stagingFolder.path);
 }

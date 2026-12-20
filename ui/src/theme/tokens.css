@@ -40,6 +40,7 @@
   /* Track kinds and track colour palette (index derived from the track id) */
   --color-kind-midi: #8c9eff;
   --color-kind-audio: #7bd389;
+  --color-kind-return: #f0b86e;
   --track-palette-0: #ff9f43;
   --track-palette-1: #f5d547;
   --track-palette-2: #7bd389;

@@ -144,9 +144,11 @@ void registerAddInstrument (CommandDispatcher& dispatcher)
                                     "on MIDI tracks");
             auto& track = requireTrack (edit, params.trackId);
             if (model::trackKind (track) != schema::TrackKind::midi)
-                throw invalidParam ("params.trackId",
-                                    "track \"" + params.trackId +
-                                        "\" is an audio track; instruments can only be on MIDI tracks");
+                throw invalidParam (
+                    "params.trackId",
+                    "track \"" + params.trackId + "\" is " +
+                        (model::trackKind (track) == schema::TrackKind::return_ ? "a return" : "an audio") +
+                        " track; instruments can only be on MIDI tracks");
 
             if (!params.pluginId && params.kind && *params.kind != schema::DeviceKind::builtin)
                 throw invalidParam ("params.kind", "kind \"" + nlohmann::json (*params.kind).get<std::string>() +

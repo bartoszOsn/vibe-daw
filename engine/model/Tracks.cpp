@@ -4,6 +4,7 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
+#include "vibe/model/Sends.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,21 @@ namespace
 {
 constexpr std::string_view midiKindValue = "midi";
 constexpr std::string_view audioKindValue = "audio";
+constexpr std::string_view returnKindValue = "return";
+
+std::string_view kindValue (schema::TrackKind kind)
+{
+    switch (kind)
+    {
+    case schema::TrackKind::midi:
+        return midiKindValue;
+    case schema::TrackKind::return_:
+        return returnKindValue;
+    case schema::TrackKind::audio:
+        break;
+    }
+    return audioKindValue;
+}
 
 /** Rounds `value` to 1 / `scale` (mixer values are reported with a few decimals, not float noise). */
 double roundTo (float value, double scale)
@@ -50,7 +66,11 @@ tracktion::AudioTrack* findTrack (tracktion::Edit& edit, std::string_view trackI
 schema::TrackKind trackKind (const tracktion::AudioTrack& track)
 {
     const auto value = track.state.getProperty (trackKindProperty()).toString();
-    return value == juce::String (midiKindValue.data()) ? schema::TrackKind::midi : schema::TrackKind::audio;
+    if (value == juce::String (midiKindValue.data()))
+        return schema::TrackKind::midi;
+    if (value == juce::String (returnKindValue.data()))
+        return schema::TrackKind::return_;
+    return schema::TrackKind::audio;
 }
 
 schema::Track toSchemaTrack (const tracktion::AudioTrack& track)
@@ -66,6 +86,7 @@ schema::Track toSchemaTrack (const tracktion::AudioTrack& track)
     result.pan = roundTo (trackPan (mutableTrack), 1.0e4);
     result.muted = isTrackMuted (track);
     result.soloed = isTrackSoloed (track);
+    result.sends = sendList (mutableTrack);
     return result;
 }
 
@@ -103,7 +124,9 @@ int maxArrangementTracks (tracktion::Edit& edit)
 
 juce::String defaultTrackName (tracktion::Edit& edit, schema::TrackKind kind)
 {
-    const juce::String prefix = kind == schema::TrackKind::midi ? "MIDI " : "Audio ";
+    const juce::String prefix = kind == schema::TrackKind::midi      ? "MIDI "
+                                : kind == schema::TrackKind::return_ ? "Return "
+                                                                     : "Audio ";
 
     juce::StringArray used;
     for (const auto* track : arrangementTracks (edit))
@@ -123,9 +146,13 @@ tracktion::AudioTrack::Ptr insertTrack (tracktion::Edit& edit, schema::TrackKind
     // Build the complete track state first, so inserting it is a single undoable action.
     juce::ValueTree state (tracktion::IDs::TRACK);
     state.setProperty (tracktion::IDs::name, name, nullptr);
-    state.setProperty (trackKindProperty(),
-                       juce::String ((kind == schema::TrackKind::midi ? midiKindValue : audioKindValue).data()),
-                       nullptr);
+    state.setProperty (trackKindProperty(), juce::String (kindValue (kind).data()), nullptr);
+    if (kind == schema::TrackKind::return_)
+    {
+        // T-048: a return track plays its aux bus (first plugin) and is solo-safe; see Sends.h.
+        state.appendChild (createReturnPluginState (unusedReturnBusNumber (edit)), nullptr);
+        state.setProperty (tracktion::IDs::soloIsolate, true, nullptr);
+    }
     // T-047: every new track has its fader (volume/pan) as the last plugin; see Mixer.h.
     state.appendChild (audio::TrackFaderPlugin::create(), nullptr);
 

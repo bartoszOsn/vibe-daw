@@ -1035,6 +1035,10 @@ button:disabled {
   color: var(--color-kind-audio);
 }
 
+.kind-return {
+  color: var(--color-kind-return);
+}
+
 .tracks-empty {
   position: sticky;
   left: 0;

@@ -350,6 +350,44 @@ std::vector<UndoCase> undoCases()
              setup.push_back ({"track.setMute", {{"trackId", "$track1"}, {"muted", true}}});
              return setup;
          }()},
+        // T-048: return tracks and sends.
+        {"track.create", {{"kind", "return"}, {"name", "Reverb"}}, audioClipSetup()},
+        {"send.add",
+         {{"trackId", "$track0"}, {"returnTrackId", "$track2"}, {"levelDb", -6}, {"preFader", true}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"track.create", {{"kind", "return"}}});
+             return setup;
+         }()},
+        {"send.setLevel",
+         {{"trackId", "$track0"}, {"returnTrackId", "$track2"}, {"levelDb", -12}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"track.create", {{"kind", "return"}}});
+             setup.push_back ({"send.add", {{"trackId", "$track0"}, {"returnTrackId", "$track2"}}});
+             return setup;
+         }()},
+        {"send.remove",
+         {{"trackId", "$track0"}, {"returnTrackId", "$track2"}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"track.create", {{"kind", "return"}}});
+             setup.push_back ({"send.add", {{"trackId", "$track0"}, {"returnTrackId", "$track2"}, {"levelDb", -3}}});
+             return setup;
+         }()},
+        {"track.delete",
+         {{"trackId", "$track2"}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"track.create", {{"kind", "return"}}});
+             setup.push_back ({"send.add", {{"trackId", "$track0"}, {"returnTrackId", "$track2"}}});
+             setup.push_back ({"send.add", {{"trackId", "$track1"}, {"returnTrackId", "$track2"}}});
+             return setup;
+         }()},
         // T-028: several commands as one undo step.
         {"edit.batch",
          json{{"commands",
