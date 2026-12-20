@@ -158,7 +158,7 @@ endif()
 target_sources(vibe-tests PRIVATE unit/PluginCatalogueTests.cpp)
 add_dependencies(vibe-tests vibe-engine)
 target_compile_definitions(vibe-tests PRIVATE VIBE_ENGINE_EXE="$<TARGET_FILE:vibe-engine>")
-# T-099: app.getMcpInfo (engine URL, MCP server lookup).
+# T-099: app.getMcpInfo (engine URL, MCP server lookup); T-100: --smoke-test=mcp-info check.
 target_sources(vibe-tests PRIVATE unit/McpInfoTests.cpp)
 # T-040: device chain commands with the built-in synth and the scanned test VST3 plugins (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)

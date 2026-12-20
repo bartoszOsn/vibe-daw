@@ -3,6 +3,8 @@
 // a Vibe DAW source checkout above the executable; unmarked ancestors and filesystem roots are never accepted).
 #include "support/TestEngine.h"
 #include "vibe/McpInfo.h"
+#include "vibe/app/AppOptions.h"
+#include "vibe/app/McpInfoCheck.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/rpc/RpcServer.h"
 
@@ -147,6 +149,29 @@ TEST_CASE ("T-099 MCP server lookup ignores mcp-server/dist/main.js in an ancest
     }
 }
 
+TEST_CASE ("T-100 MCP server lookup stops at the nearest marked Vibe DAW checkout even if its server is not built",
+           "[app][mcp]")
+{
+    // An outer folder (e.g. a writable shared parent folder) with markers and a planted server, and a real
+    // checkout below it whose mcp-server/dist was never built: the search must not continue past the checkout.
+    const vibe::test::TempDir dir;
+    makeEntry (dir.path(), "outer");
+    markRepo (dir.file ("outer"));
+    markRepo (dir.file ("outer/checkout"));
+    const auto bin = dir.file ("outer/checkout/build/linux-debug/bin");
+    REQUIRE (bin.createDirectory().wasOk());
+
+    const auto location = vibe::findMcpServerEntry (lookupFrom (bin));
+    CHECK_FALSE (location.entry.has_value());
+    CHECK (location.hint.find ("pnpm --filter @vibe-daw/mcp-server build") != std::string::npos);
+
+    // Once the checkout's own server is built, it is found.
+    const auto built = makeEntry (dir.path(), "outer/checkout");
+    const auto found = vibe::findMcpServerEntry (lookupFrom (bin));
+    REQUIRE (found.entry.has_value());
+    CHECK (*found.entry == built);
+}
+
 TEST_CASE ("T-099 MCP server lookup never accepts a filesystem or drive root", "[app][mcp]")
 {
     // A root cannot be written by the test, so this checks that starting at (and walking up to) the root of the
@@ -241,4 +266,66 @@ TEST_CASE ("T-099 app.getMcpInfo reports the RPC server's actual port and the MC
     const auto missing = getMcpInfo (dispatcher);
     CHECK_FALSE (missing.contains ("mcpServerPath"));
     CHECK (missing.at ("mcpServerHint").get<std::string>().find ("VIBE_MCP_SERVER") != std::string::npos);
+}
+
+TEST_CASE ("T-100 AC2 --smoke-test=mcp-info command line", "[app][mcp]")
+{
+    juce::StringArray args;
+    args.add ("--smoke-test=mcp-info");
+    const auto result = vibe::app::parseAppOptions (args);
+    REQUIRE (result.options.has_value());
+    CHECK (result.options->smokeTest);
+    CHECK (result.options->smokeTestKind == vibe::app::SmokeTestKind::mcpInfo);
+    CHECK (vibe::app::appUsage().find ("--smoke-test=mcp-info") != std::string::npos);
+
+    juce::StringArray bogus;
+    bogus.add ("--smoke-test=mcp");
+    CHECK (vibe::app::parseAppOptions (bogus).error.find ("mcp-info") != std::string::npos);
+}
+
+TEST_CASE ("T-100 AC2 app root folder is the executable's folder, or the .app bundle on macOS", "[app][mcp]")
+{
+    const vibe::test::TempDir dir;
+    CHECK (vibe::app::appRootFolder (dir.file ("Vibe DAW/Vibe DAW.exe")) == dir.file ("Vibe DAW"));
+    CHECK (vibe::app::appRootFolder (dir.file ("x/Vibe DAW.app/Contents/MacOS/Vibe DAW")) ==
+           dir.file ("x/Vibe DAW.app"));
+    // Contents/MacOS outside an .app bundle: just the executable's folder.
+    CHECK (vibe::app::appRootFolder (dir.file ("x/Contents/MacOS/tool")) == dir.file ("x/Contents/MacOS"));
+}
+
+TEST_CASE ("T-100 AC2 mcp-info smoke check passes only for an existing mcpServerPath inside the app folder",
+           "[app][mcp]")
+{
+    const vibe::test::TempDir dir;
+    const auto app = dir.file ("Vibe DAW");
+    const auto bundled = makeEntry (dir.path(), "Vibe DAW");
+    const auto outside = makeEntry (dir.path(), "repo");
+
+    const auto pass =
+        vibe::app::checkBundledMcpServer (json{{"mcpServerPath", bundled.getFullPathName().toStdString()}}, app);
+    CHECK (pass.passed);
+    CHECK (pass.message.find (bundled.getFullPathName().toStdString()) != std::string::npos);
+
+    // macOS layout: the server in Contents/Resources lies inside the .app bundle.
+    const auto macApp = dir.file ("Vibe DAW.app");
+    const auto macEntry = makeEntry (dir.path(), "Vibe DAW.app/Contents/Resources");
+    CHECK (vibe::app::checkBundledMcpServer (json{{"mcpServerPath", macEntry.getFullPathName().toStdString()}},
+                                             vibe::app::appRootFolder (macApp.getChildFile ("Contents/MacOS/Vibe DAW")))
+               .passed);
+
+    const auto outsideCheck =
+        vibe::app::checkBundledMcpServer (json{{"mcpServerPath", outside.getFullPathName().toStdString()}}, app);
+    CHECK_FALSE (outsideCheck.passed);
+    CHECK (outsideCheck.message.find ("not inside") != std::string::npos);
+
+    const auto missing = vibe::app::checkBundledMcpServer (
+        json{{"mcpServerPath", app.getChildFile ("gone/main.js").getFullPathName().toStdString()}}, app);
+    CHECK_FALSE (missing.passed);
+    CHECK (missing.message.find ("does not exist") != std::string::npos);
+
+    const auto noPath = vibe::app::checkBundledMcpServer (json{{"mcpServerHint", "build it"}}, app);
+    CHECK_FALSE (noPath.passed);
+    CHECK (noPath.message.find ("build it") != std::string::npos);
+
+    CHECK_FALSE (vibe::app::checkBundledMcpServer (json{{"mcpServerPath", "mcp-server/dist/main.js"}}, app).passed);
 }

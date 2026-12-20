@@ -27,14 +27,17 @@ enum class SmokeTestKind
         device.openEditor / device.closeEditor; the window must really be on screen. Finally reopen it and remove
         the device, which must close the window. */
     pluginEditor,
+    /** --smoke-test=mcp-info (T-100): as `ui`, then app.getMcpInfo must report an mcpServerPath of an existing file
+        inside the app folder (the MCP server bundled with the app). */
+    mcpInfo,
 };
 
 /** Command line of the desktop app (app/). */
 struct AppOptions
 {
-    /** --smoke-test[=ui|audio-output|bridge|plugin-editor]: load the UI, wait until it has received a project.get
-       response over the WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or after the
-       timeout. */
+    /** --smoke-test[=ui|audio-output|bridge|plugin-editor|mcp-info]: load the UI, wait until it has received a
+       project.get response over the WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or
+       after the timeout. */
     bool smokeTest = false;
     SmokeTestKind smokeTestKind = SmokeTestKind::ui;
     /** --smoke-test-timeout SECONDS (1..3600). */

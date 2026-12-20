@@ -19,6 +19,7 @@
 #include "vibe/EngineInfo.h"
 #include "vibe/app/AppOptions.h"
 #include "vibe/app/AudioOutputCheck.h"
+#include "vibe/app/McpInfoCheck.h"
 #include "vibe/app/NativeBridge.h"
 #include "vibe/app/PluginEditorWindows.h"
 #include "vibe/app/UiResources.h"
@@ -586,6 +587,26 @@ private:
                                               encodeForWebView (makeDropEvent (paths, position)));
     }
 
+    /** --smoke-test=mcp-info (T-100 AC2): app.getMcpInfo (in-process, through the command layer) must report the MCP
+        server bundled with the app, i.e. an existing mcpServerPath inside the app folder. */
+    void finishMcpInfoSmokeTest()
+    {
+        const auto info = smokeCommand ("app.getMcpInfo");
+        if (!info)
+            return;
+        log ("app.getMcpInfo " + juce::String (info->dump()));
+        const auto check = checkBundledMcpServer (
+            *info, appRootFolder (juce::File::getSpecialLocation (juce::File::currentExecutableFile)));
+        if (!check.passed)
+        {
+            fail ("smoke test: " + juce::String (check.message));
+            return;
+        }
+        log ("smoke test: " + juce::String (check.message));
+        log ("smoke test passed");
+        finish (0);
+    }
+
     /** --smoke-test=bridge (T-035 AC2), after the UI has loaded: window.vibeNative must exist and answer a ping
         through a native function; the reply arrives as a `bridgePong` shell event (finishBridgeSmokeTest). */
     void startBridgeSmokeTest()
@@ -960,6 +981,11 @@ private:
         if (options.smokeTestKind == SmokeTestKind::pluginEditor)
         {
             startPluginEditorSmokeTest();
+            return;
+        }
+        if (options.smokeTestKind == SmokeTestKind::mcpInfo)
+        {
+            finishMcpInfoSmokeTest();
             return;
         }
         log ("smoke test passed");

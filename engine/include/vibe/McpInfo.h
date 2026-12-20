@@ -49,7 +49,8 @@ inline constexpr int mcpServerSearchDepth = 10;
          (server bundled in a macOS app);
       3. `<parent>/mcp-server/dist/main.js` for the parents of startFolder (mcpServerSearchDepth folders in total,
          counting startFolder), but only in a parent that is a Vibe DAW source checkout: it holds
-         `pnpm-workspace.yaml` and a `package.json` whose "name" is vibeRepoPackageName.
+         `pnpm-workspace.yaml` and a `package.json` whose "name" is vibeRepoPackageName. The search stops at the
+         first (nearest) such checkout, also when its server is not built (T-100).
       A filesystem or drive root is never accepted (anyone may create folders in `C:\` or `/tmp`, so an unmarked
       ancestor could hold a planted script that the user's AI client would then run).
 */

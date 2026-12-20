@@ -13,6 +13,11 @@ pnpm install
 pnpm --filter @vibe-daw/mcp-server build      # -> mcp-server/dist/main.js
 ```
 
+`dist/main.js` is self-contained (T-100): esbuild bundles the schema package and all npm dependencies into it, so
+the single file runs with plain `node` without `node_modules`. `dist/THIRD_PARTY_LICENSES.txt` lists the licenses of
+the bundled packages. The desktop app build copies both into the app (next to the executable in
+`mcp-server/dist/`, or `Contents/Resources/mcp-server/dist/` in the macOS app).
+
 The engine is built with CMake (`cmake --preset linux-debug && cmake --build --preset linux-debug`),
 which produces `build/linux-debug/bin/vibe-engine`.
 
@@ -22,8 +27,9 @@ The **Connect AI** button in the top bar of the UI shows ready-to-copy setup for
 OpenAI Codex (ChatGPT plans) and a generic `mcpServers` JSON, filled in with the running engine's URL and the
 absolute path of `dist/main.js` (T-099). Both come from the read-only command `app.getMcpInfo` (MCP tool
 `get_mcp_info_app`). The engine finds the server through its `VIBE_MCP_SERVER` environment variable (absolute path
-of `main.js`), otherwise as `<folder>/mcp-server/dist/main.js` in the engine executable's folder or one of its
-parent folders (so a development build under `build/` finds this package once it is built).
+of `main.js`), otherwise as `mcp-server/dist/main.js` next to the executable (inside `Contents/Resources` of the
+macOS app), otherwise in the nearest Vibe DAW source checkout above the executable (so a development build under
+`build/` finds this package once it is built).
 
 ## Add it to Claude Code
 

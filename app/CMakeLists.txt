@@ -3,7 +3,7 @@
 # vibe_app_core: platform-independent shell logic (command line, serving the built UI to the WebView, initial
 # window bounds, the audio-output smoke check, plugin editor windows (T-044)). Built on every platform and
 # unit-tested by vibe-tests (tests/unit/AppCoreTests.cpp), also where the app is not built.
-add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/NativeBridge.cpp
+add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/McpInfoCheck.cpp core/NativeBridge.cpp
                                  core/PluginEditorWindows.cpp core/UiResources.cpp core/WebViewJson.cpp
                                  core/WindowBounds.cpp)
 add_library(vibe::app_core ALIAS vibe_app_core)
@@ -52,11 +52,19 @@ target_link_libraries(VibeDAW PRIVATE vibe::app_core vibe::engine juce::juce_rec
 # The built UI (ui/dist, `pnpm --filter ui build`) is copied into the app: next to the executable in ui/
 # (Windows, Linux) or into Contents/Resources/ui (macOS). Runs on every build so a rebuilt UI is always picked
 # up; a missing UI is only a warning (the app then shows a page explaining how to build it).
+#
+# T-100: the same target copies the self-contained MCP server bundle (mcp-server/dist/main.js, `pnpm --filter
+# @vibe-daw/mcp-server build`) to where app.getMcpInfo looks for it: <exe dir>/mcp-server/dist/main.js (Windows,
+# Linux) or Contents/Resources/mcp-server/dist/main.js (macOS). A missing bundle is only a warning.
 set(VIBE_UI_DIST_DIR "${PROJECT_SOURCE_DIR}/ui/dist" CACHE PATH "Built UI copied into the desktop app")
+set(VIBE_MCP_SERVER_DIST_DIR "${PROJECT_SOURCE_DIR}/mcp-server/dist"
+    CACHE PATH "Built MCP server bundle (main.js) copied into the desktop app")
 if(APPLE)
   set(_vibe_ui_destination "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Resources/ui")
+  set(_vibe_mcp_destination "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Resources/mcp-server/dist")
 else()
   set(_vibe_ui_destination "$<TARGET_FILE_DIR:VibeDAW>/ui")
+  set(_vibe_mcp_destination "$<TARGET_FILE_DIR:VibeDAW>/mcp-server/dist")
 endif()
 set(_vibe_license_args)
 if(WIN32 AND VIBE_WEBVIEW2_LICENSE_FILE)
@@ -68,6 +76,8 @@ add_custom_target(
   VibeDAW_ui ALL
   COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${VIBE_UI_DIST_DIR}" "-DDESTINATION=${_vibe_ui_destination}"
           ${_vibe_license_args} -P "${CMAKE_CURRENT_SOURCE_DIR}/CopyUi.cmake"
-  COMMENT "Copying the built UI into the desktop app"
+  COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${VIBE_MCP_SERVER_DIST_DIR}" "-DDESTINATION=${_vibe_mcp_destination}" -P
+          "${CMAKE_CURRENT_SOURCE_DIR}/CopyMcpServer.cmake"
+  COMMENT "Copying the built UI and MCP server into the desktop app"
   VERBATIM)
 add_dependencies(VibeDAW_ui VibeDAW)

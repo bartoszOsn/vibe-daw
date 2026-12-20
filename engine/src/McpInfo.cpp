@@ -62,14 +62,19 @@ McpServerLocation findMcpServerEntry (const McpServerLookup& lookup)
         if (auto entry = entryIn (contents.getChildFile ("Resources")))
             return {*entry, {}};
 
-    // 3. A Vibe DAW source checkout above the executable (development build). Unmarked ancestors are ignored.
+    // 3. The nearest Vibe DAW source checkout above the executable (development build). Unmarked ancestors are
+    //    ignored; the search ends at the first marked checkout even if its server is not built, so it never walks
+    //    on to (possibly writable, planted) folders above the checkout.
     auto folder = start;
     for (int level = 1; level < mcpServerSearchDepth && !isFilesystemRoot (folder); ++level)
     {
         folder = folder.getParentDirectory();
         if (isVibeRepoRoot (folder))
+        {
             if (auto entry = entryIn (folder))
                 return {*entry, {}};
+            break;
+        }
     }
 
     return {std::nullopt, "The MCP server (mcp-server/dist/main.js) was not found in " +

@@ -86,13 +86,15 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm --filter ui test
 
-      # The desktop app (app/, built by default on Windows and macOS) bundles the built UI: the Build step copies
-      # ui/dist into the app (target VibeDAW_ui), so the UI must be built first.
-      - name: Build UI for the desktop app
+      # The desktop app (app/, built by default on Windows and macOS) bundles the built UI and (T-100) the
+      # self-contained MCP server (mcp-server/dist/main.js, all npm dependencies bundled in): the Build step copies
+      # both into the app (target VibeDAW_ui), so they must be built first.
+      - name: Build UI and MCP server for the desktop app
         if: runner.os != 'Linux'
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter ui build
+          pnpm --filter @vibe-daw/mcp-server build
 
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
@@ -182,11 +184,12 @@ jobs:
         run: |
           artefacts="build/$PRESET/app/VibeDAW_artefacts/Debug"
           if [ "$RUNNER_OS" = "Windows" ]; then
-            app="$artefacts/Vibe DAW.exe"; ui="$artefacts/ui"
+            app="$artefacts/Vibe DAW.exe"; ui="$artefacts/ui"; mcp="$artefacts/mcp-server"
           else
             app="$artefacts/Vibe DAW.app/Contents/MacOS/Vibe DAW"; ui="$artefacts/Vibe DAW.app/Contents/Resources/ui"
+            mcp="$artefacts/Vibe DAW.app/Contents/Resources/mcp-server"
           fi
-          ls -l "$app" "$ui/index.html"
+          ls -l "$app" "$ui/index.html" "$mcp/dist/main.js" "$mcp/dist/THIRD_PARTY_LICENSES.txt"
           echo "VIBE_APP=$app" >> "$GITHUB_ENV"
 
       # T-012 AC2: the app opens its window, loads the UI in WebView2 and exits 0 once the UI has received
@@ -246,6 +249,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp "$artefacts/Vibe DAW.exe" "$stage/"
             cp -R "$artefacts/ui" "$stage/ui"
+            cp -R "$artefacts/mcp-server" "$stage/mcp-server"
             cp -R "$artefacts/licenses" "$stage/licenses"
             cp LICENSE "$stage/LICENSE.txt"
           else
@@ -255,6 +259,40 @@ jobs:
           ls -lR "$stage" | head -n 40
           if [ "$RUNNER_OS" = "Windows" ]; then stage="$(cygpath -m "$stage")"; fi
           echo "VIBE_APP_STAGE=$stage" >> "$GITHUB_ENV"
+      # T-100 AC3: the staged artifact contains the self-contained MCP server at the path app.getMcpInfo looks for
+      # (Windows: mcp-server/dist/main.js next to the exe; macOS: Contents/Resources/mcp-server/dist/main.js inside
+      # the zipped .app), and the staged copy runs with plain node outside the repository (no node_modules).
+      - name: Check MCP server bundle in the desktop app artifact (T-100 AC3)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            entry="$VIBE_APP_STAGE/mcp-server/dist/main.js"
+            find "$VIBE_APP_STAGE" -type f | sort
+            ls -l "$entry" "$VIBE_APP_STAGE/mcp-server/dist/THIRD_PARTY_LICENSES.txt"
+          else
+            unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
+            check="$RUNNER_TEMP/VibeDAW-check"
+            rm -rf "$check" && mkdir -p "$check"
+            ditto -x -k "$VIBE_APP_STAGE/Vibe DAW.app.zip" "$check"
+            entry="$check/Vibe DAW.app/Contents/Resources/mcp-server/dist/main.js"
+            ls -l "$entry"
+          fi
+          sandbox="$RUNNER_TEMP/mcp-bundle-check"
+          rm -rf "$sandbox" && mkdir -p "$sandbox"
+          cp "$entry" "$sandbox/main.js"
+          (cd "$sandbox" && node main.js --help)
+
+      # T-100 AC2: the staged Windows artifact (the folder users download) started as is: after the UI has loaded,
+      # app.getMcpInfo must report mcpServerPath = the bundled mcp-server/dist/main.js inside the artifact folder
+      # ("VibeDAW: smoke test: MCP server bundled with the app: mcpServerPath ..."); exits 0, or 1 if it is missing
+      # or outside the app folder.
+      - name: Desktop app MCP info smoke test on the staged artifact (T-100 AC2)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$VIBE_APP_STAGE/Vibe DAW.exe" --smoke-test=mcp-info --smoke-test-timeout 60
+
       - name: Upload desktop app artifact (T-012 AC3)
         if: runner.os != 'Linux'
         uses: actions/upload-artifact@v7

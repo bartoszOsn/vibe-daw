@@ -54,10 +54,15 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
                 options.smokeTest = true;
                 options.smokeTestKind = SmokeTestKind::pluginEditor;
             }
+            else if (arg == "--smoke-test=mcp-info")
+            {
+                options.smokeTest = true;
+                options.smokeTestKind = SmokeTestKind::mcpInfo;
+            }
             else if (arg.startsWith ("--smoke-test="))
             {
                 result.error = "unknown smoke test '" + arg.fromFirstOccurrenceOf ("=", false, false).toStdString() +
-                               "' (expected ui, audio-output, bridge or plugin-editor)";
+                               "' (expected ui, audio-output, bridge, plugin-editor or mcp-info)";
                 return result;
             }
             else if (arg == "--smoke-test-plugin")
@@ -138,7 +143,7 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
 std::string appUsage()
 {
     return "Usage: VibeDAW [--port N] [--ui-dir PATH]\n"
-           "              [--smoke-test[=ui|audio-output|bridge|plugin-editor] [--smoke-test-timeout S]\n"
+           "              [--smoke-test[=ui|audio-output|bridge|plugin-editor|mcp-info] [--smoke-test-timeout S]\n"
            "               [--smoke-test-plugin PATH]] [--version] [--help]\n"
            "  --port N      engine RPC port (default " +
            std::to_string (rpc::defaultRpcPort) +
@@ -156,6 +161,8 @@ std::string appUsage()
            "                PATH (absolute; VibeTestGain), add it to a new track, open its editor window with\n"
            "                device.openEditor, bring it to the front, close it with device.closeEditor, reopen it\n"
            "                and remove the device (which must close the window)\n"
+           "  --smoke-test=mcp-info  as --smoke-test, then check that app.getMcpInfo reports the MCP server\n"
+           "                bundled with the app (mcpServerPath: an existing file inside the app folder)\n"
            "  --smoke-test-timeout S  seconds before --smoke-test fails (default " +
            std::to_string (defaultSmokeTestTimeoutSeconds) +
            ")\n"
