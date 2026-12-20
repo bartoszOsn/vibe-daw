@@ -125,3 +125,13 @@ pnpm --filter @vibe-daw/mcp-server test   # needs the engine binary
 The integration tests start `build/linux-debug/bin/vibe-engine` (override with `VIBE_ENGINE_BIN`) and
 `dist/main.js` (built by the test setup) and talk to it with the SDK's stdio client.
 `src/engineClient.ts` is the reusable Node JSON-RPC client of the engine.
+
+`test/m1Scenario.integration.test.ts` (T-036) builds a short song only through MCP tools and compares the
+normalized `get_project` snapshot (plus `list_notes` of each MIDI clip) with `test/fixtures/m1-scenario.json`
+(ids, the project folder and hashes are replaced by placeholders, see `normalizeSnapshot`). After an intended
+change, regenerate the fixture and review the diff:
+
+```sh
+VIBE_UPDATE_GOLDENS=1 pnpm --filter @vibe-daw/mcp-server exec vitest run test/m1Scenario.integration.test.ts
+git diff mcp-server/test/fixtures/m1-scenario.json
+```
