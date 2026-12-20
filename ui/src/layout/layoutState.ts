@@ -1,6 +1,9 @@
 // Sizes and collapsed state of the resizable panels (browser sidebar, detail panel). This is view-only
 // UI state, not project state, so it does not go through the engine; it is kept in localStorage.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+/** What the bottom panel shows (T-056): the detail view (clip / devices) or the mixer. */
+export type BottomView = "detail" | "mixer";
 
 export interface LayoutState {
   /** Width of the browser sidebar in CSS px (when expanded). */
@@ -9,6 +12,8 @@ export interface LayoutState {
   /** Height of the detail panel in CSS px (when expanded). */
   detailHeight: number;
   detailCollapsed: boolean;
+  /** Tab shown in the bottom panel (T-056). */
+  bottomView: BottomView;
 }
 
 export const LAYOUT_STORAGE_KEY = "vibe-daw.layout.v1";
@@ -36,6 +41,7 @@ export const defaultLayout: LayoutState = {
   browserCollapsed: false,
   detailHeight: layoutLimits.detailHeight.initial,
   detailCollapsed: false,
+  bottomView: "detail",
 };
 
 export function clamp(value: number, min: number, max: number): number {
@@ -66,6 +72,10 @@ export function parseLayout(json: string | null): LayoutState {
     detailHeight: sizeOr(stored.detailHeight, layoutLimits.detailHeight, defaultLayout.detailHeight),
     detailCollapsed:
       typeof stored.detailCollapsed === "boolean" ? stored.detailCollapsed : defaultLayout.detailCollapsed,
+    bottomView:
+      stored.bottomView === "detail" || stored.bottomView === "mixer"
+        ? stored.bottomView
+        : defaultLayout.bottomView,
   };
 }
 
@@ -85,10 +95,17 @@ function writeStored(layout: LayoutState): void {
   }
 }
 
-/** Layout state loaded from and saved to localStorage. */
-export function useLayoutState(): [LayoutState, (change: Partial<LayoutState>) => void] {
+/** A layout change, or a function computing it from the current layout. */
+export type LayoutChange = Partial<LayoutState> | ((current: LayoutState) => Partial<LayoutState>);
+
+/** Layout state loaded from and saved to localStorage; the update function is stable. */
+export function useLayoutState(): [LayoutState, (change: LayoutChange) => void] {
   const [layout, setLayout] = useState<LayoutState>(() => parseLayout(readStored()));
   useEffect(() => writeStored(layout), [layout]);
-  const update = (change: Partial<LayoutState>): void => setLayout((current) => ({ ...current, ...change }));
+  const update = useCallback(
+    (change: LayoutChange): void =>
+      setLayout((current) => ({ ...current, ...(typeof change === "function" ? change(current) : change) })),
+    [],
+  );
   return [layout, update];
 }

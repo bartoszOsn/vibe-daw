@@ -725,15 +725,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: During playback the meter of a playing track is visibly above its idle height (Playwright pixel/height check + screenshot)
 
 ### T-056: Mixer view UI (returns, sends, master)
-- Status: in_progress
+- Status: done
 - Depends: T-055, T-048, T-049
 - Attempts: 0/3
 - Milestone: M2
 - Description: Mixer section/view with return tracks and master: send level knobs per track per return, "Add return track", master volume and meter, return and master device chains reachable in the detail panel.
 - Acceptance:
-  - [ ] AC1: Adding a return and turning a send knob produce the expected `project.get` sends (Playwright)
-  - [ ] AC2: Master volume control changes the master volume in `project.get` (Playwright)
-  - [ ] AC3: Screenshot attached to the report (reviewer check)
+  - [x] AC1: Adding a return and turning a send knob produce the expected `project.get` sends (Playwright)
+  - [x] AC2: Master volume control changes the master volume in `project.get` (Playwright)
+  - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-057: MCP integration scenario for M2
 - Status: todo

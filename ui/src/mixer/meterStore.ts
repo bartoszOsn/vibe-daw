@@ -18,6 +18,9 @@ export type StereoLevels = readonly [number, number];
 
 export const SILENT_LEVELS: StereoLevels = [METER_SILENCE_DB, METER_SILENCE_DB];
 
+/** Id of the master channel in mixer commands (ADR-065) and in this store. */
+export const MASTER_ID = "master";
+
 type Listener = () => void;
 
 export class MeterStore {
@@ -34,6 +37,9 @@ export class MeterStore {
       const right = meter.channels[1]?.peakDb ?? left;
       levels.set(meter.trackId, [left, right]);
     }
+    // The master meter (T-056) is stored under MASTER_ID; track ids are numeric, so it never collides.
+    const masterLeft = meters.master.channels[0]?.peakDb ?? meters.master.peakDb;
+    levels.set(MASTER_ID, [masterLeft, meters.master.channels[1]?.peakDb ?? masterLeft]);
     this.latest = levels;
     this.receivedAt = now;
     for (const listener of [...this.listeners]) listener();
@@ -44,7 +50,7 @@ export class MeterStore {
     return () => this.listeners.delete(listener);
   }
 
-  /** Peak levels of a track at `now`: silence for an unknown track or when the last message is stale. */
+  /** Peak levels of a track (or MASTER_ID) at `now`: silence for an unknown track or when the last message is stale. */
   trackLevels(trackId: string, now: number): StereoLevels {
     if (now - this.receivedAt > METER_STALE_MS) return SILENT_LEVELS;
     return this.latest.get(trackId) ?? SILENT_LEVELS;

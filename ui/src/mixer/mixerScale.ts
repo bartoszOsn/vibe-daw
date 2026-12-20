@@ -70,3 +70,14 @@ export function meterFraction(levelDb: number): number {
   if (levelDb <= METER_FLOOR_DB) return 0;
   return clamp((levelDb - METER_FLOOR_DB) / (METER_CEILING_DB - METER_FLOOR_DB), 0, 1);
 }
+
+/** Short return labels like Ableton's: A, B, ..., Z, AA, AB, ... */
+export function returnLabel(index: number): string {
+  let label = "";
+  let rest = index;
+  do {
+    label = String.fromCharCode(65 + (rest % 26)) + label;
+    rest = Math.floor(rest / 26) - 1;
+  } while (rest >= 0);
+  return label;
+}

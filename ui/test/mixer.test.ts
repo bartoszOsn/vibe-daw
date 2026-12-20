@@ -7,10 +7,12 @@ import {
   formatVolumeDb,
   meterFraction,
   positionToVolumeDb,
+  returnLabel,
   roundPan,
   volumeDbToPosition,
 } from "../src/mixer/mixerScale";
 import { SnapshotClock } from "../src/mixer/snapshotClock";
+import { parseLayout } from "../src/layout/layoutState";
 
 describe("T-055 volume fader curve", () => {
   it("maps the ends to -inf and +6 dB and round-trips in between", () => {
@@ -87,8 +89,8 @@ describe("T-055 level meter", () => {
 });
 
 describe("T-055 snapshot clock", () => {
-  // Minimal stand-ins: the clock only looks at the identity of each project's track objects.
-  const snapshot = (volumeDb: number) => ({ tracks: [{ id: "t1", volumeDb }] });
+  // Minimal stand-ins: the clock only looks at the identity of each project's track and master objects.
+  const snapshot = (volumeDb: number) => ({ tracks: [{ id: "t1", volumeDb }], master: { id: "master" } });
 
   it("orders track snapshots by when their project.changed was received", () => {
     const clock = new SnapshotClock();
@@ -129,5 +131,35 @@ describe("T-055 meter store index", () => {
     store.update({ tracks: [{ trackId: "b", peakDb: -6, rmsDb: -9, channels: [] }], master }, 20);
     expect(store.trackLevels("a", 30)).toEqual([-160, -160]);
     expect(store.trackLevels("b", 30)).toEqual([-6, -6]);
+  });
+});
+
+describe("T-056 mixer view helpers", () => {
+  it("labels returns A..Z, then AA, AB, ...", () => {
+    expect([0, 1, 25, 26, 27, 51, 52].map(returnLabel)).toEqual(["A", "B", "Z", "AA", "AB", "AZ", "BA"]);
+  });
+
+  it("orders master snapshots like track snapshots", () => {
+    const clock = new SnapshotClock();
+    const first = { tracks: [], master: { id: "master" } };
+    const second = { tracks: [], master: { id: "master" } };
+    clock.received(first as never);
+    const answeredAt = clock.now();
+    clock.received(second as never);
+    expect(clock.isNewer(first.master, answeredAt)).toBe(false);
+    expect(clock.isNewer(second.master, answeredAt)).toBe(true);
+  });
+
+  it("stores the master meter under the id master", () => {
+    const store = new MeterStore();
+    const channel = (db: number) => ({ peakDb: db, rmsDb: db - 3 });
+    store.update({ tracks: [], master: { peakDb: -2, rmsDb: -5, channels: [channel(-2), channel(-7)] } }, 0);
+    expect(store.trackLevels("master", 10)).toEqual([-2, -7]);
+  });
+
+  it("remembers the bottom panel tab and falls back to the detail view", () => {
+    expect(parseLayout(null).bottomView).toBe("detail");
+    expect(parseLayout('{"bottomView":"mixer"}').bottomView).toBe("mixer");
+    expect(parseLayout('{"bottomView":"session"}').bottomView).toBe("detail");
   });
 });

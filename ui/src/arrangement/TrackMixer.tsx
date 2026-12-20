@@ -7,6 +7,10 @@
 // moves the control step by step and each step is one undo step (like separate presses). Nothing is
 // sent when the target equals the value the control shows (which may be a sent value the engine has not
 // reported yet), so the no-op check always agrees with what the user sees.
+//
+// T-056 reuses the same controls in the mixer view's channel strips (MixerView): they act on a
+// MixerChannel (a track or the master), take a test id prefix, and the send knob (SendKnob) sets the
+// level of a track's send to a return track.
 import type { Track } from "@vibe-daw/schema";
 import {
   type CSSProperties,
@@ -45,6 +49,24 @@ const PAN_PAGE_STEP = 0.2;
 /** Pan drag: vertical pixels for the whole range (-1 to 1); Shift drags ten times finer. */
 const PAN_DRAG_PX = 200;
 const FINE_DRAG_FACTOR = 0.1;
+
+/** What the volume slider, pan knob and meter act on: a track or the master (id "master"). */
+export interface MixerChannel {
+  id: string;
+  name: string;
+  volumeDb: number;
+  pan: number;
+}
+
+/** Common props of the channel controls. */
+interface ChannelControlProps {
+  channel: MixerChannel;
+  /** The snapshot object the channel's values came from (the Track, or project.master). */
+  snapshot: object;
+  mixer: Mixer | null;
+  /** Prefix of the data-testid ("track" in the headers, "mixer" in the mixer view). */
+  testIdPrefix: string;
+}
 
 /** Keeps controls inside the header from starting the header's select / drag / rename gestures. */
 const stopHeaderGesture = (event: { stopPropagation(): void }): void => event.stopPropagation();
@@ -149,13 +171,13 @@ function useValueDrag({
   };
 }
 
-function VolumeSlider({ track, mixer }: { track: Track; mixer: Mixer | null }) {
+export function VolumeSlider({ channel, snapshot, mixer, testIdPrefix }: ChannelControlProps) {
   const enabled = mixer?.canEdit === true;
-  const { value, preview, commit } = usePendingValue(track.volumeDb, track, mixer?.snapshots ?? null);
+  const { value, preview, commit } = usePendingValue(channel.volumeDb, snapshot, mixer?.snapshots ?? null);
   // The drag compares with its start value itself; keys and double-click compare with the shown value.
   const send = (volumeDb: number): void => {
     if (mixer === null || !enabled) return;
-    commit(volumeDb, mixer.actions.setVolume(track.id, volumeDb));
+    commit(volumeDb, mixer.actions.setVolume(channel.id, volumeDb));
   };
   const sendChange = (volumeDb: number): void => {
     if (volumeDb !== value) send(volumeDb);
@@ -180,14 +202,14 @@ function VolumeSlider({ track, mixer }: { track: Track; mixer: Mixer | null }) {
       className="mixer-volume"
       role="slider"
       tabIndex={enabled ? 0 : -1}
-      aria-label={`${track.name} volume`}
+      aria-label={`${channel.name} volume`}
       aria-valuemin={VOLUME_MIN_DB}
       aria-valuemax={VOLUME_MAX_DB}
       aria-valuenow={Math.round(value * 100) / 100}
       aria-valuetext={text === "-inf dB" ? "minus infinity dB" : text}
       aria-disabled={!enabled}
       aria-keyshortcuts="Delete"
-      data-testid={`track-volume-${track.id}`}
+      data-testid={`${testIdPrefix}-volume-${channel.id}`}
       title="Volume: drag (Shift = fine), double-click for 0 dB"
       style={{ "--mixer-fill": `${String(volumeDbToPosition(value) * 100)}%` } as CSSProperties}
       {...drag}
@@ -233,13 +255,35 @@ function arcPoint(angleDeg: number): string {
   return `${x} ${y}`;
 }
 
-function PanKnob({ track, mixer }: { track: Track; mixer: Mixer | null }) {
+/** Knob face: the full arc, the value arc from `fromDeg` to `angleDeg` and a pointer at `angleDeg`. */
+function KnobFace({ fromDeg, angleDeg }: { fromDeg: number; angleDeg: number }) {
+  const sweep = angleDeg - fromDeg;
+  const pointer = arcXY(angleDeg);
+  const radius = String(KNOB_RADIUS);
+  return (
+    <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
+      <path
+        className="mixer-pan-track"
+        d={`M ${arcPoint(-KNOB_SWEEP_DEG)} A ${radius} ${radius} 0 1 1 ${arcPoint(KNOB_SWEEP_DEG)}`}
+      />
+      {sweep === 0 ? null : (
+        <path
+          className="mixer-pan-value"
+          d={`M ${arcPoint(fromDeg)} A ${radius} ${radius} 0 ${Math.abs(sweep) > 180 ? 1 : 0} ${sweep > 0 ? 1 : 0} ${arcPoint(angleDeg)}`}
+        />
+      )}
+      <line className="mixer-pan-pointer" x1="9" y1="9" x2={pointer.x} y2={pointer.y} />
+    </svg>
+  );
+}
+
+export function PanKnob({ channel, snapshot, mixer, testIdPrefix }: ChannelControlProps) {
   const enabled = mixer?.canEdit === true;
-  const { value, preview, commit } = usePendingValue(track.pan, track, mixer?.snapshots ?? null);
+  const { value, preview, commit } = usePendingValue(channel.pan, snapshot, mixer?.snapshots ?? null);
   // The drag compares with its start value itself; keys and double-click compare with the shown value.
   const send = (pan: number): void => {
     if (mixer === null || !enabled) return;
-    commit(pan, mixer.actions.setPan(track.id, pan));
+    commit(pan, mixer.actions.setPan(channel.id, pan));
   };
   const sendChange = (pan: number): void => {
     if (pan !== value) send(pan);
@@ -256,21 +300,19 @@ function PanKnob({ track, mixer }: { track: Track; mixer: Mixer | null }) {
     preview,
     commit: send,
   });
-  const angle = value * KNOB_SWEEP_DEG;
-  const pointer = arcXY(angle);
   return (
     <div
       className="mixer-pan"
       role="slider"
       tabIndex={enabled ? 0 : -1}
-      aria-label={`${track.name} pan`}
+      aria-label={`${channel.name} pan`}
       aria-valuemin={PAN_MIN}
       aria-valuemax={PAN_MAX}
       aria-valuenow={value}
       aria-valuetext={describePan(value)}
       aria-disabled={!enabled}
       aria-keyshortcuts="Delete"
-      data-testid={`track-pan-${track.id}`}
+      data-testid={`${testIdPrefix}-pan-${channel.id}`}
       title={`Pan ${formatPan(value)}: drag up/down (Shift = fine), double-click to centre`}
       {...drag}
       onDoubleClick={(event) => {
@@ -292,19 +334,109 @@ function PanKnob({ track, mixer }: { track: Track; mixer: Mixer | null }) {
         sendChange(roundPan(next));
       }}
     >
-      <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
-        <path
-          className="mixer-pan-track"
-          d={`M ${arcPoint(-KNOB_SWEEP_DEG)} A ${String(KNOB_RADIUS)} ${String(KNOB_RADIUS)} 0 1 1 ${arcPoint(KNOB_SWEEP_DEG)}`}
+      <KnobFace fromDeg={0} angleDeg={value * KNOB_SWEEP_DEG} />
+    </div>
+  );
+}
+
+/** Send knob drag: vertical pixels for the whole fader travel (-inf to +6 dB). */
+const SEND_DRAG_PX = 200;
+
+/**
+ * Send level knob (T-056): the level of `track`'s send to `returnTrack`, -inf when the track has no send
+ * to it yet. Turning it from there creates the send at the new level (send.add), afterwards it changes
+ * the level (send.setLevel); one command per gesture either way. The knob follows the volume fader's
+ * curve; double-click and Delete set -inf (Ableton's default send level).
+ */
+export function SendKnob({
+  track,
+  returnTrack,
+  label,
+  mixer,
+}: {
+  track: Track;
+  returnTrack: Track;
+  /** Short return name shown next to the knob ("A", "B", ...). */
+  label: string;
+  mixer: Mixer | null;
+}) {
+  const enabled = mixer?.canEdit === true;
+  const existing = track.sends.find((send) => send.returnTrackId === returnTrack.id);
+  const { value, pending, preview, commit } = usePendingValue(
+    existing?.levelDb ?? VOLUME_MIN_DB,
+    track,
+    mixer?.snapshots ?? null,
+  );
+  // A value this knob sent and the engine has not reported yet means the send exists (or is being
+  // created): the next gesture must change its level rather than add it again.
+  const exists = existing !== undefined || pending;
+  const send = (levelDb: number): void => {
+    if (mixer === null || !enabled) return;
+    commit(levelDb, mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, exists));
+  };
+  const sendChange = (levelDb: number): void => {
+    if (levelDb !== value) send(levelDb);
+  };
+  const drag = useValueDrag({
+    value,
+    enabled,
+    valueAt: (state, event) => {
+      const factor = event.shiftKey ? FINE_DRAG_FACTOR : 1;
+      const position =
+        volumeDbToPosition(state.startValue) + ((state.startY - event.clientY) / SEND_DRAG_PX) * factor;
+      return roundVolumeDb(positionToVolumeDb(position));
+    },
+    preview,
+    commit: send,
+  });
+  const text = formatVolumeDb(value);
+  return (
+    <div className="mixer-send">
+      <span className="mixer-send-label" aria-hidden="true" title={returnTrack.name}>
+        {label}
+      </span>
+      <div
+        className="mixer-pan mixer-send-knob"
+        role="slider"
+        tabIndex={enabled ? 0 : -1}
+        aria-label={`${track.name} send to ${returnTrack.name}`}
+        aria-valuemin={VOLUME_MIN_DB}
+        aria-valuemax={VOLUME_MAX_DB}
+        aria-valuenow={Math.round(value * 100) / 100}
+        aria-valuetext={text === "-inf dB" ? "minus infinity dB" : text}
+        aria-disabled={!enabled}
+        aria-keyshortcuts="Delete"
+        data-testid={`mixer-send-${track.id}-${returnTrack.id}`}
+        data-has-send={existing !== undefined}
+        title={`Send to ${returnTrack.name}: ${text}. Drag up/down (Shift = fine), double-click for -inf`}
+        {...drag}
+        onDoubleClick={(event) => {
+          stopHeaderGesture(event);
+          sendChange(VOLUME_MIN_DB);
+        }}
+        onKeyDown={(event) => {
+          const next = sliderKeyValue(event, value, {
+            min: VOLUME_MIN_DB,
+            max: VOLUME_MAX_DB,
+            step: VOLUME_STEP_DB,
+            fine: VOLUME_FINE_STEP_DB,
+            page: VOLUME_PAGE_STEP_DB,
+            reset: VOLUME_MIN_DB,
+          });
+          if (next === null) return;
+          event.preventDefault();
+          event.stopPropagation();
+          sendChange(roundVolumeDb(value <= VOLUME_MIN_DB && next > value ? Math.max(next, -60) : next));
+        }}
+      >
+        <KnobFace
+          fromDeg={-KNOB_SWEEP_DEG}
+          angleDeg={-KNOB_SWEEP_DEG + volumeDbToPosition(value) * 2 * KNOB_SWEEP_DEG}
         />
-        {angle === 0 ? null : (
-          <path
-            className="mixer-pan-value"
-            d={`M ${arcPoint(0)} A ${String(KNOB_RADIUS)} ${String(KNOB_RADIUS)} 0 0 ${angle > 0 ? 1 : 0} ${arcPoint(angle)}`}
-          />
-        )}
-        <line className="mixer-pan-pointer" x1="9" y1="9" x2={pointer.x} y2={pointer.y} />
-      </svg>
+      </div>
+      <span className="mixer-send-value" aria-hidden="true">
+        {value <= VOLUME_MIN_DB ? "-inf" : value.toFixed(1)}
+      </span>
     </div>
   );
 }
@@ -314,7 +446,16 @@ function PanKnob({ track, mixer }: { track: Track; mixer: Mixer | null }) {
  * level is still falling) the bar heights are written straight to the DOM; with no messages the levels
  * fall to the floor on their own.
  */
-function LevelMeter({ trackId, mixer }: { trackId: string; mixer: Mixer | null }) {
+export function LevelMeter({
+  trackId,
+  mixer,
+  testIdPrefix,
+}: {
+  /** Track id, or MASTER_ID for the master meter. */
+  trackId: string;
+  mixer: Mixer | null;
+  testIdPrefix: string;
+}) {
   const leftRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -359,12 +500,25 @@ function LevelMeter({ trackId, mixer }: { trackId: string; mixer: Mixer | null }
     };
   }, [trackId, mixer]);
   return (
-    <div className="mixer-meter" role="img" aria-label="Level meter" data-testid={`track-meter-${trackId}`}>
+    <div
+      className="mixer-meter"
+      role="img"
+      aria-label="Level meter"
+      data-testid={`${testIdPrefix}-meter-${trackId}`}
+    >
       <div className="mixer-meter-channel">
-        <div className="mixer-meter-fill" ref={leftRef} data-testid={`track-meter-left-${trackId}`} />
+        <div
+          className="mixer-meter-fill"
+          ref={leftRef}
+          data-testid={`${testIdPrefix}-meter-left-${trackId}`}
+        />
       </div>
       <div className="mixer-meter-channel">
-        <div className="mixer-meter-fill" ref={rightRef} data-testid={`track-meter-right-${trackId}`} />
+        <div
+          className="mixer-meter-fill"
+          ref={rightRef}
+          data-testid={`${testIdPrefix}-meter-right-${trackId}`}
+        />
       </div>
     </div>
   );
@@ -374,7 +528,17 @@ function LevelMeter({ trackId, mixer }: { trackId: string; mixer: Mixer | null }
  * A mute or solo toggle; it lights up while on. It toggles from the shown state, which includes a state
  * it sent that the engine has not reported yet, so two quick clicks always end where the user expects.
  */
-function MixerToggle({ kind, track, mixer }: { kind: "mute" | "solo"; track: Track; mixer: Mixer | null }) {
+function MixerToggle({
+  kind,
+  track,
+  mixer,
+  testIdPrefix,
+}: {
+  kind: "mute" | "solo";
+  track: Track;
+  mixer: Mixer | null;
+  testIdPrefix: string;
+}) {
   const enabled = mixer?.canEdit === true;
   const engineOn = kind === "mute" ? track.muted : track.soloed;
   const { value: on, commit } = usePendingValue(engineOn, track, mixer?.snapshots ?? null);
@@ -387,7 +551,7 @@ function MixerToggle({ kind, track, mixer }: { kind: "mute" | "solo"; track: Tra
       aria-pressed={on}
       disabled={!enabled}
       title={on ? `Un${kind}` : label}
-      data-testid={`track-${kind}-${track.id}`}
+      data-testid={`${testIdPrefix}-${kind}-${track.id}`}
       onPointerDown={stopHeaderGesture}
       onDoubleClick={stopHeaderGesture}
       onClick={() => {
@@ -405,18 +569,26 @@ function MixerToggle({ kind, track, mixer }: { kind: "mute" | "solo"; track: Tra
 }
 
 /** Mute and solo toggles. */
-function MuteSolo({ track, mixer }: { track: Track; mixer: Mixer | null }) {
+export function MuteSolo({
+  track,
+  mixer,
+  testIdPrefix,
+}: {
+  track: Track;
+  mixer: Mixer | null;
+  testIdPrefix: string;
+}) {
   return (
     <>
-      <MixerToggle kind="mute" track={track} mixer={mixer} />
-      <MixerToggle kind="solo" track={track} mixer={mixer} />
+      <MixerToggle kind="mute" track={track} mixer={mixer} testIdPrefix={testIdPrefix} />
+      <MixerToggle kind="solo" track={track} mixer={mixer} testIdPrefix={testIdPrefix} />
     </>
   );
 }
 
 /** The header's mute/solo buttons (title row). */
 export const TrackMuteSolo = memo(function TrackMuteSolo({ track }: { track: Track }) {
-  return <MuteSolo track={track} mixer={useMixerContext()} />;
+  return <MuteSolo track={track} mixer={useMixerContext()} testIdPrefix="track" />;
 });
 
 /** The header's volume slider and pan knob (second row). */
@@ -424,13 +596,13 @@ export const TrackMixerControls = memo(function TrackMixerControls({ track }: { 
   const mixer = useMixerContext();
   return (
     <div className="track-mixer" role="group" aria-label={`${track.name} mixer`}>
-      <VolumeSlider track={track} mixer={mixer} />
-      <PanKnob track={track} mixer={mixer} />
+      <VolumeSlider channel={track} snapshot={track} mixer={mixer} testIdPrefix="track" />
+      <PanKnob channel={track} snapshot={track} mixer={mixer} testIdPrefix="track" />
     </div>
   );
 });
 
 /** The header's level meter (right edge). */
 export const TrackLevelMeter = memo(function TrackLevelMeter({ trackId }: { trackId: string }) {
-  return <LevelMeter trackId={trackId} mixer={useMixerContext()} />;
+  return <LevelMeter trackId={trackId} mixer={useMixerContext()} testIdPrefix="track" />;
 });

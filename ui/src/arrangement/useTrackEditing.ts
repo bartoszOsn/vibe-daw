@@ -17,7 +17,7 @@ export interface TrackMenuState {
 /** Stable callbacks for the header column; safe to pass to memoised components. */
 export interface TrackEditActions {
   select(trackId: string): void;
-  /** Adds a track below the selected one (or at the end) and selects it. */
+  /** Adds a track below the selected one (or at the end; return tracks always at the end) and selects it. */
   add(kind: TrackKind): void;
   startRename(trackId: string): void;
   /** Ends inline editing; renames the track if `name` (trimmed) is a different, non-blank name. */
@@ -47,9 +47,13 @@ function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-/** Ctrl+Shift+T adds a MIDI track and Ctrl+T an audio track (Cmd on macOS), like Ableton Live. */
+/**
+ * Ctrl+Shift+T adds a MIDI track, Ctrl+T an audio track and Ctrl+Alt+T a return track (Cmd on macOS),
+ * like Ableton Live.
+ */
 function shortcutKind(event: KeyboardEvent): TrackKind | null {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== "KeyT") return null;
+  if (!(event.ctrlKey || event.metaKey) || event.code !== "KeyT") return null;
+  if (event.altKey) return event.shiftKey ? null : "return";
   return event.shiftKey ? "midi" : "audio";
 }
 
@@ -98,7 +102,9 @@ export function useTrackEditing({
         const { client: engine, tracks: list, canEdit: editable, selected: current } = latest.current;
         if (!editable) return;
         const selectedIndex = list.findIndex((track) => track.id === current);
-        const params = selectedIndex >= 0 ? { kind, index: selectedIndex + 1 } : { kind };
+        // Return tracks go after all tracks, as in Ableton Live.
+        const params =
+          selectedIndex >= 0 && kind !== "return" ? { kind, index: selectedIndex + 1 } : { kind };
         run("Could not add track", engine.call("track.create", params), ({ track }) => setSelected(track.id));
       },
       startRename: (trackId) => {

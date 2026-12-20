@@ -60,6 +60,12 @@
   --color-mixer-meter-low: #57d16a;
   --color-mixer-meter-mid: #f5c542;
   --color-mixer-meter-high: #ef5350;
+  /* Mixer view (T-056) */
+  --color-mixer-strip: #2f2f2f;
+  --color-mixer-strip-return: #33302b;
+  --color-mixer-strip-master: #2b2f33;
+  --color-device: #333333;
+  --color-device-on: #ff9f43;
 
   /* Overlays */
   --shadow-menu: 0 4px 14px #00000099;
@@ -145,6 +151,9 @@
   --size-mixer-meter-bar: 3px;
   /* Track height minus its bottom border, the header padding and the meter padding (2 x space-1 each). */
   --size-mixer-meter-height: calc(var(--size-track-height) - var(--size-track-border) - 4 * var(--space-1));
+  --size-mixer-strip: 88px;
+  --size-mixer-send-row: 22px;
+  --size-mixer-strip-meter-bar: 5px;
   --size-ruler-tick: 6px;
   --size-clip-title: 14px;
 }

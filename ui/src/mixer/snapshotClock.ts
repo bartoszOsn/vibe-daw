@@ -14,7 +14,9 @@ export class SnapshotClock {
   /** Records a received project.changed notification (its project snapshot, if any). */
   received(project: Project | undefined): void {
     this.count += 1;
-    if (project !== undefined) for (const track of project.tracks) this.receivedAt.set(track, this.count);
+    if (project === undefined) return;
+    for (const track of project.tracks) this.receivedAt.set(track, this.count);
+    this.receivedAt.set(project.master, this.count); // the master strip's snapshot (T-056)
   }
 
   /** The number of project.changed notifications received so far. */
@@ -23,7 +25,7 @@ export class SnapshotClock {
   }
 
   /**
-   * True if `snapshot` (a Track object) arrived after the clock read `time`, false if it arrived at or
+   * True if `snapshot` (a Track or the Master object) arrived after the clock read `time`, false if it arrived at or
    * before it, null if it did not come with a project.changed notification (e.g. a project.get result).
    */
   isNewer(snapshot: object, time: number): boolean | null {

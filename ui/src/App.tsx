@@ -17,7 +17,10 @@ import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
 import { useElementSize } from "./layout/useElementSize";
 import { MenuBar } from "./menu/MenuBar";
+import { isEditableTarget } from "./keyboard/isEditableTarget";
+import { DeviceChain } from "./mixer/DeviceChain";
 import { useMeterStore } from "./mixer/meterStore";
+import { MixerView } from "./mixer/MixerView";
 import { MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
@@ -125,11 +128,25 @@ export function App({ engineUrl }: { engineUrl: string }) {
     handledPianoRollFocusRequest.current = pianoRollFocusRequest;
     return true;
   }, [pianoRollFocusRequest]);
+  // Track or master ("master") whose device chain the detail panel shows (T-056); view state like the
+  // open clip. Opening one closes the other.
+  const [devicesChannelId, setDevicesChannelId] = useState<string | null>(null);
+  // Incremented when the device chain is opened from the mixer, so it takes the focus once.
+  const [deviceFocusRequest, setDeviceFocusRequest] = useState(0);
+  const handledDeviceFocusRequest = useRef(0);
+  const takeDeviceFocusRequest = useCallback((): boolean => {
+    if (deviceFocusRequest === handledDeviceFocusRequest.current) return false;
+    handledDeviceFocusRequest.current = deviceFocusRequest;
+    return true;
+  }, [deviceFocusRequest]);
   // A new or opened project replaces every clip, and its clip ids may repeat the old ones: close the clip.
   useEffect(
     () =>
       client.onNotification("project.changed", ({ cause }) => {
-        if (cause === "project.new" || cause === "project.open") setOpenClipId(null);
+        if (cause === "project.new" || cause === "project.open") {
+          setOpenClipId(null);
+          setDevicesChannelId(null);
+        }
       }),
     [client],
   );
@@ -154,6 +171,40 @@ export function App({ engineUrl }: { engineUrl: string }) {
       : detailLimits.max;
   const browserWidth = Math.round(clamp(layout.browserWidth, browserLimits.min, browserMax));
   const detailHeight = Math.round(clamp(layout.detailHeight, detailLimits.min, detailMax));
+
+  /** Opens a MIDI clip in the piano roll: the detail tab of the (expanded) bottom panel. */
+  const openClip = (clipId: string): void => {
+    setOpenClipId(clipId);
+    setDevicesChannelId(null);
+    updateLayout({ detailCollapsed: false, bottomView: "detail" });
+  };
+  const showDevices = useCallback(
+    (channelId: string): void => {
+      setDevicesChannelId(channelId);
+      setOpenClipId(null);
+      setDeviceFocusRequest((value) => value + 1);
+      updateLayout({ detailCollapsed: false, bottomView: "detail" });
+    },
+    [updateLayout],
+  );
+  const addReturn = useCallback(() => trackActions.add("return"), [trackActions]);
+
+  // Ctrl+Alt+M shows or hides the mixer in the bottom panel (Ableton Live's mixer toggle).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey)
+        return;
+      if (event.code !== "KeyM" || isEditableTarget(event.target)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      updateLayout((current) => ({
+        detailCollapsed: false,
+        bottomView: current.detailCollapsed || current.bottomView !== "mixer" ? "mixer" : "detail",
+      }));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [updateLayout]);
 
   return (
     <div className="app" style={layoutCssVariables as CSSProperties}>
@@ -202,8 +253,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
               event.target instanceof Element ? event.target.closest("[data-clip-kind='midi']") : null;
             const clipId = clip instanceof HTMLElement ? clip.dataset["clipId"] : undefined;
             if (clipId === undefined) return;
-            setOpenClipId(clipId);
-            if (layout.detailCollapsed) updateLayout({ detailCollapsed: false });
+            openClip(clipId);
           }}
           onKeyDown={(event) => {
             // Enter on a focused MIDI clip opens it in the piano roll, like a double-click (T-031).
@@ -214,9 +264,8 @@ export function App({ engineUrl }: { engineUrl: string }) {
             const clipId = clip.dataset["clipId"];
             if (clipId === undefined) return;
             event.preventDefault();
-            setOpenClipId(clipId);
+            openClip(clipId);
             setPianoRollFocusRequest((value) => value + 1);
-            if (layout.detailCollapsed) updateLayout({ detailCollapsed: false });
           }}
         >
           <MixerContext.Provider value={mixer}>
@@ -255,40 +304,69 @@ export function App({ engineUrl }: { engineUrl: string }) {
                 >
                   Add audio track
                 </button>
+                <button
+                  type="button"
+                  onClick={addReturn}
+                  disabled={!canEdit}
+                  aria-keyshortcuts="Control+Alt+T"
+                  title="Ctrl+Alt+T"
+                >
+                  Add return track
+                </button>
               </div>
             </ArrangementView>
-          </MixerContext.Provider>
-          {layout.detailCollapsed ? null : (
-            <Splitter
-              orientation="horizontal"
-              label="Resize detail view"
-              controls={DETAIL_PANEL_ID}
-              testId="splitter-detail"
-              value={detailHeight}
-              min={detailLimits.min}
-              max={detailMax}
-              direction={-1}
-              onChange={(value) => updateLayout({ detailHeight: value })}
-              onCollapse={() => updateLayout({ detailCollapsed: true })}
-            />
-          )}
-          <DetailPanel
-            collapsed={layout.detailCollapsed}
-            height={detailHeight}
-            onToggle={() => updateLayout({ detailCollapsed: !layout.detailCollapsed })}
-          >
-            {openClipId === null ? null : (
-              <PianoRoll
-                client={client}
-                status={status}
-                project={project}
-                clipId={openClipId}
-                onClose={() => setOpenClipId(null)}
-                onError={showCommandError}
-                takeFocusRequest={takePianoRollFocusRequest}
+            {layout.detailCollapsed ? null : (
+              <Splitter
+                orientation="horizontal"
+                label="Resize detail view"
+                controls={DETAIL_PANEL_ID}
+                testId="splitter-detail"
+                value={detailHeight}
+                min={detailLimits.min}
+                max={detailMax}
+                direction={-1}
+                onChange={(value) => updateLayout({ detailHeight: value })}
+                onCollapse={() => updateLayout({ detailCollapsed: true })}
               />
             )}
-          </DetailPanel>
+            <DetailPanel
+              collapsed={layout.detailCollapsed}
+              height={detailHeight}
+              view={layout.bottomView}
+              onToggle={() => updateLayout({ detailCollapsed: !layout.detailCollapsed })}
+              onViewChange={(view) => updateLayout({ detailCollapsed: false, bottomView: view })}
+              mixer={
+                <MixerView
+                  project={project}
+                  canEdit={canEdit}
+                  onAddReturn={addReturn}
+                  onShowDevices={showDevices}
+                />
+              }
+            >
+              {devicesChannelId !== null ? (
+                <DeviceChain
+                  client={client}
+                  project={project}
+                  channelId={devicesChannelId}
+                  canEdit={canEdit}
+                  takeFocus={takeDeviceFocusRequest}
+                  onClose={() => setDevicesChannelId(null)}
+                  onError={showCommandError}
+                />
+              ) : openClipId === null ? null : (
+                <PianoRoll
+                  client={client}
+                  status={status}
+                  project={project}
+                  clipId={openClipId}
+                  onClose={() => setOpenClipId(null)}
+                  onError={showCommandError}
+                  takeFocusRequest={takePianoRollFocusRequest}
+                />
+              )}
+            </DetailPanel>
+          </MixerContext.Provider>
         </div>
       </div>
 

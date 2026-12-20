@@ -1,4 +1,5 @@
-// Track mixer commands for the header controls (T-055): volume, pan, mute and solo. Each user gesture
+// Track mixer commands for the header controls (T-055) and the mixer view (T-056): volume, pan, mute,
+// solo and send levels; trackId "master" addresses the master channel. Each user gesture
 // sends exactly one command, so it is one undo step. The values shown always come from the engine
 // (project.get / project.changed); the controls only keep a preview while dragging and the sent value
 // until a snapshot newer than the command's answer is rendered (see usePendingValue).
@@ -13,6 +14,16 @@ export interface MixerActions {
   setPan(trackId: string, pan: number): Promise<number | null>;
   setMute(trackId: string, muted: boolean): Promise<boolean | null>;
   setSolo(trackId: string, soloed: boolean): Promise<boolean | null>;
+  /**
+   * Sets the level of the send from `trackId` to `returnTrackId` (T-056): send.setLevel if the send
+   * exists, else send.add at that level (one command either way, so one undo step).
+   */
+  setSendLevel(
+    trackId: string,
+    returnTrackId: string,
+    levelDb: number,
+    exists: boolean,
+  ): Promise<number | null>;
 }
 
 export interface Mixer {
@@ -90,6 +101,15 @@ export function useMixer({
           () => latest.current.client.call("track.setSolo", { trackId, soloed }),
           ({ track }) => track.soloed,
         ),
+      setSendLevel: (trackId, returnTrackId, levelDb, exists) =>
+        run(
+          "Could not set the send level",
+          () =>
+            exists
+              ? latest.current.client.call("send.setLevel", { trackId, returnTrackId, levelDb })
+              : latest.current.client.call("send.add", { trackId, returnTrackId, levelDb }),
+          ({ track }) => track.sends.find((send) => send.returnTrackId === returnTrackId)?.levelDb ?? null,
+        ),
     };
   }, []);
 
@@ -119,6 +139,8 @@ export function usePendingValue<T>(
   clock: SnapshotClock | null,
 ): {
   value: T;
+  /** True while a committed value is shown instead of the engine's (sent, no newer snapshot yet). */
+  pending: boolean;
   /** Shows `value` while dragging (null ends the preview). */
   preview(value: T | null): void;
   /** Shows `value` until `sent` settled and a snapshot newer than its answer is rendered. */
@@ -164,5 +186,5 @@ export function usePendingValue<T>(
   let value = engineValue;
   if (dragValue !== null) value = dragValue.value;
   else if (pending !== null) value = pending.value;
-  return { value, ...controls };
+  return { value, pending: pending !== null, ...controls };
 }
