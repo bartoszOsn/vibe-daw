@@ -481,7 +481,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Tempo change + fade change is undoable step by step (Catch2)
 
 ### T-095: Transport and track header interaction polish
-- Status: todo
+- Status: in_progress
 - Depends: T-032, T-029
 - Attempts: 0/3
 - Milestone: M1
@@ -494,7 +494,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 
 ### T-038: Test VST3 plugins
-- Status: todo
+- Status: in_progress
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M2
