@@ -638,7 +638,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Each command is undoable (Catch2)
 
 ### T-048: Return tracks and sends
-- Status: todo
+- Status: in_progress
 - Depends: T-047, T-040
 - Attempts: 0/3
 - Milestone: M2
