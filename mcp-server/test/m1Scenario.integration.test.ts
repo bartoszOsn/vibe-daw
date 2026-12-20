@@ -27,6 +27,7 @@ import {
   type McpSession,
   type RunningEngine,
 } from "./helpers.js";
+import { readWav } from "./wav.js";
 
 const fixturePath = join(mcpServerDir, "test", "fixtures", "m1-scenario.json");
 const updateFixture = process.env["VIBE_UPDATE_GOLDENS"] === "1";
@@ -103,58 +104,6 @@ function sineWav(seconds: number, sampleRate: number): Buffer {
     for (let c = 0; c < channels; ++c) wav.writeInt16LE(value, 44 + (i * channels + c) * 2);
   }
   return wav;
-}
-
-interface WavInfo {
-  formatTag: number;
-  channels: number;
-  sampleRate: number;
-  bitsPerSample: number;
-  frames: number;
-  peak: number;
-}
-
-/** Reads a RIFF/WAVE file (PCM 16/24/32 or IEEE float 32, WAVE_FORMAT_EXTENSIBLE included). */
-function readWav(path: string): WavInfo {
-  const file = readFileSync(path);
-  if (file.toString("ascii", 0, 4) !== "RIFF" || file.toString("ascii", 8, 12) !== "WAVE")
-    throw new Error(`${path} is not a RIFF/WAVE file`);
-  let fmt: Omit<WavInfo, "frames" | "peak"> | undefined;
-  let data: Buffer | undefined;
-  for (let offset = 12; offset + 8 <= file.length;) {
-    const id = file.toString("ascii", offset, offset + 4);
-    const size = file.readUInt32LE(offset + 4);
-    const body = file.subarray(offset + 8, offset + 8 + size);
-    if (id === "fmt ") {
-      let formatTag = body.readUInt16LE(0);
-      // WAVE_FORMAT_EXTENSIBLE: the real format is the first two bytes of the sub-format GUID.
-      if (formatTag === 0xfffe) formatTag = body.readUInt16LE(24);
-      fmt = {
-        formatTag,
-        channels: body.readUInt16LE(2),
-        sampleRate: body.readUInt32LE(4),
-        bitsPerSample: body.readUInt16LE(14),
-      };
-    } else if (id === "data") {
-      data = body;
-    }
-    offset += 8 + size + (size % 2); // chunks are padded to an even size
-  }
-  if (!fmt || !data) throw new Error(`${path} has no fmt or data chunk`);
-  const bytesPerSample = fmt.bitsPerSample / 8;
-  const samples = Math.floor(data.length / bytesPerSample);
-  let peak = 0;
-  for (let i = 0; i < samples; ++i) {
-    const at = i * bytesPerSample;
-    let value: number;
-    if (fmt.formatTag === 3 && fmt.bitsPerSample === 32) value = data.readFloatLE(at);
-    else if (fmt.formatTag === 1 && fmt.bitsPerSample === 16) value = data.readInt16LE(at) / 32768;
-    else if (fmt.formatTag === 1 && fmt.bitsPerSample === 24) value = data.readIntLE(at, 3) / 8388608;
-    else if (fmt.formatTag === 1 && fmt.bitsPerSample === 32) value = data.readInt32LE(at) / 2147483648;
-    else throw new Error(`unsupported WAV format ${fmt.formatTag}/${fmt.bitsPerSample} bit`);
-    peak = Math.max(peak, Math.abs(value));
-  }
-  return { ...fmt, frames: samples / fmt.channels, peak };
 }
 
 // ---------------------------------------------------------------------------------------------------------

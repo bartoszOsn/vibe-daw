@@ -736,15 +736,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-057: MCP integration scenario for M2
-- Status: in_progress
+- Status: done
 - Depends: T-010, T-042, T-045, T-046, T-048, T-049, T-089
 - Attempts: 0/3
 - Milestone: M2
 - Description: Vitest scripted MCP session building a small mix: synth and sampler tracks, EQ/compressor on tracks, a reverb return with sends, master volume, parameter changes, preset load; checks project state and render.
 - Acceptance:
-  - [ ] AC1: The resulting `project.get` matches a stored fixture (ids normalized) (Vitest)
-  - [ ] AC2: `project.render` (T-089) via MCP writes a WAV whose peak/RMS match the fixture within 0.1 dB (Vitest)
-  - [ ] AC3: `plugins.list` via MCP includes built-ins and the scanned test plugins (Vitest)
+  - [x] AC1: The resulting `project.get` matches a stored fixture (ids normalized) (Vitest)
+  - [x] AC2: `project.render` (T-089) via MCP writes a WAV whose peak/RMS match the fixture within 0.1 dB (Vitest)
+  - [x] AC3: `plugins.list` via MCP includes built-ins and the scanned test plugins (Vitest)
 
 ### T-058: Real-AI scenario M2
 - Status: todo
