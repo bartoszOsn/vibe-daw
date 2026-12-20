@@ -840,7 +840,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Available via RPC; `project.changed` is not sent (integration test)
 
 ### T-064: Text description of analysis results
-- Status: todo
+- Status: in_progress
 - Depends: T-063
 - Attempts: 0/3
 - Milestone: M3
