@@ -1,6 +1,7 @@
 #include "vibe/app/NativeBridge.h"
 
 #include "vibe/app/NativeBridgeScript.h"
+#include "vibe/app/WebViewJson.h"
 
 namespace vibe::app
 {
@@ -56,12 +57,16 @@ juce::var makeDropEvent (const juce::StringArray& paths, std::optional<DropPosit
 
 juce::String bridgeSmokeScript (const juce::String& nonce)
 {
-    // The nonce goes in as a JSON string literal, so it cannot break out of the script.
-    const auto nonceLiteral = juce::JSON::toString (juce::var (nonce), true);
+    // The nonce goes in as an (ASCII) JSON string literal, so it cannot break out of the script. The event goes
+    // back as ASCII JSON text, like every vibeShell event (vibe/app/WebViewJson.h).
+    const auto nonceLiteral = toAsciiJson (juce::var (nonce));
     return "(function () {\n"
            "  var report = function (payload) {\n"
            "    payload.type = 'bridgePong';\n"
-           "    window.__JUCE__.backend.emitEvent('vibeShell', payload);\n"
+           "    var json = JSON.stringify(payload).replace(/[\\u0080-\\uffff]/g, function (c) {\n"
+           "      return '\\\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4);\n"
+           "    });\n"
+           "    window.__JUCE__.backend.emitEvent('vibeShell', json);\n"
            "  };\n"
            "  if (typeof window.vibeNative !== 'object' || window.vibeNative === null ||\n"
            "      typeof window.vibeNative.ping !== 'function') return 'missing';\n"

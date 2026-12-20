@@ -281,12 +281,13 @@ test("T-035 AC1 dropping a mocked file on an audio track calls clip.importAudio 
 });
 
 /** A fake JUCE 8 backend with the same low-level API as WebBrowserComponent's (addEventListener, emitEvent,
-    emitByBackend with a JSON string). Native functions answer from `window.__fakeNative`. */
+    emitByBackend with a JSON string). Native functions answer from `answers`. Like the app (T-096,
+    vibe/app/WebViewJson.h), it reads each argument as ASCII JSON text and answers with ASCII JSON text. */
 async function installFakeJuceBackend(page: Page, answers: Record<string, unknown>): Promise<void> {
   await page.addInitScript((native: Record<string, unknown>) => {
     type Listener = (payload: unknown) => void;
     const listeners = new Map<string, Set<Listener>>();
-    const invocations: { name: string; params: unknown[] }[] = [];
+    const invocations: { name: string; params: unknown[]; asciiOnly: boolean }[] = [];
     const backend = {
       addEventListener(eventId: string, fn: Listener) {
         if (!listeners.has(eventId)) listeners.set(eventId, new Set());
@@ -298,10 +299,18 @@ async function installFakeJuceBackend(page: Page, answers: Record<string, unknow
       },
       emitEvent(eventId: string, payload: unknown) {
         if (eventId !== "__juce__invoke") return;
-        const { name, params, resultId } = payload as { name: string; params: unknown[]; resultId: number };
-        invocations.push({ name, params });
-        const result =
-          name === "vibeNative_ping" ? { pong: params[0], app: "Vibe DAW", version: "test" } : native[name];
+        const { name, params, resultId } = payload as { name: string; params: string[]; resultId: number };
+        const asciiOnly = params.every((param) => typeof param === "string" && /^[\x20-\x7e]*$/.test(param));
+        const args = params.map((param) => JSON.parse(param) as unknown);
+        invocations.push({ name, params: args, asciiOnly });
+        const answer =
+          name === "vibeNative_ping"
+            ? { pong: args[0], app: "Vibe DAW", version: "test" }
+            : (native[name] ?? null);
+        const result = JSON.stringify(answer).replace(
+          /[\u0080-\uffff]/g,
+          (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        );
         // Asynchronously, like the real backend (evaluateJavascript from the message thread).
         setTimeout(() => {
           backend.emitByBackend("__juce__complete", JSON.stringify({ promiseId: resultId, result }));
@@ -327,6 +336,9 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
 
   const ping = await page.evaluate(() => window.vibeNative?.ping("hello"));
   expect(ping).toEqual({ pong: "hello", app: "Vibe DAW", version: "test" });
+  // T-096: non-ASCII text crosses the bridge as ASCII JSON in both directions and arrives unchanged.
+  const unicodePing = await page.evaluate(() => window.vibeNative?.ping("Piosenka żółw — 🎵"));
+  expect(unicodePing).toEqual({ pong: "Piosenka żółw — 🎵", app: "Vibe DAW", version: "test" });
   expect(await page.evaluate(() => window.vibeNative?.chooseProjectSaveLocation(null))).toBeNull();
   // The bridge cannot be replaced by page scripts.
   expect(
@@ -352,7 +364,11 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
       const juce = (
         window as unknown as { __JUCE__: { backend: { emitByBackend(id: string, json: string): void } } }
       ).__JUCE__;
-      juce.backend.emitByBackend("vibeNativeDrop", JSON.stringify({ paths: [path], x: point.x, y: point.y }));
+      // The app sends the drop event as ASCII JSON text (T-096), which JUCE serialises once more.
+      juce.backend.emitByBackend(
+        "vibeNativeDrop",
+        JSON.stringify(JSON.stringify({ paths: [path], x: point.x, y: point.y })),
+      );
     },
     { path: dropped, point: lane },
   );
@@ -362,9 +378,12 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
   expect(clips[1]?.length).toBeCloseTo(2, 6);
 
   const invocations = await page.evaluate(
-    () => (window as unknown as { __fakeInvocations: { name: string }[] }).__fakeInvocations,
+    () =>
+      (window as unknown as { __fakeInvocations: { name: string; asciiOnly: boolean }[] }).__fakeInvocations,
   );
+  expect(invocations.every((call) => call.asciiOnly)).toBe(true);
   expect(invocations.map((call) => call.name)).toEqual([
+    "vibeNative_ping",
     "vibeNative_ping",
     "vibeNative_chooseProjectSaveLocation",
     "vibeNative_chooseAudioFile",

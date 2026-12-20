@@ -13,7 +13,13 @@
 // Native functions use JUCE's low-level protocol (juce_gui_extra/native/javascript/index.js): emit
 // "__juce__invoke" { name, params, resultId } and wait for "__juce__complete" { promiseId, result }.
 // Result ids start high so they never collide with JUCE's own helper module, should the UI ever load it.
-// Keep this file free of at-signs and under 16 KB: CMake embeds it as one C++ string literal (configure_file).
+//
+// T-096: every payload of ours crossing the bridge (native function arguments and results, the drop event, the
+// vibeShell events) is a JSON string whose text is pure ASCII, non-ASCII characters written as \uXXXX escapes
+// (vibe/app/WebViewJson.h; the UI's copy is ui/src/shell/asciiJson.ts). JUCE's Linux WebView backend asserts on
+// non-ASCII bytes in its messages and may mangle them.
+// Keep this file ASCII-only, free of at-signs and under 16 KB: CMake embeds it as one C++ string literal
+// (configure_file) and rejects non-ASCII characters.
 (function () {
   "use strict";
   var juce = window.__JUCE__;
@@ -26,6 +32,34 @@
   )
     return;
 
+  // A lone UTF-16 surrogate cannot be decoded as JSON by the app: replace it with U+FFFD.
+  function wellFormed(text) {
+    return text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function (match) {
+      return match.length === 2 ? match : "\ufffd";
+    });
+  }
+
+  // value as JSON text with every character outside ASCII escaped as \uXXXX (pairs above U+FFFF).
+  function toAsciiJson(value) {
+    var json = JSON.stringify(value === undefined ? null : value, function (key, item) {
+      return typeof item === "string" ? wellFormed(item) : item;
+    });
+    return json.replace(/[\u0080-\uffff]/g, function (character) {
+      return "\\u" + ("000" + character.charCodeAt(0).toString(16)).slice(-4);
+    });
+  }
+
+  // A payload from the app: JSON text (see toAsciiJson); null if it cannot be read.
+  function fromAppJson(payload) {
+    if (typeof payload !== "string") return null;
+    try {
+      return JSON.parse(payload);
+    } catch (error) {
+      console.error("vibeNative: unreadable payload from the app", error);
+      return null;
+    }
+  }
+
   var pending = new Map();
   var nextResultId = 1000000000;
 
@@ -34,14 +68,14 @@
     var resolve = pending.get(id);
     if (resolve === undefined) return;
     pending.delete(id);
-    resolve(event.result);
+    resolve(fromAppJson(event.result));
   });
 
   function invoke(name, params) {
     return new Promise(function (resolve) {
       var resultId = nextResultId++;
       pending.set(resultId, resolve);
-      backend.emitEvent("__juce__invoke", { name: name, params: params, resultId: resultId });
+      backend.emitEvent("__juce__invoke", { name: name, params: params.map(toAsciiJson), resultId: resultId });
     });
   }
 
@@ -50,7 +84,8 @@
   }
 
   var dropListeners = new Set();
-  backend.addEventListener("vibeNativeDrop", function (event) {
+  backend.addEventListener("vibeNativeDrop", function (payload) {
+    var event = fromAppJson(payload);
     var paths = event && Array.isArray(event.paths) ? event.paths.filter(pathOrNull) : [];
     if (paths.length === 0) return;
     var drop = { paths: paths };

@@ -29,6 +29,8 @@ target_sources(vibe-tests PRIVATE unit/TransportCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AppCoreTests.cpp)
 # T-035: desktop bridge (window.vibeNative) logic and --smoke-test=bridge.
 target_sources(vibe-tests PRIVATE unit/NativeBridgeTests.cpp)
+# T-096: ASCII JSON payloads across the WebView bridge (non-ASCII text on Linux).
+target_sources(vibe-tests PRIVATE unit/WebViewJsonTests.cpp)
 # T-017: device.addInstrument and the built-in synth (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceCommandsTests.cpp)
 # EngineHost shutdown stops Tracktion's background job threads (Windows CI thread-stop timeout).

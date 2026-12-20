@@ -37,6 +37,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-096 merged (verification PASS on Linux), stays in_progress until Windows CI shows the smoke tests still pass with the title wait (ADR-017, ADR-062).
 - 2026-12-20 — T-060 done: loudness and level statistics, own BS.1770-4 / Tech 3342 implementation (ADR-061).
 - 2026-12-20 — T-039 done (Windows CI run 50581587416 green).
 - 2026-12-20 — T-039 merged (verification PASS on Linux; Windows-only code awaits CI before `done`): plugin scanning in child processes (ADR-060).

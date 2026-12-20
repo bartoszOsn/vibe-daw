@@ -3,7 +3,9 @@
 // emitEvent() reaches the app's listener for SHELL_EVENT_ID. In a plain browser there is no backend and these
 // calls do nothing. Engine state never travels this way: commands and project state always go over the
 // WebSocket JSON-RPC bridge. The app logs these messages and its --smoke-test waits for "projectLoaded".
+// Each event travels as ASCII JSON text (T-096, ./asciiJson.ts), so non-ASCII text (the window title) arrives intact.
 import type { ConnectionStatus } from "../engine/rpcClient";
+import { toAsciiJson } from "./asciiJson";
 
 export const SHELL_EVENT_ID = "vibeShell";
 
@@ -32,7 +34,7 @@ export function notifyShell(event: ShellEvent): void {
   const backend = window.__JUCE__?.backend;
   if (typeof backend?.emitEvent !== "function") return;
   try {
-    backend.emitEvent(SHELL_EVENT_ID, event);
+    backend.emitEvent(SHELL_EVENT_ID, toAsciiJson(event));
   } catch {
     // The shell is going away (window closing); nothing to report to.
   }

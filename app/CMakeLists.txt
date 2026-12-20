@@ -4,7 +4,7 @@
 # window bounds, the audio-output smoke check). Built on every platform and unit-tested by vibe-tests
 # (tests/unit/AppCoreTests.cpp), also where the app is not built.
 add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/NativeBridge.cpp
-                                 core/UiResources.cpp core/WindowBounds.cpp)
+                                 core/UiResources.cpp core/WebViewJson.cpp core/WindowBounds.cpp)
 add_library(vibe::app_core ALIAS vibe_app_core)
 target_include_directories(vibe_app_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
@@ -17,6 +17,12 @@ string(LENGTH "${VIBE_NATIVE_BRIDGE_JS}" _vibe_bridge_js_length)
 if(_vibe_bridge_js_length GREATER 16000)
   # MSVC limits a single string literal to about 16 KB.
   message(FATAL_ERROR "app/bridge/vibeNativeBridge.js is too large to embed as one string literal")
+endif()
+# T-096: printable ASCII, tab and newlines only. JUCE's Linux WebView backend hands user scripts to its WebKit
+# helper process as JSON and rebuilds a juce::String from the raw bytes, which asserts on non-ASCII bytes.
+string(REGEX MATCH "[^\t\n\r -~]" _vibe_bridge_js_non_ascii "${VIBE_NATIVE_BRIDGE_JS}")
+if(NOT _vibe_bridge_js_non_ascii STREQUAL "")
+  message(FATAL_ERROR "app/bridge/vibeNativeBridge.js must contain only ASCII characters (write \\uXXXX escapes)")
 endif()
 configure_file(bridge/NativeBridgeScript.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/vibe/app/NativeBridgeScript.h"
                @ONLY)
