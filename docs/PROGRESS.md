@@ -29,6 +29,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q8 | 2026-12-19 | T-093 AC3: pobierz nowy artefakt CI `VibeDAW-windows-debug` (develop) i sprawdź, czy okno otwiera się w całości widoczne (z paskiem tytułu). Nie blokuje `done`. | T-093 | |
 | Q9 | 2026-12-19 | T-091 AC3: w aplikacji desktop na Windows z prawdziwym wyjściem audio naciśnij Spację przy klipie z syntezatorem i potwierdź, że słychać dźwięk. Możliwe po scaleniu paska transportu (T-032) i nagłówków ścieżek; klip można też utworzyć przez MCP. Nie blokuje `done`. | T-091 | |
 | Q10 | 2026-12-20 | T-035 AC3: w aplikacji na Windows sprawdź, że Plik → Otwórz, Zapisz jako i Importuj audio otwierają systemowe okna wyboru pliku, a przeciągnięcie pliku WAV (także kilku naraz) z Eksploratora na ścieżkę audio go importuje. Nie blokuje `done`. | T-035 | |
+| Q11 | 2026-12-20 | PM requested (2026-12-20) a "Connect AI" dialog in MVP with instructions for Claude, ChatGPT and MCP JSON (PRD §5 keeps the full wizard and ChatGPT support post-MVP; ChatGPT chat only accepts remote MCP servers). How to cover ChatGPT: via OpenAI Codex (local MCP, recommended), via a remote HTTP MCP + tunnel, or leave it out? PRD change proposal: move a simple instructions dialog into MVP. | T-099 | |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |

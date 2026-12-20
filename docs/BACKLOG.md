@@ -683,7 +683,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: The benchmark is a separate workflow triggered only by `schedule` and `workflow_dispatch`, not by push/PR, and does not block merges (workflow file inspection + run URL)
 
 ### T-052: Browser sidebar UI
-- Status: todo
+- Status: in_progress
 - Depends: T-026, T-039, T-040
 - Attempts: 0/3
 - Milestone: M2
@@ -755,6 +755,18 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: Checker asserts chord volume below its initial value, pan in [-0.5, -0.05], a return with a reverb device and a send > -inf dB from the chord track, an EQ on the chord track with a low-cut/low-shelf reduction (tester runs the scenario; transcript excerpt + checker output in report)
   - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
+
+### T-099: "Connect AI" instructions dialog
+- Status: needs_decision
+- Depends: T-036, T-026
+- Attempts: 0/3
+- Milestone: M2
+- Description: PM request 2026-12-20 (Q11): a small "Connect AI" button in the UI opens a dialog with short instructions for connecting the Vibe DAW MCP server to popular agents: Claude Desktop, Claude Code, ChatGPT (variant per Q11) and a ready-to-copy MCP JSON config (`mcpServers`). The commands and JSON use the real values of the running app: engine WebSocket URL (actual port) and the absolute path of the MCP server, exposed by a new read-only command (e.g. `app.getMcpInfo`) so agents and tests see the same data. Prerequisite stated in the dialog until the MCP server is bundled: Node.js 22. Not the full "connect to AI" wizard (PRD §5, still post-MVP).
+- Acceptance:
+  - [ ] AC1: The button opens the dialog with a section per agent and the JSON section, and Escape closes it (Playwright)
+  - [ ] AC2: The JSON is valid, has `mcpServers.vibe-daw` whose command/args/env match the command's MCP server path and engine URL, and the copy button puts it on the clipboard (Playwright)
+  - [ ] AC3: Starting the MCP server exactly as the generated JSON says, against a headless engine, lists the tools over MCP (Vitest)
+  - [ ] AC4: Screenshot attached to the report (reviewer check)
 
 ## M3 — Ears (audio analysis)
 
