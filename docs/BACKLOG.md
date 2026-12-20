@@ -570,7 +570,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: `setParameter` is undoable; an out-of-range value returns `invalid_params` (Catch2)
 
 ### T-042: Plugin state persistence and presets
-- Status: todo
+- Status: in_progress
 - Depends: T-041
 - Attempts: 0/3
 - Milestone: M2
