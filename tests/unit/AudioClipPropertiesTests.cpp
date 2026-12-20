@@ -13,15 +13,18 @@
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioFiles.h"
+#include "vibe/model/Clips.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 using nlohmann::json;
 using vibe::commands::CommandDispatcher;
@@ -693,4 +696,181 @@ TEST_CASE ("T-028 clip.setStart handles audio fades like clip.resize", "[audio-c
     const auto extended = f.run ("clip.setStart", {{"clipId", a}, {"start", 0}}).at ("clip");
     CHECK (juce::exactlyEqual (number (extended.at ("fadeIn")), 0.125));
     CHECK (juce::exactlyEqual (number (extended.at ("fadeOut")), 0.125));
+}
+
+// T-094: audio clip fades follow tempo changes; clip.setOffset keeps a real clip.
+// AC1: a 1-beat fade-in at 120 BPM is still 1 beat at 60 BPM (project.get and the render).
+// AC2: clip.setOffset leaving no more than the minimum clip length returns invalid_params.
+// AC3: tempo change + fade change is undoable step by step.
+
+namespace
+{
+json firstClip (Fixture& f)
+{
+    return f.projectJson().at ("tracks").at (0).at ("clips").at (0);
+}
+} // namespace
+
+TEST_CASE ("T-094 AC1 a 1-beat fade-in stays 1 beat after a tempo change from 120 to 60 BPM", "[audio-clip][tempo]")
+{
+    Fixture f;
+    REQUIRE (juce::exactlyEqual (number (call (f.dispatcher, "transport.get").at ("tempoBpm")), 120.0));
+    const auto source = cosine (2.0);
+    const auto clipId = f.import (f.writeSource ("cosine.wav", source), 0).at ("id"); // 4 beats at 120 BPM
+    f.run ("clip.setFades", {{"clipId", clipId}, {"fadeIn", 1}});
+    f.run ("transport.setTempo", {{"tempoBpm", 60}});
+
+    const auto clip = firstClip (f);
+    CHECK (juce::exactlyEqual (number (clip.at ("fadeIn")), 1.0));
+    CHECK (juce::exactlyEqual (number (clip.at ("fadeOut")), 0.0));
+    CHECK (juce::exactlyEqual (number (clip.at ("length")), 2.0)); // the audio keeps its length in seconds
+
+    // At 60 BPM one beat is 1 s = 48000 samples: silence at the start, a linear ramp over the whole second (at
+    // 120 BPM it would end after 24000 samples), then the unfaded source.
+    const auto rendered = f.render (0.0, 1.5, "fade-in-60bpm");
+    constexpr int fadeLength = 48000;
+    CHECK (std::abs (rendered.getSample (0, 0)) < 1.0e-6f);
+    double previous = 0.0;
+    for (int part = 0; part < 8; ++part)
+    {
+        const auto rms = rmsOf (rendered, part * fadeLength / 8, fadeLength / 8);
+        INFO ("part " << part << " rms " << rms);
+        CHECK (rms > previous);
+        previous = rms;
+    }
+    // The gain follows i / fadeLength (checked where the source is loud enough for a precise ratio).
+    float maxGainError = 0.0f;
+    for (int i = 0; i < fadeLength; ++i)
+    {
+        const auto expected = centreGain * source.getSample (0, i);
+        if (std::abs (expected) < 0.2f)
+            continue;
+        const auto gain = rendered.getSample (0, i) / expected;
+        maxGainError = std::max (maxGainError, std::abs (gain - static_cast<float> (i) / fadeLength));
+    }
+    CHECK (maxGainError < 0.01f);
+    CHECK (maxDiffFromSource (rendered, fadeLength, source, fadeLength, 24000) < sampleTolerance);
+
+    // Saved and opened again: still 1 beat at 60 BPM.
+    const auto folder = f.testEngine.tempDir().file ("tempo-fades.vibe");
+    call (f.dispatcher, "project.save", {{"path", pathOf (folder)}});
+    call (f.dispatcher, "project.new");
+    call (f.dispatcher, "project.open", {{"path", pathOf (folder)}});
+    pumpMessageLoop();
+    CHECK (juce::exactlyEqual (number (call (f.dispatcher, "transport.get").at ("tempoBpm")), 60.0));
+    CHECK (firstClip (f) == clip);
+    const auto reopened = f.render (0.0, 1.5, "fade-in-60bpm-reopened");
+    REQUIRE (reopened.getNumSamples() == rendered.getNumSamples());
+    float maxReopenedDiff = 0.0f;
+    for (int i = 0; i < rendered.getNumSamples(); ++i)
+        maxReopenedDiff = std::max (maxReopenedDiff, std::abs (reopened.getSample (0, i) - rendered.getSample (0, i)));
+    CHECK (maxReopenedDiff < 1.0e-6f);
+}
+
+TEST_CASE ("T-094 AC1 fades that no longer fit after a tempo change shrink as after a resize and come back",
+           "[audio-clip][tempo]")
+{
+    Fixture f;
+    const auto clipId = f.import (f.writeSource ("cosine.wav", cosine (2.0)), 0).at ("id"); // 4 beats
+    f.run ("clip.setFades", {{"clipId", clipId}, {"fadeIn", 1}, {"fadeOut", 3}});
+
+    // At 60 BPM the clip is 2 beats long: the stored 1 + 3 beats are scaled down proportionally to fit.
+    f.run ("transport.setTempo", {{"tempoBpm", 60}});
+    auto clip = firstClip (f);
+    CHECK (juce::exactlyEqual (number (clip.at ("length")), 2.0));
+    CHECK (juce::exactlyEqual (number (clip.at ("fadeIn")), 0.5));
+    CHECK (juce::exactlyEqual (number (clip.at ("fadeOut")), 1.5));
+
+    // Back at 120 BPM the stored fades in beats are unchanged.
+    f.run ("transport.setTempo", {{"tempoBpm", 120}});
+    clip = firstClip (f);
+    CHECK (juce::exactlyEqual (number (clip.at ("fadeIn")), 1.0));
+    CHECK (juce::exactlyEqual (number (clip.at ("fadeOut")), 3.0));
+
+    // Another tempo; clip.resize and clip.setStart still treat the stored fades as before (shrink to fit).
+    f.run ("transport.setTempo", {{"tempoBpm", 90}});
+    clip = firstClip (f);
+    CHECK (juce::exactlyEqual (number (clip.at ("length")), 3.0));
+    CHECK (std::abs (number (clip.at ("fadeIn")) - 0.75) < 1.0e-9);
+    CHECK (std::abs (number (clip.at ("fadeOut")) - 2.25) < 1.0e-9);
+    f.run ("clip.setFades", {{"clipId", clipId}, {"fadeIn", 0.5}, {"fadeOut", 0.5}});
+    const auto resized = f.run ("clip.resize", {{"clipId", clipId}, {"length", 0.5}}).at ("clip");
+    CHECK (std::abs (number (resized.at ("fadeIn")) - 0.25) < 1.0e-9);
+    CHECK (std::abs (number (resized.at ("fadeOut")) - 0.25) < 1.0e-9);
+    f.run ("edit.undo", json::object());
+    const auto trimmed = f.run ("clip.setStart", {{"clipId", clipId}, {"start", 2.5}}).at ("clip");
+    CHECK (trimmed.at ("fadeIn") == resized.at ("fadeIn"));
+    CHECK (trimmed.at ("fadeOut") == resized.at ("fadeOut"));
+
+    // A time signature change does not touch the fades and adds no fade change to its undo step.
+    const auto before = f.projectJson();
+    f.run ("transport.setTimeSignature", {{"numerator", 3}, {"denominator", 4}});
+    auto after = f.projectJson();
+    CHECK (after.at ("tracks") == before.at ("tracks"));
+    f.run ("edit.undo", json::object());
+    CHECK (f.projectJson() == before);
+}
+
+TEST_CASE ("T-094 AC2 clip.setOffset leaving no more than the minimum clip length returns invalid_params",
+           "[audio-clip]")
+{
+    Fixture f;
+    const auto clipId = f.import (f.writeSource ("ramp.wav", rampedSine()), 0).at ("id"); // 0.5 beat
+    const auto before = f.projectJson();
+    const auto steps = f.undoSteps();
+
+    using vibe::model::minClipLengthBeats;
+    for (const double remaining : {minClipLengthBeats, 0.5 * minClipLengthBeats, 0.0})
+    {
+        INFO ("remaining " << remaining);
+        const auto result =
+            callExpectingError (f.dispatcher, "clip.setOffset", {{"clipId", clipId}, {"offset", 0.5 - remaining}},
+                                ErrorCode::invalidParams);
+        CHECK (result.error().data.at ("path") == "params.offset");
+    }
+    CHECK (f.projectJson() == before);
+    CHECK (f.undoSteps() == steps);
+
+    // A clip that can still be split (both parts longer than the minimum) is fine.
+    const auto shifted = f.run ("clip.setOffset", {{"clipId", clipId}, {"offset", 0.5 - 1.0e-3}}).at ("clip");
+    CHECK (std::abs (number (shifted.at ("length")) - 1.0e-3) < 1.0e-9);
+    f.run ("clip.split", {{"clipId", clipId}, {"beat", 5.0e-4}});
+}
+
+TEST_CASE ("T-094 AC3 tempo change and fade change are undoable step by step", "[audio-clip][tempo][undo]")
+{
+    Fixture f;
+    const auto clipId = f.import (f.writeSource ("cosine.wav", cosine (2.0)), 0).at ("id");
+    std::vector<json> states{f.projectJson()};
+    const auto steps = f.undoSteps();
+
+    const std::vector<std::pair<std::string, json>> changes{
+        {"clip.setFades", {{"clipId", clipId}, {"fadeIn", 1}}},
+        {"transport.setTempo", {{"tempoBpm", 60}}},
+        {"clip.setFades", {{"clipId", clipId}, {"fadeOut", 0.5}}},
+        {"transport.setTempo", {{"tempoBpm", 150}}},
+    };
+    for (const auto& [method, params] : changes)
+    {
+        f.run (method, params);
+        states.push_back (f.projectJson());
+        const auto clip = states.back().at ("tracks").at (0).at ("clips").at (0);
+        INFO (method << " -> " << clip.dump());
+        CHECK (juce::exactlyEqual (number (clip.at ("fadeIn")), 1.0));
+    }
+    CHECK (f.undoSteps() == steps + static_cast<int> (changes.size()));
+    CHECK (juce::exactlyEqual (number (states.back().at ("tracks").at (0).at ("clips").at (0).at ("fadeOut")), 0.5));
+
+    for (auto i = changes.size(); i-- > 0;)
+    {
+        INFO ("undo " << changes[i].first);
+        CHECK (f.run ("edit.undo", json::object()).at ("description") == changes[i].first);
+        CHECK (f.projectJson() == states[i]);
+    }
+    for (std::size_t i = 0; i < changes.size(); ++i)
+    {
+        INFO ("redo " << changes[i].first);
+        CHECK (f.run ("edit.redo", json::object()).at ("description") == changes[i].first);
+        CHECK (f.projectJson() == states[i + 1]);
+    }
 }

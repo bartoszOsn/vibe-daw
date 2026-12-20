@@ -5,6 +5,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <optional>
+#include <vector>
 
 namespace vibe::model
 {
@@ -59,6 +60,23 @@ struct FadeBeats
 /** Stores the fade lengths (beats; the caller checks in + out <= clip length). The fade curve stays Tracktion's
     default (linear). */
 void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades);
+
+/** Audio clip fades as stored (unscaled, in beats at the clip-start tempo), taken before a tempo map change so
+    restoreFadeBeats() can keep them the same length in beats afterwards (T-094). */
+struct StoredFadeBeats
+{
+    tracktion::WaveAudioClip::Ptr clip;
+    FadeBeats beats;
+    double beatsPerSecond = 0.0;
+};
+
+/** The stored fades of every audio clip of `edit` that has a fade. */
+[[nodiscard]] std::vector<StoredFadeBeats> storedFadeBeats (tracktion::Edit& edit);
+
+/** After a tempo map change: rewrites the stored fade seconds of each clip whose tempo changed so its fades have
+    the same length in beats as before (recorded in the Edit's UndoManager, in the tempo change's transaction).
+    Tracktion stores fades in seconds and its tempo remapper leaves them unchanged. */
+void restoreFadeBeats (const std::vector<StoredFadeBeats>& fades);
 
 /** Copies `source` (state: file, offset, gain, fades, name, colour, mute) onto `target` (an audio track, may be
     the source's own track) starting at `startBeats`, keeping its length. Returns nullptr if Tracktion refused. */

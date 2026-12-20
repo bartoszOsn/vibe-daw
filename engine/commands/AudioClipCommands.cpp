@@ -158,7 +158,14 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
                                                              std::to_string (sourceBeats) + " beats)");
                 const auto span = model::clipSpan (clip);
                 if (params.offset + (span.end - span.start) > sourceBeats)
+                {
+                    // T-094: the shortened clip must stay a real clip, as clip.split requires of its parts.
                     newLength = sourceBeats - params.offset;
+                    if (!(*newLength > model::minClipLengthBeats))
+                        throw invalidParam ("params.offset", "would leave " + std::to_string (*newLength) +
+                                                                 " beats of audio; the clip must stay longer than " +
+                                                                 std::to_string (model::minClipLengthBeats) + " beats");
+                }
             }
 
             model::setOffset (clip, params.offset, newLength);

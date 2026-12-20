@@ -1,6 +1,7 @@
 #include "vibe/model/Transport.h"
 
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/Clips.h"
 
 #include <algorithm>
@@ -34,17 +35,19 @@ std::optional<std::pair<double, double>> storedLoopBeats (tracktion::Edit& edit)
 
 /** Runs `change` (a tempo or time signature change) while keeping everything that is placed in beats at its
     beat position: clips and automation (Tracktion's EditTimecodeRemapperSnapshot, recorded in the UndoManager
-    via the clips' state) and the playhead (not project state, not recorded). The loop follows through
-    LoopTimeSync. */
+    via the clips' state), audio clip fade lengths (restoreFadeBeats, recorded likewise) and the playhead (not
+    project state, not recorded). The loop follows through LoopTimeSync. */
 template <typename Change>
 void changeTempoMapKeepingBeats (tracktion::Edit& edit, Change&& change)
 {
     const auto playheadBeats = toBeats (edit, playheadTime (edit));
 
+    const auto fades = storedFadeBeats (edit);
     tracktion::EditTimecodeRemapperSnapshot snapshot;
     snapshot.savePreChangeState (edit);
     change();
     snapshot.remapEdit (edit); // also calls TempoSequence::updateTempoData()
+    restoreFadeBeats (fades);  // Tracktion keeps fades in seconds; keep them in beats (T-094)
 
     syncLoopTimes (edit);
     setPlayheadBeats (edit, playheadBeats);

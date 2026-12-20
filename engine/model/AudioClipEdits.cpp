@@ -95,6 +95,38 @@ void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades)
     setFadeSeconds (clip.state, fades.in / beatsPerSecond, fades.out / beatsPerSecond, undoManager);
 }
 
+std::vector<StoredFadeBeats> storedFadeBeats (tracktion::Edit& edit)
+{
+    std::vector<StoredFadeBeats> result;
+    for (auto* track : arrangementTracks (edit))
+        for (auto* clip : track->getClips())
+            if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (clip))
+            {
+                // The stored values, not getFadeIn()/getFadeOut(), which are scaled down to fit the clip.
+                const auto inSeconds = static_cast<double> (audioClip->state.getProperty (tracktion::IDs::fadeIn, 0.0));
+                const auto outSeconds =
+                    static_cast<double> (audioClip->state.getProperty (tracktion::IDs::fadeOut, 0.0));
+                if (inSeconds == 0.0 && outSeconds == 0.0)
+                    continue;
+                const auto beatsPerSecond = beatsPerSecondAt (*audioClip);
+                result.push_back (
+                    {audioClip, {inSeconds * beatsPerSecond, outSeconds * beatsPerSecond}, beatsPerSecond});
+            }
+    return result;
+}
+
+void restoreFadeBeats (const std::vector<StoredFadeBeats>& fades)
+{
+    for (const auto& stored : fades)
+    {
+        auto* clip = stored.clip.get();
+        // Skipped if the tempo at the clip did not change (e.g. a time signature change), so nothing is recorded.
+        if (clip == nullptr || beatsPerSecondAt (*clip) == stored.beatsPerSecond)
+            continue;
+        setFades (*clip, stored.beats);
+    }
+}
+
 tracktion::WaveAudioClip::Ptr duplicateAudioClip (tracktion::WaveAudioClip& source, tracktion::AudioTrack& target,
                                                   double startBeats)
 {

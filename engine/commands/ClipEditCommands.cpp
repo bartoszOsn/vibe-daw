@@ -57,11 +57,11 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
             auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             auto& track = requireTrackOf (clip);
 
-            // Both parts must be longer than the overlap tolerance, so they are real clips.
+            // Both parts must be longer than the minimum clip length, so they are real clips.
             const auto reported = model::toSchemaClip (clip);
             const auto end = reported.start + reported.length;
-            if (!(params.beat > reported.start + model::clipOverlapTolerance &&
-                  params.beat < end - model::clipOverlapTolerance))
+            if (!(params.beat > reported.start + model::minClipLengthBeats &&
+                  params.beat < end - model::minClipLengthBeats))
                 throw invalidParam ("params.beat", "must lie strictly inside the clip (between beat " +
                                                        beatText (reported.start) + " and beat " + beatText (end) + ")");
             requireRoomForClip (track);

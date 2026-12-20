@@ -41,6 +41,10 @@ inline constexpr double beatReportResolution = 1.0e-9;
 /** Tolerance in beats when checking whether two clips overlap (absorbs beat <-> seconds rounding). */
 inline constexpr double clipOverlapTolerance = 1.0e-6;
 
+/** A clip must be longer than this many beats to be a real clip: clip.split refuses parts this short and
+    clip.setOffset refuses to shorten an audio clip to this length or less (T-094). */
+inline constexpr double minClipLengthBeats = clipOverlapTolerance;
+
 /** Maximum length of a clip name in characters. */
 inline constexpr int maxClipNameLength = 64;
 
