@@ -513,14 +513,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: A Linux test that tears down an engine while the suspected thread is busy passes 50 runs in a row (Catch2, `--repeat` or loop)
 
 ### T-098: Windows test engine priority and remaining 2 s Tracktion threads
-- Status: in_progress
+- Status: done
 - Depends: T-097
 - Attempts: 2/3
 - Milestone: M2
 - Description: Follow-up of T-097 (ADR-042 update). (1) On Windows `Thread::startRealtimeThread` (used by the null audio device) calls `Process::setPriority(RealtimePriority)`, moving whole test processes into the realtime priority class, which can starve low-priority threads of parallel ctest processes. In tests/headless, start the null device thread without raising the process priority class (e.g. `Priority::highest` on Windows) and record the decision; keep real-device playback unchanged unless measured. (2) Tracktion's private "Preview Buffer" (`AudioFileCache` background reader) and "Audio file decompressing" (`BufferedAudioFileManager`) TimeSliceThreads also stop with a 2 s kill; find whether any path (e.g. FLAC clips) starts them and stop them deterministically before engine destruction (Tracktion patch or public API) if so. (3) Strengthen the T-097 AC3 test: block the thumbnail client until a timestamp taken at the start of teardown + 2600 ms, so it cannot pass without the fix on a slow machine.
 - Acceptance:
-  - [ ] AC1: On Windows the test process priority class stays NORMAL after the null device starts (Catch2, `GetPriorityClass`)
-  - [ ] AC2: A test playing a FLAC clip and tearing down the engine under a busy background thread passes 50 runs on Linux without a `juce_Thread.cpp` assertion, or the report shows these threads are never started (Catch2/report)
+  - [x] AC1: On Windows the test process priority class stays NORMAL after the null device starts (Catch2, `GetPriorityClass`)
+  - [x] AC2: A test playing a FLAC clip and tearing down the engine under a busy background thread passes 50 runs on Linux without a `juce_Thread.cpp` assertion, or the report shows these threads are never started (Catch2/report)
 
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 
