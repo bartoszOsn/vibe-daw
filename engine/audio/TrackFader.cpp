@@ -144,6 +144,16 @@ void TrackFaderPlugin::applyToBuffer (const tracktion::PluginRenderContext& cont
 
     SCOPED_REALTIME_CHECK
 
+    applyGains (context);
+
+    // T-050: post-fader meter, live playback only (an offline render runs faster than real time).
+    if (!context.isRendering)
+        levelMeter.process (*context.destBuffer, context.bufferStartSample, context.bufferNumSamples,
+                            requestedSampleRate.load());
+}
+
+void TrackFaderPlugin::applyGains (const tracktion::PluginRenderContext& context) noexcept
+{
     const auto left = targetLeft.load();
     const auto right = targetRight.load();
     const auto volume = targetVolume.load();

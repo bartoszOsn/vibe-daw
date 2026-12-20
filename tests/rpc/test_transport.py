@@ -48,6 +48,14 @@ class TransportTests(unittest.TestCase):
         self.assertIn("result", response, f"{method} {params} -> {response}")
         return response["result"]
 
+    @staticmethod
+    def next_project_changed(client: WebSocketClient) -> dict:
+        """The next project.changed notification, skipping mixer.meters (T-050)."""
+        while True:
+            message = client.recv_json()
+            if message.get("method") != "mixer.meters":
+                return message
+
     def timed_get(self) -> tuple[dict, float]:
         """transport.get plus the wall-clock midpoint of the round trip."""
         before = time.monotonic()
@@ -127,7 +135,8 @@ class TransportTests(unittest.TestCase):
         self.addCleanup(observer.close)
         self.result("transport.play")
         self.result("transport.stop")
-        causes = [observer.recv_json()["params"]["cause"] for _ in range(2)]
+        # mixer.meters notifications (T-050) may arrive while playing; only project.changed matters here.
+        causes = [self.next_project_changed(observer)["params"]["cause"] for _ in range(2)]
         self.assertEqual(causes, ["transport.play", "transport.stop"])
         self.assertEqual(self.result("edit.undo"), {"applied": False})
 

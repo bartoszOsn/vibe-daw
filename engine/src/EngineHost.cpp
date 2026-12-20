@@ -2,6 +2,7 @@
 
 #include "vibe/EngineInfo.h"
 #include "vibe/audio/BuiltinSynth.h"
+#include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TrackFader.h"
 
@@ -15,6 +16,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+// Not part of Tracktion's public header: declares EditNodeBuilder::insertOptionalLastStageNode (T-050 master meter).
+#include <tracktion_engine/playback/graph/tracktion_EditNodeBuilder.h>
 
 namespace vibe
 {
@@ -48,6 +52,9 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
         return defaults;
     }
 
+    /** The master output meter of this engine (T-050); see masterOutputMeter(). */
+    const std::shared_ptr<audio::LevelMeter> masterMeter = std::make_shared<audio::LevelMeter>();
+
 private:
     const bool systemAudioDevices;
 };
@@ -80,6 +87,12 @@ private:
 };
 } // namespace
 
+const audio::LevelMeter* masterOutputMeter (tracktion::Engine& engine) noexcept
+{
+    const auto* behaviour = dynamic_cast<const VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->masterMeter.get() : nullptr;
+}
+
 const char* defaultSystemAudioDeviceType() noexcept
 {
 #if JUCE_WINDOWS
@@ -96,9 +109,19 @@ EngineHost::EngineHost (EngineHostOptions options)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
+    auto behaviour = std::make_unique<VibeEngineBehaviour> (!headless);
+    auto masterMeter = behaviour->masterMeter;
     trackEngine = std::make_unique<tracktion::Engine> (
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
-        std::make_unique<tracktion::UIBehaviour>(), std::make_unique<VibeEngineBehaviour> (!headless));
+        std::make_unique<tracktion::UIBehaviour>(), std::move (behaviour));
+
+    // T-050 master meter: Tracktion appends this stage to each output device's mix (after the master plugins,
+    // master volume and master fades) in live playback graphs; offline renders do not use it. The hook is a
+    // process-wide static, so with several EngineHosts alive the newest one's meter sees every engine's output.
+    // The node keeps the meter alive (shared_ptr) for as long as a graph uses it.
+    tracktion::EditNodeBuilder::insertOptionalLastStageNode =
+        [masterMeter] (std::unique_ptr<tracktion::graph::Node> node)
+    { return audio::makeLevelMeterNode (std::move (node), masterMeter); };
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();

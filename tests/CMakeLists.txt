@@ -114,6 +114,16 @@ target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 
+# T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
+target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
+
+# T-050 AC1 AC2: meters and the mixer.meters notification over RPC against `vibe-engine --headless` (real-time null
+# device): synth track loud, silent track -inf; 15-30 notifications per second while playing, none 500 ms after stop.
+add_test(NAME "T-050 meters RPC integration (AC1 AC2)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_meters.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-050 meters RPC integration (AC1 AC2)" PROPERTIES TIMEOUT 120)
+
 # T-024 AC1: read-only connections against a real `vibe-engine --headless --port 0`, iterating schema/commands.
 add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_permissions.py"

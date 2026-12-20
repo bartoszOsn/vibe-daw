@@ -52,6 +52,10 @@ share a name with a command.
 `project.get` snapshot after the change; absent when no project is open). A finer-grained diff may be
 added later as an additional optional field.
 
+`mixer.meters` (T-050) is sent to every client about 20 times per second while the transport plays (never
+while stopped); its params are the `mixer.getMeters` result (`MixerMeters`: a post-fader meter per track and
+the master output meter, levels in dBFS with -160 = -inf). Clients that do not show meters can ignore it.
+
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array), `properties`, `required`,
 `additionalProperties` (boolean only; `false` makes parsing reject unknown properties), `items`,

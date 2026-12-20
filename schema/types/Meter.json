@@ -1,0 +1,22 @@
+{
+  "title": "Meter",
+  "description": "A stereo level meter in dBFS (0 = full scale; -160 means -inf, silence). Measured live on the audio thread during real-time playback (offline renders are not metered); reads silence when no audio has been processed for 250 ms.",
+  "type": "object",
+  "properties": {
+    "peakDb": {
+      "description": "Peak level of the louder channel (max of channels[].peakDb).",
+      "type": "number"
+    },
+    "rmsDb": {
+      "description": "RMS level of the louder channel (max of channels[].rmsDb).",
+      "type": "number"
+    },
+    "channels": {
+      "description": "Per-channel levels: [left, right]. A mono signal shows the same level on both.",
+      "type": "array",
+      "items": { "$ref": "MeterChannel.json" }
+    }
+  },
+  "required": ["peakDb", "rmsDb", "channels"],
+  "additionalProperties": false
+}

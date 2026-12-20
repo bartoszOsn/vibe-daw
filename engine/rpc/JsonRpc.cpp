@@ -1,5 +1,7 @@
 #include "vibe/rpc/JsonRpc.h"
 
+#include "vibe/EngineHost.h"
+#include "vibe/model/Meters.h"
 #include "vibe/schema/Commands.h"
 
 namespace vibe::rpc
@@ -190,6 +192,27 @@ std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatc
 
         return serialize (json{{"jsonrpc", "2.0"},
                                {"method", std::string (schema::notifications::ProjectChanged::name)},
+                               {"params", params}});
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
+
+std::string makeMixerMetersNotification (commands::CommandDispatcher& dispatcher) noexcept
+{
+    try
+    {
+        auto& context = dispatcher.context();
+        auto* project = context.project();
+        if (project == nullptr)
+            return {};
+
+        const schema::MixerMetersParams params =
+            model::readMeters (project->edit(), masterOutputMeter (context.engine()));
+        return serialize (json{{"jsonrpc", "2.0"},
+                               {"method", std::string (schema::notifications::MixerMeters::name)},
                                {"params", params}});
     }
     catch (...)

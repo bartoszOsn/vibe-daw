@@ -640,15 +640,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC4: In a new project, a 0 dBFS sine on a track at 0 dB, pan 0 renders at 0.0 ± 0.1 dBFS peak, and `project.get` reports master volume 0 dB (Catch2 on render)
 
 ### T-050: Level metering
-- Status: in_progress
+- Status: done
 - Depends: T-047, T-016, T-090
 - Attempts: 0/3
 - Milestone: M2
 - Description: Per-track, return and master peak/RMS meters measured on the audio thread with atomics only (no locks/allocation), read by query `mixer.getMeters` and pushed to clients as a `mixer.meters` notification at ~20 Hz while playing.
 - Acceptance:
-  - [ ] AC1: During headless playback of a synth clip, the playing track's meter peak is > -30 dBFS and a silent track reads -inf/below -100 dBFS (integration test with timing tolerance)
-  - [ ] AC2: Notifications arrive at 15–30 Hz while playing and stop within 500 ms after stop (integration test)
-  - [ ] AC3: Meter code on the audio thread has no locks or allocations (reviewer check)
+  - [x] AC1: During headless playback of a synth clip, the playing track's meter peak is > -30 dBFS and a silent track reads -inf/below -100 dBFS (integration test with timing tolerance)
+  - [x] AC2: Notifications arrive at 15–30 Hz while playing and stop within 500 ms after stop (integration test)
+  - [x] AC3: Meter code on the audio thread has no locks or allocations (reviewer check)
 
 ### T-051: Playback performance benchmark
 - Status: todo

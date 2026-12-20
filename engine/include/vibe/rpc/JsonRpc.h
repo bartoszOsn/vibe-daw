@@ -93,6 +93,14 @@ struct JsonRpcOutcome
 [[nodiscard]] std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatcher,
                                                           std::string_view cause, std::uint64_t version) noexcept;
 
+/**
+    Builds the `mixer.meters` notification (schema/notifications/mixer.meters.json, T-050) with the current meters of
+    the open project. Never throws; returns an empty string if no project is open or serialization fails. Message
+    thread only. Reads the meters directly (not through CommandDispatcher::dispatch), so a periodic notification
+    never runs as a command between two client commands.
+*/
+[[nodiscard]] std::string makeMixerMetersNotification (commands::CommandDispatcher& dispatcher) noexcept;
+
 /** Serializes a JSON value for the wire; invalid UTF-8 is replaced instead of throwing. */
 [[nodiscard]] std::string serialize (const nlohmann::json& value);
 } // namespace vibe::rpc

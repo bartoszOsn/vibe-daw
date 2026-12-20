@@ -36,6 +36,9 @@ struct RpcServerOptions
 
     /** Bytes of those waiting requests; exceeding it also closes the client with 1008. */
     std::size_t maxPendingRequestBytesPerClient = 32 * 1024 * 1024;
+
+    /** Interval of the mixer.meters notification while the transport plays (T-050); 50 ms = 20 Hz. */
+    int meterIntervalMilliseconds = 50;
 };
 
 /**
@@ -53,13 +56,17 @@ struct RpcServerOptions
     - Access levels (T-024): a client picks `full` (default) or `read` with the query of its WebSocket URL
       (`ws://127.0.0.1:7653/?access=read`); an invalid query closes it with 1008. On a read connection every
       `mutates: true` command fails with `permission_denied` (-32012); it still receives project.changed.
+    - Level meters (T-050): while a project is open, its transport is playing and a client is connected, a
+      `mixer.meters` notification (schema/notifications/mixer.meters.json, the mixer.getMeters result) is sent to
+      all clients every meterIntervalMilliseconds; none while stopped. Not sent while a command is running (e.g.
+      inside an offline render's nested dispatch loop).
 
     Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
     (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
     Construct, start, stop and destroy on the message thread.
 */
-class RpcServer final : private juce::AsyncUpdater
+class RpcServer final : private juce::AsyncUpdater, private juce::Timer
 {
 public:
     RpcServer (commands::CommandDispatcher& dispatcher, RpcServerOptions options = {});
@@ -92,6 +99,8 @@ private:
     };
 
     void handleAsyncUpdate() override;
+    /** Meter notification tick (T-050). */
+    void timerCallback() override;
     /** Network thread: queues a request; false if the client exceeded its pending-request limits. */
     bool enqueue (std::uint64_t client, commands::AccessLevel access, std::string message);
     void processQueue();

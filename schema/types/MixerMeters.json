@@ -1,0 +1,18 @@
+{
+  "title": "MixerMeters",
+  "description": "Current level meters of every mixer channel: one per track (in project.get order, including return tracks once they exist) and the master output.",
+  "type": "object",
+  "properties": {
+    "tracks": {
+      "description": "One meter per track, in project.get order.",
+      "type": "array",
+      "items": { "$ref": "TrackMeter.json" }
+    },
+    "master": {
+      "description": "The master output (after master devices, master volume and fades): what the audio device plays.",
+      "$ref": "Meter.json"
+    }
+  },
+  "required": ["tracks", "master"],
+  "additionalProperties": false
+}

@@ -80,6 +80,20 @@ describe("MCP server against a headless engine", () => {
     expect(project.tracks).toContainEqual(created.track);
   });
 
+  it("T-050 the mixer.getMeters tool reports a meter per track and the master", async () => {
+    const created = (await call(mcp(), "create_track", { kind: "midi", name: "Meters" })) as { track: Track };
+    const meters = (await call(mcp(), toolNameForCommand("mixer.getMeters"))) as {
+      tracks: { trackId: string; peakDb: number; rmsDb: number; channels: unknown[] }[];
+      master: { peakDb: number; rmsDb: number; channels: unknown[] };
+    };
+    const meter = meters.tracks.find((t) => t.trackId === created.track.id);
+    expect(meter).toBeDefined();
+    expect(meter?.channels).toHaveLength(2);
+    // Nothing plays: the new track is silent (-160 dBFS = -inf).
+    expect(meter?.peakDb).toBe(-160);
+    expect(meters.master.channels).toHaveLength(2);
+  });
+
   it("T-028 batch_edit runs several commands as one undo step", async () => {
     const before = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
     const batch = (await call(mcp(), "batch_edit", {

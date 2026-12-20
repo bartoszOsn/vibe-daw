@@ -8,6 +8,7 @@ import {
   notificationRegistry,
   type NotificationName,
   type NotificationParams,
+  type MixerMeters,
   type Project,
   type ProjectNewParams,
 } from "../index.js";
@@ -44,7 +45,10 @@ export const registryCheck: boolean =
   !!empty;
 
 // Engine -> client notifications are typed from schema/notifications.
-assertType<Equal<NotificationName, "project.changed">>();
+assertType<Equal<NotificationName, "mixer.meters" | "project.changed">>();
+// T-050: mixer.meters carries the same data as the mixer.getMeters result.
+assertType<Equal<NotificationParams<"mixer.meters">, MixerMeters>>();
+assertType<Equal<CommandResult<"mixer.getMeters">, MixerMeters>>();
 export function onNotification(method: NotificationName, params: NotificationParams<"project.changed">): number {
   const tracks = params.project?.tracks.length ?? 0;
   return notificationRegistry[method].name.length + params.version + tracks + params.cause.length;

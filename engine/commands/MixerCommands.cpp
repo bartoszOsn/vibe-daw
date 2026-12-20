@@ -1,6 +1,8 @@
 #include "MixerCommands.h"
 
+#include "vibe/EngineHost.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Meters.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Tracks.h"
 
@@ -56,5 +58,10 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
             model::setTrackSoloed (track, params.soloed);
             return schema::TrackSetSoloResult{model::toSchemaTrack (track)};
         });
+
+    // T-050: level meters (read-only; only loads the meters' atomics).
+    dispatcher.registerHandler<sc::MixerGetMeters> (
+        [] (CommandContext& context, const schema::MixerGetMetersParams&)
+        { return model::readMeters (context.requireProject().edit(), masterOutputMeter (context.engine())); });
 }
 } // namespace vibe::commands

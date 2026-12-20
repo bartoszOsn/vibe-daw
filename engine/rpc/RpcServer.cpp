@@ -1,7 +1,10 @@
 #include "vibe/rpc/RpcServer.h"
 
 #include "WebSocketTransport.h"
+#include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
+
+#include <algorithm>
 
 namespace vibe::rpc
 {
@@ -39,6 +42,7 @@ std::optional<std::string> RpcServer::start()
         return "cannot listen on " + std::string (loopbackHost) + ":" + std::to_string (options.port) + ": " + *error;
 
     transport = std::move (newTransport);
+    startTimer (std::max (1, options.meterIntervalMilliseconds));
     return std::nullopt;
 }
 
@@ -46,6 +50,7 @@ void RpcServer::stop()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
+    stopTimer();
     // Joins the network threads first, so nothing is enqueued afterwards.
     transport.reset();
     cancelPendingUpdate();
@@ -89,6 +94,22 @@ bool RpcServer::enqueue (std::uint64_t client, commands::AccessLevel access, std
 void RpcServer::handleAsyncUpdate()
 {
     processQueue();
+}
+
+void RpcServer::timerCallback()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    // Inside a running command (nested dispatch loop of an offline render) the project may be mid-change.
+    if (transport == nullptr || processing || transport->clientCount() == 0)
+        return;
+
+    auto* project = dispatcher.context().project();
+    if (project == nullptr || !model::isActuallyPlaying (project->edit()))
+        return;
+
+    if (auto notification = makeMixerMetersNotification (dispatcher); !notification.empty())
+        transport->broadcast (std::move (notification));
 }
 
 void RpcServer::processQueue()

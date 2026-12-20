@@ -9,8 +9,9 @@ namespace vibe
 {
 namespace audio
 {
+class LevelMeter;
 class NullRealtimeAudioIODevice;
-}
+} // namespace audio
 
 /** Which audio device the EngineHost opens. */
 enum class AudioDeviceMode
@@ -26,6 +27,10 @@ enum class AudioDeviceMode
         system audio device types; the other modes never touch audio hardware. */
     system,
 };
+
+/** The master output meter (T-050) of an engine created by an EngineHost: post master volume and fades, live
+    playback only. nullptr for an engine not created by EngineHost. Any thread. */
+[[nodiscard]] const audio::LevelMeter* masterOutputMeter (tracktion::Engine& engine) noexcept;
 
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/audio/LevelMeter.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <atomic>
@@ -34,6 +36,10 @@ struct StereoGain
     Changes are ramped over smoothingSeconds during playback (no zipper noise); a (re)initialised plugin, e.g. at
     the start of an offline render, starts at the target gains. While both gains are exactly 1 and no ramp runs,
     the buffer is not touched (bit-exact pass-through). Channels beyond the first two get the volume gain only.
+
+    Metering (T-050): every block the track outputs in live playback is fed, after the fader gains, to meter()
+    (post-fader track meter; offline renders are not metered). A muted track's devices are not processed, so its
+    meter reads silence.
 
     Threading: applyToBuffer() does not allocate, lock, log or do I/O.
 */
@@ -89,7 +95,12 @@ public:
     void applyToBuffer (const tracktion::PluginRenderContext& context) override;
     void restorePluginStateFromValueTree (const juce::ValueTree& source) override;
 
+    /** The post-fader level meter of the track (read it from any thread). */
+    [[nodiscard]] const LevelMeter& meter() const noexcept { return levelMeter; }
+
 private:
+    void applyGains (const tracktion::PluginRenderContext& context) noexcept;
+
     void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override;
     void updateTargets() noexcept;
 
@@ -108,5 +119,8 @@ private:
     juce::SmoothedValue<float> gainLeft{1.0f};
     juce::SmoothedValue<float> gainRight{1.0f};
     juce::SmoothedValue<float> gainOther{1.0f};
+
+    // Written on the audio thread, read anywhere.
+    LevelMeter levelMeter;
 };
 } // namespace vibe::audio
