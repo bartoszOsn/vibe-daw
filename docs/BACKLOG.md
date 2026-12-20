@@ -526,7 +526,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: After restarting the engine with the same settings folder `plugins.list` still contains the scanned plugins without rescanning (integration test)
 
 ### T-040: Device chain commands
-- Status: todo
+- Status: in_progress
 - Depends: T-017, T-039
 - Attempts: 0/3
 - Milestone: M2
@@ -694,7 +694,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: A parameter changed via RPC updates the control within 500 ms (Playwright)
 
 ### T-055: Track mixer controls UI
-- Status: todo
+- Status: in_progress
 - Depends: T-029, T-047, T-050
 - Attempts: 0/3
 - Milestone: M2
