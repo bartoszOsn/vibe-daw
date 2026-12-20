@@ -5,6 +5,7 @@
 // The priority class exists only on Windows: elsewhere this test is skipped (Catch2 SKIP, reported by ctest).
 
 #include "support/TestEngine.h"
+#include "vibe/audio/NullAudioDevice.h"
 #include "vibe/commands/CommandDispatcher.h"
 
 #include <catch2/catch_test_macros.hpp>
