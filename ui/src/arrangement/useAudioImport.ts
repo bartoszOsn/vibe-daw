@@ -6,6 +6,11 @@ import { useCallback, useEffect, useRef } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import type { AudioFilePicker } from "../files/filePicker";
 
+/** Where an imported clip goes: right after the last clip on the track (at the song start on an empty track). */
+export function startAfterLastClip(track: Project["tracks"][number]): number {
+  return Math.max(0, ...track.clips.map((clip) => clip.start + clip.length));
+}
+
 export function useAudioImport({
   client,
   project,
@@ -37,7 +42,7 @@ export function useAudioImport({
         report("Could not import audio: the track no longer exists");
         return;
       }
-      const start = Math.max(0, ...track.clips.map((clip) => clip.start + clip.length));
+      const start = startAfterLastClip(track);
       report(null);
       try {
         await engine.call("clip.importAudio", { trackId, filePath, start });

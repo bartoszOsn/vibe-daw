@@ -1,11 +1,12 @@
 // Choosing files and folders on the engine's computer (T-033, T-034). The UI asks a picker for an absolute path
 // and then sends the command with it (clip.importAudio, project.open, project.save); how the path is chosen
 // depends on where the UI runs:
-//  - desktop app: the operating system's file/folder dialogs through the desktop bridge (T-035 implements
-//    nativeAudioFilePicker and nativeProjectFilePicker; until then they return null),
+//  - desktop app: the operating system's file/folder dialogs through the desktop bridge `window.vibeNative`
+//    (T-035, shell/vibeNative.ts),
 //  - plain browser (development, Playwright): a small dialog with an absolute path field
 //    (PathInputDialog), because a browser cannot reveal paths on the engine's computer.
 // The engine reads and writes the files itself, so a picker only ever returns a path, never file contents.
+import { getVibeNative } from "../shell/vibeNative";
 
 export interface AudioFilePicker {
   /** Asks the user for an audio file; resolves to its absolute path, or null if cancelled. */
@@ -28,12 +29,27 @@ export const AUDIO_FILE_EXTENSIONS = ["wav", "aif", "aiff", "flac"] as const;
 /** Extension of a project folder (`<name>.vibe`; project.save and project.open require it). */
 export const PROJECT_FOLDER_EXTENSION = "vibe";
 
-/** The desktop app's native file dialog, or null when it is not available (plain browser; until T-035). */
+/** The desktop app's native audio file dialog, or null when there is no desktop bridge (plain browser). */
 export function nativeAudioFilePicker(): AudioFilePicker | null {
-  return null;
+  const bridge = getVibeNative();
+  if (bridge === null) return null;
+  return { pickAudioFile: () => bridge.chooseAudioFile() };
 }
 
-/** The desktop app's native project folder dialogs, or null when not available (plain browser; until T-035). */
+/** The desktop app's native project folder dialogs, or null when there is no desktop bridge (plain browser). */
 export function nativeProjectFilePicker(): ProjectFilePicker | null {
-  return null;
+  const bridge = getVibeNative();
+  if (bridge === null) return null;
+  return {
+    pickProjectToOpen: () => bridge.chooseProjectToOpen(),
+    pickProjectSaveLocation: (suggestedPath) => bridge.chooseProjectSaveLocation(suggestedPath),
+  };
+}
+
+/** True if `path` names a file clip.importAudio accepts (by extension). */
+export function isAudioFilePath(path: string): boolean {
+  const dot = path.lastIndexOf(".");
+  if (dot < 0 || /[\\/]/.test(path.slice(dot))) return false;
+  const extension = path.slice(dot + 1).toLowerCase();
+  return (AUDIO_FILE_EXTENSIONS as readonly string[]).includes(extension);
 }

@@ -208,6 +208,15 @@ jobs:
         shell: bash
         run: timeout 180 "$VIBE_APP" --smoke-test=audio-output --smoke-test-timeout 60
 
+      # T-035 AC2: after the UI has loaded, window.vibeNative (the desktop bridge injected into WebView2) must
+      # exist and answer vibeNative.ping through a native function ("VibeDAW: smoke test: vibeNative.ping
+      # answered {...}"); the app exits 0, or 1 if the bridge is missing, the reply is wrong or 60 s pass.
+      - name: Desktop app bridge smoke test (T-035 AC2)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$VIBE_APP" --smoke-test=bridge --smoke-test-timeout 60
+
       # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
       # Windows: a folder with "Vibe DAW.exe", the bundled UI (ui/), third-party notices (licenses/) and the
       # GPLv3 LICENSE. The Debug build links the C runtime statically (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd) and

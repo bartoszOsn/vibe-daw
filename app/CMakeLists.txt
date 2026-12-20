@@ -3,10 +3,24 @@
 # vibe_app_core: platform-independent shell logic (command line, serving the built UI to the WebView, initial
 # window bounds, the audio-output smoke check). Built on every platform and unit-tested by vibe-tests
 # (tests/unit/AppCoreTests.cpp), also where the app is not built.
-add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/UiResources.cpp
-                                 core/WindowBounds.cpp)
+add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/NativeBridge.cpp
+                                 core/UiResources.cpp core/WindowBounds.cpp)
 add_library(vibe::app_core ALIAS vibe_app_core)
 target_include_directories(vibe_app_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+# T-035: the script that defines window.vibeNative in the WebView, embedded as a raw string literal. The UI's
+# Playwright tests load the same file (ui/e2e/nativeBridge.spec.ts).
+set(_vibe_bridge_js "${CMAKE_CURRENT_SOURCE_DIR}/bridge/vibeNativeBridge.js")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_vibe_bridge_js}")
+file(READ "${_vibe_bridge_js}" VIBE_NATIVE_BRIDGE_JS)
+string(LENGTH "${VIBE_NATIVE_BRIDGE_JS}" _vibe_bridge_js_length)
+if(_vibe_bridge_js_length GREATER 16000)
+  # MSVC limits a single string literal to about 16 KB.
+  message(FATAL_ERROR "app/bridge/vibeNativeBridge.js is too large to embed as one string literal")
+endif()
+configure_file(bridge/NativeBridgeScript.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/vibe/app/NativeBridgeScript.h"
+               @ONLY)
+target_include_directories(vibe_app_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(vibe_app_core PUBLIC vibe::engine PRIVATE juce::juce_recommended_warning_flags)
 set_target_properties(vibe_app_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

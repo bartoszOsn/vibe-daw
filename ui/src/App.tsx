@@ -2,6 +2,7 @@ import type { Project } from "@vibe-daw/schema";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { ArrangementView } from "./arrangement/ArrangementView";
 import { useAudioImport } from "./arrangement/useAudioImport";
+import { useNativeFileDrop } from "./arrangement/useNativeFileDrop";
 import { type TrackEditing, useTrackEditing } from "./arrangement/useTrackEditing";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
@@ -80,7 +81,8 @@ export function App({ engineUrl }: { engineUrl: string }) {
   const message = commandError ?? error;
 
   // "Import audio…" (T-033) and File > Open / Save As (T-034): the desktop app's native dialogs when the
-  // bridge offers them (T-035), otherwise a path field. The hook always runs so the hook order never changes.
+  // bridge (window.vibeNative, T-035) is there, otherwise a path field. The hook always runs so the hook
+  // order never changes.
   const pathInput = usePathInputPicker();
   const [nativeAudioPicker] = useState(nativeAudioFilePicker);
   const [nativeProjectPicker] = useState(nativeProjectFilePicker);
@@ -91,6 +93,9 @@ export function App({ engineUrl }: { engineUrl: string }) {
     picker: nativeAudioPicker ?? pathInput.picker,
     onError: setCommandError,
   });
+
+  // Audio files dropped on an audio track in the desktop app (T-035; the bridge reports their paths).
+  useNativeFileDrop({ client, project, canEdit, onError: setCommandError });
 
   // File and Edit menus, Ctrl+Z / Ctrl+Shift+Z / Ctrl+S ... and the window title (T-034).
   const unsavedChanges = useUnsavedChangesDialog();

@@ -1,0 +1,101 @@
+#include "vibe/app/NativeBridge.h"
+
+#include "vibe/app/NativeBridgeScript.h"
+
+namespace vibe::app
+{
+const char* nativeBridgeScript()
+{
+    return generated::vibeNativeBridgeScript;
+}
+
+juce::var makePingReply (const juce::String& nonce, const juce::String& version)
+{
+    auto reply = std::make_unique<juce::DynamicObject>();
+    reply->setProperty ("pong", nonce);
+    reply->setProperty ("app", "Vibe DAW");
+    reply->setProperty ("version", version);
+    return juce::var (reply.release());
+}
+
+std::optional<juce::String> localPathFromFileUrl (const juce::String& url)
+{
+    if (!url.startsWithIgnoreCase ("file:"))
+        return std::nullopt;
+    const juce::URL parsed (url);
+    if (!parsed.isLocalFile())
+        return std::nullopt;
+    const auto path = parsed.getLocalFile().getFullPathName();
+    if (path.isEmpty() || !juce::File::isAbsolutePath (path))
+        return std::nullopt;
+    return path;
+}
+
+juce::String projectSaveTarget (const juce::String& chosenPath)
+{
+    if (chosenPath.endsWithIgnoreCase (bridge::projectFolderExtension))
+        return chosenPath;
+    return chosenPath + bridge::projectFolderExtension;
+}
+
+juce::var makeDropEvent (const juce::StringArray& paths, std::optional<DropPosition> position)
+{
+    juce::Array<juce::var> list;
+    for (const auto& path : paths)
+        list.add (path);
+
+    auto event = std::make_unique<juce::DynamicObject>();
+    event->setProperty ("paths", list);
+    if (position.has_value())
+    {
+        event->setProperty ("x", position->x);
+        event->setProperty ("y", position->y);
+    }
+    return juce::var (event.release());
+}
+
+juce::String bridgeSmokeScript (const juce::String& nonce)
+{
+    // The nonce goes in as a JSON string literal, so it cannot break out of the script.
+    const auto nonceLiteral = juce::JSON::toString (juce::var (nonce), true);
+    return "(function () {\n"
+           "  var report = function (payload) {\n"
+           "    payload.type = 'bridgePong';\n"
+           "    window.__JUCE__.backend.emitEvent('vibeShell', payload);\n"
+           "  };\n"
+           "  if (typeof window.vibeNative !== 'object' || window.vibeNative === null ||\n"
+           "      typeof window.vibeNative.ping !== 'function') return 'missing';\n"
+           "  window.vibeNative.ping(" +
+           nonceLiteral +
+           ").then(\n"
+           "    function (reply) { report({ reply: reply }); },\n"
+           "    function (error) { report({ error: String(error) }); });\n"
+           "  return 'present';\n"
+           "})()";
+}
+
+BridgeCheck checkBridgeProbe (const juce::var& evaluationResult)
+{
+    const auto result = evaluationResult.toString();
+    if (result == "present")
+        return {true, "window.vibeNative exists in the WebView"};
+    if (result == "missing")
+        return {false, "window.vibeNative does not exist in the WebView"};
+    return {false, "unexpected result of the bridge probe: '" + result.toStdString() + "'"};
+}
+
+BridgeCheck checkBridgePong (const juce::var& event, const juce::String& nonce)
+{
+    if (const auto error = event.getProperty ("error", {}); !error.isVoid())
+        return {false, "vibeNative.ping failed: " + error.toString().toStdString()};
+
+    const auto reply = event.getProperty ("reply", {});
+    if (!reply.isObject())
+        return {false,
+                "vibeNative.ping answered without a reply object: " + juce::JSON::toString (event, true).toStdString()};
+    const auto pong = reply.getProperty ("pong", {}).toString();
+    if (pong != nonce)
+        return {false, "vibeNative.ping answered '" + pong.toStdString() + "', expected '" + nonce.toStdString() + "'"};
+    return {true, "vibeNative.ping answered " + juce::JSON::toString (reply, true).toStdString()};
+}
+} // namespace vibe::app

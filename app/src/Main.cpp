@@ -1,8 +1,10 @@
 // Vibe DAW desktop app: a JUCE window hosting the React UI (ui/) in a WebView (WebView2 on Windows, WKWebView on
 // macOS, WebKitGTK on Linux), with the engine (EngineHost + command layer + WebSocket JSON-RPC server) running
-// in-process. The UI talks to the engine over the same WebSocket JSON-RPC bridge as in a browser; the only native
-// channel is a one-way status event (`vibeShell`, ui/src/shell/nativeShell.ts) used by --smoke-test, for logging and
-// for the window title (T-034).
+// in-process. The UI talks to the engine over the same WebSocket JSON-RPC bridge as in a browser. Native channels:
+//  - a one-way status event (`vibeShell`, ui/src/shell/nativeShell.ts) used by --smoke-test, for logging and for the
+//    window title (T-034);
+//  - the desktop bridge `window.vibeNative` (T-035, vibe/app/NativeBridge.h): native file dialogs and the paths of
+//    files dropped on the window. It only hands paths to the UI; the UI sends the engine commands itself.
 //
 // The built UI is served from disk through JUCE's WebBrowserComponent resource provider (origin
 // https://juce.backend on Windows, juce://juce.backend elsewhere), which the engine's Origin policy accepts
@@ -12,6 +14,7 @@
 #include "vibe/EngineInfo.h"
 #include "vibe/app/AppOptions.h"
 #include "vibe/app/AudioOutputCheck.h"
+#include "vibe/app/NativeBridge.h"
 #include "vibe/app/UiResources.h"
 #include "vibe/app/WindowBounds.h"
 #include "vibe/commands/CommandDispatcher.h"
@@ -78,8 +81,12 @@ void configureWebView2Environment()
 class ShellBrowser final : public juce::WebBrowserComponent
 {
 public:
-    explicit ShellBrowser (const Options& options)
+    /** Called with the path of a local file the WebView tried to open (see pageAboutToLoad). */
+    using FileNavigationHandler = std::function<void (const juce::String& path)>;
+
+    ShellBrowser (const Options& options, FileNavigationHandler onFileNavigation)
         : juce::WebBrowserComponent (options)
+        , fileNavigationHandler (std::move (onFileNavigation))
     {
     }
 
@@ -87,6 +94,19 @@ public:
     {
         if (newUrl.startsWith (getResourceProviderRoot()) || newUrl == "about:blank")
             return true;
+
+        // T-035: a file dropped from the OS on a page that does not handle the drop makes the WebView (WebView2,
+        // WKWebView, WebKitGTK) navigate to its file:// URL. Refuse the navigation and hand the path to the UI as
+        // a drop instead.
+        if (const auto path = localPathFromFileUrl (newUrl); path.has_value())
+        {
+            log ("file dropped on the WebView: " + *path);
+            if (fileNavigationHandler)
+                juce::MessageManager::callAsync ([handler = fileNavigationHandler, dropped = *path]
+                                                 { handler (dropped); });
+            return false;
+        }
+
         log ("blocked navigation to " + newUrl);
         return false;
     }
@@ -98,6 +118,40 @@ public:
         log ("page load error: " + errorInfo);
         return true;
     }
+
+private:
+    FileNavigationHandler fileNavigationHandler;
+};
+
+/** The window content: the WebView, filling it, and a target for files dragged from the operating system onto
+    the window (T-035) where the native view lets the drop reach the JUCE peer. Dropped paths are passed on. */
+class ShellContent final : public juce::Component, public juce::FileDragAndDropTarget
+{
+public:
+    using DropHandler = std::function<void (const juce::StringArray& paths, juce::Point<int> position)>;
+
+    ShellContent (std::unique_ptr<ShellBrowser> webView, DropHandler onDrop)
+        : browser (std::move (webView))
+        , dropHandler (std::move (onDrop))
+    {
+        addAndMakeVisible (*browser);
+    }
+
+    [[nodiscard]] ShellBrowser& webView() { return *browser; }
+
+    void resized() override { browser->setBounds (getLocalBounds()); }
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { return !files.isEmpty(); }
+
+    void filesDropped (const juce::StringArray& files, int x, int y) override
+    {
+        if (dropHandler)
+            dropHandler (files, {x, y});
+    }
+
+private:
+    std::unique_ptr<ShellBrowser> browser;
+    DropHandler dropHandler;
 };
 
 WindowRect toWindowRect (const juce::Rectangle<int>& r)
@@ -248,7 +302,7 @@ public:
             }
         }
 
-        window = std::make_unique<MainWindow> (getApplicationName(), createBrowser());
+        window = std::make_unique<MainWindow> (getApplicationName(), createShellContent());
         log (window->placement().describe());
         log ("engine RPC server on ws://127.0.0.1:" + juce::String (server->port()) + ", UI from " +
              uiDirectory.getFullPathName());
@@ -257,6 +311,8 @@ public:
     void shutdown() override
     {
         stopTimer();
+        fileChooser.reset();
+        browser = nullptr;
         window.reset();
         if (server != nullptr)
             server->stop();
@@ -358,14 +414,55 @@ private:
         finish (0);
     }
 
-    std::unique_ptr<juce::Component> createBrowser()
+    std::unique_ptr<juce::Component> createShellContent()
     {
+        using Completion = juce::WebBrowserComponent::NativeFunctionCompletion;
         auto browserOptions =
             juce::WebBrowserComponent::Options{}
                 .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
                 .withKeepPageLoadedWhenBrowserIsHidden()
                 .withNativeIntegrationEnabled()
                 .withEventListener (shellEventId, [this] (const juce::var& event) { handleShellEvent (event); })
+                // T-035: the desktop bridge, window.vibeNative (vibe/app/NativeBridge.h).
+                .withUserScript (nativeBridgeScript())
+                .withNativeFunction (bridge::pingFunction,
+                                     [] (const juce::Array<juce::var>& args, Completion complete)
+                                     {
+                                         const auto nonce = args.isEmpty() ? juce::String() : args[0].toString();
+                                         log ("bridge ping received");
+                                         complete (makePingReply (nonce, vibe::versionString()));
+                                     })
+                .withNativeFunction (bridge::chooseAudioFileFunction,
+                                     [this] (const juce::Array<juce::var>&, Completion complete)
+                                     {
+                                         chooseFile ("Import audio", {}, bridge::audioFilePatterns,
+                                                     juce::FileBrowserComponent::openMode |
+                                                         juce::FileBrowserComponent::canSelectFiles,
+                                                     std::move (complete));
+                                     })
+                .withNativeFunction (bridge::chooseProjectToOpenFunction,
+                                     [this] (const juce::Array<juce::var>&, Completion complete)
+                                     {
+                                         chooseFile ("Open project", {}, {},
+                                                     juce::FileBrowserComponent::openMode |
+                                                         juce::FileBrowserComponent::canSelectDirectories,
+                                                     std::move (complete));
+                                     })
+                .withNativeFunction (
+                    bridge::chooseProjectSaveLocationFunction,
+                    [this] (const juce::Array<juce::var>& args, Completion complete)
+                    {
+                        const auto suggested = args.isEmpty() ? juce::String() : args[0].toString();
+                        const auto start =
+                            juce::File::isAbsolutePath (suggested) ? juce::File (suggested) : juce::File();
+                        chooseFile ("Save project as", start, "*" + juce::String (bridge::projectFolderExtension),
+                                    juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                                        juce::FileBrowserComponent::warnAboutOverwriting,
+                                    [complete = std::move (complete)] (const juce::var& chosen) {
+                                        complete (chosen.isString() ? juce::var (projectSaveTarget (chosen.toString()))
+                                                                    : chosen);
+                                    });
+                    })
                 .withResourceProvider (
                     [directory =
                          uiDirectory] (const juce::String& path) -> std::optional<juce::WebBrowserComponent::Resource>
@@ -388,9 +485,90 @@ private:
                                                                     .withBackgroundColour (juce::Colour (0xff1e1f22)));
 #endif
 
-        auto browser = std::make_unique<ShellBrowser> (browserOptions);
-        browser->goToURL (uiStartUrl (juce::WebBrowserComponent::getResourceProviderRoot(), server->port()));
-        return browser;
+        auto webView = std::make_unique<ShellBrowser> (browserOptions, [this] (const juce::String& path)
+                                                       { sendFilesDropped (juce::StringArray (path), std::nullopt); });
+        webView->goToURL (uiStartUrl (juce::WebBrowserComponent::getResourceProviderRoot(), server->port()));
+        auto content = std::make_unique<ShellContent> (
+            std::move (webView), [this] (const juce::StringArray& paths, juce::Point<int> position)
+            { sendFilesDropped (paths, DropPosition{position.x, position.y}); });
+        browser = &content->webView();
+        return content;
+    }
+
+    /** Shows a native file dialog and completes `complete` with the chosen absolute path, or null if cancelled.
+        One dialog at a time: a second request while one is open completes with null at once. */
+    void chooseFile (const juce::String& title, const juce::File& start, const juce::String& patterns, int flags,
+                     juce::WebBrowserComponent::NativeFunctionCompletion complete)
+    {
+        if (fileChooserOpen)
+        {
+            complete (juce::var());
+            return;
+        }
+        fileChooserOpen = true;
+        // A new chooser only once the previous one has finished (a FileChooser must outlive its callback).
+        fileChooser = std::make_unique<juce::FileChooser> (title, start, patterns);
+        fileChooser->launchAsync (flags,
+                                  [this, complete = std::move (complete)] (const juce::FileChooser& chooser)
+                                  {
+                                      fileChooserOpen = false;
+                                      const auto result = chooser.getResult();
+                                      complete (result == juce::File() ? juce::var()
+                                                                       : juce::var (result.getFullPathName()));
+                                  });
+    }
+
+    /** Passes files dropped on the window to the UI (window.vibeNative.onFilesDropped). */
+    void sendFilesDropped (const juce::StringArray& paths, std::optional<DropPosition> position)
+    {
+        if (browser == nullptr || paths.isEmpty())
+            return;
+        log ("files dropped: " + paths.joinIntoString (", "));
+        browser->emitEventIfBrowserIsVisible (bridge::filesDroppedEvent, makeDropEvent (paths, position));
+    }
+
+    /** --smoke-test=bridge (T-035 AC2), after the UI has loaded: window.vibeNative must exist and answer a ping
+        through a native function; the reply arrives as a `bridgePong` shell event (finishBridgeSmokeTest). */
+    void startBridgeSmokeTest()
+    {
+        if (browser == nullptr)
+        {
+            fail ("smoke test: no WebView");
+            return;
+        }
+        bridgeNonce = "smoke-" + juce::String (juce::Random::getSystemRandom().nextInt64());
+        log ("smoke test: probing window.vibeNative");
+        browser->evaluateJavascript (bridgeSmokeScript (bridgeNonce),
+                                     [this] (juce::WebBrowserComponent::EvaluationResult result)
+                                     {
+                                         if (const auto* error = result.getError())
+                                         {
+                                             fail ("smoke test: the bridge probe failed: " + error->message);
+                                             return;
+                                         }
+                                         const auto probe = checkBridgeProbe (*result.getResult());
+                                         if (!probe.passed)
+                                         {
+                                             fail ("smoke test: " + juce::String (probe.message));
+                                             return;
+                                         }
+                                         log ("smoke test: " + juce::String (probe.message));
+                                     });
+    }
+
+    void finishBridgeSmokeTest (const juce::var& event)
+    {
+        if (!options.smokeTest || options.smokeTestKind != SmokeTestKind::bridge || bridgeNonce.isEmpty())
+            return;
+        const auto check = checkBridgePong (event, bridgeNonce);
+        if (!check.passed)
+        {
+            fail ("smoke test: " + juce::String (check.message));
+            return;
+        }
+        log ("smoke test: " + juce::String (check.message));
+        log ("smoke test passed");
+        finish (0);
     }
 
     /** Status messages from the UI (ui/src/shell/nativeShell.ts). */
@@ -413,6 +591,10 @@ private:
             const auto title = event.getProperty ("title", {}).toString().substring (0, 256);
             if (window != nullptr && title.isNotEmpty())
                 window->setName (title);
+        }
+        else if (type == "bridgePong")
+        {
+            finishBridgeSmokeTest (event);
         }
         else if (type == "projectLoaded")
         {
@@ -444,6 +626,11 @@ private:
                 if (options.smokeTestKind == SmokeTestKind::audioOutput)
                 {
                     finishAudioOutputSmokeTest();
+                    return;
+                }
+                if (options.smokeTestKind == SmokeTestKind::bridge)
+                {
+                    startBridgeSmokeTest();
                     return;
                 }
                 log ("smoke test passed");
@@ -490,12 +677,17 @@ private:
     juce::File scratchDirectory;
     juce::File uiDirectory;
     juce::String lastUiStatus;
+    juce::String bridgeNonce;
     bool finished = false;
+    std::unique_ptr<juce::FileChooser> fileChooser;
+    bool fileChooserOpen = false;
 
     std::unique_ptr<EngineHost> host;
     std::unique_ptr<commands::CommandDispatcher> dispatcher;
     std::unique_ptr<rpc::RpcServer> server;
     std::unique_ptr<MainWindow> window;
+    /** The WebView inside `window` (not owned). */
+    ShellBrowser* browser = nullptr;
 };
 } // namespace
 } // namespace vibe::app

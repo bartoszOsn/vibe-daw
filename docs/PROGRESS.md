@@ -28,6 +28,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q7 | 2026-12-19 | T-012 AC3: ręczne sprawdzenie aplikacji desktop na Windows (okno otwiera się, UI łączy się z silnikiem). Do pobrania jako artefakt CI (dodawany w osobnej poprawce). Nie blokuje `done`. | T-012 | 2026-12-19: działa, ale okno otwiera się większe niż monitor (ucięty pasek tytułu) → T-093 |
 | Q8 | 2026-12-19 | T-093 AC3: pobierz nowy artefakt CI `VibeDAW-windows-debug` (develop) i sprawdź, czy okno otwiera się w całości widoczne (z paskiem tytułu). Nie blokuje `done`. | T-093 | |
 | Q9 | 2026-12-19 | T-091 AC3: w aplikacji desktop na Windows z prawdziwym wyjściem audio naciśnij Spację przy klipie z syntezatorem i potwierdź, że słychać dźwięk. Możliwe po scaleniu paska transportu (T-032) i nagłówków ścieżek; klip można też utworzyć przez MCP. Nie blokuje `done`. | T-091 | |
+| Q10 | 2026-12-20 | T-035 AC3: w aplikacji na Windows sprawdź, że Plik → Otwórz, Zapisz jako i Importuj audio otwierają systemowe okna wyboru pliku, a przeciągnięcie pliku WAV (także kilku naraz) z Eksploratora na ścieżkę audio go importuje. Nie blokuje `done`. | T-035 | |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
@@ -36,6 +37,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-035 merged (review APPROVE), stays in_progress until Windows CI evidence for AC2 (ADR-017).
 - 2026-12-20 — T-047 done: mixer volume/pan/mute/solo commands (ADR-057).
 - 2026-12-20 — T-037 done: real-AI scenario harness; AC1 run by a Claude agent via the MCP bridge (ADR-056). Backlog: master 0 dB default added to T-049, new T-096 (non-ASCII shell events on Linux); ADR-057 recorded for T-047.
 - 2026-12-20 — T-034 done (attempt 2; attempt 1 failed on the T-036 fixture lacking `dirty`): undo/redo and file operations in the UI (ADR-055).

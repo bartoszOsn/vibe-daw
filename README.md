@@ -48,6 +48,11 @@ macOS, ALSA on Linux). If none can be opened it logs why and falls back to a sil
 `--smoke-test=audio-output` logs that device (`VibeDAW: audio output {...}`) after the UI has loaded.
 The headless engine (`vibe-engine --headless`) never opens an audio device.
 
+Files: in the app, File > Open…, Save As… and "Import audio…" use the operating system's dialogs, and audio files
+(WAV, AIFF, FLAC) dragged from the file manager onto an audio track are imported. This goes through the desktop
+bridge `window.vibeNative` (`app/bridge/vibeNativeBridge.js`); `--smoke-test=bridge` checks that it is present
+and answers a ping. In a plain browser the UI asks for paths in a small dialog instead.
+
 ### Running a CI build (no compiler needed)
 
 Every CI run on Windows uploads the app it built and smoke-tested as the artifact `VibeDAW-windows-debug`

@@ -19,12 +19,15 @@ enum class SmokeTestKind
     /** --smoke-test=audio-output: as `ui`, then transport.get must report the opened audio output: a real device,
         or the null device (isNull) with a logged fallback reason (T-091). */
     audioOutput,
+    /** --smoke-test=bridge: as `ui`, then window.vibeNative (the desktop bridge, T-035) must exist in the WebView
+        and answer a ping through a native function. */
+    bridge,
 };
 
 /** Command line of the desktop app (app/). */
 struct AppOptions
 {
-    /** --smoke-test[=ui|audio-output]: load the UI, wait until it has received a project.get response over the
+    /** --smoke-test[=ui|audio-output|bridge]: load the UI, wait until it has received a project.get response over the
         WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or after the timeout. */
     bool smokeTest = false;
     SmokeTestKind smokeTestKind = SmokeTestKind::ui;

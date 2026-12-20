@@ -44,10 +44,15 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
                 options.smokeTest = true;
                 options.smokeTestKind = SmokeTestKind::audioOutput;
             }
+            else if (arg == "--smoke-test=bridge")
+            {
+                options.smokeTest = true;
+                options.smokeTestKind = SmokeTestKind::bridge;
+            }
             else if (arg.startsWith ("--smoke-test="))
             {
                 result.error = "unknown smoke test '" + arg.fromFirstOccurrenceOf ("=", false, false).toStdString() +
-                               "' (expected ui or audio-output)";
+                               "' (expected ui, audio-output or bridge)";
                 return result;
             }
             else if (arg == "--smoke-test-timeout")
@@ -110,7 +115,8 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
 
 std::string appUsage()
 {
-    return "Usage: VibeDAW [--port N] [--ui-dir PATH] [--smoke-test[=ui|audio-output] [--smoke-test-timeout S]]\n"
+    return "Usage: VibeDAW [--port N] [--ui-dir PATH] [--smoke-test[=ui|audio-output|bridge] [--smoke-test-timeout "
+           "S]]\n"
            "              [--version] [--help]\n"
            "  --port N      engine RPC port (default " +
            std::to_string (rpc::defaultRpcPort) +
@@ -121,6 +127,8 @@ std::string appUsage()
            "  --smoke-test=audio-output  as --smoke-test, then log the audio output reported by transport.get\n"
            "                (\"VibeDAW: audio output {...}\") and exit 0 if it is a real device or the null device\n"
            "                after a logged fallback\n"
+           "  --smoke-test=bridge  as --smoke-test, then check that window.vibeNative exists in the WebView and\n"
+           "                answers vibeNative.ping (\"VibeDAW: smoke test: vibeNative.ping answered {...}\")\n"
            "  --smoke-test-timeout S  seconds before --smoke-test fails (default " +
            std::to_string (defaultSmokeTestTimeoutSeconds) +
            ")\n"
