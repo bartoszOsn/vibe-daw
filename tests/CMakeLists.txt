@@ -229,3 +229,24 @@ set_tests_properties("T-043 OSS plugin scenario script with VibeTestSynth" PROPE
 add_test(NAME "T-043 AC1 pinned release asset is verified by SHA-256 before unpacking"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_fetch_release_asset.py")
 set_tests_properties("T-043 AC1 pinned release asset is verified by SHA-256 before unpacking" PROPERTIES TIMEOUT 120)
+
+# T-051: playback performance benchmark (16 MIDI tracks with synth + EQ + compressor, 2 returns with reverb/delay):
+# offline render speed (AC1) and overruns during 30 s of real-time playback on the null device (AC2). Only with
+# -DVIBE_BUILD_BENCHMARKS=ON (off by default, so the normal suite never runs it) and meant for a Release build:
+#   cmake --preset linux-release -DVIBE_BUILD_BENCHMARKS=ON && cmake --build --preset linux-release --target vibe-benchmarks
+#   ctest --preset linux-release -L benchmark --output-on-failure
+# Run weekly and on manual dispatch by .github/workflows/benchmark.yml (ADR-014, ADR-021). The normal suite only checks
+# that workflow's triggers (AC3, a quick text check).
+add_test(NAME "T-051 AC3 benchmark workflow runs only on schedule and workflow_dispatch"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_benchmark_workflow.py"
+                 "${PROJECT_SOURCE_DIR}")
+set_tests_properties("T-051 AC3 benchmark workflow runs only on schedule and workflow_dispatch" PROPERTIES TIMEOUT 60)
+if(VIBE_BUILD_BENCHMARKS)
+  add_executable(vibe-benchmarks benchmark/PlaybackBenchmark.cpp support/ProcessTempRoot.cpp
+                                 support/JuceAssertionListener.cpp)
+  target_include_directories(vibe-benchmarks PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(vibe-benchmarks PRIVATE vibe::engine Catch2::Catch2WithMain juce::juce_recommended_warning_flags)
+  set_target_properties(vibe-benchmarks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+  # The tests run one at a time (RUN_SERIAL): another test running at the same time would distort the timings.
+  catch_discover_tests(vibe-benchmarks DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 600 LABELS benchmark RUN_SERIAL TRUE)
+endif()

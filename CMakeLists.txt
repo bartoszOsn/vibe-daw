@@ -39,6 +39,9 @@ if(VIBE_USE_CCACHE)
 endif()
 
 option(VIBE_BUILD_TESTS "Build the C++ unit tests (Catch2)" ON)
+# T-051: the playback performance benchmark (tests/benchmark, CTest label "benchmark"). Off by default so the normal
+# build and test suite do not grow; .github/workflows/benchmark.yml turns it on in a linux-release build.
+option(VIBE_BUILD_BENCHMARKS "Build the playback performance benchmark (needs VIBE_BUILD_TESTS)" OFF)
 
 # Desktop app (app/): JUCE window + WebView (WebView2 on Windows, WKWebView on macOS). On by default on
 # Windows and macOS. On Linux it is opt-in because the JUCE WebView there needs the WebKitGTK and GTK 3

@@ -27,6 +27,16 @@ build/linux-debug/bin/vibe-engine --version
 Presets for Windows (`windows-debug`/`windows-release`, Visual Studio 2022) and macOS
 (`macos-debug`/`macos-release`, Ninja) are in `CMakePresets.json`.
 
+The playback performance benchmark (16 MIDI tracks with synth + EQ + compressor, 2 returns; offline render
+speed and overruns during 30 s of real-time playback) is not part of the normal suite. It runs weekly and on
+manual dispatch (`.github/workflows/benchmark.yml`), or locally in a Release build:
+
+```sh
+cmake --preset linux-release -DVIBE_BUILD_BENCHMARKS=ON
+cmake --build --preset linux-release --target vibe-benchmarks
+ctest --preset linux-release -L benchmark --verbose   # prints "T-051 BENCHMARK ..." lines
+```
+
 ## Desktop app
 
 `app/` builds the desktop app ("Vibe DAW": a window with the UI in WebView2 on Windows / WKWebView on macOS and
