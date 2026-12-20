@@ -538,7 +538,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Adding an effect id as instrument, or an unknown id, returns `invalid_params` (Catch2)
 
 ### T-041: Device parameters
-- Status: todo
+- Status: in_progress
 - Depends: T-040
 - Attempts: 0/3
 - Milestone: M2
@@ -628,7 +628,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Each command is undoable and a send to a non-return track returns `invalid_params` (Catch2)
 
 ### T-049: Master channel
-- Status: todo
+- Status: in_progress
 - Depends: T-047, T-040
 - Attempts: 0/3
 - Milestone: M2
