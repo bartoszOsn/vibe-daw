@@ -515,15 +515,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Note A4 rendered through `VibeTestSynth` has a 440 ± 2 Hz fundamental (Catch2)
 
 ### T-039: Plugin scanning and catalogue
-- Status: in_progress
+- Status: done
 - Depends: T-038, T-005
 - Attempts: 0/3
 - Milestone: M2
 - Description: Commands `plugins.scan {paths?}` (default system VST3 folders plus configured paths; scanning in a child process so a crashing plugin cannot take the engine down) and `plugins.list` (id, name, vendor, format, category instrument/effect, built-in flag). Built-in Tracktion devices are listed alongside. Known-plugin list persists in engine settings. `plugins.scan` is `mutates: true` (it changes engine settings, ADR-021 `mutates` rule); `plugins.list` is `mutates: false`.
 - Acceptance:
-  - [ ] AC1: Scanning the test plugin folder lists `VibeTestSynth` as instrument and `VibeTestGain` as effect (Catch2 or RPC integration test)
-  - [ ] AC2: Scanning a folder containing `VibeTestCrash` completes, the engine keeps answering RPC, and the plugin is reported in a `failed` list (integration test)
-  - [ ] AC3: After restarting the engine with the same settings folder `plugins.list` still contains the scanned plugins without rescanning (integration test)
+  - [x] AC1: Scanning the test plugin folder lists `VibeTestSynth` as instrument and `VibeTestGain` as effect (Catch2 or RPC integration test)
+  - [x] AC2: Scanning a folder containing `VibeTestCrash` completes, the engine keeps answering RPC, and the plugin is reported in a `failed` list (integration test)
+  - [x] AC3: After restarting the engine with the same settings folder `plugins.list` still contains the scanned plugins without rescanning (integration test)
 
 ### T-040: Device chain commands
 - Status: todo
