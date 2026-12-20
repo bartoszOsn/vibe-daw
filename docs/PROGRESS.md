@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-20
-- Phase: M0 done (16/16). M3 started (T-060, T-061 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-044, T-100 (both waiting for Windows CI; Actions blocked by billing), T-059, T-062
+- Phase: M0 done (16/16). M3 started (T-060, T-061 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-059, T-062
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -40,6 +40,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-044 and T-100 done: Windows CI green after the PM made the repository public (Actions were blocked by billing 11:28–16:20 UTC); run https://github.com/bartoszOsn/vibe-daw/actions/runs/50646441696.
 - 2026-12-20 — T-100 merged (in_progress until Windows CI confirms AC2/AC3, ADR-017; Actions blocked by billing since ~11:30 UTC, PM asked): self-contained MCP server bundle shipped with the desktop app (ADR-077).
 - 2026-12-20 — T-061 done: spectral band analysis (average spectrum, 7 bands, centroid, rolloff) as a pure offline function (ADR-076).
 - 2026-12-20 — T-044 merged (in_progress until the Windows CI plugin-editor smoke run is green, ADR-017): `device.openEditor/closeEditor`, editor windows in the desktop app, GUI gestures as undoable `device.setParameter` (ADR-075). Note: develop commit b55bc60 is mislabelled `feat(T-044)` but only holds docs; the T-044 code is in the following commit.

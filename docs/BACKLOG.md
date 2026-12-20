@@ -592,15 +592,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: The plugin's license is recorded in DECISIONS.md by the orchestrator (assumption listed in the report)
 
 ### T-044: Plugin editor windows in the app
-- Status: in_progress
+- Status: done
 - Depends: T-012, T-040
 - Attempts: 0/3
 - Milestone: M2
 - Description: Commands `device.openEditor` / `device.closeEditor` open a native window with the plugin's GUI in the desktop app (`mutates: false`: a window changes neither the project, files, settings nor transport, ADR-021 `mutates` rule; parameter changes made in the GUI go through the normal undoable path); in headless mode they return `not_supported`.
 - Acceptance:
-  - [ ] AC1: Headless engine returns `not_supported` for `device.openEditor` (Catch2)
-  - [ ] AC2: Windows CI `--smoke-test=plugin-editor` opens and closes the `VibeTestGain` editor and exits 0 (Actions run URL)
-  - [ ] AC3: Manual check on Windows by PM listed for "Questions for PM" (not blocking `done`)
+  - [x] AC1: Headless engine returns `not_supported` for `device.openEditor` (Catch2)
+  - [x] AC2: Windows CI `--smoke-test=plugin-editor` opens and closes the `VibeTestGain` editor and exits 0 (Actions run URL)
+  - [x] AC3: Manual check on Windows by PM listed for "Questions for PM" (not blocking `done`)
 
 ### T-045: Built-in instruments
 - Status: done
@@ -769,15 +769,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Screenshot attached to the report (reviewer check)
 
 ### T-100: Bundle the MCP server with the desktop app builds
-- Status: in_progress
+- Status: done
 - Depends: T-099
 - Attempts: 0/3
 - Milestone: M2
 - Description: Follow-up of the T-099 review. The Windows and macOS desktop artifacts (CI `VibeDAW-*` uploads) contain no MCP server, so the "Connect AI" dialog shows the not-found hint in the PM's test build. Build `mcp-server` in those jobs as a self-contained bundle (no `node_modules` needed at runtime, e.g. esbuild) and place it where `app.getMcpInfo` finds it (next to the exe on Windows; inside the .app, e.g. `Contents/Resources`, on macOS, extending the lookup). Node.js stays a user prerequisite.
 - Acceptance:
-  - [ ] AC1: The bundled `main.js` runs with plain `node` outside the repo (copied to a temp folder without `node_modules`) and lists the tools against a headless engine (CI step or Vitest)
-  - [ ] AC2: A smoke test of the packaged desktop app on Windows CI reports `app.getMcpInfo.mcpServerPath` pointing inside the artifact layout (Actions run URL)
-  - [ ] AC3: The uploaded Windows artifact contains the bundle at the expected path (Actions artifact listing in the report)
+  - [x] AC1: The bundled `main.js` runs with plain `node` outside the repo (copied to a temp folder without `node_modules`) and lists the tools against a headless engine (CI step or Vitest)
+  - [x] AC2: A smoke test of the packaged desktop app on Windows CI reports `app.getMcpInfo.mcpServerPath` pointing inside the artifact layout (Actions run URL)
+  - [x] AC3: The uploaded Windows artifact contains the bundle at the expected path (Actions artifact listing in the report)
 
 ## M3 — Ears (audio analysis)
 
