@@ -97,10 +97,10 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
 {
     // ADR-021 rule: a command is mutating if it changes the project, writes a file at a caller-chosen path,
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
-    const std::set<std::string> queries{"clip.getPeaks",      "device.getParameter", "device.listParameters",
-                                        "device.listPresets", "edit.getHistory",     "mixer.getMeters",
-                                        "notes.list",         "plugins.list",        "project.get",
-                                        "sampler.getSounds",  "track.list",          "transport.get"};
+    const std::set<std::string> queries{
+        "app.getMcpInfo",    "clip.getPeaks",   "device.getParameter", "device.listParameters", "device.listPresets",
+        "edit.getHistory",   "mixer.getMeters", "notes.list",          "plugins.list",          "project.get",
+        "sampler.getSounds", "track.list",      "transport.get"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

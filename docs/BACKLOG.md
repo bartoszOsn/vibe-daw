@@ -757,16 +757,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
 
 ### T-099: "Connect AI" instructions dialog
-- Status: in_progress
+- Status: done
 - Depends: T-036, T-026
 - Attempts: 0/3
 - Milestone: M2
 - Description: PM request 2026-12-20 (Q11): a small "Connect AI" button in the UI opens a dialog with short instructions for connecting the Vibe DAW MCP server to popular agents: Claude Desktop, Claude Code, ChatGPT via OpenAI Codex (PM decision Q11: Codex uses the ChatGPT subscription and supports local stdio MCP; ChatGPT chat itself needs a remote MCP and stays post-MVP) and a ready-to-copy MCP JSON config (`mcpServers`). The commands and JSON use the real values of the running app: engine WebSocket URL (actual port) and the absolute path of the MCP server, exposed by a new read-only command (e.g. `app.getMcpInfo`) so agents and tests see the same data. Prerequisite stated in the dialog until the MCP server is bundled: Node.js 22. Not the full "connect to AI" wizard (PRD §5, still post-MVP).
 - Acceptance:
-  - [ ] AC1: The button opens the dialog with a section per agent and the JSON section, and Escape closes it (Playwright)
-  - [ ] AC2: The JSON is valid, has `mcpServers.vibe-daw` whose command/args/env match the command's MCP server path and engine URL, and the copy button puts it on the clipboard (Playwright)
-  - [ ] AC3: Starting the MCP server exactly as the generated JSON says, against a headless engine, lists the tools over MCP (Vitest)
-  - [ ] AC4: Screenshot attached to the report (reviewer check)
+  - [x] AC1: The button opens the dialog with a section per agent and the JSON section, and Escape closes it (Playwright)
+  - [x] AC2: The JSON is valid, has `mcpServers.vibe-daw` whose command/args/env match the command's MCP server path and engine URL, and the copy button puts it on the clipboard (Playwright)
+  - [x] AC3: Starting the MCP server exactly as the generated JSON says, against a headless engine, lists the tools over MCP (Vitest)
+  - [x] AC4: Screenshot attached to the report (reviewer check)
 
 ### T-100: Bundle the MCP server with the desktop app builds
 - Status: todo

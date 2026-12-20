@@ -42,6 +42,7 @@ std::optional<std::string> RpcServer::start()
         return "cannot listen on " + std::string (loopbackHost) + ":" + std::to_string (options.port) + ": " + *error;
 
     transport = std::move (newTransport);
+    dispatcher.context().setRpcPort (transport->port()); // app.getMcpInfo (T-099)
     startTimer (std::max (1, options.meterIntervalMilliseconds));
     return std::nullopt;
 }
@@ -52,6 +53,8 @@ void RpcServer::stop()
 
     stopTimer();
     // Joins the network threads first, so nothing is enqueued afterwards.
+    if (transport != nullptr)
+        dispatcher.context().setRpcPort (0);
     transport.reset();
     cancelPendingUpdate();
 

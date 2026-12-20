@@ -17,6 +17,7 @@ export function DialogFrame({
   title,
   description,
   role = "dialog",
+  className = "dialog",
   onCancel,
   onSubmit,
   children,
@@ -25,6 +26,8 @@ export function DialogFrame({
   /** Hint shown below the title; also the dialog's accessible description. */
   description: ReactNode;
   role?: "dialog" | "alertdialog";
+  /** Class of the dialog form (default "dialog"; larger dialogs add their own). */
+  className?: string;
   onCancel: () => void;
   onSubmit: () => void;
   children: ReactNode;
@@ -75,7 +78,7 @@ export function DialogFrame({
     <div className="dialog-backdrop" onPointerDown={onCancel}>
       <form
         ref={formRef}
-        className="dialog"
+        className={className}
         role={role}
         aria-modal="true"
         aria-labelledby={titleId}

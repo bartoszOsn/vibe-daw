@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/McpInfo.h"
 #include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/CommandResult.h"
 #include "vibe/model/AudioPeaks.h"
@@ -48,12 +49,22 @@ public:
         folders. Tests replace them with their own folder so they do not depend on the machine. */
     [[nodiscard]] std::vector<juce::File>& vst3PresetRoots() noexcept { return presetRoots; }
 
+    /** TCP port of the RPC server that serves this dispatcher, 0 if none (app.getMcpInfo, T-099). Set by
+        rpc::RpcServer::start() and reset by stop(). */
+    [[nodiscard]] int rpcPort() const noexcept { return servedRpcPort; }
+    void setRpcPort (int port) noexcept { servedRpcPort = port; }
+
+    /** Where app.getMcpInfo looks for the MCP server entry (T-099); tests replace it. */
+    [[nodiscard]] McpServerLookup& mcpServerLookup() noexcept { return mcpLookup; }
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
     model::AudioPeakCache peaks;
     plugins::ScannerOptions scannerOptions;
     std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
+    int servedRpcPort = 0;
+    McpServerLookup mcpLookup;
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */

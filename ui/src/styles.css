@@ -939,6 +939,118 @@ button:disabled {
   border-color: var(--color-accent);
 }
 
+/* "Connect AI" button and dialog (T-099) */
+.connect-ai-button {
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-dim);
+}
+
+.connect-dialog {
+  width: min(720px, calc(100vw - 2 * var(--space-7)));
+  max-height: calc(100vh - 2 * var(--space-7));
+}
+
+.connect-dialog code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  color: var(--color-text-strong);
+}
+
+.connect-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+
+.connect-section h3 {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.connect-section p {
+  margin: 0 0 var(--space-2);
+}
+
+.connect-snippet {
+  position: relative;
+  margin: 0 0 var(--space-3);
+}
+
+/* Off-screen text area of the clipboard fallback; inside the dialog so the focus trap leaves it alone. */
+.connect-copy-buffer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.connect-tips {
+  margin: 0;
+  padding-left: 1.5em;
+  list-style: disc outside;
+}
+
+.connect-tips li {
+  margin-bottom: var(--space-2);
+}
+
+/* Read by screen readers only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.connect-snippet pre {
+  margin: 0;
+  padding: var(--space-4) 64px var(--space-4) var(--space-4);
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  font-size: var(--font-size-sm);
+  /* Long commands wrap (anywhere: paths have no spaces to break at), so nothing hides behind the copy button. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.connect-copy {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--font-size-sm);
+}
+
+.connect-readonly {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.connect-warning {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-warn);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-strong);
+}
+
 .track-header {
   position: sticky;
   right: 0;

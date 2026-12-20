@@ -65,6 +65,9 @@ target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginC
 # T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
 
+# T-099: app.getMcpInfo (engine URL and MCP server location for the "Connect AI" dialog).
+target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)
+
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
 

@@ -16,6 +16,15 @@ pnpm --filter @vibe-daw/mcp-server build      # -> mcp-server/dist/main.js
 The engine is built with CMake (`cmake --preset linux-debug && cmake --build --preset linux-debug`),
 which produces `build/linux-debug/bin/vibe-engine`.
 
+## "Connect AI" in the app
+
+The **Connect AI** button in the top bar of the UI shows ready-to-copy setup for Claude Desktop, Claude Code,
+OpenAI Codex (ChatGPT plans) and a generic `mcpServers` JSON, filled in with the running engine's URL and the
+absolute path of `dist/main.js` (T-099). Both come from the read-only command `app.getMcpInfo` (MCP tool
+`get_mcp_info_app`). The engine finds the server through its `VIBE_MCP_SERVER` environment variable (absolute path
+of `main.js`), otherwise as `<folder>/mcp-server/dist/main.js` in the engine executable's folder or one of its
+parent folders (so a development build under `build/` finds this package once it is built).
+
 ## Add it to Claude Code
 
 Run these from the repository root (`$PWD` must be the repo root, so the paths are absolute).

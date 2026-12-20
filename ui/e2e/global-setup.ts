@@ -3,7 +3,7 @@
 // The engine runs with an isolated temporary HOME / XDG_CONFIG_HOME / APPDATA (removed in teardown) so
 // a test run never reads or writes the user's real settings (e.g. ~/.config/VibeDAW).
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -36,9 +36,19 @@ function isolatedEnv(home: string): NodeJS.ProcessEnv {
     TEMP: home,
   };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, ...dirs };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...dirs, VIBE_MCP_SERVER: fakeMcpServerEntry(home) };
   delete env["DISPLAY"];
   return env;
+}
+
+/** T-099: a stand-in MCP server entry (in a folder with a space) that app.getMcpInfo reports through the engine's
+    VIBE_MCP_SERVER, so the "Connect AI" dialog does not depend on whether mcp-server/dist was built. */
+function fakeMcpServerEntry(home: string): string {
+  const entry = join(home, "Vibe Tools", "mcp-server", "dist", "main.js");
+  mkdirSync(dirname(entry), { recursive: true });
+  writeFileSync(entry, "// stand-in for the Vibe DAW MCP server (ui e2e)\n");
+  process.env["VIBE_E2E_MCP_SERVER"] = entry;
+  return entry;
 }
 
 function startEngine(bin: string, env: NodeJS.ProcessEnv): Promise<{ engine: ChildProcess; port: number }> {

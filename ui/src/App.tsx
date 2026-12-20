@@ -8,6 +8,7 @@ import { useDeviceAdding, useDeviceDrop } from "./browser/useDeviceAdding";
 import { usePluginCatalog } from "./browser/usePluginCatalog";
 import { BROWSER_PANEL_ID, BrowserPanel } from "./components/BrowserPanel";
 import { ConnectionIndicator } from "./components/ConnectionIndicator";
+import { ConnectAiButton } from "./connect/ConnectAiDialog";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
 import { Transport } from "./components/Transport";
@@ -255,6 +256,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
           onError={showCommandError}
         />
         <div className="topbar-spacer" />
+        <ConnectAiButton client={client} status={status} engineUrl={engineUrl} />
         <ConnectionIndicator status={status} url={engineUrl} />
       </header>
 
