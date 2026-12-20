@@ -18,6 +18,8 @@ namespace vibe::model
     | device   | parameters                                    | id                                   |
     |----------|-----------------------------------------------|--------------------------------------|
     | built-in | every tracktion::AutomatableParameter         | its paramID, e.g. "level"            |
+    | built-in with BuiltinDeviceType::parameterIds (the EQ, T-046) | the listed ones, in table order | the readable
+   id from the table, e.g. "lowShelfGain" (unit from the table too) |
     | VST3     | the plugin's own (tracktion::ExternalAutomatableParameter); Tracktion's host-side "dry level" / "wet
    level" and the plugin's bypass parameter (device.setBypass bypasses devices) are not reported | the VST3 parameter id
    (decimal text of Vst::ParamID); the parameter index as text if the format has none | Both ids are stable across
@@ -65,6 +67,13 @@ namespace vibe::model
     above). Does nothing (records nothing) if the parameter already has this value. Returns false if the
     parameter does not exist. */
 bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized);
+
+/** Sets the parameter to a plain value, recording an undo action like setDeviceParameter. A built-in parameter
+    takes the plain value itself (clipped to its range, snapped to a step if discrete), so the reported value is
+    exactly the one given (T-046); a VST3 parameter takes the normalized value of normalizedForPlainValue. Returns
+    false if the parameter does not exist or (VST3) cannot take this plain value. Precondition as for
+    normalizedForPlainValue. */
+bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue);
 
 /** Plain values of hosted (VST3) parameters, derived from their display texts. Exposed for unit tests. */
 namespace detail

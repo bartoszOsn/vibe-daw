@@ -327,14 +327,15 @@ void registerSetParameter (CommandDispatcher& dispatcher)
                     throw invalidParam ("params.value", "must be from " + number (low) + " to " + number (high) +
                                                             (parameter.unit.empty() ? "" : " " + parameter.unit) +
                                                             " (got " + number (value) + ")");
-                const auto converted = model::normalizedForPlainValue (plugin, params.parameterId, value);
-                if (!converted)
+                if (!model::normalizedForPlainValue (plugin, params.parameterId, value))
                     throw invalidParam (
                         "params.value",
                         "parameter \"" + parameter.name + "\" cannot be set to the plain value " + number (value) +
                             " exactly (the device does not show the converted value as " + number (value) +
                             (parameter.unit.empty() ? "" : " " + parameter.unit) + "); use normalized (0..1)");
-                normalized = *converted;
+                if (!model::setDeviceParameterValue (plugin, params.parameterId, value))
+                    throw std::runtime_error ("Parameter " + params.parameterId + " disappeared");
+                return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
             }
 
             if (!model::setDeviceParameter (plugin, params.parameterId, normalized))

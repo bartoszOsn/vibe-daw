@@ -669,7 +669,7 @@ TEST_CASE ("T-040 AC4 an effect id as instrument, or an unknown id, returns inva
 
     SECTION ("device.addEffect with an unknown id")
     {
-        for (const auto* id : {"reverb", "vst3:00000000", ""})
+        for (const auto* id : {"no-such-effect", "vst3:00000000", ""})
         {
             auto r = callExpectingError (d, "device.addEffect", {{"trackId", f.audio}, {"pluginId", id}},
                                          ErrorCode::invalidParams);

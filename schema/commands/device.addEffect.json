@@ -1,6 +1,6 @@
 {
   "name": "device.addEffect",
-  "description": "Insert an audio effect into a track's device chain (MIDI or audio track), or into the master's with trackId \"master\", and return the device and its index. pluginId is any effect from plugins.list (category \"effect\"), e.g. a scanned VST3 effect (\"vst3:...\"). index is the position in the track's devices array in project.get: 0 = first, the number of devices (the default) = last, just before the track's (or master's) fader. On a track with an instrument the instrument stays first, so index must be at least 1 there. Fails with track_not_found for an unknown trackId; with invalid_params (data.path = \"params.pluginId\") for an id that is not in plugins.list or is an instrument (use device.addInstrument); with invalid_params (data.path = \"params.index\") for an index outside the allowed range; with not_found (data.path = the plugin file) if a VST3 plugin's file is gone, and with internal_error if the plugin cannot be loaded. Undoable (one step).",
+  "description": "Insert an audio effect into a track's device chain (MIDI or audio track), or into the master's with trackId \"master\", and return the device and its index. pluginId is any effect from plugins.list (category \"effect\"): a built-in effect or a scanned VST3 effect (\"vst3:...\"). Built-in effects and their parameters (device.setParameter value in the unit shown): \"eq\" (4-band EQ: lowShelfFreq/lowShelfGain/lowShelfQ, mid1Freq/mid1Gain/mid1Q, mid2Freq/mid2Gain/mid2Q, highShelfFreq/highShelfGain/highShelfQ; Hz 20..20000, dB -20..+20, Q 0.1..4; shelves default to Q 0.707); \"compressor\" (threshold -60..0 dB, ratio 1..20, attack 0.1..100 ms, release 10..1000 ms, makeup 0..24 dB; hard knee, stereo linked); \"reverb\" (size, damping, width, mix: 0..100 %); \"delay\" (time 1..2000 ms, feedback 0..95 %, mix 0..100 %); \"chorus\" (rate 0.05..5 Hz, depth 0..10 ms, mix 0..100 %); \"filter\" (mode 0 = low-pass, 1 = high-pass, 12 dB/oct; cutoff 20..20000 Hz; resonance Q 0.5..10). index is the position in the track's devices array in project.get: 0 = first, the number of devices (the default) = last, just before the track's (or master's) fader. On a track with an instrument the instrument stays first, so index must be at least 1 there. Fails with track_not_found for an unknown trackId; with invalid_params (data.path = \"params.pluginId\") for an id that is not in plugins.list or is an instrument (use device.addInstrument); with invalid_params (data.path = \"params.index\") for an index outside the allowed range; with not_found (data.path = the plugin file) if a VST3 plugin's file is gone, and with internal_error if the plugin cannot be loaded. Undoable (one step).",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -12,7 +12,7 @@
         "type": "string"
       },
       "pluginId": {
-        "description": "Catalogue id of an effect from plugins.list, e.g. \"vst3:1a2b3c4d\".",
+        "description": "Catalogue id of an effect from plugins.list, e.g. \"eq\", \"compressor\", \"reverb\", \"delay\", \"chorus\", \"filter\" or \"vst3:1a2b3c4d\".",
         "type": "string"
       },
       "index": {

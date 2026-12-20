@@ -1,26 +1,19 @@
 #include "vibe/model/Devices.h"
 
+#include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Tracks.h"
 
+#include <array>
 #include <stdexcept>
 
 namespace vibe::model
 {
 namespace
 {
-const BuiltinDeviceType* builtinTypeOf (tracktion::Plugin& plugin)
-{
-    const auto pluginType = plugin.getPluginType().toStdString();
-    for (const auto& type : builtinDeviceTypes())
-        if (type.pluginType == pluginType)
-            return &type;
-    return nullptr;
-}
-
 /** A hosted VST3 plugin; also one whose file is missing (its format is then unknown). Other formats (e.g. an AU
     plugin in a foreign Edit on macOS) are not devices. */
 tracktion::ExternalPlugin* vst3PluginOf (tracktion::Plugin& plugin)
@@ -34,7 +27,7 @@ tracktion::ExternalPlugin* vst3PluginOf (tracktion::Plugin& plugin)
 
 bool isDevice (tracktion::Plugin& plugin)
 {
-    return builtinTypeOf (plugin) != nullptr || vst3PluginOf (plugin) != nullptr;
+    return builtinDeviceTypeOf (plugin) != nullptr || vst3PluginOf (plugin) != nullptr;
 }
 
 std::string toStd (const juce::String& text)
@@ -76,14 +69,46 @@ juce::MemoryBlock busesLayoutProperty (const juce::AudioProcessor::BusesLayout& 
     tree.writeToStream (stream);
     return block;
 }
+
+// T-046: readable ids of the EQ's parameters (Tracktion's EqualiserPlugin ids), in Tracktion's order.
+constexpr std::array<BuiltinParameterId, 12> eqParameterIds{{
+    {"lowShelfFreq", "Low-pass freq", "Hz"},
+    {"lowShelfGain", "Low-pass gain", "dB"},
+    {"lowShelfQ", "Low-pass Q", ""},
+    {"mid1Freq", "Mid freq 1", "Hz"},
+    {"mid1Gain", "Mid gain 1", "dB"},
+    {"mid1Q", "Mid Q 1", ""},
+    {"mid2Freq", "Mid freq 2", "Hz"},
+    {"mid2Gain", "Mid gain 2", "dB"},
+    {"mid2Q", "Mid Q 2", ""},
+    {"highShelfFreq", "High-pass freq", "Hz"},
+    {"highShelfGain", "High-pass gain", "dB"},
+    {"highShelfQ", "High-pass Q", ""},
+}};
 } // namespace
 
 const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
 {
     static const std::vector<BuiltinDeviceType> types{
         {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true, "Synth", "Vibe DAW"},
+        // T-046 built-in effects.
+        {"eq", audio::BuiltinEqPlugin::xmlTypeName, false, "EQ", "Vibe DAW", eqParameterIds},
+        {"compressor", audio::BuiltinCompressorPlugin::xmlTypeName, false, "Compressor", "Vibe DAW"},
+        {"reverb", audio::BuiltinReverbPlugin::xmlTypeName, false, "Reverb", "Vibe DAW"},
+        {"delay", audio::BuiltinDelayPlugin::xmlTypeName, false, "Delay", "Vibe DAW"},
+        {"chorus", audio::BuiltinChorusPlugin::xmlTypeName, false, "Chorus", "Vibe DAW"},
+        {"filter", audio::BuiltinFilterPlugin::xmlTypeName, false, "Filter", "Vibe DAW"},
     };
     return types;
+}
+
+const BuiltinDeviceType* builtinDeviceTypeOf (tracktion::Plugin& plugin)
+{
+    const auto pluginType = plugin.getPluginType().toStdString();
+    for (const auto& type : builtinDeviceTypes())
+        if (type.pluginType == pluginType)
+            return &type;
+    return nullptr;
 }
 
 const BuiltinDeviceType* findBuiltinDevice (std::string_view pluginId)
@@ -102,7 +127,7 @@ std::string vst3PluginId (int uniqueId)
 std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin)
 {
     schema::Device device;
-    if (const auto* type = builtinTypeOf (plugin))
+    if (const auto* type = builtinDeviceTypeOf (plugin))
     {
         device.kind = schema::DeviceKind::builtin;
         device.pluginId = std::string (type->pluginId);
@@ -152,7 +177,7 @@ std::vector<schema::Device> deviceList (tracktion::AudioTrack& track)
 
 bool isInstrumentDevice (tracktion::Plugin& plugin)
 {
-    if (const auto* type = builtinTypeOf (plugin))
+    if (const auto* type = builtinDeviceTypeOf (plugin))
         return type->instrument;
     if (auto* external = vst3PluginOf (plugin))
         return external->isSynth();

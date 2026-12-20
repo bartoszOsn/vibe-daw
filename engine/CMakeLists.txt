@@ -37,6 +37,9 @@ target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandS
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp model/DeviceParameters.cpp model/DevicePresets.cpp
                                       commands/DeviceCommands.cpp)
 
+# T-046: built-in audio effects (EQ, compressor, reverb, delay, chorus, filter).
+target_sources(vibe_engine_lib PRIVATE audio/BuiltinEffects.cpp)
+
 # T-089: offline project render command (project.render).
 target_sources(vibe_engine_lib PRIVATE commands/RenderCommands.cpp)
 

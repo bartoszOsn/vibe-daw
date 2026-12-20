@@ -7,6 +7,8 @@
 #include <tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <memory>
 
@@ -24,11 +26,22 @@ struct ParameterRef
 {
     tracktion::AutomatableParameter* parameter = nullptr;
     juce::AudioProcessorParameter* hosted = nullptr; ///< VST3 only
+    const BuiltinParameterId* alias = nullptr;       ///< built-in device with readable ids (T-046), else nullptr
 };
 
 std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
 {
     std::vector<ParameterRef> result;
+
+    // Built-in devices with a readable-id table report exactly those parameters, in table order (T-046).
+    if (const auto* type = builtinDeviceTypeOf (plugin); type != nullptr && !type->parameterIds.empty())
+    {
+        for (const auto& alias : type->parameterIds)
+            if (auto* parameter = plugin.getAutomatableParameterByID (toJuce (alias.tracktionId)).get())
+                result.push_back (ParameterRef{parameter, nullptr, &alias});
+        return result;
+    }
+
     auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
     juce::AudioPluginInstance* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
 
@@ -59,6 +72,8 @@ std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
 
 std::string idOf (const ParameterRef& ref)
 {
+    if (ref.alias != nullptr)
+        return std::string (ref.alias->id);
     if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (ref.hosted))
         if (const auto id = hosted->getParameterID(); id.isNotEmpty())
             return id.toStdString();
@@ -73,12 +88,28 @@ std::optional<ParameterRef> findParameter (tracktion::Plugin& plugin, std::strin
     return std::nullopt;
 }
 
+/** A built-in (float) plain value as the double with the float's shortest decimal text: 0.05f is reported as
+    0.05, not 0.0500000007, so a client can pass a reported minimum back (T-046). */
+double shortestDecimal (float value)
+{
+    std::array<char, 32> text{};
+    const auto [end, error] = std::to_chars (text.data(), text.data() + text.size(), value);
+    if (error != std::errc())
+        return static_cast<double> (value);
+    double result = static_cast<double> (value);
+    std::from_chars (text.data(), end, result);
+    return result;
+}
+
 std::optional<detail::PlainValues> plainValuesOf (const ParameterRef& ref)
 {
     if (ref.hosted == nullptr)
     {
         const auto& range = ref.parameter->valueRange;
-        return detail::PlainValues{ref.parameter->getCurrentValue(), range.start, range.end, {}};
+        return detail::PlainValues{shortestDecimal (ref.parameter->getCurrentValue()),
+                                   shortestDecimal (range.start),
+                                   shortestDecimal (range.end),
+                                   {}};
     }
     return detail::hostedPlainValues (*ref.hosted);
 }
@@ -108,7 +139,7 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
     else
     {
         result.text = parameter.getCurrentValueAsString().toStdString();
-        result.unit = parameter.getLabel().toStdString();
+        result.unit = ref.alias != nullptr ? std::string (ref.alias->unit) : parameter.getLabel().toStdString();
         if (const auto defaultValue = parameter.getDefaultValue())
             result.defaultNormalized = std::clamp (parameter.valueRange.convertTo0to1 (*defaultValue), 0.0f, 1.0f);
         if (parameter.isDiscrete())
@@ -223,6 +254,27 @@ std::optional<float> normalizedForPlainValue (tracktion::Plugin& plugin, std::st
     if (ref->hosted == nullptr)
         return std::clamp (ref->parameter->valueRange.convertTo0to1 (static_cast<float> (plainValue)), 0.0f, 1.0f);
     return detail::hostedNormalizedForPlainValue (*ref->hosted, plainValue);
+}
+
+bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue)
+{
+    const auto ref = findParameter (plugin, parameterId);
+    if (!ref || !std::isfinite (plainValue))
+        return false;
+    if (ref->hosted != nullptr)
+    {
+        const auto normalized = detail::hostedNormalizedForPlainValue (*ref->hosted, plainValue);
+        return normalized && setDeviceParameter (plugin, parameterId, *normalized);
+    }
+
+    // Built-in: the plain value itself (clipped to the range, snapped to a step for discrete parameters), so
+    // e.g. 1 ms is stored as exactly 1, not as 1 converted to normalized and back. Attached to a state property
+    // with the Edit's UndoManager: the property change is the undo action.
+    auto& parameter = *ref->parameter;
+    const auto plain = parameter.snapToState (parameter.getValueRange().clipValue (static_cast<float> (plainValue)));
+    if (!juce::exactlyEqual (parameter.getCurrentValue(), plain))
+        parameter.setParameter (plain, juce::sendNotificationSync);
+    return true;
 }
 
 bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized)

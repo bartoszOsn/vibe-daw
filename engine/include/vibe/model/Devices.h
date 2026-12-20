@@ -5,6 +5,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,8 +21,9 @@ namespace vibe::model
     | kind      | pluginId          | Tracktion plugin                                        |
     |-----------|-------------------|---------------------------------------------------------|
     | "builtin" | "synth"           | vibe::audio::BuiltinSynthPlugin ("vibeSynth")           |
-    | "vst3"    | "vst3:<8 hex>"    | tracktion::ExternalPlugin hosting a VST3 plugin          |
-    Later tasks add more built-in devices to the table.
+    | "builtin" | "eq", "compressor", "reverb", "delay", "chorus", "filter" | built-in effects (BuiltinEffects.h, T-046)
+   | | "vst3"    | "vst3:<8 hex>"    | tracktion::ExternalPlugin hosting a VST3 plugin          | Later tasks add more
+   built-in devices to the table.
 
     The device chain (project.get `devices`) lists only these plugins, in plugin-list order; device indexes count
     only them. Other plugins are not reported and keep their place: the track's fader (TrackFaderPlugin, always
@@ -34,6 +36,15 @@ namespace vibe::model
     (command handlers do). Message thread only.
 */
 
+/** A readable parameter id for a built-in device whose Tracktion parameter ids are not readable (T-046: the EQ,
+    Tracktion's EqualiserPlugin, has ids like "Low-pass freq"), with the unit Tracktion does not report. */
+struct BuiltinParameterId
+{
+    std::string_view id;          ///< reported id, e.g. "lowShelfFreq"
+    std::string_view tracktionId; ///< tracktion::AutomatableParameter::paramID
+    std::string_view unit;        ///< e.g. "Hz"; "" for none
+};
+
 /** A built-in device clients can add, by pluginId. */
 struct BuiltinDeviceType
 {
@@ -42,10 +53,16 @@ struct BuiltinDeviceType
     bool instrument = false;
     std::string_view name;   ///< display name in plugins.list (T-039), e.g. "Synth"
     std::string_view vendor; ///< manufacturer in plugins.list
+    /** If not empty: the only parameters reported (in this order) and their readable ids (DeviceParameters.h).
+        Empty: every automatable parameter, by its own paramID. */
+    std::span<const BuiltinParameterId> parameterIds{};
 };
 
 /** All built-in devices clients can add. */
 [[nodiscard]] const std::vector<BuiltinDeviceType>& builtinDeviceTypes();
+
+/** The built-in device type of a plugin (by its Tracktion type), or nullptr. */
+[[nodiscard]] const BuiltinDeviceType* builtinDeviceTypeOf (tracktion::Plugin& plugin);
 
 /** The built-in device with this pluginId, or nullptr. */
 [[nodiscard]] const BuiltinDeviceType* findBuiltinDevice (std::string_view pluginId);

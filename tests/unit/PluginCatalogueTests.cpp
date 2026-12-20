@@ -8,6 +8,7 @@
 
 #include "support/TestEngine.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Devices.h"
 #include "vibe/plugins/PluginCatalogue.h"
 #include "vibe/plugins/PluginScanner.h"
 
@@ -23,6 +24,15 @@ using vibe::commands::CommandDispatcher;
 using vibe::commands::ErrorCode;
 using vibe::test::pumpMessageLoop;
 using vibe::test::TempDir;
+
+namespace
+{
+/** Built-in devices plugins.list reports before the scanned plugins (the synth, T-046 effects, ...). */
+std::size_t builtins()
+{
+    return vibe::model::builtinDeviceTypes().size();
+}
+} // namespace
 
 namespace
 {
@@ -108,19 +118,20 @@ TEST_CASE ("T-039 AC1 scanning the test plugin folder lists VibeTestSynth as ins
                     testPluginsDir().getChildFile ("VibeTestSynth.vst3"));
     CHECK (scanned.at ("plugins")[0].at ("name") == "VibeTestGain"); // sorted by name
 
-    // plugins.list: the built-in synth first, then the scanned plugins by name; no project is needed.
+    // plugins.list: the built-in devices first (the synth, then the built-in effects, T-046), then the scanned
+    // plugins by name; no project is needed.
     REQUIRE (dispatcher.context().project() == nullptr);
     const auto plugins = call (dispatcher, "plugins.list").at ("plugins");
-    REQUIRE (plugins.size() == 3);
+    REQUIRE (plugins.size() == builtins() + 2);
     CHECK (plugins[0] == json ({{"id", "synth"},
                                 {"name", "Synth"},
                                 {"vendor", "Vibe DAW"},
                                 {"format", "builtin"},
                                 {"category", "instrument"},
                                 {"builtIn", true}}));
-    CHECK (plugins[1] == scanned.at ("plugins")[0]);
-    CHECK (plugins[2] == scanned.at ("plugins")[1]);
-    CHECK (plugins[1].at ("id") != plugins[2].at ("id"));
+    CHECK (plugins[builtins()] == scanned.at ("plugins")[0]);
+    CHECK (plugins[builtins() + 1] == scanned.at ("plugins")[1]);
+    CHECK (plugins[builtins()].at ("id") != plugins[builtins() + 1].at ("id"));
 
     // Scanning the same folder again changes nothing.
     CHECK (call (dispatcher, "plugins.scan", {{"paths", {pathOf (testPluginsDir())}}}) == scanned);
@@ -161,7 +172,7 @@ TEST_CASE ("T-039 AC2 a crashing plugin is reported in failed; the scan complete
 
     const auto plugins = call (dispatcher, "plugins.list").at ("plugins");
     CHECK (findByName (plugins, "VibeTestCrash").is_null());
-    CHECK (plugins.size() == 3);
+    CHECK (plugins.size() == builtins() + 2);
 
     // This process (the engine) is unaffected and keeps executing commands.
     call (dispatcher, "project.new");
@@ -188,7 +199,7 @@ TEST_CASE ("T-039 AC3 the catalogue survives an engine restart with the same set
         useEngineAsScanner (dispatcher);
         CHECK (call (dispatcher, "plugins.scan", {{"paths", {pathOf (plugins.path())}}}).at ("plugins").size() == 2);
         listed = call (dispatcher, "plugins.list").at ("plugins");
-        REQUIRE (listed.size() == 3);
+        REQUIRE (listed.size() == builtins() + 2);
 
         // Flushed to disk at once (a crash or kill of the engine right after the scan keeps it).
         const auto settingsFile = settings.path().getChildFile ("Settings.xml");
@@ -217,7 +228,7 @@ TEST_CASE ("T-039 plugins.scan without paths scans the remembered folders; resca
     copyTestPlugins (folder.path());
 
     call (dispatcher, "plugins.scan", {{"paths", {pathOf (folder.path())}}});
-    CHECK (call (dispatcher, "plugins.list").at ("plugins").size() == 3);
+    CHECK (call (dispatcher, "plugins.list").at ("plugins").size() == builtins() + 2);
 
     // The gain plugin is uninstalled: a rescan of its folder removes it, other entries stay.
     REQUIRE (folder.file ("VibeTestGain.vst3").deleteRecursively());
@@ -260,7 +271,7 @@ TEST_CASE ("T-039 plugins.scan validates every path before scanning", "[plugins]
     }
 
     // Nothing was scanned or remembered.
-    CHECK (call (dispatcher, "plugins.list").at ("plugins").size() == 1);
+    CHECK (call (dispatcher, "plugins.list").at ("plugins").size() == builtins());
     CHECK (vibe::plugins::searchPaths (testEngine.engine()).empty());
 }
 
@@ -376,7 +387,7 @@ TEST_CASE ("T-039 review 6 a scan without paths drops the entries of remembered 
     copyTestPlugins (folder);
 
     call (dispatcher, "plugins.scan", {{"paths", {pathOf (folder)}}});
-    REQUIRE (call (dispatcher, "plugins.list").at ("plugins").size() == 3);
+    REQUIRE (call (dispatcher, "plugins.list").at ("plugins").size() == builtins() + 2);
 
     REQUIRE (folder.deleteRecursively());
     const auto rescanned = call (dispatcher, "plugins.scan");
@@ -405,7 +416,7 @@ TEST_CASE ("T-039 review 2 a scan stops at its deadline, reports the remaining f
     const auto full = call (dispatcher, "plugins.scan", {{"paths", {pathOf (folder.path())}}});
     CHECK (full.at ("complete") == true);
     CHECK (full.at ("remaining") == json::array());
-    REQUIRE (call (dispatcher, "plugins.list").at ("plugins").size() == 3);
+    REQUIRE (call (dispatcher, "plugins.list").at ("plugins").size() == builtins() + 2);
 
     // Every scanner child now hangs (a shell-script stand-in). Per file 500 ms, the whole call 800 ms: the first
     // file (VibeTestGain) uses its full timeout and fails; the second gets only the time left (or none), so it is
