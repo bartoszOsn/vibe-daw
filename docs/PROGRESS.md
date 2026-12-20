@@ -7,7 +7,7 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 <!-- current-state:start -->
 - Updated: 2026-12-20
 - Phase: M0 done (16/16). M3 started (T-060 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-096 (awaiting Windows CI), T-041, T-049
+- In progress: T-096 (awaiting Windows CI), T-041, T-049, T-097 (flaky Windows shutdown assertion)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
