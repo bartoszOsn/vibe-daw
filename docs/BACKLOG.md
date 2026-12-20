@@ -851,7 +851,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Description of every fixture is ≤ 600 characters (Catch2)
 
 ### T-065: Plugin and preset audition
-- Status: todo
+- Status: in_progress
 - Depends: T-063, T-064, T-042, T-045, T-046
 - Attempts: 0/3
 - Milestone: M3
@@ -985,7 +985,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Enabling the virtual MIDI input updates `midi.listInputs` (Playwright)
 
 ### T-077: Automation commands
-- Status: todo
+- Status: in_progress
 - Depends: T-041, T-047, T-048, T-049
 - Attempts: 0/3
 - Milestone: M4
