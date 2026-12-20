@@ -779,6 +779,18 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A smoke test of the packaged desktop app on Windows CI reports `app.getMcpInfo.mcpServerPath` pointing inside the artifact layout (Actions run URL)
   - [x] AC3: The uploaded Windows artifact contains the bundle at the expected path (Actions artifact listing in the report)
 
+### T-101: Live audible feedback while dragging level controls
+- Status: todo
+- Depends: T-055, T-054, T-056
+- Attempts: 0/3
+- Milestone: M2
+- Description: PM feedback 2026-12-20 (manual test of the Windows build): dragging track volume, clip gain, clip fades (and other drag controls) changes the sound only when the mouse is released; it must change continuously with the cursor while playing. Today every drag sends one command on release (T-055 track mixer ADR, ADR-050 clip gestures, ADR-080 device sliders: "one undo step per gesture"). Keep one undo step per gesture but apply values live: add an engine-side gesture mechanism usable by UI and MCP (e.g. an optional `gesture {id, phase: begin|update|end}` on the affected commands, or begin/update/end commands, where updates apply immediately without new undo steps and `end` leaves exactly one undo step from the gesture start value; an abandoned gesture is closed on timeout/disconnect). Cover every continuous drag control: track volume and pan (header and mixer view), send levels, master volume, return volume/pan, device parameter sliders, clip gain, clip fade in/out. Updates rate-limited in the UI (e.g. ≤ 30/s, latest value wins).
+- Acceptance:
+  - [ ] AC1: While the transport plays, a drag gesture on the track volume slider changes the measured track output level before the mouse is released (Playwright against a real engine reading `mixer.getMeters` or engine state mid-drag)
+  - [ ] AC2: Same for clip gain, clip fade-in, a send level and a device parameter slider: the engine value changes before release (Playwright)
+  - [ ] AC3: Each completed gesture leaves exactly one undo step whose undo restores the value from before the gesture; a gesture abandoned without `end` (client disconnect) is closed and leaves at most one undo step (Catch2)
+  - [ ] AC4: Every continuous drag control in the UI uses the live gesture path; listed in the report with its test (code inspection + tests)
+
 ## M3 — Ears (audio analysis)
 
 ### T-059: Analysis render targets
