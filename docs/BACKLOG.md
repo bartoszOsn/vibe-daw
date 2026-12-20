@@ -513,7 +513,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: A Linux test that tears down an engine while the suspected thread is busy passes 50 runs in a row (Catch2, `--repeat` or loop)
 
 ### T-098: Windows test engine priority and remaining 2 s Tracktion threads
-- Status: todo
+- Status: in_progress
 - Depends: T-097
 - Attempts: 0/3
 - Milestone: M2
@@ -704,7 +704,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A device added via RPC appears in the chain within 500 ms (Playwright)
 
 ### T-054: Device parameter controls UI
-- Status: todo
+- Status: in_progress
 - Depends: T-053, T-042, T-044
 - Attempts: 0/3
 - Milestone: M2
