@@ -158,6 +158,18 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ env.PRESET }}
 
+      # T-038 AC1: the build produces the three test VST3 bundles (tests/plugins/) in their known build paths.
+      - name: Check test VST3 plugin bundles (T-038 AC1)
+        shell: bash
+        run: |
+          status=0
+          for bundle in "build/$PRESET/test-plugins/Debug/VST3/VibeTestSynth.vst3" \
+                        "build/$PRESET/test-plugins/Debug/VST3/VibeTestGain.vst3" \
+                        "build/$PRESET/test-plugins-crash/Debug/VST3/VibeTestCrash.vst3"; do
+            if [ -d "$bundle" ]; then find "$bundle" -type f | sort; else echo "::error::missing $bundle"; status=1; fi
+          done
+          exit $status
+
       # Tests run in parallel (T-018): each test process keeps its temp and settings files in its own
       # folder (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
       - name: Test

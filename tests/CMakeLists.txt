@@ -2,6 +2,9 @@
 
 include(Catch)
 
+# T-038: test VST3 plugins (VibeTestSynth, VibeTestGain, VibeTestCrash); vibe_add_test_plugin_paths().
+add_subdirectory(plugins)
+
 add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
                           unit/OfflineRenderTests.cpp unit/CommandDispatcherTests.cpp
                           unit/GoldenCompareTests.cpp unit/JsonRpcTests.cpp
@@ -115,3 +118,17 @@ set_tests_properties("T-024 read-only RPC connections integration (AC1 AC3)" PRO
 
 # T-091: default audio output (AudioDeviceMode::system, null fallback, transport.get audioOutput).
 target_sources(vibe-tests PRIVATE unit/AudioOutputTests.cpp)
+
+# T-038: the test VST3 plugins, hosted with juce::VST3PluginFormat (VIBE_TEST_PLUGINS_DIR).
+target_sources(vibe-tests PRIVATE unit/TestPluginTests.cpp)
+vibe_add_test_plugin_paths(vibe-tests)
+
+# T-038: VibeTestCrash crashes on instantiation, checked in a child process (JUCE's juce_vst3_helper, which
+# instantiates a bundle's classes) with VibeTestGain as the control.
+if(TARGET juce_vst3_helper)
+  add_test(NAME "T-038 VibeTestCrash crashes on instantiation in a child process"
+           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_crash_plugin.py"
+                   $<TARGET_FILE:juce_vst3_helper> "${PROJECT_BINARY_DIR}/test-plugins/$<CONFIG>/VST3/VibeTestGain.vst3"
+                   "${PROJECT_BINARY_DIR}/test-plugins-crash/$<CONFIG>/VST3/VibeTestCrash.vst3")
+  set_tests_properties("T-038 VibeTestCrash crashes on instantiation in a child process" PROPERTIES TIMEOUT 120)
+endif()

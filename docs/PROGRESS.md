@@ -36,6 +36,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 ## Session log
 Newest first. One entry per session: date, tasks finished, tasks blocked, notable decisions.
 
+- 2026-12-20 — T-038 merged (test VST3 plugins), waiting for Windows CI evidence for AC1 (ADR-017).
 - 2026-12-20 — T-036 done: scripted MCP scenario builds and renders a song through MCP tools only (fixture via VIBE_UPDATE_GOLDENS=1).
 - 2026-12-20 — T-094 done: fades stay in beats across tempo changes (ADR-051).
 - 2026-12-20 — T-025 done: UI-to-MCP parity check (ADR-052), CI run 50558495963.
