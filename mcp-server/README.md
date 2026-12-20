@@ -135,3 +135,7 @@ change, regenerate the fixture and review the diff:
 VIBE_UPDATE_GOLDENS=1 pnpm --filter @vibe-daw/mcp-server exec vitest run test/m1Scenario.integration.test.ts
 git diff mcp-server/test/fixtures/m1-scenario.json
 ```
+
+Real-AI scenarios (Claude Code operating the DAW through this server, plus a checker of the result) and a
+shell bridge to the tools for agents without native MCP (`tests/ai/mcp-call.mjs`) are described in
+[`tests/ai/README.md`](../tests/ai/README.md).

@@ -14,8 +14,8 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "pnpm --filter @vibe-daw/schema codegen && tsc --noEmit -p tsconfig.json",
-    "lint": "eslint . && prettier --check .",
-    "format": "prettier --write .",
+    "lint": "eslint . && prettier --check . \"../tests/ai/**/*.{mjs,mts,md}\"",
+    "format": "prettier --write . \"../tests/ai/**/*.{mjs,mts,md}\"",
     "test": "pnpm --filter @vibe-daw/schema codegen && vitest run"
   },
   "dependencies": {

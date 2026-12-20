@@ -413,15 +413,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Every command in `schema/` with `mcp: true` appears in `tools/list` with a description ≥ 20 characters and an input schema (Vitest)
 
 ### T-037: Real-AI scenario M1 and harness
-- Status: in_progress
+- Status: done
 - Depends: T-036
 - Attempts: 0/3
 - Milestone: M1
 - Description: Harness `tests/ai/run-scenario.sh <name>` starting a headless engine, writing an MCP config and running `claude -p` with a scenario prompt from `tests/ai/<name>.md`, then a checker script asserting project state. Scenario M1: "create a 4-bar loop at 100 BPM: a MIDI track with a synth playing a C–Am–F–G chord progression, one chord per bar, and a bass line on a second track". Not run in CI (needs an AI subscription).
 - Acceptance:
-  - [ ] AC1: Checker asserts tempo 100, ≥ 2 MIDI tracks each with an instrument, chord notes matching C, Am, F, G per bar (pitch classes), bass notes in octave ≤ 3 (tester runs the scenario; transcript excerpt + checker output in report)
-  - [ ] AC2: Checker fails on a hand-made wrong project (e.g. tempo 120) (unit test of the checker, Vitest or pytest)
-  - [ ] AC3: `tests/ai/README.md` documents how to run scenarios locally (file inspection)
+  - [x] AC1: Checker asserts tempo 100, ≥ 2 MIDI tracks each with an instrument, chord notes matching C, Am, F, G per bar (pitch classes), bass notes in octave ≤ 3 (tester runs the scenario; transcript excerpt + checker output in report)
+  - [x] AC2: Checker fails on a hand-made wrong project (e.g. tempo 120) (unit test of the checker, Vitest or pytest)
+  - [x] AC3: `tests/ai/README.md` documents how to run scenarios locally (file inspection)
 
 ### T-089: Offline project render command
 - Status: done
@@ -490,6 +490,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC1: Alt+dragging the loop brace from bar 1 to bar 2 moves a 0–16 loop to 4–20 in `transport.get` (Playwright)
   - [x] AC2: With a track context menu open and an item focused, Space activates the item and `transport.get.playing` stays false (Playwright)
   - [x] AC3: Holding Ctrl+T (key repeat) adds exactly one track (Playwright)
+
+### T-096: Non-ASCII text in shell events on Linux
+- Status: todo
+- Depends: T-034
+- Attempts: 0/3
+- Milestone: M2
+- Description: On Linux (WebKitGTK) JUCE builds a `juce::String` from raw UTF-8 bytes of WebView messages (`juce_WebBrowserComponent_linux.cpp`), so the window title "Untitled — Vibe DAW" (em dash, T-034) hits JUCE debug assertions in `juce_String.cpp`. Make shell events and native-function payloads safe for non-ASCII text on all platforms (e.g. escape non-ASCII as `\uXXXX` in JSON before it crosses the bridge), and convert the injected T-035 bridge script with `CharPointer_UTF8` or reject non-ASCII at build time.
+- Acceptance:
+  - [ ] AC1: `xvfb-run "Vibe DAW" --smoke-test` on Linux debug logs no `juce_String.cpp` assertion and exits 0 (log in report)
+  - [ ] AC2: A window title with non-ASCII characters (e.g. "Piosenka żółw — Vibe DAW") reaches the native window unchanged (Catch2 on the payload decoding helper)
 
 ## M2 — Sound (VST3 hosting, built-ins, mixer)
 
@@ -622,11 +632,12 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Depends: T-047, T-040
 - Attempts: 0/3
 - Milestone: M2
-- Description: The master appears in `project.get` with volume, pan and a device chain; mixer and device commands accept `trackId: "master"`.
+- Description: The master appears in `project.get` with volume, pan and a device chain; mixer and device commands accept `trackId: "master"`. New projects start with master volume 0 dB (Tracktion's default `Edit::Options::defaultMasterVolumedB` is -3 dB, which made every render 3 dB low; found in the T-047 review); saved projects keep their stored master volume. Correct the comments that attribute the -3 dB to the pan law (tests/goldens/README.md, tests/unit/AudioImportTests.cpp, tests/unit/AudioClipPropertiesTests.cpp) and update affected goldens.
 - Acceptance:
   - [ ] AC1: Master volume -6 dB lowers the full-mix peak by 6.0 ± 0.1 dB (Catch2 on render)
   - [ ] AC2: `VibeTestGain` on the master at -12 dB lowers the render by 12.0 ± 0.1 dB (Catch2 on render)
   - [ ] AC3: Master changes are undoable; the master cannot be deleted or moved (`invalid_params`) (Catch2)
+  - [ ] AC4: In a new project, a 0 dBFS sine on a track at 0 dB, pan 0 renders at 0.0 ± 0.1 dBFS peak, and `project.get` reports master volume 0 dB (Catch2 on render)
 
 ### T-050: Level metering
 - Status: todo
