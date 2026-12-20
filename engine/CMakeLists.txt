@@ -74,6 +74,8 @@ target_sources(vibe_engine_lib PRIVATE model/PluginEditors.cpp commands/PluginEd
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
 # T-061: spectral band analysis (average spectrum, band energies, centroid, rolloff).
 target_sources(vibe_engine_lib PRIVATE analysis/SpectrumStats.cpp)
+# T-059: analysis render targets (a track, a set of tracks or the master into memory, on a copy of the Edit).
+target_sources(vibe_engine_lib PRIVATE analysis/AnalysisRender.cpp)
 
 target_include_directories(
   vibe_engine_lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

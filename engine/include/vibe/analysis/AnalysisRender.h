@@ -1,0 +1,121 @@
+#pragma once
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_core/juce_core.h>
+
+#include <string>
+#include <vector>
+
+namespace vibe::model
+{
+class Project;
+}
+
+namespace vibe::analysis
+{
+/**
+    What an analysis render ("ears", T-059) renders.
+
+    - tracks: the given arrangement tracks (one or more ids from project.get), summed. Each track contributes its
+      clips, its devices and its fader (volume and pan, ADR-057); its sends, the return tracks, the other tracks and
+      the master chain (master devices, master volume and pan) are left out. Mute and solo states in the project
+      are ignored, including the rendered tracks' own mute: the result is what the tracks themselves sound like,
+      whatever is soloed or muted for listening. A return track can be listed; without its senders it has no
+      input, so it renders silence.
+    - master: the full mix as playback would produce it: every track with its sends, the returns, the master
+      chain, and the project's mute and solo states (a soloed track silences the others, as in playback).
+*/
+struct AnalysisTarget
+{
+    enum class Kind
+    {
+        tracks,
+        master
+    };
+
+    Kind kind = Kind::master;
+    std::vector<std::string> trackIds; ///< Kind::tracks only; duplicates are ignored.
+
+    [[nodiscard]] static AnalysisTarget master() { return {}; }
+    [[nodiscard]] static AnalysisTarget tracks (std::vector<std::string> ids)
+    {
+        return {Kind::tracks, std::move (ids)};
+    }
+};
+
+/** Limits of renderForAnalysis() arguments (outside them it returns invalidArgument / invalidRange). */
+inline constexpr double minAnalysisSampleRate = 8000.0;
+inline constexpr double maxAnalysisSampleRate = 384000.0;
+inline constexpr int minAnalysisBlockSize = 16;
+inline constexpr int maxAnalysisBlockSize = 8192;
+/** Defensive upper bound on the range length (seconds of song time). The whole render is held in memory (about
+    0.7 GB for 30 minutes at 48 kHz), so callers facing clients (analysis.analyze, T-063) must cap the range to a
+    much smaller length themselves; this bound only protects the engine from absurd requests. */
+inline constexpr double maxAnalysisRangeSeconds = 30.0 * 60.0;
+
+/** Settings of an analysis render. */
+struct AnalysisRenderOptions
+{
+    /** Sample rate in Hz (minAnalysisSampleRate..maxAnalysisSampleRate). */
+    double sampleRate = 48000.0;
+
+    /** Processing block size in samples (minAnalysisBlockSize..maxAnalysisBlockSize; does not change the
+        result). */
+    int blockSize = 512;
+
+    /** If set, the render is also kept as a 32-bit float stereo WAV at this path (replaced if it exists). If not
+        set, a uniquely named temporary WAV is written into scratchFolder and deleted before returning. */
+    juce::File keepWavAt;
+
+    /** Folder for the temporary WAV when keepWavAt is not set; default: the system temp folder. */
+    juce::File scratchFolder;
+};
+
+/** Why an analysis render failed. */
+enum class AnalysisRenderError
+{
+    none,
+    invalidTarget,   ///< Empty track list, an unknown track id, or "master" given as a track id.
+    invalidRange,    ///< Not finite, negative start, end <= start, shorter than one sample or longer than
+                     ///< maxAnalysisRangeSeconds.
+    invalidArgument, ///< Unsupported render settings (sample rate or block size out of range).
+    renderFailed     ///< The offline render itself failed (I/O, Tracktion).
+};
+
+/** Outcome of renderForAnalysis(). No exceptions: check ok() / error. */
+struct AnalysisRenderResult
+{
+    AnalysisRenderError error = AnalysisRenderError::none;
+    std::string message;            ///< Human-readable reason when the render failed.
+    juce::AudioBuffer<float> audio; ///< Stereo, exactly round(range seconds * sampleRate) samples per channel.
+    double sampleRate = 0.0;
+    juce::File wavFile; ///< options.keepWavAt when it was set, else invalid (the temporary file is gone).
+
+    [[nodiscard]] bool ok() const noexcept { return error == AnalysisRenderError::none; }
+};
+
+/**
+    Renders the beat range [startBeat, endBeat) of `target` offline into memory (T-059; consumed by analysis.analyze,
+    T-063). Internal engine API, not a command.
+
+    The render runs on a temporary copy of the project's Edit (built from a copy of its state reduced to the target,
+    with the current state chunk of every hosted plugin that remains in the copy written into it), so the project
+    itself, its undo history, its dirty flag and a running live playback are not touched; hosted plugins left out of
+    a track render (other tracks, the master chain) are not even asked for their state. Each call instantiates the
+    copied plugins again (VST3 instances too).
+
+    Time: the render starts cold at startBeat like playback started there (nothing from before the range, e.g. a
+    reverb or release tail of earlier notes, is heard; notes already held at startBeat are started by Tracktion as
+    on a playback start) and stops hard at endBeat (notes held past it are cut, no release tail is added). Callers
+    who need tails or context widen the range themselves.
+
+    The whole render is held in memory (stereo float) and written to a WAV first: callers must cap the range length
+    (T-063, analysis.analyze); ranges longer than maxAnalysisRangeSeconds are refused as invalidRange.
+
+    Message thread only. Blocks while running a nested message loop (as renderToWav); the command layer must not
+    run other commands on this project meanwhile (ADR-012).
+*/
+[[nodiscard]] AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisTarget& target,
+                                                      double startBeat, double endBeat,
+                                                      const AnalysisRenderOptions& options = {});
+} // namespace vibe::analysis

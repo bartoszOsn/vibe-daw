@@ -72,7 +72,7 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
     params.blockSizeForAudio = options.blockSize;
     params.time = range;
     params.usePlugins = true;
-    params.useMasterPlugins = true;
+    params.useMasterPlugins = options.useMasterPlugins;
     params.realTimeRender = false;
     params.ditheringEnabled = false;
     params.checkNodesForAudio = false; // an empty Edit renders silence instead of failing

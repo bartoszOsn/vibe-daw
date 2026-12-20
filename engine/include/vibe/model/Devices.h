@@ -12,6 +12,8 @@
 
 namespace vibe::model
 {
+// The device table below is wider than the column limit.
+// clang-format off
 /**
     Device chain helpers on a track's tracktion::PluginList (T-017, T-040) or the Edit's master plugin list (the
     master's device chain, T-049, see Master.h).
@@ -36,6 +38,7 @@ namespace vibe::model
     Mutating functions record their changes in the Edit's UndoManager and do not validate their arguments
     (command handlers do). Message thread only.
 */
+// clang-format on
 
 /** A readable parameter id for a built-in device whose Tracktion parameter ids are not readable (T-046: the EQ,
     Tracktion's EqualiserPlugin, has ids like "Low-pass freq"), with the unit Tracktion does not report. */
@@ -122,6 +125,12 @@ void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin);
     commands (the plugin's own UI, preparing for playback), so it is persisted without undo actions. Other plugins
     are left alone. Message thread only. */
 void storePluginStateOutsideUndo (tracktion::Plugin& plugin);
+
+/** For a hosted plugin: writes its current bus layout, program and state chunk into `target` (a PLUGIN ValueTree,
+    e.g. the plugin's node in a copy of the Edit's state) without undo actions, as storePluginStateOutsideUndo writes
+    them into the plugin's own state. Other plugins are left alone (their state lives in their tree). Message thread
+    only. */
+void writeCurrentPluginState (tracktion::Plugin& plugin, juce::ValueTree target);
 
 /** Inserts `plugin` into a device chain (a track's or the master's plugin list) so that it becomes device
     `deviceIndex` (0..device count; the count = after the last device, before the track's sends and fader,

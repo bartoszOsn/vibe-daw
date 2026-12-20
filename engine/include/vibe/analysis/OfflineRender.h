@@ -24,6 +24,10 @@ struct RenderOptions
 
     /** Processing block size in samples (does not change the result length). */
     int blockSize = 512;
+
+    /** Include the master chain (master devices, master volume and pan). False renders the plain sum of the
+        tracks (analysis renders of single tracks, T-059). */
+    bool useMasterPlugins = true;
 };
 
 /** Outcome of an offline render. No exceptions: check ok / error. */

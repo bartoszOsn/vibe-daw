@@ -246,24 +246,59 @@ tracktion::Plugin::Ptr createVst3Device (tracktion::Edit& edit, const juce::Plug
     return plugin;
 }
 
-void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin)
+namespace
+{
+/** The hosted plugin instance of `plugin`, or nullptr if it is not a (loaded) tracktion::ExternalPlugin. */
+juce::AudioPluginInstance* hostedInstanceOf (tracktion::Plugin& plugin)
 {
     auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
-    if (external == nullptr)
-        return;
-    auto* instance = external->getAudioPluginInstance();
-    if (instance == nullptr)
-        return;
+    return external != nullptr ? external->getAudioPluginInstance() : nullptr;
+}
 
+void writeBusLayout (juce::AudioPluginInstance& instance, juce::ValueTree& target)
+{
     // Same value as ExternalPlugin::flushBusesLayoutToValueTree() writes, so that flush records nothing for it.
     // Tracktion's listener on IDs::layout applies the stored layout only if it differs from the plugin's, which
     // it does not here.
-    const auto layout = busesLayoutProperty (instance->getBusesLayout());
+    const auto layout = busesLayoutProperty (instance.getBusesLayout());
     // (Neither call notifies listeners if nothing changes.)
     if (layout.getSize() > 0)
-        external->state.setProperty (tracktion::IDs::layout, layout, nullptr);
+        target.setProperty (tracktion::IDs::layout, layout, nullptr);
     else
-        external->state.removeProperty (tracktion::IDs::layout, nullptr);
+        target.removeProperty (tracktion::IDs::layout, nullptr);
+}
+
+void writeProgramAndChunk (juce::AudioPluginInstance& instance, juce::ValueTree& target)
+{
+    // The properties ExternalPlugin::restorePluginStateFromValueTree() reads, written as
+    // ExternalPlugin::flushPluginStateToValueTree() writes them, but without undo actions.
+    if (instance.getNumPrograms() > 0)
+        target.setProperty (tracktion::IDs::programNum, instance.getCurrentProgram(), nullptr);
+
+    juce::MemoryBlock chunk;
+    instance.suspendProcessing (true);
+    instance.getStateInformation (chunk);
+    instance.suspendProcessing (false);
+    if (chunk.getSize() > 0)
+        target.setProperty (tracktion::IDs::state, chunk.toBase64Encoding(), nullptr);
+    else
+        target.removeProperty (tracktion::IDs::state, nullptr);
+}
+} // namespace
+
+void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin)
+{
+    if (auto* instance = hostedInstanceOf (plugin))
+        writeBusLayout (*instance, plugin.state);
+}
+
+void writeCurrentPluginState (tracktion::Plugin& plugin, juce::ValueTree target)
+{
+    if (auto* instance = hostedInstanceOf (plugin))
+    {
+        writeBusLayout (*instance, target);
+        writeProgramAndChunk (*instance, target);
+    }
 }
 
 void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
@@ -310,28 +345,7 @@ void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& p
 
 void storePluginStateOutsideUndo (tracktion::Plugin& plugin)
 {
-    storeBusLayoutOutsideUndo (plugin);
-
-    auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
-    if (external == nullptr)
-        return;
-    auto* instance = external->getAudioPluginInstance();
-    if (instance == nullptr)
-        return;
-
-    // The properties ExternalPlugin::restorePluginStateFromValueTree() reads, written as
-    // ExternalPlugin::flushPluginStateToValueTree() writes them, but without undo actions.
-    if (instance->getNumPrograms() > 0)
-        external->state.setProperty (tracktion::IDs::programNum, instance->getCurrentProgram(), nullptr);
-
-    juce::MemoryBlock chunk;
-    instance->suspendProcessing (true);
-    instance->getStateInformation (chunk);
-    instance->suspendProcessing (false);
-    if (chunk.getSize() > 0)
-        external->state.setProperty (tracktion::IDs::state, chunk.toBase64Encoding(), nullptr);
-    else
-        external->state.removeProperty (tracktion::IDs::state, nullptr);
+    writeCurrentPluginState (plugin, plugin.state);
 }
 
 void removeDevice (tracktion::Plugin& plugin)

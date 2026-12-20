@@ -176,6 +176,8 @@ target_sources(vibe-tests PRIVATE unit/BuiltinEffectsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/SamplerTests.cpp)
 # T-044: plugin editor windows (device.openEditor / device.closeEditor) with a test editor host.
 target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
+# T-059: analysis render targets (a track, a set of tracks, the master) on a copy of the Edit.
+target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

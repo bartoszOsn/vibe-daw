@@ -782,16 +782,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ## M3 — Ears (audio analysis)
 
 ### T-059: Analysis render targets
-- Status: in_progress
+- Status: done
 - Depends: T-006, T-048, T-049
 - Attempts: 0/3
 - Milestone: M3
 - Description: Internal analysis API rendering a time range (beats) of: one track (its clips, devices and fader, excluding sends and the master chain), a set of tracks (sum of those), or the master (full mix with returns and master chain) into an in-memory buffer or temp WAV. Does not change project state or undo history.
 - Acceptance:
-  - [ ] AC1: Two tracks with different notes: rendering track A alone matches the golden of A even when B is soloed in the project (golden test)
-  - [ ] AC2: Rendering the set {A, B} equals the sample-wise sum of A and B within 1e-5 (Catch2)
-  - [ ] AC3: Rendering the master with a `VibeTestGain` at -6 dB on the master is 6 dB below the set {A, B} (Catch2)
-  - [ ] AC4: `project.get` and the undo history are unchanged after any analysis render (Catch2)
+  - [x] AC1: Two tracks with different notes: rendering track A alone matches the golden of A even when B is soloed in the project (golden test)
+  - [x] AC2: Rendering the set {A, B} equals the sample-wise sum of A and B within 1e-5 (Catch2)
+  - [x] AC3: Rendering the master with a `VibeTestGain` at -6 dB on the master is 6 dB below the set {A, B} (Catch2)
+  - [x] AC4: `project.get` and the undo history are unchanged after any analysis render (Catch2)
 
 ### T-060: Loudness and level statistics
 - Status: done
