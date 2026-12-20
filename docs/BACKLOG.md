@@ -817,15 +817,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Spectral centroid of a 1 kHz sine is 1000 ± 20 Hz (Catch2)
 
 ### T-062: Spectrogram PNG
-- Status: in_progress
+- Status: done
 - Depends: T-002
 - Attempts: 0/3
 - Milestone: M3
 - Description: STFT spectrogram rendered to PNG (default 1024×512) with a log-frequency axis (20 Hz–20 kHz), dB color map, time and frequency labels; works headless (software rendering, no display).
 - Acceptance:
-  - [ ] AC1: For a 2 s log sweep 100 Hz→10 kHz, the brightest row in each column follows the expected frequency (±1/6 octave) (Catch2 on decoded PNG pixels)
-  - [ ] AC2: Output is deterministic: two runs produce byte-identical PNGs on the same platform (Catch2)
-  - [ ] AC3: Generated on Linux CI without a display (CI log) and the sample image is attached to the report (reviewer check)
+  - [x] AC1: For a 2 s log sweep 100 Hz→10 kHz, the brightest row in each column follows the expected frequency (±1/6 octave) (Catch2 on decoded PNG pixels)
+  - [x] AC2: Output is deterministic: two runs produce byte-identical PNGs on the same platform (Catch2)
+  - [x] AC3: Generated on Linux CI without a display (CI log) and the sample image is attached to the report (reviewer check)
 
 ### T-063: `analysis.analyze` command
 - Status: todo
