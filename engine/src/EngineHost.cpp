@@ -54,6 +54,11 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
         return defaults;
     }
 
+    // T-077: automation follows the exact curve (Tracktion's "hi-res" AutomationIterator, which evaluates the
+    // segment at the requested time). The default pre-samples the curve every 10 ms and skips steps smaller than
+    // 1/256 of the parameter's range (0.4 dB of a volume fader), which is too coarse for volume automation.
+    bool interpolateAutomation() override { return false; }
+
     // The master's device chain (T-049) may hold as many plugins as a track's (devices + fader; Tracktion's
     // default master limit is 4).
     tracktion::EditLimits getEditLimits() override

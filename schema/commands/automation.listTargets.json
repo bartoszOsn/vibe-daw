@@ -1,0 +1,30 @@
+{
+  "name": "automation.listTargets",
+  "description": "List what can be automated on a track or on the master (trackId \"master\"): its volume and pan, each send level (MIDI and audio tracks) and every automatable parameter of each device in its chain (as device.listParameters), with the target ids, value units and ranges to use with automation.setPoints, and how many points each target has. Fails with track_not_found for an unknown trackId.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get), or \"master\".",
+        "type": "string"
+      }
+    },
+    "required": ["trackId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "targets": {
+        "description": "volume, pan, then the sends in the track's send order, then the device parameters in chain and parameter order.",
+        "type": "array",
+        "items": { "$ref": "../types/AutomationTarget.json" }
+      }
+    },
+    "required": ["targets"],
+    "additionalProperties": false
+  }
+}

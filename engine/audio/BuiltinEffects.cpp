@@ -1,5 +1,7 @@
 #include "vibe/audio/BuiltinEffects.h"
 
+#include "vibe/audio/AutomationState.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -176,8 +178,7 @@ void BuiltinEffectPlugin::valueTreePropertyChanged (juce::ValueTree& tree, const
         {
             if (properties[i] == property)
             {
-                values[i]->forceUpdateOfCachedValue();
-                parameters[i]->updateFromAttachedValue();
+                storedValueChanged (*parameters[i], *values[i]); // T-077
             }
         }
     }
@@ -190,8 +191,16 @@ void BuiltinEffectPlugin::restorePluginStateFromValueTree (const juce::ValueTree
     for (std::size_t i = 0; i < specs.size(); ++i)
     {
         *values[i] = static_cast<float> (source.getProperty (properties[i], specs[i].defaultValue));
-        parameters[i]->updateFromAttachedValue();
+        applyStoredValue (*parameters[i], values[i]->get());
     }
+}
+
+juce::CachedValue<float>* BuiltinEffectPlugin::storedValueOf (const tracktion::AutomatableParameter& parameter)
+{
+    for (std::size_t i = 0; i < parameters.size(); ++i)
+        if (parameters[i].get() == &parameter)
+            return values[i].get();
+    return nullptr;
 }
 
 //==============================================================================
@@ -244,10 +253,17 @@ void BuiltinEqPlugin::StateListener::valueTreePropertyChanged (juce::ValueTree& 
     {
         if (cached->getPropertyID() == property)
         {
-            cached->forceUpdateOfCachedValue();
-            parameter->updateFromAttachedValue(); // no-op if the parameter already has this value
+            storedValueChanged (*parameter, *cached); // T-077
         }
     }
+}
+
+juce::CachedValue<float>* BuiltinEqPlugin::storedValueOf (const tracktion::AutomatableParameter& parameter)
+{
+    for (auto [cached, candidate] : pairs())
+        if (candidate == &parameter)
+            return cached;
+    return nullptr;
 }
 
 //==============================================================================

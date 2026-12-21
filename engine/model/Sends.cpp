@@ -1,5 +1,6 @@
 #include "vibe/model/Sends.h"
 
+#include "vibe/audio/AutomationState.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Tracks.h"
@@ -160,9 +161,9 @@ void setSendLevelDb (tracktion::AuxSendPlugin& send, float levelDb)
 {
     const auto position = tracktion::decibelsToVolumeFaderPosition (clampLevel (levelDb));
     // Written on the state (with undo); SendLevelSync updates the parameter. AuxSendPlugin::setGainDb() would write
-    // through the parameter, without undo.
+    // through the parameter, without undo. T-077: setStoredValue keeps an automated parameter's explicit value.
     if (!juce::exactlyEqual (send.gainLevel.get(), position))
-        send.state.setProperty (tracktion::IDs::auxSendSliderPos, position, &send.edit.getUndoManager());
+        audio::setStoredValue (*send.gain, send.gainLevel, position, &send.edit.getUndoManager());
 }
 
 void removeSend (tracktion::AuxSendPlugin& send)
@@ -198,12 +199,9 @@ void SendLevelSync::valueTreePropertyChanged (juce::ValueTree& tree, const juce:
         return;
 
     // Tracktion's attached parameter does not take stored values over by itself (they could come from automation
-    // or modifiers, which sends do not use in Vibe).
+    // or modifiers). T-077: values written back by automation are put back (AutomationState.h).
     if (auto plugin = edit.getPluginCache().getPluginFor (tree))
         if (auto* send = dynamic_cast<tracktion::AuxSendPlugin*> (plugin.get()))
-        {
-            send->gainLevel.forceUpdateOfCachedValue(); // whichever listener runs first
-            send->gain->updateFromAttachedValue();
-        }
+            audio::storedValueChanged (*send->gain, send->gainLevel);
 }
 } // namespace vibe::model

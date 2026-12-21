@@ -1,0 +1,44 @@
+{
+  "name": "automation.removePoints",
+  "description": "Remove the automation points of one target of a track or of the master (trackId \"master\") from `start` to `end` (beats, both inclusive); without start and end all points, which removes the target's automation (it then keeps its own value). Removing nothing changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId and with invalid_params for a target that is not in automation.listTargets of the track (data.path \"params.target\") or start > end. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get), or \"master\".",
+        "type": "string"
+      },
+      "target": {
+        "description": "Target id from automation.listTargets.",
+        "type": "string",
+        "examples": ["volume"]
+      },
+      "start": {
+        "description": "Start of the range in beats (inclusive). Default: the song start.",
+        "type": "number",
+        "minimum": 0
+      },
+      "end": {
+        "description": "End of the range in beats (inclusive). Default: after the last point.",
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "required": ["trackId", "target"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "lane": {
+        "$ref": "../types/AutomationLane.json",
+        "description": "The target's automation after the change."
+      }
+    },
+    "required": ["lane"],
+    "additionalProperties": false
+  }
+}

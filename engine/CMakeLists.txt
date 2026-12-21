@@ -48,7 +48,7 @@ target_sources(vibe_engine_lib PRIVATE model/AudioFiles.cpp commands/AudioClipCo
 # T-022: audio clip properties (gain, fades, offset) and audio clip duplicate/split.
 target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
 # T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
-target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp model/Mixer.cpp commands/MixerCommands.cpp)
+target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).
 target_sources(vibe_engine_lib PRIVATE model/Master.cpp)
 # T-048: return tracks and sends (send.add, send.setLevel, send.remove).
@@ -69,6 +69,9 @@ target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cp
 target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)
 # T-044: plugin editor windows (device.openEditor/closeEditor; the windows themselves are made by the desktop app).
 target_sources(vibe_engine_lib PRIVATE model/PluginEditors.cpp commands/PluginEditorCommands.cpp)
+
+# T-077: automation (Tracktion automation curves on volume, pan, send levels and device parameters).
+target_sources(vibe_engine_lib PRIVATE model/Automation.cpp commands/AutomationCommands.cpp)
 
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)

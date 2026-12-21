@@ -1,5 +1,7 @@
 #include "vibe/audio/BuiltinSynth.h"
 
+#include "vibe/audio/AutomationState.h"
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -94,8 +96,7 @@ void BuiltinSynthPlugin::valueTreePropertyChanged (juce::ValueTree& tree, const 
     // reads) up to date. Setting the parameter writes the same value back, which records nothing.
     if (tree == state && property == levelDbProperty())
     {
-        levelDb.forceUpdateOfCachedValue();
-        levelParam->updateFromAttachedValue();
+        storedValueChanged (*levelParam, levelDb); // T-077
     }
     tracktion::Plugin::valueTreePropertyChanged (tree, property);
 }
@@ -105,7 +106,7 @@ void BuiltinSynthPlugin::restorePluginStateFromValueTree (const juce::ValueTree&
     // Explicit 0 dB default: copyPropertiesToCachedValues would resetToDefault() a missing property, removing it
     // from the state, but the property must always exist (see the constructor).
     levelDb = static_cast<float> (source.getProperty (levelDbProperty(), 0.0f));
-    levelParam->updateFromAttachedValue();
+    applyStoredValue (*levelParam, levelDb.get());
 }
 
 void BuiltinSynthPlugin::initialise (const tracktion::PluginInitialisationInfo& info)

@@ -45,6 +45,11 @@
       "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send).",
       "type": "array",
       "items": { "$ref": "Send.json" }
+    },
+    "automation": {
+      "description": "The track's automated targets (automation.setPoints), in automation.listTargets order: volume, pan, sends, then device parameters in chain order. Empty if nothing is automated.",
+      "type": "array",
+      "items": { "$ref": "AutomationSummary.json" }
     }
   },
   "required": [
@@ -57,7 +62,8 @@
     "pan",
     "muted",
     "soloed",
-    "sends"
+    "sends",
+    "automation"
   ],
   "additionalProperties": false
 }

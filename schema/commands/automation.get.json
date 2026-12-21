@@ -1,0 +1,31 @@
+{
+  "name": "automation.get",
+  "description": "Return the automation points of one target of a track or of the master (trackId \"master\"). A target without automation returns no points. Fails with track_not_found for an unknown trackId and with invalid_params (data.path \"params.target\") for a target that is not in automation.listTargets of the track.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get), or \"master\".",
+        "type": "string"
+      },
+      "target": {
+        "description": "Target id from automation.listTargets, e.g. \"volume\", \"pan\", \"send:<returnTrackId>\" or \"device:<deviceId>:<parameterId>\".",
+        "type": "string",
+        "examples": ["volume", "device:1043:level"]
+      }
+    },
+    "required": ["trackId", "target"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "lane": { "$ref": "../types/AutomationLane.json" }
+    },
+    "required": ["lane"],
+    "additionalProperties": false
+  }
+}

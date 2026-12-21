@@ -414,6 +414,27 @@ std::vector<UndoCase> undoCases()
              setup.push_back ({"send.add", {{"trackId", "$track1"}, {"returnTrackId", "$track2"}}});
              return setup;
          }()},
+        // T-077: automation (track volume, master pan which first adds the master's pan fader, a send level).
+        {"automation.setPoints",
+         {{"trackId", "$track0"},
+          {"target", "volume"},
+          {"points", {{{"beat", 0}, {"value", -100}}, {{"beat", 4}, {"value", 0}, {"curve", 0.5}}}}},
+         audioClipSetup()},
+        {"automation.setPoints",
+         {{"trackId", "master"}, {"target", "pan"}, {"points", {{{"beat", 2}, {"value", -0.5}}}}},
+         {}},
+        {"automation.removePoints",
+         {{"trackId", "$track0"}, {"target", "pan"}, {"start", 1}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"automation.setPoints",
+           {{"trackId", "$track0"},
+            {"target", "pan"},
+            {"points", {{{"beat", 0}, {"value", -1}}, {{"beat", 2}, {"value", 1}}}}}}}},
+        {"automation.setEnabled",
+         {{"trackId", "$track0"}, {"target", "volume"}, {"enabled", false}},
+         {{"track.create", {{"kind", "audio"}}},
+          {"automation.setPoints",
+           {{"trackId", "$track0"}, {"target", "volume"}, {"points", {{{"beat", 1}, {"value", -6}}}}}}}},
         // T-028: several commands as one undo step.
         {"edit.batch",
          json{{"commands",
@@ -502,11 +523,12 @@ TEST_CASE ("T-005 AC2 project.new then project.get returns an empty project at 1
 
     const auto expected = json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
             "loop":{"enabled":false,"start":0.0,"length":16.0},"tracks":[],
-            "master":{"id":"master","devices":[],"volumeDb":0.0,"pan":0.0},"dirty":false})"); // T-049 master
+            "master":{"id":"master","devices":[],"volumeDb":0.0,"pan":0.0,"automation":[]},"dirty":false})"); // T-049
     CHECK (project == expected);
-    CHECK (project.dump() == R"({"dirty":false,"loop":{"enabled":false,"length":16.0,"start":0.0},)"
-                             R"("master":{"devices":[],"id":"master","pan":0.0,"volumeDb":0.0},"tempoBpm":120.0,)"
-                             R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
+    CHECK (project.dump() ==
+           R"({"dirty":false,"loop":{"enabled":false,"length":16.0,"start":0.0},)"
+           R"("master":{"automation":[],"devices":[],"id":"master","pan":0.0,"volumeDb":0.0},"tempoBpm":120.0,)"
+           R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
     CHECK (created.at ("project") == project);
 
     // The typed result parses back into the schema type.

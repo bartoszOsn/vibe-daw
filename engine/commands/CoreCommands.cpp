@@ -1,6 +1,8 @@
 #include "CoreCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Automation.h"
+#include "vibe/model/Project.h"
 
 #include <bit>
 #include <cstdint>
@@ -67,6 +69,8 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
         project.edit().redo();
         project.savePoint().redone();
     }
+    // T-077: automation curves changed by the undo/redo play (and render) at once, not after Tracktion's timer.
+    model::refreshAutomation (project.edit());
 
     result.applied = true;
     if (description.isNotEmpty())

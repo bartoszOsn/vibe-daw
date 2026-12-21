@@ -205,6 +205,8 @@ target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 # T-065: analysis.audition (a plugin or preset alone in a temporary edit; reference phrase and signal).
 target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
+# T-077: automation commands (volume/pan/send/device parameter curves, renders, golden, undo, save/open).
+target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

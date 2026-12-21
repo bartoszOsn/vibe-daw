@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/audio/AutomationState.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <array>
@@ -58,7 +60,7 @@ struct EffectParameterSpec
 };
 
 /** Base of the built-in effects: parameters from a spec table (see above). */
-class BuiltinEffectPlugin : public tracktion::Plugin
+class BuiltinEffectPlugin : public tracktion::Plugin, public StoredParameterValues
 {
 public:
     BuiltinEffectPlugin (tracktion::PluginCreationInfo info, std::span<const EffectParameterSpec> specs);
@@ -87,6 +89,9 @@ public:
 
     void restorePluginStateFromValueTree (const juce::ValueTree& source) override;
 
+    /** T-077: the state value each parameter is attached to (AutomationState.h). */
+    [[nodiscard]] juce::CachedValue<float>* storedValueOf (const tracktion::AutomatableParameter& parameter) override;
+
 protected:
     /** The display name (plugins.list and project.get name); set by the subclass constructor. */
     juce::String displayName;
@@ -107,7 +112,7 @@ private:
     +6 dB low shelf). Every state property exists from creation (written without undo). Parameter ids are mapped
     to readable ids in model::builtinDeviceTypes() (Tracktion's own ids are e.g. "Low-pass freq").
 */
-class BuiltinEqPlugin final : public tracktion::EqualiserPlugin
+class BuiltinEqPlugin final : public tracktion::EqualiserPlugin, public StoredParameterValues
 {
 public:
     explicit BuiltinEqPlugin (tracktion::PluginCreationInfo info);
@@ -121,6 +126,9 @@ public:
     juce::String getPluginType() override { return xmlTypeName; }
     juce::String getShortName (int) override { return getPluginName(); }
     juce::String getSelectableDescription() override { return getPluginName(); }
+
+    /** T-077: the state value each parameter is attached to (AutomationState.h). */
+    [[nodiscard]] juce::CachedValue<float>* storedValueOf (const tracktion::AutomatableParameter& parameter) override;
 
 private:
     /** Brings a parameter up to date when undo/redo changes its state property (Tracktion's parameter only

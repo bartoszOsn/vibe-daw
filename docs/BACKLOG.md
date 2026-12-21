@@ -997,15 +997,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Enabling the virtual MIDI input updates `midi.listInputs` (Playwright)
 
 ### T-077: Automation commands
-- Status: in_progress
+- Status: done
 - Depends: T-041, T-047, T-048, T-049
 - Attempts: 0/3
 - Milestone: M4
 - Description: Commands `automation.listTargets {trackId}` (volume, pan, send levels, device parameters), `automation.setPoints {trackId, target, points [{beat, value, curve}]}` (replaces points in the given range), `automation.removePoints`, `automation.get`, `automation.setEnabled` (Ableton "re-enable automation"). Undoable. Automation appears in `project.get` per track.
 - Acceptance:
-  - [ ] AC1: Volume automation from -inf to 0 dB over one bar renders levels within ±0.5 dB of the expected curve at 4 checkpoints (Catch2 on render)
-  - [ ] AC2: Automating `VibeTestGain.gainDb` changes the render as expected (golden test)
-  - [ ] AC3: Each command is undoable; automation survives save/open (Catch2)
+  - [x] AC1: Volume automation from -inf to 0 dB over one bar renders levels within ±0.5 dB of the expected curve at 4 checkpoints (Catch2 on render)
+  - [x] AC2: Automating `VibeTestGain.gainDb` changes the render as expected (golden test)
+  - [x] AC3: Each command is undoable; automation survives save/open (Catch2)
 
 ### T-078: Automation UI
 - Status: todo

@@ -1,6 +1,8 @@
 #include "vibe/model/Master.h"
 
+#include "vibe/audio/AutomationState.h"
 #include "vibe/audio/TrackFader.h"
+#include "vibe/model/Automation.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
 
@@ -58,7 +60,8 @@ void setMasterVolumeDb (tracktion::Edit& edit, float volumeDb)
     if (juce::exactlyEqual (plugin.volume.get(), position))
         return;
     // Written on the state (with undo) instead of through volParam, whose setParameter() writes without undo.
-    plugin.state.setProperty (tracktion::IDs::volume, position, &edit.getUndoManager());
+    // T-077: setStoredValue keeps an automated parameter's explicit value.
+    audio::setStoredValue (*plugin.volParam, plugin.volume, position, &edit.getUndoManager());
 }
 
 void setMasterPan (tracktion::Edit& edit, float pan)
@@ -76,6 +79,7 @@ schema::Master toSchemaMaster (tracktion::Edit& edit)
     result.devices = deviceList (edit.getMasterPluginList());
     result.volumeDb = roundTo (masterVolumeDb (edit), 1.0e4);
     result.pan = roundTo (masterPan (edit), 1.0e4);
+    result.automation = automationSummary (edit, nullptr);
     return result;
 }
 
@@ -99,11 +103,8 @@ MasterVolumeSync::~MasterVolumeSync()
 void MasterVolumeSync::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
 {
     // Tracktion's attached parameter does not take stored values over by itself (they could come from automation
-    // or modifiers, which the master volume does not use in Vibe).
+    // or modifiers). T-077: values written back by automation are put back (AutomationState.h).
     if (tree == state && property == tracktion::IDs::volume && plugin != nullptr)
-    {
-        plugin->volume.forceUpdateOfCachedValue(); // whichever listener runs first
-        plugin->volParam->updateFromAttachedValue();
-    }
+        audio::storedValueChanged (*plugin->volParam, plugin->volume);
 }
 } // namespace vibe::model

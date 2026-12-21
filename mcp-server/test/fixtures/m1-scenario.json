@@ -2,13 +2,14 @@
   "project": {
     "dirty": false,
     "loop": { "enabled": true, "length": 8, "start": 0 },
-    "master": { "devices": [], "id": "master", "pan": 0, "volumeDb": 0 },
+    "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": 0 },
     "name": "demo",
     "path": "<projectDir>/demo.vibe",
     "tempoBpm": 96,
     "timeSignature": { "denominator": 4, "numerator": 4 },
     "tracks": [
       {
+        "automation": [],
         "clips": [
           {
             "color": "#55FF00",
@@ -46,6 +47,7 @@
         "volumeDb": 0
       },
       {
+        "automation": [],
         "clips": [
           {
             "color": "#00FF00",
@@ -71,6 +73,7 @@
         "volumeDb": 0
       },
       {
+        "automation": [],
         "clips": [
           {
             "audioFile": "audio/<sha256:1>.wav",

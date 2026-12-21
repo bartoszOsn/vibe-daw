@@ -37,6 +37,17 @@ struct StereoGain
     the start of an offline render, starts at the target gains. While both gains are exactly 1 and no ramp runs,
     the buffer is not touched (bit-exact pass-through). Channels beyond the first two get the volume gain only.
 
+    Automation (T-077): volume and pan can be automated with Tracktion automation curves on two automatable
+    parameters of the plugin, volumeParameter() (Tracktion fader position 0..1, volumeFaderPositionToDB(): 0 = -inf,
+    1 = +6 dB, the same scale as Tracktion's send and master volume parameters) and panParameter() (-1..1). These
+    parameters only carry the curves: they are not attached to the stored volume and pan, which automation never
+    changes. While a parameter's curve has points and is not bypassed (updateAutomationState()), the audio thread
+    takes that value from the parameter instead of the stored one: from the value Tracktion sets at the start of the
+    block to the curve's value at the end of the block (asked for with updateFromAutomationSources), as a linear gain
+    ramp over the block, so the gain follows the curve within a block without smoothing lag. A block that does not
+    continue where the previous automated block ended (loop wrap, play head jump), or follows a block without
+    automation, ramps from the gains last applied instead, so the gain never jumps.
+
     Metering (T-050): every block the track outputs in live playback is fed, after the fader gains, to meter()
     (post-fader track meter; offline renders are not metered). A muted track's devices are not processed, so its
     meter reads silence.
@@ -95,11 +106,25 @@ public:
     void applyToBuffer (const tracktion::PluginRenderContext& context) override;
     void restorePluginStateFromValueTree (const juce::ValueTree& source) override;
 
+    /** Automation carriers (see the class comment); never null. */
+    [[nodiscard]] tracktion::AutomatableParameter& volumeParameter() const noexcept { return *volumeParam; }
+    [[nodiscard]] tracktion::AutomatableParameter& panParameter() const noexcept { return *panParam; }
+
+    /** Parameter ids of volumeParameter() / panParameter() (their curves are stored under these ids). */
+    static constexpr const char* volumeParameterId = "volume";
+    static constexpr const char* panParameterId = "pan";
+
+    /** Message thread: re-reads whether volume and pan automation is active (a curve with points that is not
+        bypassed) for the audio thread. Call after changing a curve (model::refreshAutomation does). */
+    void updateAutomationState();
+
     /** The post-fader level meter of the track (read it from any thread). */
     [[nodiscard]] const LevelMeter& meter() const noexcept { return levelMeter; }
 
 private:
     void applyGains (const tracktion::PluginRenderContext& context) noexcept;
+    void applyAutomatedGains (const tracktion::PluginRenderContext& context, bool volumeAutomated,
+                              bool panAutomated) noexcept;
 
     void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override;
     void updateTargets() noexcept;
@@ -108,7 +133,15 @@ private:
     juce::CachedValue<float> volumeDb;
     juce::CachedValue<float> pan;
 
+    // Automation carriers (owned by the plugin's parameter list as well).
+    tracktion::AutomatableParameter::Ptr volumeParam;
+    tracktion::AutomatableParameter::Ptr panParam;
+
     // Written on the message thread, read on the audio thread.
+    std::atomic<bool> volumeAutomated{false};
+    std::atomic<bool> panAutomated{false};
+    std::atomic<float> targetVolumeDb{0.0f};
+    std::atomic<float> targetPan{0.0f};
     std::atomic<float> targetLeft{1.0f};
     std::atomic<float> targetRight{1.0f};
     std::atomic<float> targetVolume{1.0f};
@@ -116,6 +149,7 @@ private:
     std::atomic<double> requestedSampleRate{44100.0};
 
     // Audio thread only.
+    double automatedBlockEnd = -1.0; ///< edit time (s) where the last automated block ended; -1: none
     juce::SmoothedValue<float> gainLeft{1.0f};
     juce::SmoothedValue<float> gainRight{1.0f};
     juce::SmoothedValue<float> gainOther{1.0f};

@@ -1,0 +1,25 @@
+{
+  "title": "AutomationSummary",
+  "description": "An automated target of a track or the master, as listed in project.get. Read the points with automation.get {trackId, target}.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "description": "Target id (AutomationTarget.target).",
+      "type": "string"
+    },
+    "enabled": {
+      "description": "False while the automation is switched off (automation.setEnabled).",
+      "type": "boolean"
+    },
+    "pointCount": {
+      "description": "Number of points (at least 1).",
+      "type": "integer"
+    },
+    "pointsHash": {
+      "description": "Hash of the points (16 hex digits); changes whenever a point changes, so clients can cache automation.get results.",
+      "type": "string"
+    }
+  },
+  "required": ["target", "enabled", "pointCount", "pointsHash"],
+  "additionalProperties": false
+}

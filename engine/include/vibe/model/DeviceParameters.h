@@ -50,6 +50,18 @@ namespace vibe::model
 /** The device's reported parameters in the plugin's order. */
 [[nodiscard]] std::vector<schema::DeviceParameter> deviceParameters (tracktion::Plugin& plugin);
 
+/** A reported parameter (as in device.listParameters) and the Tracktion parameter behind it, whose automation curve
+    automates it (T-077). */
+struct AutomatableDeviceParameter
+{
+    std::string id;
+    std::string name;
+    tracktion::AutomatableParameter* parameter = nullptr; ///< never null
+};
+
+/** The device's reported parameters in the plugin's order, without reading their values (cheap). */
+[[nodiscard]] std::vector<AutomatableDeviceParameter> automatableDeviceParameters (tracktion::Plugin& plugin);
+
 /** The reported parameter with this id, or nullopt. */
 [[nodiscard]] std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugin,
                                                                       std::string_view parameterId);
@@ -117,6 +129,9 @@ struct PlainValues
     current value are numbers with the same unit suffix, that suffix is empty or the parameter's label, and the
     ends differ. */
 [[nodiscard]] std::optional<PlainValues> hostedPlainValues (const juce::AudioProcessorParameter& parameter);
+/** The same with the value at `normalized` instead of the parameter's current value. */
+[[nodiscard]] std::optional<PlainValues> hostedPlainValues (const juce::AudioProcessorParameter& parameter,
+                                                            float normalized);
 
 /** The normalized value for a plain value of a hosted parameter, using the parameter's text parser
     (getValueForText). nullopt if the parameter has no plain values or the plugin displays the converted value as

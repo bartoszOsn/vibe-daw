@@ -2,13 +2,14 @@
   "project": {
     "dirty": false,
     "loop": { "enabled": false, "length": 16, "start": 0 },
-    "master": { "devices": [], "id": "master", "pan": 0, "volumeDb": -1.5 },
+    "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": -1.5 },
     "name": "mix",
     "path": "<projectDir>/mix.vibe",
     "tempoBpm": 120,
     "timeSignature": { "denominator": 4, "numerator": 4 },
     "tracks": [
       {
+        "automation": [],
         "clips": [
           {
             "color": "#55FF00",
@@ -37,6 +38,7 @@
         "volumeDb": -2
       },
       {
+        "automation": [],
         "clips": [
           {
             "color": "#00FF00",
@@ -65,6 +67,7 @@
         "volumeDb": 0
       },
       {
+        "automation": [],
         "clips": [
           {
             "color": "#00FF55",
@@ -99,6 +102,7 @@
         "volumeDb": 0
       },
       {
+        "automation": [],
         "clips": [],
         "devices": [
           { "bypassed": false, "id": "<device:7>", "kind": "builtin", "name": "Reverb", "pluginId": "reverb" }

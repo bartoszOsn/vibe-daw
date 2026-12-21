@@ -3,7 +3,14 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { commandRegistry, type DeviceParameter, type DevicePreset, type SamplerSound } from "@vibe-daw/schema";
+import {
+  commandRegistry,
+  type AutomationLane,
+  type AutomationTarget,
+  type DeviceParameter,
+  type DevicePreset,
+  type SamplerSound,
+} from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { toolNameForCommand } from "../src/tools.js";
 import {
@@ -135,6 +142,53 @@ describe("MCP server against a headless engine", () => {
       normalized: set.parameter.normalized,
     })) as { parameter: DeviceParameter };
     expect(renormalized.parameter.value).toBeCloseTo(-6, 4);
+  });
+
+  it("T-077 automation tools list targets, write, read, disable and undo volume automation", async () => {
+    const created = (await call(mcp(), "create_track", { kind: "audio", name: "Automated" })) as { track: Track };
+    const trackId = created.track.id;
+
+    const targets = (await call(mcp(), toolNameForCommand("automation.listTargets"), { trackId })) as {
+      targets: AutomationTarget[];
+    };
+    expect(targets.targets.map((target) => target.target)).toEqual(["volume", "pan"]);
+    expect(targets.targets[0]).toMatchObject({ unit: "dB", minValue: -100, maxValue: 6, pointCount: 0 });
+
+    const points = [
+      { beat: 0, value: -100, curve: 0 },
+      { beat: 4, value: 0, curve: 0 },
+    ];
+    const set = (await call(mcp(), toolNameForCommand("automation.setPoints"), {
+      trackId,
+      target: "volume",
+      points: [
+        { beat: 4, value: 0 },
+        { beat: 0, value: -100 },
+      ],
+    })) as { lane: AutomationLane };
+    expect(set.lane).toEqual({ target: "volume", name: "Volume", unit: "dB", enabled: true, points });
+    expect(await call(mcp(), toolNameForCommand("automation.get"), { trackId, target: "volume" })).toEqual(set);
+
+    const project = (await call(mcp(), "get_project")) as { tracks: (Track & { automation: unknown[] })[] };
+    expect(project.tracks.find((track) => track.id === trackId)?.automation).toEqual([
+      expect.objectContaining({ target: "volume", enabled: true, pointCount: 2 }),
+    ]);
+
+    const disabled = (await call(mcp(), toolNameForCommand("automation.setEnabled"), {
+      trackId,
+      target: "volume",
+      enabled: false,
+    })) as { lane: AutomationLane };
+    expect(disabled.lane.enabled).toBe(false);
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "automation.setEnabled" });
+
+    const removed = (await call(mcp(), toolNameForCommand("automation.removePoints"), {
+      trackId,
+      target: "volume",
+    })) as { lane: AutomationLane };
+    expect(removed.lane.points).toEqual([]);
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "automation.removePoints" });
+    expect(await call(mcp(), toolNameForCommand("automation.get"), { trackId, target: "volume" })).toEqual(set);
   });
 
   it("T-044 AC1 the plugin editor tools fail with not_supported on the headless engine", async () => {

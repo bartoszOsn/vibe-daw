@@ -1,0 +1,21 @@
+{
+  "title": "AutomationPoint",
+  "description": "A breakpoint of an automation curve.",
+  "type": "object",
+  "properties": {
+    "beat": {
+      "description": "Song position in beats (quarter notes), 0 = song start. Reported rounded to 1e-9 beats.",
+      "type": "number"
+    },
+    "value": {
+      "description": "Value at this point in the target's unit (AutomationTarget.unit): dB for volume and send levels, -1..1 for pan, normalized 0..1 for device parameters. Reported rounded to 0.0001 (dB, pan) or 0.000001 (normalized).",
+      "type": "number"
+    },
+    "curve": {
+      "description": "Shape of the segment from this point to the next one, -1..1: 0 = straight line; towards +1 the value changes late (slow start, fast end), towards -1 it changes early (fast start, slow end); beyond +-0.5 the ends of the segment also flatten. Ignored for the last point.",
+      "type": "number"
+    }
+  },
+  "required": ["beat", "value", "curve"],
+  "additionalProperties": false
+}

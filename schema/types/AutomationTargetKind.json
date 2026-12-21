@@ -1,0 +1,6 @@
+{
+  "title": "AutomationTargetKind",
+  "description": "What an automation target controls: \"volume\" (the track's or the master's volume, values in dB), \"pan\" (values -1..1), \"send\" (the level of one send to a return track, values in dB) or \"deviceParameter\" (an automatable parameter of a device in the track's or the master's chain, values normalized 0..1).",
+  "type": "string",
+  "enum": ["volume", "pan", "send", "deviceParameter"]
+}

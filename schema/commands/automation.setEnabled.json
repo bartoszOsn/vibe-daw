@@ -1,0 +1,38 @@
+{
+  "name": "automation.setEnabled",
+  "description": "Switch the automation of one target of a track or of the master (trackId \"master\") off (enabled false: the points are kept, but the target keeps its own value during playback and renders, like overriding automation in Ableton Live) or back on (enabled true, Ableton's \"re-enable automation\"). The state is saved with the project. Setting the current state changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId and with invalid_params for a target that is not in automation.listTargets of the track or has no automation points (data.path \"params.target\"). Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get), or \"master\".",
+        "type": "string"
+      },
+      "target": {
+        "description": "Target id from automation.listTargets.",
+        "type": "string",
+        "examples": ["volume"]
+      },
+      "enabled": {
+        "description": "true = the automation plays; false = it is switched off.",
+        "type": "boolean"
+      }
+    },
+    "required": ["trackId", "target", "enabled"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "lane": {
+        "$ref": "../types/AutomationLane.json",
+        "description": "The target's automation after the change."
+      }
+    },
+    "required": ["lane"],
+    "additionalProperties": false
+  }
+}

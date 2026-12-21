@@ -1,0 +1,28 @@
+{
+  "title": "AutomationPointInput",
+  "description": "A breakpoint to add with automation.setPoints.",
+  "type": "object",
+  "properties": {
+    "beat": {
+      "description": "Song position in beats (quarter notes), 0 = song start, at most 100000.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000,
+      "examples": [0, 4, 15.5]
+    },
+    "value": {
+      "description": "Value in the target's unit (AutomationTarget.unit): dB -100 (= -inf) .. 6 for volume and send levels, -1 .. 1 for pan, 0 .. 1 (normalized) for device parameters. Out of range fails with invalid_params.",
+      "type": "number",
+      "examples": [-100, 0, -0.5, 0.75]
+    },
+    "curve": {
+      "description": "Shape of the segment from this point to the next one, -1..1 (AutomationPoint.curve). Default 0 (straight line).",
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1,
+      "default": 0
+    }
+  },
+  "required": ["beat", "value"],
+  "additionalProperties": false
+}

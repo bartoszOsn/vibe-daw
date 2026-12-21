@@ -1,5 +1,6 @@
 #include "vibe/model/Project.h"
 
+#include "vibe/model/Automation.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/ProjectFile.h"
@@ -68,6 +69,10 @@ void Project::settlePendingChanges()
 
     // T-045: samplers load changed sounds (read their files) from the message loop; load them now. Records nothing.
     loadPendingSamplerSounds (*trackEdit);
+
+    // T-077: Tracktion rebuilds automation streams from a timer after a curve changes (e.g. a tempo change remaps
+    // points); build them now, so playback and renders follow the command at once. Records nothing.
+    refreshAutomation (*trackEdit);
 }
 
 Project::PluginOrderWatcher::PluginOrderWatcher (tracktion::Edit& editToWatch)

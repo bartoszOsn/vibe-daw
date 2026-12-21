@@ -1,5 +1,6 @@
 #include "vibe/model/DeviceParameters.h"
 
+#include "vibe/audio/AutomationState.h"
 #include "vibe/model/Devices.h"
 
 // Tracktion declares ExternalAutomatableParameter (a hosted plugin's parameter) only in its plugins translation
@@ -101,22 +102,41 @@ double shortestDecimal (float value)
     return result;
 }
 
+/** True if the parameter's automation curve has points (T-077): its reported value is then its explicit value. */
+bool isAutomated (const ParameterRef& ref)
+{
+    return ref.parameter->getCurve().getNumPoints() > 0;
+}
+
+/** The reported value of a hosted parameter, normalized: the plugin's value, or for an automated parameter the
+    value set for it (the explicit value; the plugin has the value the automation last played). */
+float hostedValueOf (const ParameterRef& ref)
+{
+    return isAutomated (ref) ? ref.parameter->getCurrentExplicitValue() : ref.hosted->getValue();
+}
+
+/** The reported plain value of a built-in parameter: the explicit value, the value set with a command (T-077: equal
+    to the current value unless automation plays, AutomationState.h). */
+float builtinValueOf (const ParameterRef& ref)
+{
+    return ref.parameter->getCurrentExplicitValue();
+}
+
 std::optional<detail::PlainValues> plainValuesOf (const ParameterRef& ref)
 {
     if (ref.hosted == nullptr)
     {
         const auto& range = ref.parameter->valueRange;
-        return detail::PlainValues{shortestDecimal (ref.parameter->getCurrentValue()),
-                                   shortestDecimal (range.start),
-                                   shortestDecimal (range.end),
-                                   {}};
+        return detail::PlainValues{
+            shortestDecimal (builtinValueOf (ref)), shortestDecimal (range.start), shortestDecimal (range.end), {}};
     }
-    return detail::hostedPlainValues (*ref.hosted);
+    return detail::hostedPlainValues (*ref.hosted, hostedValueOf (ref));
 }
 
 float normalizedOf (const ParameterRef& ref)
 {
-    const auto value = ref.hosted != nullptr ? ref.hosted->getValue() : ref.parameter->getCurrentNormalisedValue();
+    const auto value =
+        ref.hosted != nullptr ? hostedValueOf (ref) : ref.parameter->valueRange.convertTo0to1 (builtinValueOf (ref));
     return std::clamp (value, 0.0f, 1.0f);
 }
 
@@ -130,7 +150,7 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
 
     if (ref.hosted != nullptr)
     {
-        result.text = ref.hosted->getText (ref.hosted->getValue(), 1024).toStdString();
+        result.text = ref.hosted->getText (hostedValueOf (ref), 1024).toStdString();
         result.unit = ref.hosted->getLabel().toStdString();
         result.defaultNormalized = std::clamp (ref.hosted->getDefaultValue(), 0.0f, 1.0f);
         if (ref.hosted->isDiscrete())
@@ -138,7 +158,7 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
     }
     else
     {
-        result.text = parameter.getCurrentValueAsString().toStdString();
+        result.text = parameter.valueToString (builtinValueOf (ref)).toStdString();
         result.unit = ref.alias != nullptr ? std::string (ref.alias->unit) : parameter.getLabel().toStdString();
         if (const auto defaultValue = parameter.getDefaultValue())
             result.defaultNormalized = std::clamp (parameter.valueRange.convertTo0to1 (*defaultValue), 0.0f, 1.0f);
@@ -163,7 +183,34 @@ void applyHostedValue (tracktion::Edit& edit, const juce::String& deviceId, cons
     if (!location)
         return;
     if (const auto ref = findParameter (*location->plugin, parameterId))
+    {
+        if (isAutomated (*ref))
+        {
+            // T-077: the value set for an automated parameter (its explicit value); the plugin gets it when the
+            // automation does not play (setParameter would also move a single automation point to it).
+            audio::setExplicitValue (*ref->parameter, normalized);
+            audio::followExplicitValue (*ref->parameter);
+            return;
+        }
         ref->parameter->setParameter (normalized, juce::sendNotificationSync); // hosted range is 0..1
+    }
+}
+
+/** Sets a built-in parameter to a plain value (with undo: the attached state property's change is the undo
+    action). */
+void setBuiltinValue (tracktion::Plugin& plugin, const ParameterRef& ref, float plain)
+{
+    auto& parameter = *ref.parameter;
+    // T-077: an automated parameter keeps the played value out of its state (AutomationState.h).
+    if (auto* owner = dynamic_cast<audio::StoredParameterValues*> (&plugin); owner != nullptr && isAutomated (ref))
+        if (auto* stored = owner->storedValueOf (parameter))
+        {
+            if (!juce::exactlyEqual (parameter.getCurrentExplicitValue(), plain))
+                audio::setStoredValue (parameter, *stored, plain, &plugin.edit.getUndoManager());
+            return;
+        }
+    if (!juce::exactlyEqual (parameter.getCurrentValue(), plain))
+        parameter.setParameter (plain, juce::sendNotificationSync);
 }
 
 /**
@@ -226,6 +273,15 @@ std::vector<schema::DeviceParameter> deviceParameters (tracktion::Plugin& plugin
     return result;
 }
 
+std::vector<AutomatableDeviceParameter> automatableDeviceParameters (tracktion::Plugin& plugin)
+{
+    std::vector<AutomatableDeviceParameter> result;
+    for (const auto& ref : reportedParameters (plugin))
+        result.push_back (
+            AutomatableDeviceParameter{idOf (ref), ref.parameter->getParameterName().toStdString(), ref.parameter});
+    return result;
+}
+
 std::vector<HostedDeviceParameter> hostedDeviceParameters (tracktion::Plugin& plugin)
 {
     std::vector<HostedDeviceParameter> result;
@@ -281,8 +337,7 @@ bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parame
     // with the Edit's UndoManager: the property change is the undo action.
     auto& parameter = *ref->parameter;
     const auto plain = parameter.snapToState (parameter.getValueRange().clipValue (static_cast<float> (plainValue)));
-    if (!juce::exactlyEqual (parameter.getCurrentValue(), plain))
-        parameter.setParameter (plain, juce::sendNotificationSync);
+    setBuiltinValue (plugin, *ref, plain);
     return true;
 }
 
@@ -299,13 +354,11 @@ bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId
     {
         // Attached to a state property with the Edit's UndoManager (e.g. BuiltinSynthPlugin): the property change
         // is the undo action.
-        const auto plain = parameter.valueRange.convertFrom0to1 (normalized);
-        if (!juce::exactlyEqual (parameter.getCurrentValue(), plain))
-            parameter.setParameter (plain, juce::sendNotificationSync);
+        setBuiltinValue (plugin, *ref, parameter.valueRange.convertFrom0to1 (normalized));
         return true;
     }
 
-    const auto current = ref->hosted->getValue();
+    const auto current = hostedValueOf (*ref);
     const auto before = undoFrom.has_value() ? std::clamp (*undoFrom, 0.0f, 1.0f) : current;
     if (juce::exactlyEqual (before, normalized) && juce::exactlyEqual (current, normalized))
         return true;
@@ -373,9 +426,14 @@ juce::String plainText (double value)
 
 std::optional<PlainValues> hostedPlainValues (const juce::AudioProcessorParameter& parameter)
 {
+    return hostedPlainValues (parameter, parameter.getValue());
+}
+
+std::optional<PlainValues> hostedPlainValues (const juce::AudioProcessorParameter& parameter, float normalized)
+{
     const auto min = displayed (parameter, 0.0f);
     const auto max = displayed (parameter, 1.0f);
-    const auto value = displayed (parameter, parameter.getValue());
+    const auto value = displayed (parameter, normalized);
     if (!min || !max || !value)
         return std::nullopt;
     // One unit over the whole range: "50 Hz" .. "15.0 kHz" has no linear plain value in one unit.

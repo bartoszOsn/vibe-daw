@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/audio/AutomationState.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <array>
@@ -40,11 +42,17 @@ namespace vibe::audio
     reset() and midiPanic() only set an atomic flag that the next applyToBuffer() call acts on. applyToBuffer()
     does not allocate, lock, log or do I/O.
 */
-class BuiltinSynthPlugin final : public tracktion::Plugin
+class BuiltinSynthPlugin final : public tracktion::Plugin, public StoredParameterValues
 {
 public:
     explicit BuiltinSynthPlugin (tracktion::PluginCreationInfo info);
     ~BuiltinSynthPlugin() override;
+
+    /** T-077: the state value the level parameter is attached to (AutomationState.h). */
+    [[nodiscard]] juce::CachedValue<float>* storedValueOf (const tracktion::AutomatableParameter& parameter) override
+    {
+        return &parameter == levelParam.get() ? &levelDb : nullptr;
+    }
 
     BuiltinSynthPlugin (const BuiltinSynthPlugin&) = delete;
     BuiltinSynthPlugin& operator= (const BuiltinSynthPlugin&) = delete;

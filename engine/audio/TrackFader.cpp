@@ -1,7 +1,10 @@
 #include "vibe/audio/TrackFader.h"
 
+#include "vibe/audio/AutomationState.h"
+
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace vibe::audio
 {
@@ -63,6 +66,16 @@ TrackFaderPlugin::TrackFaderPlugin (tracktion::PluginCreationInfo info)
 {
     volumeDb.referTo (state, volumeDbProperty(), getUndoManager(), 0.0f);
     pan.referTo (state, panProperty(), getUndoManager(), 0.0f);
+
+    // T-077: automation carriers (not attached to volumeDb / pan, see the header). addParam() hands the new parameter
+    // to the plugin's reference-counted parameter list.
+    volumeParam = addParam (volumeParameterId, "Volume", {0.0f, 1.0f});
+    volumeParam->valueToStringFunction = [] (float position)
+    { return juce::Decibels::toString (tracktion::volumeFaderPositionToDB (position), 2, minVolumeDb); };
+    panParam = addParam (panParameterId, "Pan", {-1.0f, 1.0f});
+    // A curve loaded with the plugin (project.open) is active from the start.
+    updateAutomationState();
+
     updateTargets();
 }
 
@@ -95,8 +108,25 @@ void TrackFaderPlugin::setPan (float newPan, juce::UndoManager* undoManager)
         pan.setValue (value, undoManager);
 }
 
+void TrackFaderPlugin::updateAutomationState()
+{
+    volumeAutomated.store (followsAutomation (*volumeParam));
+    panAutomated.store (followsAutomation (*panParam));
+
+    // isAutomationActive() creates the parameter's (empty) modifier list on first use; do that here, not on the
+    // audio thread (applyAutomatedGains asks for it). Not while the Edit loads (Tracktion asserts); its load ends
+    // with updating every parameter's automation stream, which creates the lists.
+    if (!edit.isLoading())
+    {
+        [[maybe_unused]] const auto volumeStream = volumeParam->isAutomationActive();
+        [[maybe_unused]] const auto panStream = panParam->isAutomationActive();
+    }
+}
+
 void TrackFaderPlugin::updateTargets() noexcept
 {
+    targetVolumeDb.store (volumeDb.get());
+    targetPan.store (pan.get());
     const auto gains = gainsFor (volumeDb.get(), pan.get());
     targetLeft.store (gains.left);
     targetRight.store (gains.right);
@@ -154,6 +184,15 @@ void TrackFaderPlugin::applyToBuffer (const tracktion::PluginRenderContext& cont
 
 void TrackFaderPlugin::applyGains (const tracktion::PluginRenderContext& context) noexcept
 {
+    const auto automateVolume = volumeAutomated.load();
+    const auto automatePan = panAutomated.load();
+    if (automateVolume || automatePan)
+    {
+        applyAutomatedGains (context, automateVolume, automatePan);
+        return;
+    }
+    automatedBlockEnd = -1.0; // the next automated block starts from the smoothed gains
+
     const auto left = targetLeft.load();
     const auto right = targetRight.load();
     const auto volume = targetVolume.load();
@@ -211,5 +250,69 @@ void TrackFaderPlugin::applyGains (const tracktion::PluginRenderContext& context
         copy.applyGain (buffer.getWritePointer (channel, start), numSamples);
     }
     gainOther.skip (numSamples);
+}
+
+void TrackFaderPlugin::applyAutomatedGains (const tracktion::PluginRenderContext& context, bool automateVolume,
+                                            bool automatePan) noexcept
+{
+    // Tracktion has set the automated parameters to the curve's value at the start of this block (Plugin::
+    // applyToBufferWithAutomation); ask for the value at its end and ramp between the two. The next block starts
+    // where this one ends, so the ramps join up. A curve with a single point has no automation stream: the
+    // parameter then holds that point's value all the time.
+    const auto valuesAt = [&] (bool atEnd)
+    {
+        if (atEnd)
+        {
+            const auto end = context.editTime.getEnd();
+            if (automateVolume && volumeParam->isAutomationActive())
+                volumeParam->updateFromAutomationSources (end);
+            if (automatePan && panParam->isAutomationActive())
+                panParam->updateFromAutomationSources (end);
+        }
+        const auto db = automateVolume ? tracktion::volumeFaderPositionToDB (volumeParam->getCurrentValue())
+                                       : targetVolumeDb.load();
+        const auto p = automatePan ? panParam->getCurrentValue() : targetPan.load();
+        return std::pair{gainsFor (db, p), gainsFor (db, 0.0f).left};
+    };
+
+    auto [startGains, startVolume] = valuesAt (false);
+    const auto [endGains, endVolume] = valuesAt (true);
+
+    // A fresh start (e.g. an offline render) begins at the curve's value. Otherwise, if this block does not continue
+    // where the previous one ended (a loop wrap or a jump of the play head) or the previous block was not automated,
+    // ramp from the gains last applied (the smoothed gains hold them), so the gain does not jump (no click).
+    const auto fresh = resetRequested.exchange (false);
+    const auto rate = requestedSampleRate.load();
+    const auto sampleRate = rate > 0.0 ? rate : 44100.0;
+    const auto contiguous = automatedBlockEnd >= 0.0 &&
+                            std::abs (context.editTime.getStart().inSeconds() - automatedBlockEnd) < 0.5 / sampleRate;
+    if (!fresh && !contiguous)
+    {
+        startGains = StereoGain{gainLeft.getCurrentValue(), gainRight.getCurrentValue()};
+        startVolume = gainOther.getCurrentValue();
+    }
+    automatedBlockEnd = context.editTime.getEnd().inSeconds();
+
+    auto& buffer = *context.destBuffer;
+    const auto start = context.bufferStartSample;
+    const auto numSamples = context.bufferNumSamples;
+    const auto numChannels = buffer.getNumChannels();
+
+    if (numChannels >= 2)
+    {
+        buffer.applyGainRamp (0, start, numSamples, startGains.left, endGains.left);
+        buffer.applyGainRamp (1, start, numSamples, startGains.right, endGains.right);
+    }
+    // Mono or more than two channels: volume only (no pan) on the channels not handled above.
+    for (int channel = numChannels >= 2 ? 2 : 0; channel < numChannels; ++channel)
+        buffer.applyGainRamp (channel, start, numSamples, startVolume, endVolume);
+
+    // When the automation stops (removed or switched off), the smoothed gains ramp from where it left off.
+    if (fresh)
+        for (auto* gain : {&gainLeft, &gainRight, &gainOther})
+            gain->reset (sampleRate, smoothingSeconds);
+    gainLeft.setCurrentAndTargetValue (endGains.left);
+    gainRight.setCurrentAndTargetValue (endGains.right);
+    gainOther.setCurrentAndTargetValue (endVolume);
 }
 } // namespace vibe::audio

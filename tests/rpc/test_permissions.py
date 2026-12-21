@@ -117,6 +117,10 @@ class PermissionTests(unittest.TestCase):
             return {"deviceId": ids["samplerId"]}
         if method == "analysis.audition":
             return {"pluginId": "synth"}
+        if method == "automation.listTargets":  # T-077
+            return {"trackId": ids["trackId"]}
+        if method == "automation.get":
+            return {"trackId": ids["trackId"], "target": "volume"}
         return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:

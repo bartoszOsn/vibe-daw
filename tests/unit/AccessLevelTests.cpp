@@ -92,6 +92,10 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"deviceId", ids.sampler}};
     if (method == "analysis.audition")
         return json{{"pluginId", "synth"}};
+    if (method == "automation.listTargets") // T-077
+        return json{{"trackId", "master"}};
+    if (method == "automation.get")
+        return json{{"trackId", "master"}, {"target", "volume"}};
     return json::object();
 }
 } // namespace
@@ -107,7 +111,8 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
         "analysis.analyze",      "analysis.audition",  "app.getMcpInfo",    "clip.getPeaks",   "device.getParameter",
         "device.listParameters", "device.listPresets", "edit.getHistory",   "mixer.getMeters", "notes.list",
         "plugins.list",          "project.get",        "sampler.getSounds", "track.list",      "transport.get",
-        "device.openEditor",     "device.closeEditor"};
+        "device.openEditor",     "device.closeEditor",
+        "automation.get",        "automation.listTargets"};
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

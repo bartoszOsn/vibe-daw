@@ -1,6 +1,7 @@
 #include "vibe/model/Tracks.h"
 
 #include "vibe/audio/TrackFader.h"
+#include "vibe/model/Automation.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
@@ -87,6 +88,7 @@ schema::Track toSchemaTrack (const tracktion::AudioTrack& track)
     result.muted = isTrackMuted (track);
     result.soloed = isTrackSoloed (track);
     result.sends = sendList (mutableTrack);
+    result.automation = automationSummary (mutableTrack.edit, &mutableTrack);
     return result;
 }
 
