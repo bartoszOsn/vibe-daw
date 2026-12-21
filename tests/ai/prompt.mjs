@@ -4,6 +4,7 @@
 //   node tests/ai/prompt.mjs <scenario>            # the prompt as sent by run-scenario.sh (native MCP)
 //   node tests/ai/prompt.mjs <scenario> --bridge   # plus instructions for an agent without native MCP,
 //                                                  # which calls the tools through tests/ai/mcp-call.mjs
+//                                                  # ($VIBE_ENGINE_URL and $VIBE_AI_CALL_LOG are inlined)
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,11 +24,18 @@ function extractPrompt(markdown) {
   return prompt;
 }
 
+/** `text` as one POSIX shell word (single-quoted unless it is plain). */
+function shellQuote(text) {
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
 /** Instructions for an agent without native MCP. Commands use absolute paths and the engine URL, because
  * an agent's shell may not keep environment variables or the working directory between commands. */
 function bridgeNote() {
   const url = process.env.VIBE_ENGINE_URL;
-  const call = `${url ? `VIBE_ENGINE_URL=${url} ` : ""}node ${join(here, "mcp-call.mjs")}`;
+  // T-068: the bridge's call log (the tool-call transcript a checker may read) is inlined like the URL.
+  const log = process.env.VIBE_AI_CALL_LOG;
+  const call = `${url ? `VIBE_ENGINE_URL=${url} ` : ""}${log ? `VIBE_AI_CALL_LOG=${shellQuote(log)} ` : ""}node ${join(here, "mcp-call.mjs")}`;
   return `
 ---
 How to reach the tools: you have no native MCP connection, so call the vibe-daw MCP tools through this

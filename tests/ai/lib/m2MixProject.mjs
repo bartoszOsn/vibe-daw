@@ -57,7 +57,7 @@ function noise() {
 }
 
 /** Kick: a 60 Hz -> 45 Hz sine with an exponential decay. */
-function kickWav() {
+export function kickWav() {
   let phase = 0;
   return monoWav(0.4, (t) => {
     phase += (2 * Math.PI * (45 + 15 * Math.exp(-t * 20))) / SAMPLE_RATE;
@@ -66,7 +66,7 @@ function kickWav() {
 }
 
 /** Snare: a 180 Hz body plus decaying noise. */
-function snareWav() {
+export function snareWav() {
   const white = noise();
   return monoWav(
     0.25,
@@ -75,7 +75,7 @@ function snareWav() {
 }
 
 /** Hi-hat: inharmonic high partials with a fast decay. */
-function hatWav() {
+export function hatWav() {
   const partials = [3150, 4710, 6330, 8170, 9920];
   return monoWav(0.12, (t) => {
     const sum = partials.reduce((acc, f) => acc + Math.sin(2 * Math.PI * f * t), 0);

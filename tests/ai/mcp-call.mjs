@@ -11,19 +11,25 @@
 // (or --engine-url <url>; default ws://127.0.0.1:7653) and calls the tool through MCP, exactly like an MCP
 // client would. The engine keeps the project between invocations.
 //
+// T-068: with --log <file> or $VIBE_AI_CALL_LOG every tool call (not --list/--describe) is appended to that file
+// as one JSON line {"type":"bridge_call","tool","args","isError","time"}, the bridge flow's tool-call transcript
+// that checkers read (tests/ai/lib/toolCalls.mjs, `check.mjs --transcript <file>`).
+//
 // Exit codes: 0 = success, 1 = the tool returned an error (printed as JSON on stdout; an unreachable engine
 // is such a tool error: "engine_unavailable"), 2 = usage error or the bridge itself failed, e.g. the MCP
 // server could not be built or started (message on stderr). --list and --describe do not need the engine.
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { McpStdioClient, resolveEngineUrl } from "./lib/mcpStdio.mjs";
+import { bridgeCallLine } from "./lib/toolCalls.mjs";
 
 const USAGE = `Usage:
   node tests/ai/mcp-call.mjs [--engine-url <ws-url>] --list [--json]
   node tests/ai/mcp-call.mjs [--engine-url <ws-url>] --describe <tool>
-  node tests/ai/mcp-call.mjs [--engine-url <ws-url>] [--read-only] <tool> ['<json args>' | -]
+  node tests/ai/mcp-call.mjs [--engine-url <ws-url>] [--read-only] [--log <file>] <tool> ['<json args>' | -]
 
 Engine URL: --engine-url, else $VIBE_ENGINE_URL, else ws://127.0.0.1:7653.
+Call log: --log, else $VIBE_AI_CALL_LOG (one JSON line appended per tool call); none if neither is set.
 Exit codes: 0 ok, 1 tool error incl. engine_unavailable (JSON on stdout), 2 usage/bridge failure.`;
 
 /** First sentence of a description, at most 160 characters (use --describe for the full text). */
@@ -41,6 +47,7 @@ async function main() {
       json: { type: "boolean" },
       describe: { type: "string" },
       "read-only": { type: "boolean" },
+      log: { type: "string" },
       verbose: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -94,6 +101,8 @@ async function main() {
       return 0;
     }
     const { isError, value } = await client.callTool(tool, args);
+    const log = values.log ?? process.env.VIBE_AI_CALL_LOG;
+    if (log) appendFileSync(log, `${bridgeCallLine(tool, args, isError)}\n`);
     process.stdout.write(`${typeof value === "string" ? value : JSON.stringify(value, null, 2)}\n`);
     return isError ? 1 : 0;
   } finally {

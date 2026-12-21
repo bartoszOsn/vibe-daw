@@ -12,10 +12,11 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { prepareM2Mix } from "./lib/m2MixProject.mjs";
+import { prepareM3Listen } from "./lib/m3ListenProject.mjs";
 import { McpStdioClient, resolveEngineUrl } from "./lib/mcpStdio.mjs";
 
 /** Scenario name (tests/ai/<name>.md) -> setup(client, dir). Scenarios not listed start from an empty project. */
-const SETUPS = { "m2-mix": prepareM2Mix };
+const SETUPS = { "m2-mix": prepareM2Mix, "m3-listen": prepareM3Listen };
 
 const USAGE = `Usage: node tests/ai/setup.mjs <scenario> --dir <dir> [--engine-url <ws-url>]
 Scenarios with a prepared project: ${Object.keys(SETUPS).join(", ")}`;

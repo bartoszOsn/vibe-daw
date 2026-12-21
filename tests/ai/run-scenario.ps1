@@ -158,7 +158,12 @@ try {
 
   Write-Host "[run-scenario] checking"
   $ErrorActionPreference = "Continue"
-  & node (Join-Path $here "check.mjs") $Name --engine-url $url --save (Join-Path $Out "state.json") |
+  # T-068: the checker also gets the transcript (the agent's tool calls) and the setup's baseline, if any.
+  $checkArgs = @("--engine-url", $url, "--save", (Join-Path $Out "state.json"), "--transcript", $transcript)
+  foreach ($baseline in @(Get-ChildItem -Path (Join-Path $Out "setup") -Filter "*-baseline.json" -File -ErrorAction SilentlyContinue)) {
+    $checkArgs += @("--baseline", $baseline.FullName)
+  }
+  & node (Join-Path $here "check.mjs") $Name @checkArgs |
     Tee-Object -FilePath (Join-Path $Out "check.txt")
   $checkStatus = $LASTEXITCODE
   $ErrorActionPreference = "Stop"

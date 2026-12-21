@@ -5,6 +5,10 @@
 // m1-loop through MCP tools (tempo from $FAKE_CLAUDE_TEMPO, default 100), then prints a stream-json result.
 // T-058: for the m2-mix prompt it applies the expected mix edits to the prepared project instead
 // ($FAKE_CLAUDE_M2=none: changes nothing, so the checker sees the unchanged prepared project).
+// T-068: for the m3-listen prompt it measures every track with analyze_audio and lowers the loudest one by 10 dB
+// ($FAKE_CLAUDE_M3=none: listens but changes nothing; =blind: lowers the same track without any analysis call).
+// Every tool call and result is written to the stream-json output like Claude Code does (assistant tool_use /
+// user tool_result events), so the checker can read the tool calls from the transcript.
 import { readFileSync } from "node:fs";
 import { relative, isAbsolute } from "node:path";
 import { McpStdioClient, repoRoot } from "../../../tests/ai/lib/mcpStdio.mjs";
@@ -34,7 +38,9 @@ const scenario = prompt.includes("4-bar loop at 100 BPM")
   ? "m1-loop"
   : prompt.includes("Make the chords sit behind the drums")
     ? "m2-mix"
-    : fail(`unexpected prompt: ${prompt}`);
+    : prompt.includes("Listen to the mix and fix the most obvious problem")
+      ? "m3-listen"
+      : fail(`unexpected prompt: ${prompt}`);
 const config = JSON.parse(readFileSync(valueOf("--mcp-config") ?? fail("missing --mcp-config"), "utf8"));
 const server = config.mcpServers?.["vibe-daw"];
 if (!server || Object.keys(config.mcpServers).length !== 1) fail("config must contain only vibe-daw");
@@ -43,7 +49,44 @@ const engineUrl = server.env?.VIBE_ENGINE_URL ?? fail("no VIBE_ENGINE_URL in the
 
 const client = new McpStdioClient({ engineUrl });
 await client.connect();
-const call = (name, callArgs) => client.callToolOrThrow(name, callArgs);
+const events = [{ type: "system", subtype: "init" }];
+let nextUseId = 1;
+/** Calls a tool like Claude Code would and records the tool_use / tool_result events of the transcript. */
+async function call(name, callArgs = {}) {
+  const id = `toolu_fake_${nextUseId++}`;
+  events.push({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "tool_use", id, name: `mcp__vibe-daw__${name}`, input: callArgs }],
+    },
+  });
+  const { isError, value } = await client.callTool(name, callArgs);
+  events.push({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: JSON.stringify(value) }],
+    },
+  });
+  if (isError) fail(`${name} failed: ${JSON.stringify(value)}`);
+  return value;
+}
+
+/** m3-listen: find the loudest track by ear (analyze_audio) and pull its fader down 10 dB. */
+async function fixLoudestTrack(mode) {
+  const project = await call("get_project");
+  const tracks = project.tracks.filter((track) => track.kind !== "return");
+  let loudest = tracks.find((track) => track.name === "Keys") ?? fail("no Keys track");
+  if (mode !== "blind") {
+    let loudestLufs = -Infinity;
+    for (const track of tracks) {
+      const result = await call("analyze_audio", { target: "tracks", trackIds: [track.id], spectrogram: false });
+      if (result.levels.integratedLufs > loudestLufs) [loudest, loudestLufs] = [track, result.levels.integratedLufs];
+    }
+  }
+  if (mode !== "none") await call("set_volume_mixer", { trackId: loudest.id, volumeDb: loudest.volumeDb - 10 });
+}
 
 /** m2-mix: the edits the prompt asks for, on the prepared project's "Chords" track. */
 async function mixChords() {
@@ -87,7 +130,10 @@ async function buildLoop() {
 }
 
 let answer;
-if (scenario === "m2-mix") {
+if (scenario === "m3-listen") {
+  await fixLoudestTrack(process.env.FAKE_CLAUDE_M3 ?? "fix");
+  answer = "Lowered the loudest track.";
+} else if (scenario === "m2-mix") {
   if (process.env.FAKE_CLAUDE_M2 !== "none") await mixChords();
   answer = "Mixed the chords.";
 } else {
@@ -95,5 +141,5 @@ if (scenario === "m2-mix") {
   answer = "Created Chords and Bass.";
 }
 await client.close();
-process.stdout.write(`${JSON.stringify({ type: "system", subtype: "init" })}\n`);
-process.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", result: answer })}\n`);
+events.push({ type: "result", subtype: "success", result: answer });
+for (const event of events) process.stdout.write(`${JSON.stringify(event)}\n`);

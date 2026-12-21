@@ -10,7 +10,8 @@
 #    repository: working directory in a fresh temp folder outside the repo (no CLAUDE.md from the repo or its
 #    parents), `--setting-sources user` (no project/local settings or hooks), `--tools=` (no built-in tools)
 #    and `--strict-mcp-config`, so the agent has only the vibe-daw MCP tools; the transcript (stream-json) is saved,
-# 4. runs the checker (`node tests/ai/check.mjs <name>`) against the engine and stops the engine.
+# 4. runs the checker (`node tests/ai/check.mjs <name> --transcript <transcript> [--baseline <setup baseline>]`)
+#    against the engine and stops the engine.
 # Exit code: 0 = checker passed, 1 = checker failed, 2 = setup or Claude failure.
 #
 # Environment: VIBE_ENGINE_BIN (engine binary), CLAUDE_BIN (default: claude), CLAUDE_MODEL (optional
@@ -108,7 +109,12 @@ node -e '
   }' "$out/transcript.jsonl" | tee "$out/answer.txt"
 
 echo "[run-scenario] checking"
-node "$here/check.mjs" "$name" --engine-url "$url" --save "$out/state.json" | tee "$out/check.txt"
+# T-068: the checker also gets the transcript (the agent's tool calls) and the setup's baseline, if any.
+check_args=(--engine-url "$url" --save "$(native_path "$out/state.json")" --transcript "$(native_path "$out/transcript.jsonl")")
+for baseline in "$out"/setup/*-baseline.json; do
+  [[ -f "$baseline" ]] && check_args+=(--baseline "$(native_path "$baseline")")
+done
+node "$here/check.mjs" "$name" "${check_args[@]}" | tee "$out/check.txt"
 check_status=${PIPESTATUS[0]}
 
 if [[ $claude_status -ne 0 ]]; then

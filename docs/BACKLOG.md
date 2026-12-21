@@ -897,14 +897,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Every analysis tool response arrives within 15 s (Vitest timing)
 
 ### T-068: Real-AI scenario M3
-- Status: in_progress
+- Status: done
 - Depends: T-067, T-037
 - Attempts: 0/3
 - Milestone: M3
 - Description: Scenario: on a prepared project where one of four tracks is 10 dB too loud and muddy (boosted 200–400 Hz), ask "listen to the mix and fix the most obvious problem" with the analysis tools available.
 - Acceptance:
-  - [ ] AC1: The transcript shows the agent called an analysis tool, and the checker asserts the offending track's level was reduced by ≥ 4 dB or its low-mid band energy by ≥ 3 dB in a re-analysis (tester runs the scenario; transcript excerpt + checker output in report)
-  - [ ] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
+  - [x] AC1: The transcript shows the agent called an analysis tool, and the checker asserts the offending track's level was reduced by ≥ 4 dB or its low-mid band energy by ≥ 3 dB in a re-analysis (tester runs the scenario; transcript excerpt + checker output in report)
+  - [x] AC2: Checker fails on the unchanged prepared project (unit test of the checker)
 
 ## M4 — Recording, automation, versioning, export
 

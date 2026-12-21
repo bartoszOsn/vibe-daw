@@ -17,6 +17,9 @@ Code (subscription or API key) and its result is not deterministic.
 | `lib/m1LoopChecker.mjs`                | The checker rules of `m1-loop` (pure function, unit-tested).                                |
 | `lib/m2MixProject.mjs`                 | The prepared project of `m2-mix` (drums, bass, chords), built through MCP tools.            |
 | `lib/m2MixChecker.mjs`                 | The checker rules of `m2-mix` (pure function, unit-tested).                                 |
+| `lib/m3ListenProject.mjs`              | The prepared project of `m3-listen` (one track too loud and muddy) and its baseline.        |
+| `lib/m3ListenChecker.mjs`              | The checker rules of `m3-listen` (pure function, unit-tested).                              |
+| `lib/toolCalls.mjs`                    | Reads the agent's tool calls from a stream-json transcript or the bridge's call log.        |
 | `lib/mcpStdio.mjs`                     | Tiny dependency-free MCP stdio client used by the bridge and the checker.                   |
 
 Scenarios:
@@ -26,6 +29,9 @@ Scenarios:
 - `m2-mix` (M2, starts from a prepared project with drums, bass and chords tracks, see `m2-mix.md`) — "make
   the chords sit behind the drums: lower them, pan them slightly left, add a reverb return with a send from
   the chords and an EQ cutting their low end".
+- `m3-listen` (M3, starts from a prepared project with four tracks, one of them about 10 dB too loud and muddy,
+  see `m3-listen.md`) — "listen to the mix and fix the most obvious problem". The checker also reads the
+  transcript: the agent must have called an analysis tool.
 
 ## Prerequisites
 
@@ -45,6 +51,7 @@ Scenarios:
 ```sh
 tests/ai/run-scenario.sh m1-loop
 tests/ai/run-scenario.sh m2-mix
+tests/ai/run-scenario.sh m3-listen
 # optional: CLAUDE_MODEL=sonnet, VIBE_AI_OUT=~/vibe-runs/run1, CLAUDE_BIN=/path/to/claude,
 #           extra arguments are passed to claude, e.g. tests/ai/run-scenario.sh m1-loop --max-turns 60
 ```
@@ -65,15 +72,18 @@ What it does:
    permissions); `--tools=` (empty list) turns off all built-in tools (Bash, Read, Grep, ...), so the agent
    has only the vibe-daw MCP tools, which `--allowedTools` pre-approves. Your user settings and sign-in are
    still used.
-4. Runs `node tests/ai/check.mjs <name>` against the engine and stops the engine (also on Ctrl+C or failure).
+4. Runs `node tests/ai/check.mjs <name> --transcript transcript.jsonl [--baseline setup/<name>-baseline.json]`
+   against the engine and stops the engine (also on Ctrl+C or failure). The baseline is passed when the setup
+   wrote one (m3-listen).
 
 Exit code: `0` checker passed, `1` checker failed, `2` setup failure (or Claude failed and the check too).
 Output folder: by default a new temp folder `$TMPDIR/vibe-ai-<name>-<timestamp>-XXXXXX` (Windows:
 `%TEMP%\vibe-ai-<name>-<timestamp>-<random>`), printed at the start and end of the run; choose another with
 `VIBE_AI_OUT` / `-Out` (e.g. `tests/ai/out/run1`, git-ignored; the agent still runs from a temp folder). Files:
-`setup.txt`, `setup/` (prepared project files, m2-mix only), `prompt.txt`, `mcp-config.json`,
+`setup.txt`, `setup/` (prepared project files of m2-mix/m3-listen; m3-listen also `m3-listen-baseline.json`), `prompt.txt`, `mcp-config.json`,
 `transcript.jsonl` (full stream-json transcript: every tool call and result), `answer.txt` (the agent's final
-message), `claude.stderr`, `state.json` (`get_project`, notes of every MIDI clip and parameters of every device), `check.txt`, `engine/engine.log`.
+message), `claude.stderr`, `state.json` (`get_project`, notes of every MIDI clip and parameters of every device; m3-listen also
+the re-analysis of every track, the baseline and the tool calls from the transcript), `check.txt`, `engine/engine.log`.
 
 For a report, quote the tool calls from the transcript, e.g.
 `grep -o '"name":"mcp__vibe-daw__[a-z_]*"' transcript.jsonl | sort | uniq -c`, plus `answer.txt` and `check.txt`.
@@ -85,6 +95,7 @@ For a report, quote the tool calls from the transcript, e.g.
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m1-loop
 powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m2-mix
+powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m3-listen
 # options: -EngineBin <path to vibe-engine.exe> -Model sonnet -Out C:\temp\run1 -ClaudeBin <path>
 ```
 
@@ -109,7 +120,14 @@ node tests/ai/mcp-call.mjs --describe create_midi_clip # one tool as JSON
 node tests/ai/mcp-call.mjs create_track '{"kind":"midi","name":"Bass"}'
 echo '{"clipId":"...","notes":[...]}' | node tests/ai/mcp-call.mjs add_notes -   # args from stdin
 node tests/ai/mcp-call.mjs --read-only get_project     # read-only connection (mutating tools refused)
+node tests/ai/mcp-call.mjs --log calls.jsonl get_project  # also append the call to a call log
 ```
+
+**Call log** (T-068): with `--log <file>` or `VIBE_AI_CALL_LOG=<file>` each tool call (not `--list`/`--describe`)
+appends one JSON line `{"type":"bridge_call","tool","args","isError","time"}` to the file. It is the bridge
+flow's tool-call transcript: `check.mjs --transcript <file>` reads it like a `claude -p` stream-json transcript
+(`lib/toolCalls.mjs`), so checkers that look at how the agent worked (m3-listen: did it listen?) work in both
+flows. `prompt.mjs --bridge` inlines `VIBE_AI_CALL_LOG` into the bridge commands when it is set, like the URL.
 
 The result is printed as JSON (the tool's `structuredContent`). Exit codes: `0` ok, `1` the tool returned an
 error (`{"error":{"code","message","data"}}` on stdout, e.g. `track_not_found`; an unreachable engine is also
@@ -121,7 +139,8 @@ built or started (message on stderr). `--list` and `--describe` work without an 
 ```sh
 dir=$(mktemp -d)                                        # engine state dir (pid, url, log, isolated home)
 export VIBE_ENGINE_URL=$(tests/ai/engine.sh start "$dir")
-node tests/ai/setup.mjs m1-loop --dir "$dir/setup"     # prepared project (m2-mix); m1-loop: nothing to do
+node tests/ai/setup.mjs m1-loop --dir "$dir/setup"     # prepared project (m2-mix, m3-listen); m1-loop: nothing to do
+export VIBE_AI_CALL_LOG="$dir/calls.jsonl"              # the bridge logs every tool call here (the transcript)
 node tests/ai/prompt.mjs m1-loop --bridge > "$dir/prompt.txt"
 #   -> give the text of prompt.txt to the agent (e.g. a Claude subagent with a Bash tool). The --bridge text
 #      contains absolute bridge commands with the engine URL inlined, because an agent's shell may not keep
@@ -130,7 +149,8 @@ node tests/ai/prompt.mjs m1-loop --bridge > "$dir/prompt.txt"
 #      encodes the answer); check the transcript that it did not. The hand-made correct state and the fake
 #      claude CLI are kept in mcp-server/test/fixtures/, not in tests/ai/.
 #   -> save the agent's transcript (tool calls + final answer) for the report.
-node tests/ai/check.mjs m1-loop --save "$dir/state.json"   # PASS/FAIL per check, exit 0/1
+node tests/ai/check.mjs m1-loop --save "$dir/state.json" --transcript "$dir/calls.jsonl"   # PASS/FAIL per check, exit 0/1
+#   m3-listen also needs: --baseline "$dir/setup/m3-listen-baseline.json"
 tests/ai/engine.sh stop "$dir"
 ```
 
@@ -140,7 +160,13 @@ tests/ai/engine.sh stop "$dir"
 node tests/ai/check.mjs m1-loop                          # engine at $VIBE_ENGINE_URL (or --engine-url <url>)
 node tests/ai/check.mjs m1-loop --save state.json --json # also dump the state, print the result as JSON
 node tests/ai/check.mjs m1-loop --state state.json       # check a saved state offline
+node tests/ai/check.mjs m3-listen --transcript transcript.jsonl --baseline setup/m3-listen-baseline.json
 ```
+
+`--transcript <file>` adds the agent's tool calls (a `claude -p` stream-json transcript or a bridge call log; a
+missing file counts as no calls) and `--baseline <file>` the prepared project's measurement written by
+`setup.mjs`; both are stored in the state (`toolCalls`, `baseline`) and replace those of a `--state` file.
+Checkers that do not use them ignore them.
 
 It reads `get_project`, `list_notes` of every MIDI clip and `list_parameters_device` of every device through the MCP server on a **read-only** connection
 (it cannot change the project), prints `PASS`/`FAIL` per check with details and exits `0` (all pass), `1` (a
@@ -215,10 +241,63 @@ edits; re-record them the same way if the project format changes.
    place of `m1-loop` (run `setup.mjs m2-mix --dir "$dir/setup"` before giving the prompt to the agent).
 4. For the report quote the tool calls from `transcript.jsonl` (command above), `answer.txt` and `check.txt`.
 
+### Checker m3-listen
+
+Implemented in `lib/m3ListenChecker.mjs` (keep this section in sync). The prepared project
+(`lib/m3ListenProject.mjs`, built by `setup.mjs m3-listen`): 96 BPM, 4-bar loop, MIDI tracks Drums (Sampler,
+-12 dB), Bass (Synth, -12 dB), Keys (Synth with low-mid chords, -10 dB, then a built-in EQ with +9 dB at 300 Hz,
+Q 1) and Lead (Synth, -14 dB), all centred, no returns, saved as `<out>/setup/m3-listen.vibe`. Measured alone,
+Keys is about 10 dB louder than the loudest other track (-19.5 vs -29.5 LUFS, Linux Debug) with most of its
+energy in lowMid; the full mix does not clip (-2.4 dBTP) and its analysis description names a muddy lowMid
+bump. The setup then measures every track (below) and writes `<out>/setup/m3-listen-baseline.json`.
+
+- **Measurement** (`measureTracks`): `analyze_audio` with `target: "tracks"`, one track at a time, beats 0–16, no
+  spectrogram, through the read-only connection: integrated loudness, true peak and the power (`powerDb`) of
+  each band. A track's render includes its clips, devices and fader but not mute/solo, sends or the master.
+- **Offending track**: the one non-return track named `Keys` (case-insensitive, trimmed); none or several fails R2.
+- **R1 listened**: the transcript (`--transcript`) has at least one successful `analyze_audio` or
+  `audition_plugin` call (ADR-088). A call counts when its result is not an error (stream-json: a `tool_result`
+  without `is_error`; bridge log: `isError: false`). Other tools (meters, render) do not count. Without
+  `--transcript` R1 fails.
+- **R2 fixed**: compared with the baseline, Keys is at least **4 dB** quieter (integrated LUFS) **or** has at
+  least **3 dB** less `lowMid` (250–500 Hz) power; it must stay audible (above -60 LUFS) and not be muted.
+  How it is done is free (fader, synth level, EQ cut, removing the boost, a compressor...); lowering other
+  tracks or the master does not count. Without `--baseline` R2 fails.
+
+Tests (no AI needed): `mcp-server/test/aiM3Checker.test.ts` (rules on the recorded unchanged prepared project
+`mcp-server/test/fixtures/ai-m3-listen-initial.json`, which must fail, and on `ai-m3-listen-pass.json`, the
+project fixed through a command (Keys fader -6 dB); variants without an analysis call, failed analysis calls,
+boundaries, muted, silenced, renamed; the transcript parser for both formats) and
+`mcp-server/test/aiM3Scenario.integration.test.ts` (`setup.mjs` and the baseline against a real engine, the bridge
+call log, `check.mjs` failing on the prepared project and passing after an EQ fix or a fader fix through the
+bridge, failing when the transcript has no analysis call, and `run-scenario.sh m3-listen` end-to-end with the
+fake `claude`: listen and fix / listen only / fix blind). The fixtures were recorded with
+`node tests/ai/check.mjs m3-listen --transcript <bridge log> --baseline <baseline> --save <file>` after
+`setup.mjs m3-listen` plus a bridge `get_project` and `analyze_audio`, and again after
+`set_volume_mixer` Keys -16 dB; re-record them the same way if the project format or the synth changes.
+
+### Running m3-listen with a real AI (tester)
+
+1. Build the engine and `pnpm install` (see Prerequisites).
+2. `tests/ai/run-scenario.sh m3-listen` (Windows: `run-scenario.ps1 m3-listen`), optionally with
+   `VIBE_AI_OUT=tests/ai/out/m3-run1`. The checker gets `transcript.jsonl` and the baseline automatically.
+   Exit code 0 = the checker passed.
+3. Without a signed-in `claude`, use the bridge flow above with `m3-listen`: `setup.mjs m3-listen --dir
+"$dir/setup"`, `export VIBE_AI_CALL_LOG="$dir/calls.jsonl"` **before** `prompt.mjs m3-listen --bridge`
+   (so the bridge commands in the prompt log every call), give the prompt to the agent, then
+   `node tests/ai/check.mjs m3-listen --transcript "$dir/calls.jsonl" --baseline "$dir/setup/m3-listen-baseline.json" --save "$dir/state.json"`.
+   Do not tell the agent which track is wrong; the baseline file is in the setup folder, which the agent must
+   not read (the bridge prompt forbids reading files).
+4. For the report quote the analysis calls from the transcript (e.g.
+   `grep -o '"name":"mcp__vibe-daw__[a-z_]*"' transcript.jsonl | sort | uniq -c`, or the `tool` fields of
+   `calls.jsonl`), `answer.txt` (or the agent's final message) and `check.txt`.
+
 ## Adding a scenario
 
 1. Write `tests/ai/<name>.md` with a `## Prompt` section (a natural request: no tool names or note numbers).
 2. Add a pure checker in `lib/` and register it in `CHECKERS` in `check.mjs`.
 3. If the scenario starts from a prepared project, add a builder in `lib/` (MCP tools only) and register it in
-   `SETUPS` in `setup.mjs`.
+   `SETUPS` in `setup.mjs`. A setup may write `<dir>/<name>-baseline.json`; the harness passes it as `--baseline`.
+   If the checker needs more engine reads than `readProjectState`, register them in `COLLECTORS` in `check.mjs`
+   (read-only tools only); the agent's tool calls are in `state.toolCalls` when `--transcript` is given.
 4. Add unit tests with a hand-made passing state and failing variants in `mcp-server/test/`.

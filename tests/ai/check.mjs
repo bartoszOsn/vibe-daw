@@ -2,24 +2,37 @@
 // T-037: checks the project state after a real-AI scenario.
 //
 //   node tests/ai/check.mjs <scenario> [--engine-url <ws-url>] [--save <state.json>] [--json]
-//   node tests/ai/check.mjs <scenario> --state <state.json> [--json]
+//                           [--transcript <file>] [--baseline <file>]
+//   node tests/ai/check.mjs <scenario> --state <state.json> [--json] [--transcript <file>] [--baseline <file>]
 //
 // Without --state it reads the state from the running engine ($VIBE_ENGINE_URL or --engine-url) through the
 // MCP server in read-only mode (get_project, list_notes of every MIDI clip and list_parameters_device of every
 // device), so checking cannot change the project. --save writes that state ({ project, notes }) to a file; --state checks such a file offline.
+// T-068: scenarios in COLLECTORS read more from the engine (m3-listen: analyze_audio of every track, also
+// read-only). --transcript <file> adds the agent's tool calls (`toolCalls`, lib/toolCalls.mjs: a claude
+// stream-json transcript or the bridge's call log) and --baseline <file> the prepared project's measurement
+// (`baseline`, written by setup.mjs); both replace the values of a --state file and are saved with --save.
 // Exit codes: 0 = all checks pass, 1 = a check failed, 2 = usage error or the state could not be read.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { checkM1Loop } from "./lib/m1LoopChecker.mjs";
 import { checkM2Mix } from "./lib/m2MixChecker.mjs";
+import { checkM3Listen } from "./lib/m3ListenChecker.mjs";
+import { measureTracks } from "./lib/m3ListenProject.mjs";
 import { McpStdioClient, readProjectState, resolveEngineUrl } from "./lib/mcpStdio.mjs";
+import { parseToolCalls } from "./lib/toolCalls.mjs";
 
 /** Scenario name (tests/ai/<name>.md) -> checker. */
-const CHECKERS = { "m1-loop": checkM1Loop, "m2-mix": checkM2Mix };
+const CHECKERS = { "m1-loop": checkM1Loop, "m2-mix": checkM2Mix, "m3-listen": checkM3Listen };
+/** Scenario name -> async (client, state) => extra state fields read from the engine (read-only). */
+const COLLECTORS = {
+  "m3-listen": async (client, state) => ({ analysis: await measureTracks(client, state.project) }),
+};
 
 const USAGE = `Usage:
   node tests/ai/check.mjs <scenario> [--engine-url <ws-url>] [--save <state.json>] [--json]
   node tests/ai/check.mjs <scenario> --state <state.json> [--json]
+Options for every form: --transcript <transcript.jsonl | bridge call log>, --baseline <setup baseline.json>
 Scenarios: ${Object.keys(CHECKERS).join(", ")}`;
 
 async function main() {
@@ -29,6 +42,8 @@ async function main() {
       "engine-url": { type: "string" },
       state: { type: "string" },
       save: { type: "string" },
+      transcript: { type: "string" },
+      baseline: { type: "string" },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -53,10 +68,19 @@ async function main() {
     await client.connect();
     try {
       state = await readProjectState(client);
+      const collect = COLLECTORS[scenario];
+      if (collect) state = { ...state, ...(await collect(client, state)) };
     } finally {
       await client.close();
     }
   }
+  if (values.transcript !== undefined) {
+    // A bridge call log does not exist until the agent's first call: a missing file means no tool calls.
+    if (!existsSync(values.transcript))
+      process.stderr.write(`check: no transcript ${values.transcript} (no tool calls)\n`);
+    state.toolCalls = existsSync(values.transcript) ? parseToolCalls(readFileSync(values.transcript, "utf8")) : [];
+  }
+  if (values.baseline !== undefined) state.baseline = JSON.parse(readFileSync(values.baseline, "utf8"));
   if (values.save !== undefined) writeFileSync(values.save, `${JSON.stringify(state, null, 2)}\n`);
 
   const result = checker(state);
