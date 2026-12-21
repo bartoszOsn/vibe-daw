@@ -1,0 +1,34 @@
+{
+  "name": "transport.setMetronome",
+  "description": "Change the metronome (click) and recording count-in settings and return the transport state (its metronome field holds the result). Omitted fields keep their current value, so {enabled: true} just switches the click on. The click sounds on every beat during real-time playback and recording (accent on the first beat of each bar) and takes effect at once, also while playing; it is never part of project.render, export.audio or analysis renders. countInBars (0, 1 or 2) is used by transport.record only: plain playback never counts in. The settings are saved with the project when it is saved (project.save; restored by project.open; project.new starts with the metronome off, no count-in, -6 dB; projects saved before these settings existed open with -6 dB and no count-in) and carried over when version.switch or version.toggleAB replaces the project. Changing them alone does not mark the project unsaved, so they are lost unless the project is saved afterwards. Not undoable (like play/stop, it adds no undo step).",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "description": "Turn the click on (true) or off (false). Default: unchanged.",
+        "type": "boolean"
+      },
+      "countInBars": {
+        "description": "Bars of count-in before a recording: 0 (none), 1 or 2. Default: unchanged.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2,
+        "examples": [0, 1, 2]
+      },
+      "levelDb": {
+        "description": "Click level in dB, -12..0 (0 = full level). Default: unchanged.",
+        "type": "number",
+        "minimum": -12,
+        "maximum": 0,
+        "examples": [-6, 0]
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

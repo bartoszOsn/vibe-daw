@@ -260,6 +260,15 @@ juce::AudioIODeviceCallback* NullRealtimeAudioIODevice::detachCallback() noexcep
     return old;
 }
 
+void NullRealtimeAudioIODevice::setOutputTap (OutputTap* tap) noexcept
+{
+    // Same handshake as detachCallback(): processBlock() reads the tap only while inCallback is set.
+    outputTap.exchange (tap);
+
+    while (inCallback.load())
+        std::this_thread::yield();
+}
+
 juce::String NullRealtimeAudioIODevice::getLastError()
 {
     return lastError;
@@ -352,6 +361,8 @@ void NullRealtimeAudioIODevice::processBlock() noexcept
         cb->audioDeviceIOCallbackWithContext (inputPointers.empty() ? nullptr : inputPointers.data(),
                                               static_cast<int> (inputPointers.size()), outputPointers.data(),
                                               static_cast<int> (outputPointers.size()), bufferSize, context);
+        if (auto* tap = outputTap.load())
+            tap->outputBlock (blockStart, outputPointers.data(), static_cast<int> (outputPointers.size()), bufferSize);
         streamPosition.store (blockStart + bufferSize, std::memory_order_relaxed);
         callbackCount.fetch_add (1, std::memory_order_relaxed);
     }

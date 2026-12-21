@@ -10,6 +10,7 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
+#include "vibe/model/Metronome.h"
 
 #include <algorithm>
 #include <chrono>
@@ -214,6 +215,10 @@ EngineHost::EngineHost (EngineHostOptions options)
     trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>();     // T-047 track fader
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSamplerPlugin>(); // T-045 sampler
     audio::registerBuiltinEffects (trackEngine->getPluginManager());                  // T-046 built-in effects
+
+    // T-072: Tracktion persists its engine-wide record count-in mode; only ScopedCountIn sets it (model/Metronome.h).
+    // Clears what a run that crashed during a record() may have left.
+    model::resetCountIn (*trackEngine);
 
     // T-069: the virtual test MIDI input lives in Tracktion's persisted list of virtual MIDI devices; it exists only
     // in AudioDeviceMode::test (also removes a leftover of a test-device run that crashed).

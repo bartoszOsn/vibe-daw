@@ -951,15 +951,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: With monitor `in`, the test audio input is audible in the track's meter while stopped (integration test)
 
 ### T-072: Metronome and count-in
-- Status: in_progress
+- Status: done
 - Depends: T-016, T-089, T-090
 - Attempts: 0/3
 - Milestone: M4
 - Description: Command `transport.setMetronome {enabled, countInBars 0|1|2, levelDb}`; click on the beat with accent on the downbeat during playback and recording; never included in offline renders (`project.render`, export, analysis). `transport.setMetronome` is `mutates: true` (ADR-021 `mutates` rule).
 - Acceptance:
-  - [ ] AC1: Real-time headless playback with metronome on produces clicks at beat times ±1 ms on the master tap (integration test)
-  - [ ] AC2: `project.render` (T-089) with metronome on is sample-identical to metronome off (Catch2)
-  - [ ] AC3: Settings appear in `transport.get` (Catch2)
+  - [x] AC1: Real-time headless playback with metronome on produces clicks at beat times ±1 ms on the master tap (integration test)
+  - [x] AC2: `project.render` (T-089) with metronome on is sample-identical to metronome off (Catch2)
+  - [x] AC3: Settings appear in `transport.get` (Catch2)
 
 ### T-073: Audio recording
 - Status: todo

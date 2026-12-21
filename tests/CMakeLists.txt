@@ -253,6 +253,8 @@ target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
+# T-072: metronome and count-in
+target_sources(vibe-tests PRIVATE unit/MetronomeTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

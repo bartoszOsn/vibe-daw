@@ -140,6 +140,20 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(causes, ["transport.play", "transport.stop"])
         self.assertEqual(self.result("edit.undo"), {"applied": False})
 
+    def test_set_metronome_broadcasts_project_changed_and_is_not_undoable(self) -> None:
+        """T-072: transport.setMetronome over RPC (mutates: true, not undoable), reported by transport.get."""
+        self.assertEqual(
+            self.result("transport.get")["metronome"], {"enabled": False, "countInBars": 0, "levelDb": -6}
+        )
+        observer = registered(self.engine.connect())
+        self.addCleanup(observer.close)
+        state = self.result("transport.setMetronome", {"enabled": True, "countInBars": 2, "levelDb": -3})
+        self.assertEqual(state["metronome"], {"enabled": True, "countInBars": 2, "levelDb": -3})
+        self.assertEqual(self.next_project_changed(observer)["params"]["cause"], "transport.setMetronome")
+        self.assertEqual(self.result("transport.get")["metronome"], state["metronome"])
+        self.assertEqual(self.result("edit.undo"), {"applied": False})
+        self.assertFalse(self.result("project.get")["dirty"])
+
     def test_set_position_tempo_time_signature_and_loop(self) -> None:
         state = self.result("transport.setPosition", {"position": 8})
         self.assertEqual(state["position"], 8)

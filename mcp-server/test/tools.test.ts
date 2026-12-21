@@ -67,6 +67,13 @@ describe("tool name mapping", () => {
     expect(names).toEqual(expect.arrayContaining(["set_sounds_sampler", "get_sounds_sampler"]));
   });
 
+  it("T-072 exposes transport.setMetronome as set_metronome_transport, not read-only", () => {
+    const tool = buildTools().find((t) => t.name === "set_metronome_transport");
+    expect(tool?.command).toBe("transport.setMetronome");
+    expect(tool?.annotations.readOnlyHint).toBe(false);
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("set_metronome_transport");
+  });
+
   it("exposes the T-063 analysis command as a read-only tool", () => {
     const tool = buildTools().find((t) => t.name === "analyze_audio");
     expect(tool?.command).toBe("analysis.analyze");

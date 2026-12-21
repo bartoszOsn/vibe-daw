@@ -4,6 +4,7 @@
 #include "vibe/model/Automation.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/Metronome.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Sampler.h"
 #include "vibe/model/Tracks.h"
@@ -49,6 +50,7 @@ std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const 
 
     tempoSequence.updateTempoData();
     initialiseDefaultLoop (*edit);
+    setMetronome (*edit, defaultMetronome()); // T-072: not Tracktion's engine-wide last click level
 
     auto project = std::make_unique<Project> (std::move (edit));
     project->settlePendingChanges();
@@ -127,6 +129,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , sendLevelSync (std::make_unique<SendLevelSync> (*trackEdit))
 {
     pointEditAt (stagingFolder.path);
+    initialiseMetronome (*trackEdit); // T-072; records no undo action
 }
 
 void Project::setFolder (const juce::File& newFolder)

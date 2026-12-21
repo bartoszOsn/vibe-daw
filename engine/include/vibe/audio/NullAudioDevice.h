@@ -24,6 +24,21 @@ inline constexpr const char* testDeviceName = "Vibe Test Audio (file input)";
 inline constexpr double defaultNullSampleRate = 48000.0;
 inline constexpr int defaultNullBufferSize = 256;
 
+/**
+    Receives every output block of a NullRealtimeAudioIODevice right after the attached callback filled it (T-072:
+    the "master tap" with which tests listen to what the engine plays, including the metronome click). Called on the
+    audio thread: implementations must not allocate, lock, log or do I/O.
+*/
+class OutputTap
+{
+public:
+    virtual ~OutputTap() = default;
+
+    /** `streamSample`: the device stream position of the block's first sample (0 at the last start()). */
+    virtual void outputBlock (std::int64_t streamSample, const float* const* channels, int numChannels,
+                              int numSamples) noexcept = 0;
+};
+
 /** What a NullRealtimeAudioIODevice(Type) is: the plain null device (default) or the T-069 test device. */
 struct RealtimeDeviceOptions
 {
@@ -107,6 +122,11 @@ public:
     int getInputLatencyInSamples() override;
     int getXRunCount() const noexcept override;
 
+    /** T-072: attaches `tap` (nullptr detaches) to receive every output block from now on. Returns once the audio
+        thread no longer uses the previous tap, so the caller may destroy it afterwards. The tap must outlive its
+        attachment. Call on the control thread (not the audio thread). */
+    void setOutputTap (OutputTap* tap) noexcept;
+
     /** True for the T-069 test device (it has input channels). */
     [[nodiscard]] bool hasTestInputs() const noexcept { return deviceOptions.input != nullptr; }
 
@@ -151,6 +171,7 @@ private:
     bool realtimePriority = false;
 
     std::atomic<juce::AudioIODeviceCallback*> callback{nullptr};
+    std::atomic<OutputTap*> outputTap{nullptr};
     std::atomic<bool> inCallback{false};
     std::atomic<std::uint64_t> callbackCount{0};
     std::atomic<std::uint64_t> overrunCount{0};

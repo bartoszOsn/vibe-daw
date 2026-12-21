@@ -1,0 +1,25 @@
+{
+  "title": "Metronome",
+  "description": "Metronome (click) and recording count-in settings, set with transport.setMetronome. Stored in the project file (saved by project.save), not undoable. The click sounds on every beat (quarter note) during real-time playback and recording, with an accented click on the first beat of each bar (time signature); it goes straight to the audio output (not through the master channel) and is never part of offline renders (project.render, export.audio, analysis). The count-in clicks for countInBars bars before a recording starts (transport.record); plain playback (transport.play) never counts in.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "description": "True if the click sounds during playback and recording.",
+      "type": "boolean"
+    },
+    "countInBars": {
+      "description": "Bars of count-in before a recording starts: 0 (none), 1 or 2. The count-in clicks even when the metronome is off.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
+    },
+    "levelDb": {
+      "description": "Click level in dB relative to the click sample (0 = full level), -12..0.",
+      "type": "number",
+      "minimum": -12,
+      "maximum": 0
+    }
+  },
+  "required": ["enabled", "countInBars", "levelDb"],
+  "additionalProperties": false
+}

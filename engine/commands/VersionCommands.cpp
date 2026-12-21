@@ -3,6 +3,7 @@
 #include "TransportCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Metronome.h"
 #include "vibe/model/Transport.h"
 #include "vibe/versioning/ProjectVersions.h"
 #include "vibe/versioning/VersionDiff.h"
@@ -74,7 +75,8 @@ std::string autoVersionName (const std::string& targetId)
 }
 
 /**
-    Makes `next` the open project keeping the transport (T-080): if the old project plays, the new one plays on. The
+    Makes `next` the open project keeping the transport (T-080): if the old project plays, the new one plays on, and
+    the metronome settings stay as they were (T-072: like the play state they are not part of the comparison). The
     playhead position is read right before the old project stops (not at the request, which precedes loading the
     other version), so playback continues seamlessly. It is carried in beats: when both versions have the same tempo
     the time position is the same; when the tempos differ, the same bar and beat plays on (positionSeconds changes).
@@ -84,12 +86,14 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
     auto& old = context.requireProject();
     const bool playing = old.playback().isPlayRequested();
     const auto beats = old.edit().tempoSequence.toBeats (model::playheadTime (old.edit())).inBeats();
+    const auto metronome = model::metronomeOf (old.edit());
     if (playing)
         old.playback().stop();
 
     context.setProject (std::move (next));
 
     auto& project = context.requireProject();
+    model::setMetronome (project.edit(), metronome);
     model::setPlayheadBeats (project.edit(), beats);
     if (playing)
         project.playback().play();

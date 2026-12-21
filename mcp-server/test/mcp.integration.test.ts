@@ -215,6 +215,34 @@ describe("MCP server against a headless engine", () => {
     }
   });
 
+  it("T-072 set_metronome_transport changes the metronome reported by get_transport", async () => {
+    type Metronome = { enabled: boolean; countInBars: number; levelDb: number };
+    const tool = (await mcp().client.listTools()).tools.find((t) => t.name === "set_metronome_transport");
+    expect(tool?.annotations?.readOnlyHint).not.toBe(true);
+    expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(["countInBars", "enabled", "levelDb"]);
+
+    // The suite's project is new: the metronome has its defaults.
+    const initial = (await call(mcp(), "get_transport")) as { metronome: Metronome };
+    expect(initial.metronome).toEqual({ enabled: false, countInBars: 0, levelDb: -6 });
+
+    const set = (await call(mcp(), "set_metronome_transport", { enabled: true, countInBars: 1 })) as {
+      metronome: Metronome;
+    };
+    expect(set.metronome).toEqual({ enabled: true, countInBars: 1, levelDb: -6 });
+    await call(mcp(), "set_metronome_transport", { levelDb: -3 });
+    const after = (await call(mcp(), "get_transport")) as { metronome: Metronome };
+    expect(after.metronome).toEqual({ enabled: true, countInBars: 1, levelDb: -3 });
+
+    // Out of range: a tool error with the engine's invalid_params code.
+    const bad = (await mcp().client.callTool({
+      name: "set_metronome_transport",
+      arguments: { countInBars: 3 },
+    })) as CallToolResult;
+    expect(bad.isError).toBe(true);
+    expect((JSON.parse(textOf(bad)) as { error: { code: string } }).error.code).toBe("invalid_params");
+    await call(mcp(), "set_metronome_transport", { enabled: false, countInBars: 0, levelDb: -6 });
+  });
+
   it("T-028 batch_edit runs several commands as one undo step", async () => {
     const before = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
     const batch = (await call(mcp(), "batch_edit", {

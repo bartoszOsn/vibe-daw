@@ -1,6 +1,7 @@
 #include "TransportCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Metronome.h"
 #include "vibe/model/Transport.h"
 
 #include <bit>
@@ -131,6 +132,27 @@ void registerTransportCommands (CommandDispatcher& dispatcher)
 
             if (loop != current)
                 model::setLoop (edit, loop);
+            return currentState (project);
+        });
+
+    // T-072: not undoable, does not make the project dirty (model/Metronome.h).
+    dispatcher.registerHandler<sc::TransportSetMetronome> (
+        [] (CommandContext& context, const schema::TransportSetMetronomeParams& params)
+        {
+            auto& project = context.requireProject();
+            auto metronome = model::metronomeOf (project.edit());
+            if (params.enabled)
+                metronome.enabled = *params.enabled;
+            if (params.countInBars)
+                metronome.countInBars = *params.countInBars; // the schema bounds it to 0..2
+            if (params.levelDb)
+            {
+                // The generated range check lets NaN through.
+                if (!std::isfinite (*params.levelDb))
+                    throw invalidParam ("params.levelDb", "must be a finite number");
+                metronome.levelDb = *params.levelDb;
+            }
+            model::setMetronome (project.edit(), metronome);
             return currentState (project);
         });
 }

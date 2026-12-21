@@ -3,6 +3,7 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/Metronome.h"
 
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,7 @@ schema::TransportState transportStateOf (tracktion::Edit& edit)
     state.timeSignature.numerator = timeSig->numerator.get();
     state.timeSignature.denominator = timeSig->denominator.get();
     state.loop = loopOf (edit);
+    state.metronome = metronomeOf (edit);
     state.audioOutput = audioOutputOf (edit.engine);
     return state;
 }
