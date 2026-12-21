@@ -1137,16 +1137,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Checker fails on a project without the 'after' version (unit test of the checker)
 
 ### T-092: LAME (libmp3lame) build as a separate shared library
-- Status: in_progress
+- Status: done
 - Depends: T-003
 - Attempts: 0/3
 - Milestone: M4
 - Description: LAME has no CMake build. Add `third_party/lame/` with a CMake build of libmp3lame from a pinned upstream release tarball (version and SHA-256 pinned, fetched with CPM/`FetchContent`, not committed), producing a shared library (`.so` / `.dll` / `.dylib`) on Linux, Windows (MSVC) and macOS that the engine links dynamically. LGPL-2.0-or-later compliance: the library stays a separate, replaceable shared object; the LAME license text and a pointer to the exact source are shipped next to the binary (`licenses/`); compliance is documented in `docs/THIRD_PARTY.md`. No encoder features beyond what T-084 needs.
 - Acceptance:
-  - [ ] AC1: `cmake --build` produces the libmp3lame shared library on Linux (command output) and on Windows and macOS CI (Actions run URL)
-  - [ ] AC2: A Catch2 test encodes 1 s of a 440 Hz sine at 192 kbps through the library API and the result decodes (JUCE MP3 reader) to 1 s ± 1 frame (Catch2)
-  - [ ] AC3: The engine binary links the library dynamically (`ldd`/`dumpbin /dependents` output) and the build output contains the LAME license text (command output)
-  - [ ] AC4: The source URL, version and SHA-256 are pinned and `docs/THIRD_PARTY.md` describes the LGPL compliance (file inspection)
+  - [x] AC1: `cmake --build` produces the libmp3lame shared library on Linux (command output) and on Windows and macOS CI (Actions run URL)
+  - [x] AC2: A Catch2 test encodes 1 s of a 440 Hz sine at 192 kbps through the library API and the result decodes (JUCE MP3 reader) to 1 s ± 1 frame (Catch2)
+  - [x] AC3: The engine binary links the library dynamically (`ldd`/`dumpbin /dependents` output) and the build output contains the LAME license text (command output)
+  - [x] AC4: The source URL, version and SHA-256 are pinned and `docs/THIRD_PARTY.md` describes the LGPL compliance (file inspection)
 
 ### T-103: Restore the macOS CI test job
 - Status: in_progress
