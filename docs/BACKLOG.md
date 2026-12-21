@@ -1008,7 +1008,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Each command is undoable; automation survives save/open (Catch2)
 
 ### T-078: Automation UI
-- Status: todo
+- Status: in_progress
 - Depends: T-077, T-027
 - Attempts: 0/3
 - Milestone: M4
