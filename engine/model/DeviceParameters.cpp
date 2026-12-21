@@ -8,10 +8,13 @@
 #include <tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h>
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <cmath>
+#include <iomanip>
+#include <locale>
 #include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
 
 namespace vibe::model
 {
@@ -89,17 +92,67 @@ std::optional<ParameterRef> findParameter (tracktion::Plugin& plugin, std::strin
     return std::nullopt;
 }
 
+/** Parses decimal text in the C locale (independent of the process locale); nullopt if it is not a number. */
+std::optional<double> parseClassic (const std::string& text)
+{
+    std::istringstream in (text);
+    in.imbue (std::locale::classic());
+    double result = 0.0;
+    if (!(in >> result))
+        return std::nullopt;
+    return result;
+}
+
 /** A built-in (float) plain value as the double with the float's shortest decimal text: 0.05f is reported as
-    0.05, not 0.0500000007, so a client can pass a reported minimum back (T-046). */
+    0.05, not 0.0500000007, so a client can pass a reported minimum back (T-046).
+
+    Same result as parsing the plain std::to_chars (float) text, without floating-point <charconv> (Apple libc++
+    has no floating std::from_chars, and floating std::to_chars needs macOS 13.3): for each digit count, the
+    correctly rounded significand (and, at a power of two, its neighbours) is tried until one round-trips to the
+    float. Like std::to_chars, an integer whose fixed notation (exact digits) is not longer than the scientific
+    one keeps its exact value (67108872, not 67108870). */
 double shortestDecimal (float value)
 {
-    std::array<char, 32> text{};
-    const auto [end, error] = std::to_chars (text.data(), text.data() + text.size(), value);
-    if (error != std::errc())
+    if (!std::isfinite (value) || value == 0.0f)
         return static_cast<double> (value);
-    double result = static_cast<double> (value);
-    std::from_chars (text.data(), end, result);
-    return result;
+    const auto magnitude = std::fabs (value);
+    constexpr int maxDigits = 9; // max_digits10 of float: always round-trips
+    for (int digits = 1; digits <= maxDigits; ++digits)
+    {
+        std::ostringstream out;
+        out.imbue (std::locale::classic());
+        out << std::scientific << std::setprecision (digits - 1) << magnitude;
+        const auto text = out.str(); // "d.ddde+XX"
+        const auto ePos = text.find ('e');
+        if (ePos == std::string::npos)
+            break;
+        long long significand = 0;
+        for (std::size_t i = 0; i < ePos; ++i)
+            if (text[i] >= '0' && text[i] <= '9')
+                significand = significand * 10 + (text[i] - '0');
+        const auto exponent = parseClassic (text.substr (ePos + 1));
+        if (!exponent)
+            break;
+        const auto scale = static_cast<int> (*exponent) - (digits - 1);
+
+        for (const auto candidate : {significand, significand + 1, significand - 1})
+        {
+            const auto candidateText = std::to_string (candidate);
+            const auto parsed = parseClassic (candidateText + "e" + std::to_string (scale));
+            if (!parsed || static_cast<float> (*parsed) != magnitude)
+                continue;
+
+            auto significantDigits = static_cast<int> (candidateText.size());
+            for (auto rest = candidate; significantDigits > 1 && rest % 10 == 0; rest /= 10)
+                --significantDigits;
+            const auto leadingExponent = scale + static_cast<int> (candidateText.size()) - 1;
+            const auto scientificLength = significantDigits + (significantDigits > 1 ? 1 : 0) + 4; // "d.ddde+XX"
+            if (leadingExponent >= significantDigits && leadingExponent + 1 <= scientificLength)
+                return static_cast<double> (value); // fixed notation with trailing zeros prints the exact value
+            return value < 0.0f ? -*parsed : *parsed;
+        }
+    }
+    return static_cast<double> (value);
 }
 
 /** True if the parameter's automation curve has points (T-077): its reported value is then its explicit value. */

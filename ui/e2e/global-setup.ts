@@ -51,7 +51,10 @@ function fakeMcpServerEntry(home: string): string {
   return entry;
 }
 
-export function startEngine(bin: string, env: NodeJS.ProcessEnv): Promise<{ engine: ChildProcess; port: number }> {
+export function startEngine(
+  bin: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ engine: ChildProcess; port: number }> {
   return new Promise((resolvePort, reject) => {
     const engine = spawn(bin, ["--headless", "--port", "0"], { stdio: ["ignore", "pipe", "inherit"], env });
     const timer = setTimeout(() => {

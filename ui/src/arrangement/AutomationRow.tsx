@@ -234,9 +234,7 @@ function AutomationEnvelope({
       const now = performance.now();
       const previous = lastPointClick.current;
       const samePoint =
-        previous !== null &&
-        previous.point.beat === original.beat &&
-        previous.point.value === original.value;
+        previous !== null && previous.point.beat === original.beat && previous.point.value === original.value;
       if (previous !== null && samePoint && now - previous.time < DOUBLE_CLICK_MS) {
         lastPointClick.current = null;
         send(deletePoint(state.base, state.index));
