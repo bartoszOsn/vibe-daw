@@ -3,6 +3,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <cmath>
 #include <memory>
 
 namespace
@@ -15,7 +16,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID{gainParameterId, 1}, "Gain", juce::NormalisableRange<float> (-60.0f, 12.0f), 0.0f,
         juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction (
-            [] (float value, int) { return juce::String (value, 1) + " dB"; })));
+            [] (float value, int)
+            {
+                // Round to the displayed 0.1 dB first, so a value a hair below 0 (float rounding of the
+                // normalised value, e.g. with fused multiply-add on arm64) reads "0.0 dB", not "-0.0 dB".
+                const auto tenths = std::round (value * 10.0f) / 10.0f;
+                return juce::String (std::abs (tenths) < 0.05f ? 0.0f : tenths, 1) + " dB";
+            })));
     return layout;
 }
 

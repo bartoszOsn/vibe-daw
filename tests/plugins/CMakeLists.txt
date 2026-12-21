@@ -44,6 +44,13 @@ function(vibe_add_test_plugin name code output_root)
   # The plugin wrapper (<name>_VST3) reads its output folder from the shared code target: the bundle lands in
   # <output_root>/<Config>/VST3/<name>.vst3.
   set_target_properties(${name} PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${output_root}/$<CONFIG>")
+  # T-103: juce_add_plugin() hides C and C++ symbols only; on macOS the JUCE modules compile as Objective-C++
+  # (.mm), which kept default visibility, so the bundle exported its JUCE code. dyld coalesces exported weak
+  # definitions (inline functions, templates) across images, so the plugin ran the host's or another plugin's
+  # copy of JUCE code (e.g. a juce::String built around the host's empty string, freed by the plugin's own
+  # String code: SIGABRT "pointer being freed was not allocated"). Hide the Objective-C(++) symbols too.
+  set_target_properties(${name} ${name}_VST3 PROPERTIES OBJC_VISIBILITY_PRESET hidden OBJCXX_VISIBILITY_PRESET
+                                                                                     hidden)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     # JUCE's VST3 SDK headers use MSVC/clang pragmas.
     target_compile_options(${name} PUBLIC -Wno-unknown-pragmas)

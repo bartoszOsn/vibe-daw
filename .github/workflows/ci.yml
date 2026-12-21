@@ -193,10 +193,32 @@ jobs:
           echo "$deps" | grep -qi "libmp3lame" || { echo "::error::$exe does not link libmp3lame dynamically"; exit 1; }
           "$exe" --version
 
+      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
+      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
+      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
+      # app far less timer leeway; turn timer coalescing off for the test run.
+      - name: Disable timer coalescing on the macOS runner (T-103)
+        if: runner.os == 'macOS'
+        run: sudo sysctl -w kern.timer.coalescing_enabled=0
+
       # Tests run in parallel (T-018): each test process keeps its temp and settings files in its own
       # folder (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
       - name: Test
         run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4
+
+      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
+      # test binary or a vibe-engine started by the RPC tests.
+      - name: Print macOS crash reports (on failure)
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
+            echo "::group::$report"
+            head -c 40000 "$report"
+            echo
+            echo "::endgroup::"
+          done
 
       # T-012 AC1: the desktop app and its bundled UI exist after the build.
       - name: Check desktop app build (T-012 AC1)

@@ -1,0 +1,23 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+namespace vibe
+{
+/** The folder for the engine's temporary files (unsaved-project staging, analysis outputs).
+
+    juce::File::tempDirectory, except on macOS when the TMPDIR environment variable names an existing absolute
+    folder: then that folder (T-103). macOS gives every process a per-user TMPDIR, and callers set it to isolate an
+    engine (tests, T-018); JUCE's macOS temp directory instead is ~/Library/Caches/<executable name>, one folder
+    shared by every instance of the executable, found through the user database (it ignores HOME and TMPDIR). */
+[[nodiscard]] juce::File temporaryDirectory();
+
+/** The user's application data folder (the engine's default settings folder is <this>/VibeDAW):
+    juce::File::userApplicationDataDirectory, except
+    - on macOS when the HOME environment variable names an existing absolute folder: <HOME>/Library;
+    - on Windows when the APPDATA environment variable is an absolute path: that path.
+    JUCE resolves these folders through NSHomeDirectory() and the Windows shell, which ignore the environment, so
+    engines started with their own HOME / APPDATA (tests, T-018) would otherwise share one settings and recovery
+    folder (T-103). On Linux JUCE already honours HOME and XDG_CONFIG_HOME. */
+[[nodiscard]] juce::File userApplicationDataDirectory();
+} // namespace vibe

@@ -33,6 +33,17 @@ WAV_FRAMES = 4800
 SETTLE_TIMEOUT_S = 10.0
 
 
+def settings_folder(home: str) -> Path:
+    """The engine's default settings folder for an engine started by test_rpc_server.Engine with this HOME (which
+    also points XDG_CONFIG_HOME and APPDATA into it): <XDG_CONFIG_HOME>/VibeDAW on Linux, <APPDATA>/VibeDAW on
+    Windows, <HOME>/Library/VibeDAW on macOS (vibe::userApplicationDataDirectory, T-103)."""
+    if sys.platform == "win32":
+        return Path(home) / "AppData" / "VibeDAW"
+    if sys.platform == "darwin":
+        return Path(home) / "Library" / "VibeDAW"
+    return Path(home) / ".config" / "VibeDAW"
+
+
 def write_wav(path: Path) -> None:
     """0.1 s of a 440 Hz sine, 48 kHz mono 16-bit."""
     with wave.open(str(path), "wb") as wav:
@@ -172,7 +183,7 @@ class TestDevicesTests(unittest.TestCase):
         engine.stop()
 
         # Precondition: the killed run left its virtual MIDI input (and its "Vibe Test" device setup) in the settings.
-        settings_file = Path(self.home) / ".config" / "VibeDAW" / "Settings.xml"
+        settings_file = settings_folder(self.home) / "Settings.xml"
         self.assertTrue(settings_file.is_file(), settings_file)
         settings = settings_file.read_text(encoding="utf-8")
         self.assertIn(TEST_MIDI, settings)

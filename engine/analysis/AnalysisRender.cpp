@@ -1,5 +1,6 @@
 #include "vibe/analysis/AnalysisRender.h"
 
+#include "vibe/Paths.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
@@ -186,9 +187,7 @@ AnalysisRenderResult renderEditForAnalysis (tracktion::Edit& edit, tracktion::Ti
     auto destination = options.keepWavAt;
     if (destination == juce::File{})
     {
-        const auto folder = options.scratchFolder != juce::File{}
-                                ? options.scratchFolder
-                                : juce::File::getSpecialLocation (juce::File::tempDirectory);
+        const auto folder = options.scratchFolder != juce::File{} ? options.scratchFolder : vibe::temporaryDirectory();
         destination = folder.getChildFile ("vibe-analysis-" + juce::Uuid().toString() + ".wav");
         temporary.file = destination;
     }

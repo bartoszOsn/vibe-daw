@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/Paths.h"
+
 #include <juce_core/juce_core.h>
 
 #include <cstdint>
@@ -26,7 +28,7 @@ public:
     /** Files kept at most; older ones are deleted on the next write. */
     static constexpr int maxKeptFiles = 16;
 
-    explicit AnalysisOutputs (const juce::File& parent = juce::File::getSpecialLocation (juce::File::tempDirectory));
+    explicit AnalysisOutputs (const juce::File& parent = vibe::temporaryDirectory());
     ~AnalysisOutputs();
 
     AnalysisOutputs (const AnalysisOutputs&) = delete;

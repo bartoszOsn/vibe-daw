@@ -21,6 +21,8 @@ target_sources(vibe-tests PRIVATE unit/NoteEditCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipEditCommandsTests.cpp)
 # T-018: per-process temp root (support/ProcessTempRoot) and its tests.
 target_sources(vibe-tests PRIVATE support/ProcessTempRoot.cpp unit/ProcessTempRootTests.cpp)
+# T-103: engine temp and application data folders (vibe/Paths.h).
+target_sources(vibe-tests PRIVATE unit/PathsTests.cpp)
 # T-090: real-time null audio device.
 target_sources(vibe-tests PRIVATE unit/NullAudioDeviceTests.cpp)
 # T-098: the null device does not raise the process priority class (Windows; skipped elsewhere).

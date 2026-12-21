@@ -1,5 +1,6 @@
 #include "vibe/model/Project.h"
 
+#include "vibe/Paths.h"
 #include "vibe/model/Automation.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Master.h"
@@ -106,8 +107,7 @@ void Project::PluginOrderWatcher::valueTreeChildOrderChanged (juce::ValueTree& p
 }
 
 Project::StagingFolder::StagingFolder()
-    : path (juce::File::getSpecialLocation (juce::File::tempDirectory)
-                .getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
+    : path (vibe::temporaryDirectory().getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
 {
 }
 

@@ -145,3 +145,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-082 done (Versions panel + transport A/B button, ADR-096; review APPROVE with 6 minors fixed, tester PASS: e2e 180, repeat-each 5, mutation checks). Develop CI: fixed macOS build (no floating charconv) and UI prettier; macOS tests then showed 58 VST3-hosting aborts accumulated since 2026-12-19 -> new task T-103.
 - 2026-12-21 UTC: T-069 done (test audio/MIDI input devices, ADR-097; review APPROVE + minors fixed; tester FAIL on a flaky MIDI timestamp test (attempt 1), root cause fixed, re-verification PASS 565/565, 100 repeats under load).
 - 2026-12-21 UTC: T-092 done (LAME 3.100 shared library, ADR-095; Windows/macOS evidence from CI run 50800714341).
+- 2026-12-21 UTC: T-103 merged (macOS CI restored, ADR-098; review APPROVE; green run 50837775934 on the same tree); stays in progress until a develop CI run confirms AC1/AC2 (ADR-017).

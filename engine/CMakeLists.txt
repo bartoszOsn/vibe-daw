@@ -10,6 +10,7 @@ add_library(vibe::engine ALIAS vibe_engine_lib)
 target_sources(
   vibe_engine_lib
   PRIVATE src/EngineInfo.cpp
+          src/Paths.cpp
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp
@@ -169,9 +170,13 @@ target_compile_definitions(
 target_include_directories(
   vibe_engine_lib INTERFACE $<TARGET_PROPERTY:vibe_engine_lib,INCLUDE_DIRECTORIES>)
 
+# T-103: OBJC/OBJCXX too: on macOS the JUCE and Tracktion modules compile as Objective-C++ (.mm), and exported weak
+# definitions in the host are coalesced by dyld with those of a loaded plugin that exports its own JUCE code.
 set_target_properties(vibe_engine_lib PROPERTIES POSITION_INDEPENDENT_CODE ON
                                                  C_VISIBILITY_PRESET hidden
-                                                 CXX_VISIBILITY_PRESET hidden)
+                                                 CXX_VISIBILITY_PRESET hidden
+                                                 OBJC_VISIBILITY_PRESET hidden
+                                                 OBJCXX_VISIBILITY_PRESET hidden)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
   target_compile_options(vibe_engine_lib PRIVATE -Wno-unknown-pragmas)

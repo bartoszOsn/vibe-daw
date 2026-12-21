@@ -1,6 +1,7 @@
 #include "vibe/EngineHost.h"
 
 #include "vibe/EngineInfo.h"
+#include "vibe/Paths.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSampler.h"
 #include "vibe/audio/BuiltinSynth.h"
@@ -89,7 +90,13 @@ public:
     juce::File getAppPrefsFolder() override
     {
         if (settingsFolder == juce::File())
-            return tracktion::PropertyStorage::getAppPrefsFolder();
+        {
+            // Tracktion's default folder, with HOME honoured on macOS (T-103, vibe::userApplicationDataDirectory).
+            auto folder = userApplicationDataDirectory().getChildFile (getApplicationName());
+            if (!folder.isDirectory())
+                folder.createDirectory();
+            return folder;
+        }
 
         if (!settingsFolder.isDirectory())
             settingsFolder.createDirectory();
