@@ -12,6 +12,7 @@ namespace vibe
 {
 namespace audio
 {
+class AudioDeviceSettings;
 class LevelMeter;
 class NullRealtimeAudioIODevice;
 class TestDevices;
@@ -43,6 +44,10 @@ enum class AudioDeviceMode
     playback only. nullptr for an engine not created by EngineHost. Any thread. */
 [[nodiscard]] const audio::LevelMeter* masterOutputMeter (tracktion::Engine& engine) noexcept;
 
+/** T-070: the audio device selection (audio.setDevice / audio.getDevices) of an engine created by an EngineHost that
+    opened a device manager (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
+[[nodiscard]] audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noexcept;
+
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */
 [[nodiscard]] const char* defaultSystemAudioDeviceType() noexcept;
@@ -59,8 +64,13 @@ struct EngineHostOptions
 
     /** Audio device to open at construction. */
     AudioDeviceMode audioDevice = AudioDeviceMode::none;
-    /** Sample rate and buffer size for AudioDeviceMode::nullRealtime and the null fallback of
-        AudioDeviceMode::system (a system device uses its own defaults). */
+    /** Sample rate and buffer size for AudioDeviceMode::nullRealtime, AudioDeviceMode::test and the null fallback of
+        AudioDeviceMode::system (a system device uses its own defaults), unless a stored choice applies (below).
+
+        T-070 stored choice: if the settings hold an audio.setDevice choice (audio::AudioDeviceSettings) of a type
+        this mode offers, the host opens it instead of the default device: nullRealtime accepts "Vibe Null", test
+        accepts "Vibe Test" and "Vibe Null", system accepts any registered type. If it does not open, the default
+        device of the mode is opened as before. A stored "Vibe Test" choice is discarded by every mode but test. */
     double sampleRate = 48000.0;
     int bufferSize = 256;
     /** AudioDeviceMode::system: the device type to open; empty = defaultSystemAudioDeviceType(). Tests set an
@@ -109,10 +119,11 @@ public:
     /** True when the engine never opens a system audio device (every mode except AudioDeviceMode::system). */
     [[nodiscard]] bool isHeadless() const noexcept { return headless; }
 
-    /** The device opened at startup (the mode is chosen once, in the constructor): AudioDeviceMode::system for
-        a system device, nullRealtime for the null device (also after a system-device fallback), none if no
-        device was opened. It is not updated if the device later disappears (e.g. headphones unplugged); query
-        the AudioDeviceManager for the current device. */
+    /** The kind of device opened at start-up (set once, in the constructor): AudioDeviceMode::system for a
+        system device, nullRealtime for the null device (also after a system-device fallback), test for the test
+        device, none if no device was opened. It is not updated afterwards: neither when the device later
+        disappears (e.g. headphones unplugged) nor when audio.setDevice opens another device (T-070); query the
+        AudioDeviceManager (or AudioDeviceSettings::current()) for the current device. */
     [[nodiscard]] AudioDeviceMode audioDeviceMode() const noexcept { return deviceMode; }
 
     /** Why no audio device could be opened at all (for AudioDeviceMode::system: not even the null fallback);
@@ -123,9 +134,17 @@ public:
         null device; empty if the system output is open. */
     [[nodiscard]] const std::string& audioDeviceFallbackReason() const noexcept { return fallbackReason; }
 
+    /** T-070: why the stored audio device choice (audio.setDevice) could not be opened at start-up, so the host
+        opened its mode's default device instead (the choice stays stored for a later start); empty if no choice
+        was stored, it was not used in this mode, or it opened. */
+    [[nodiscard]] const std::string& audioDeviceRestoreError() const noexcept { return storedDeviceError; }
+
     /** AudioDeviceMode::test: the test devices (input signal, stream clock, virtual MIDI input); nullptr in every
         other mode or if the test audio input file could not be read. */
     [[nodiscard]] audio::TestDevices* testDevices() noexcept { return testDeviceSet.get(); }
+
+    /** T-070: the audio device selection; nullptr in AudioDeviceMode::none (see vibe::audioDeviceSettings). */
+    [[nodiscard]] audio::AudioDeviceSettings* deviceSettings() noexcept { return deviceSelection.get(); }
 
     /** The open real-time null device (its overrun/callback counters are for T-051), or nullptr if none is
         open. Call on the message thread. */
@@ -184,15 +203,20 @@ private:
         "Vibe Test", with all its inputs); sets deviceMode (to `mode`) or deviceError. */
     void openRealtimeDevice (const char* typeName, const char* deviceName, int numInputs, double sampleRate,
                              int bufferSize, AudioDeviceMode mode);
+    /** T-070: opens the stored audio.setDevice choice if its type is one of `acceptedTypes` (empty = any registered
+        type); returns true if it is open (deviceMode set). */
+    bool openStoredDevice (const juce::StringArray& acceptedTypes);
     /** Opens the default output of the given system device type; returns the reason on failure. */
     [[nodiscard]] std::string openDefaultSystemOutput (const juce::String& typeName);
 
     std::unique_ptr<tracktion::Engine> trackEngine;
-    std::unique_ptr<audio::TestDevices> testDeviceSet; // T-069, AudioDeviceMode::test only
+    std::unique_ptr<audio::TestDevices> testDeviceSet;           // T-069, AudioDeviceMode::test only
+    std::unique_ptr<audio::AudioDeviceSettings> deviceSelection; // T-070, every mode but none
     bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;
     std::string fallbackReason;
+    std::string storedDeviceError;
     bool backgroundJobThreadsStopped = false;
 };
 } // namespace vibe

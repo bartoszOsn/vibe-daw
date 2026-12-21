@@ -2,6 +2,7 @@
 
 #include "vibe/EngineInfo.h"
 #include "vibe/Paths.h"
+#include "vibe/audio/AudioDeviceSettings.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSampler.h"
 #include "vibe/audio/BuiltinSynth.h"
@@ -72,6 +73,8 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
 
     /** The master output meter of this engine (T-050); see masterOutputMeter(). */
     const std::shared_ptr<audio::LevelMeter> masterMeter = std::make_shared<audio::LevelMeter>();
+    /** The audio device selection of this engine (T-070), owned by the EngineHost; see audioDeviceSettings(). */
+    audio::AudioDeviceSettings* deviceSettings = nullptr;
 
 private:
     const bool systemAudioDevices;
@@ -164,6 +167,12 @@ const audio::LevelMeter* masterOutputMeter (tracktion::Engine& engine) noexcept
     return behaviour != nullptr ? behaviour->masterMeter.get() : nullptr;
 }
 
+audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->deviceSettings : nullptr;
+}
+
 const char* defaultSystemAudioDeviceType() noexcept
 {
 #if JUCE_WINDOWS
@@ -208,7 +217,8 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     // T-069: the virtual test MIDI input lives in Tracktion's persisted list of virtual MIDI devices; it exists only
     // in AudioDeviceMode::test (also removes a leftover of a test-device run that crashed).
-    audio::setTestMidiInputRegistered (*trackEngine, false);
+    // T-070: a test-device engine keeps the input's device settings (enabled) of the previous test-device run.
+    audio::setTestMidiInputRegistered (*trackEngine, false, options.audioDevice == AudioDeviceMode::test);
     // T-069 review: a test-device run also persists its "Vibe Test" device setup; without test devices that stored
     // setup is ignored (removed before DeviceManager::initialise), so the engine starts from its normal device.
     if (options.audioDevice != AudioDeviceMode::test)
@@ -217,7 +227,8 @@ EngineHost::EngineHost (EngineHostOptions options)
     if (options.audioDevice == AudioDeviceMode::nullRealtime)
     {
         initialiseDeviceManager();
-        openNullDevice (options.sampleRate, options.bufferSize);
+        if (!openStoredDevice ({audio::nullDeviceTypeName}))
+            openNullDevice (options.sampleRate, options.bufferSize);
     }
     else if (options.audioDevice == AudioDeviceMode::test)
     {
@@ -232,8 +243,9 @@ EngineHost::EngineHost (EngineHostOptions options)
             audio::setTestMidiInputRegistered (*trackEngine, true);
             initialiseDeviceManager();
             testDeviceSet->attach (trackEngine->getDeviceManager()); // after Tracktion's own callback
-            openRealtimeDevice (audio::testDeviceTypeName, audio::testDeviceName, audio::testInputChannels,
-                                options.sampleRate, options.bufferSize, AudioDeviceMode::test);
+            if (!openStoredDevice ({audio::testDeviceTypeName, audio::nullDeviceTypeName}))
+                openRealtimeDevice (audio::testDeviceTypeName, audio::testDeviceName, audio::testInputChannels,
+                                    options.sampleRate, options.bufferSize, AudioDeviceMode::test);
         }
     }
     else if (options.audioDevice == AudioDeviceMode::system)
@@ -269,6 +281,36 @@ void EngineHost::initialiseDeviceManager()
     // message-loop iterations after start-up, before anything can play; later rescans that find the same devices
     // return early and leave playback alone.
     trackDeviceManager.rescanMidiDeviceList();
+
+    // T-070: device selection commands work on the device manager initialised here.
+    deviceSelection = std::make_unique<audio::AudioDeviceSettings> (*trackEngine, testDeviceSet != nullptr);
+    if (auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+        behaviour->deviceSettings = deviceSelection.get();
+}
+
+bool EngineHost::openStoredDevice (const juce::StringArray& acceptedTypes)
+{
+    const auto stored = deviceSelection != nullptr ? deviceSelection->stored() : std::nullopt;
+    if (!stored || (!acceptedTypes.isEmpty() && !acceptedTypes.contains (stored->type)))
+        return false;
+
+    if (const auto error = deviceSelection->open (*stored); !error.empty())
+    {
+        // Fall back to the mode's default device; the stored choice stays for a later start (device unplugged).
+        storedDeviceError = "the stored audio device '" + stored->outputDevice.toStdString() + "' (" +
+                            stored->type.toStdString() + ") did not open: " + error;
+        trackEngine->getDeviceManager().deviceManager.closeAudioDevice();
+        return false;
+    }
+
+    deviceError.clear();
+    if (stored->type == audio::nullDeviceTypeName)
+        deviceMode = AudioDeviceMode::nullRealtime;
+    else if (stored->type == audio::testDeviceTypeName)
+        deviceMode = AudioDeviceMode::test;
+    else
+        deviceMode = AudioDeviceMode::system;
+    return true;
 }
 
 void EngineHost::openNullDevice (double sampleRate, int bufferSize)
@@ -331,6 +373,8 @@ void EngineHost::openRealtimeDevice (const char* typeName, const char* deviceNam
 void EngineHost::openSystemDevice (const EngineHostOptions& options)
 {
     initialiseDeviceManager();
+    if (openStoredDevice ({}))
+        return;
 
     const auto typeName = options.systemDeviceType.empty() ? juce::String (defaultSystemAudioDeviceType())
                                                            : juce::String (options.systemDeviceType);
@@ -509,9 +553,13 @@ EngineHost::~EngineHost()
         // stream clock stops and the MIDI delivery thread has nothing left to deliver.
         trackEngine->getDeviceManager().deviceManager.closeAudioDevice();
         testDeviceSet->detach();
-        audio::setTestMidiInputRegistered (*trackEngine, false);
+        // T-070: its device settings (enabled) stay for the next test-device run.
+        audio::setTestMidiInputRegistered (*trackEngine, false, true);
         testDeviceSet.reset();
     }
+    if (auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+        behaviour->deviceSettings = nullptr;
+    deviceSelection.reset();
     trackEngine.reset();
 }
 } // namespace vibe

@@ -1,0 +1,66 @@
+{
+  "title": "AudioDeviceSetup",
+  "description": "The open audio device and its setup.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "description": "Device type name (AudioDeviceType.name).",
+      "type": "string"
+    },
+    "outputDevice": {
+      "description": "Output device name.",
+      "type": "string"
+    },
+    "inputDevice": {
+      "description": "Input device name; empty when no input device is open.",
+      "type": "string"
+    },
+    "sampleRate": {
+      "description": "Sample rate in Hz.",
+      "type": "number",
+      "minimum": 0
+    },
+    "bufferSize": {
+      "description": "Buffer size in samples.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "inputChannels": {
+      "description": "Names of the active input channels (every channel of the input device), in order; empty without inputs. Track inputs (recording) refer to these channels.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "outputChannels": {
+      "description": "Names of the active output channels (the first two outputs, stereo).",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "inputLatencySamples": {
+      "description": "Input latency the device reports, in samples.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "outputLatencySamples": {
+      "description": "Output latency the device reports, in samples (excluding the buffer itself).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "isNull": {
+      "description": "True when nothing is audible: a \"Vibe Null\" or \"Vibe Test\" device (no hardware, output discarded).",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "type",
+    "outputDevice",
+    "inputDevice",
+    "sampleRate",
+    "bufferSize",
+    "inputChannels",
+    "outputChannels",
+    "inputLatencySamples",
+    "outputLatencySamples",
+    "isNull"
+  ],
+  "additionalProperties": false
+}

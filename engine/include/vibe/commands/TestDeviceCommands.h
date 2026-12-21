@@ -13,7 +13,9 @@ namespace vibe::commands
     - `test.getDevices` (always registered by the headless engine; read-only, no project needed): the engine's audio
       device types with their devices, the open audio device with its input/output channels, Tracktion's audio
       (wave) inputs and MIDI inputs, and, with `--test-devices`, the test audio input file, the current stream
-      sample of the test device (streamSample: the start of its current block) and tracktionStreamOffset (Tracktion's
+      sample of the test device (streamSample: the start of its current block), the test MIDI input's counters
+      (delivered, dropped, discarded: T-070, events of a device stream that restarted or stopped before they were
+      due) and tracktionStreamOffset (Tracktion's
       global stream time of device stream sample n is (n - tracktionStreamOffset) / sampleRate; the input plays file
       sample n mod length at device stream sample n). Lets integration tests check which devices exist with and without
    the flag.

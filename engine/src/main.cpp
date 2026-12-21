@@ -158,6 +158,10 @@ int runHeadless (int port, const HeadlessOptions& options)
             return 1;
         }
 
+        if (!host.audioDeviceRestoreError().empty())
+            std::cerr << "vibe-engine: " << host.audioDeviceRestoreError() << "; using the default audio device instead"
+                      << std::endl;
+
         vibe::commands::CommandDispatcher dispatcher (host.engine());
         // T-069: test.getDevices, and test.injectMidi with --test-devices (custom commands, not in the schema).
         vibe::commands::registerTestDeviceCommands (dispatcher, host);

@@ -1,0 +1,24 @@
+{
+  "name": "midi.listInputs",
+  "description": "List the MIDI input devices (hardware ports and virtual inputs) with their ids and whether each is enabled. Engine settings, not part of any project. Read-only query; works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "inputs": {
+        "description": "MIDI inputs sorted by name; empty if there are none.",
+        "type": "array",
+        "items": { "$ref": "../types/MidiInput.json" }
+      }
+    },
+    "required": ["inputs"],
+    "additionalProperties": false
+  }
+}

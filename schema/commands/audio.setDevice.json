@@ -1,0 +1,36 @@
+{
+  "name": "audio.setDevice",
+  "description": "Open an audio device or change the open device's sample rate or buffer size, and return the same as audio.getDevices. Only the given fields change: without type the current type is kept; a new type without outputDevice opens that type's default output; without inputDevice the current input is kept if the output device stays the same, otherwise a type with separate input devices (e.g. Windows Audio, CoreAudio, ALSA) opens no input (give inputDevice to record), and a type whose devices are both input and output (e.g. Vibe Test) opens the output device's inputs; a sample rate or buffer size that is not given keeps the current value if the device supports it, otherwise the device's default. The choice is stored in the engine settings (not the project) and used again when the engine restarts. Not undoable; works without an open project. Changing the device can briefly interrupt playback. Fails with invalid_params (and keeps the previous device) for an unknown type or device name, or a sample rate or buffer size the device does not support (data.supported lists the supported values; see audio.getDevices); with not_supported if the engine has no audio devices or the device cannot be opened (the previous device is opened again; if that fails too, the null device Vibe Null; the error message says which).",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "type": {
+        "description": "Device type name (audio.getDevices types[].name), e.g. \"Windows Audio\".",
+        "type": "string"
+      },
+      "outputDevice": {
+        "description": "Output device name of that type.",
+        "type": "string"
+      },
+      "inputDevice": {
+        "description": "Input device name of that type; empty string for no input.",
+        "type": "string"
+      },
+      "sampleRate": {
+        "description": "Sample rate in Hz; must be one of the device's sample rates.",
+        "type": "number",
+        "minimum": 1
+      },
+      "bufferSize": {
+        "description": "Buffer size in samples; must be one of the device's buffer sizes.",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": { "$ref": "../types/AudioDevices.json" }
+}

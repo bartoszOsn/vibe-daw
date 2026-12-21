@@ -193,6 +193,14 @@ add_test(NAME "T-069 test devices RPC integration (AC1 AC2)"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-069 test devices RPC integration (AC1 AC2)" PROPERTIES TIMEOUT 120)
 
+# T-070: audio and MIDI device settings commands (AC1-AC3 at command level, stored choice, test-device follow-ups).
+target_sources(vibe-tests PRIVATE unit/AudioDeviceCommandsTests.cpp)
+# T-070 AC1-AC3 through `vibe-engine --headless --test-devices --settings-dir`.
+add_test(NAME "T-070 audio device settings RPC integration (AC1 AC2 AC3)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_audio_devices.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-070 audio device settings RPC integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 180)
+
 # T-091: default audio output (AudioDeviceMode::system, null fallback, transport.get audioOutput).
 target_sources(vibe-tests PRIVATE unit/AudioOutputTests.cpp)
 

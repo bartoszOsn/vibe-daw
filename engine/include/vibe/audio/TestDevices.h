@@ -25,14 +25,16 @@ inline constexpr const char* testMidiInputName = "Vibe Test MIDI In";
 
 /** Adds (true) or removes (false) the test MIDI input from Tracktion's list of virtual MIDI devices in the engine
     settings. Tracktion builds its virtual MIDI devices from that persisted list, so EngineHost adds it only with
-    test devices and removes it otherwise (also a leftover of a crashed test-device run). Returns true if the
-    settings changed. Message thread, before DeviceManager::initialise() (or followed by a MIDI rescan). */
-bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered);
+    test devices and removes it otherwise (also a leftover of a crashed test-device run). Removing it also removes
+    its device settings (enabled, T-070) unless `keepDeviceSettings` (a test-device engine shutting down keeps them for
+    the next test-device run; an engine without test devices always removes them). Returns true if the settings
+    changed. Message thread, before DeviceManager::initialise() (or followed by a MIDI rescan). */
+bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered, bool keepDeviceSettings = false);
 
 /** Removes a stored audio device setup of the test device type ("Vibe Test", persisted by Tracktion after a
-    test-device run) from the engine settings, so an engine without test devices never starts from it and falls back
-    to its normal device. Other stored setups are kept. Returns true if the settings changed. Message thread, before
-    DeviceManager::initialise(). (Pending test MIDI events across a device restart are T-070's concern.) */
+    test-device run) and a stored audio.setDevice choice of it (T-070, audio::audioDeviceSettingKey) from the engine
+    settings, so an engine without test devices never starts from it and falls back to its normal device. Other stored
+    setups are kept. Returns true if the settings changed. Message thread, before DeviceManager::initialise(). */
 bool discardStoredTestDeviceSetup (tracktion::Engine& engine);
 
 /** One MIDI event for the test MIDI input: 1-3 bytes of a channel or system common/real-time message (no SysEx),
@@ -68,6 +70,12 @@ struct TestMidiEvent
 
     Events whose time has already passed are delivered at once with their (past) timestamp. Events are dropped (and
     counted) while the Tracktion device does not exist (e.g. before the MIDI device list has settled at start-up).
+
+    T-070: an event belongs to one stream of the test audio device (DeviceStreamClock::Snapshot::epoch): the one
+    running when it was injected, or the next one if the device was not streaming. Its sample time means nothing in
+    another stream (stream samples restart at 0 with every device start), so when the device restarts (e.g.
+    audio.setDevice changes the buffer size) or stops (e.g. switched to "Vibe Null") before the event is due, the
+    event is discarded (discardedCount()) instead of being delivered at a wrong time.
 */
 class TestMidiInput final
 {
@@ -102,6 +110,9 @@ public:
     /** Events handed to the Tracktion device / dropped because it did not exist. Thread-safe. */
     [[nodiscard]] std::uint64_t deliveredCount() const noexcept { return delivered.load(); }
     [[nodiscard]] std::uint64_t droppedCount() const noexcept { return dropped.load(); }
+    /** Events discarded because the device stream they belong to restarted or stopped before they were due (T-070).
+        Thread-safe. */
+    [[nodiscard]] std::uint64_t discardedCount() const noexcept { return discarded.load(); }
 
     /** Checks one event (size matches the status byte, data bytes < 0x80, no SysEx); empty if valid. */
     [[nodiscard]] static std::string validate (const TestMidiEvent& event);
@@ -112,13 +123,21 @@ private:
     /** True while Tracktion's per-block MIDI timing state cannot change (see the class comment). */
     [[nodiscard]] bool isQuiet (const DeviceStreamClock::Snapshot& latest) const noexcept;
 
+    /** An injected event and the device stream (DeviceStreamClock epoch) it belongs to. */
+    struct QueuedEvent
+    {
+        TestMidiEvent event;
+        std::uint64_t epoch = 0;
+    };
+
     tracktion::Engine& engine;
     const std::shared_ptr<const DeviceStreamClock> clock;
     juce::AbstractFifo fifo{fifoCapacity};
-    std::vector<TestMidiEvent> fifoStorage = std::vector<TestMidiEvent> (static_cast<size_t> (fifoCapacity));
+    std::vector<QueuedEvent> fifoStorage = std::vector<QueuedEvent> (static_cast<size_t> (fifoCapacity));
     std::mutex producerMutex;
     std::atomic<std::uint64_t> delivered{0};
     std::atomic<std::uint64_t> dropped{0};
+    std::atomic<std::uint64_t> discarded{0};
     std::unique_ptr<DeliveryThread> deliveryThread;
 };
 
@@ -184,12 +203,17 @@ public:
     [[nodiscard]] const std::shared_ptr<DeviceStreamClock>& clock() const noexcept { return streamClock; }
     [[nodiscard]] TestMidiInput& midiInput() noexcept { return midi; }
 
-    /** Options of the test audio device type (shares this input and clock). */
+    /** Options of the test audio device type (shares this input, clock and open-failure count). */
     [[nodiscard]] RealtimeDeviceOptions deviceOptions() const;
+
+    /** Test hook (T-070): the next `count` opens of the test audio device fail (count < 0: every open fails until
+        failNextOpens (0)), so tests can check how a failed device switch is handled. */
+    void failNextOpens (int count) noexcept { openFailures->store (count); }
 
 private:
     const std::shared_ptr<const TestAudioInput> input;
     const std::shared_ptr<DeviceStreamClock> streamClock = std::make_shared<DeviceStreamClock>();
+    const std::shared_ptr<std::atomic<int>> openFailures = std::make_shared<std::atomic<int>> (0);
     TestMidiInput midi;
 
     class OffsetProbe;

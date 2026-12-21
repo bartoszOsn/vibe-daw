@@ -39,7 +39,19 @@ public:
         double sampleRate = 0.0;
         /** Length of that block in samples. */
         int blockSamples = 0;
+        /** Which stream this is: counts start() calls (T-070), so stream samples of different streams (each starts
+            at 0) are never mixed up. */
+        std::uint64_t epoch = 0;
     };
+
+    /** The stream's epoch (see Snapshot::epoch; the latest stream's, also while stopped) and whether it is running
+        (started, maybe without a published block yet). Any thread except the audio thread that publishes. */
+    struct State
+    {
+        std::uint64_t epoch = 0;
+        bool running = false;
+    };
+    [[nodiscard]] State state() const noexcept;
 
     /** The latest snapshot, or nothing if the device is not streaming to a callback. Any thread except the audio
         thread that publishes. */
@@ -82,6 +94,7 @@ private:
     std::atomic<bool> published{false};
     std::atomic<std::int64_t> trackOffset{0};
     std::atomic<std::int64_t> processed{-1};
+    std::atomic<std::uint64_t> epochCount{0};
 };
 
 /**

@@ -5,8 +5,8 @@
 //   for the verb "list" the noun is pluralized ("track.list" -> "list_tracks").
 // Examples: project.get -> get_project, track.create -> create_track, edit.undo -> undo_edit,
 // clip.createMidi -> create_midi_clip.
-// Exceptions (TOOL_NAME_OVERRIDES): the analysis tools (T-066) and export.audio (T-083), whose generated names read
-// badly.
+// Exceptions (TOOL_NAME_OVERRIDES): the analysis tools (T-066), export.audio (T-083) and the audio/MIDI device tools
+// (T-070), whose generated names read badly.
 import { SPECTROGRAM_IMAGE_COMMANDS, SPECTROGRAM_IMAGE_NOTE, spectrogramImageInputSchema } from "./analysisTools.js";
 import { commandRegistry, type CommandInfo, type JsonSchema } from "@vibe-daw/schema";
 
@@ -20,6 +20,10 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "export.audio": "export_audio", // generated: audio_export (T-083)
   "version.diff": "diff_versions", // generated: diff_version (T-081)
   "recovery.list": "list_recoveries", // generated: list_recoverys (T-086)
+  "audio.getDevices": "get_audio_devices", // generated: get_devices_audio (T-070)
+  "audio.setDevice": "set_audio_device", // generated: set_device_audio (T-070)
+  "midi.listInputs": "list_midi_inputs", // generated: list_inputs_midi (T-070)
+  "midi.setInputEnabled": "set_midi_input_enabled", // generated: set_input_enabled_midi (T-070)
 };
 
 export interface ToolDefinition {

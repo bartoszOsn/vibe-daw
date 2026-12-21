@@ -44,9 +44,10 @@ export interface RunningEngine {
   stop(): Promise<void>;
 }
 
-export async function startEngine(): Promise<RunningEngine> {
+/** Starts `vibe-engine --headless --port 0` with `extraArgs` (e.g. `--test-devices`, T-070) in a fresh HOME. */
+export async function startEngine(extraArgs: readonly string[] = []): Promise<RunningEngine> {
   const home = mkdtempSync(join(tmpdir(), "vibe-mcp-test-"));
-  const child: ChildProcess = spawn(engineBinary(), ["--headless", "--port", "0"], {
+  const child: ChildProcess = spawn(engineBinary(), ["--headless", "--port", "0", ...extraArgs], {
     env: isolatedEnv(home),
     stdio: ["ignore", "pipe", "inherit"],
   });

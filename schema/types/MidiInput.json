@@ -1,0 +1,21 @@
+{
+  "title": "MidiInput",
+  "description": "A MIDI input device of the engine (hardware port or virtual input).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable device id (midi.setInputEnabled id); kept across engine restarts.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Device name, e.g. \"Vibe Test MIDI In\".",
+      "type": "string"
+    },
+    "enabled": {
+      "description": "True if the engine listens to this input (only enabled inputs can be recorded from or monitored).",
+      "type": "boolean"
+    }
+  },
+  "required": ["id", "name", "enabled"],
+  "additionalProperties": false
+}

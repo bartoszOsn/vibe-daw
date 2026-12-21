@@ -1,5 +1,7 @@
 #include "vibe/audio/TestDevices.h"
 
+#include "vibe/audio/AudioDeviceSettings.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -14,7 +16,7 @@ juce::String testMidiInputDeviceId()
     return "vmidiin_" + juce::String::toHexString (juce::String (testMidiInputName).hashCode());
 }
 
-bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered)
+bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered, bool keepDeviceSettings)
 {
     auto& storage = engine.getPropertyStorage();
     juce::StringArray names;
@@ -22,18 +24,23 @@ bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered)
     names.removeEmptyStrings();
 
     const bool present = names.contains (testMidiInputName);
+    bool changed = false;
+
+    if (!registered && !keepDeviceSettings &&
+        storage.getXmlPropertyItem (tracktion::SettingID::virtualmidiin, testMidiInputName) != nullptr)
+    {
+        // T-070: its settings (enabled) are kept across test-device runs, but never by an engine without them.
+        storage.removePropertyItem (tracktion::SettingID::virtualmidiin, testMidiInputName);
+        changed = true;
+    }
+
     if (present == registered)
-        return false;
+        return changed;
 
     if (registered)
-    {
         names.add (testMidiInputName);
-    }
     else
-    {
         names.removeString (testMidiInputName);
-        storage.removePropertyItem (tracktion::SettingID::virtualmidiin, testMidiInputName);
-    }
 
     storage.setProperty (tracktion::SettingID::virtualmididevices, names.joinIntoString (";"));
     return true;
@@ -42,9 +49,20 @@ bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered)
 bool discardStoredTestDeviceSetup (tracktion::Engine& engine)
 {
     auto& storage = engine.getPropertyStorage();
+    bool changed = false;
+
+    // T-070: the user's choice (audio.setDevice) of the test device.
+    auto& file = storage.getPropertiesFile();
+    if (const auto choice = file.getXmlValue (audioDeviceSettingKey);
+        choice != nullptr && choice->getStringAttribute ("type") == testDeviceTypeName)
+    {
+        file.removeValue (audioDeviceSettingKey);
+        changed = true;
+    }
+
     const auto setup = storage.getXmlProperty (tracktion::SettingID::audio_device_setup);
     if (setup == nullptr || setup->getStringAttribute ("deviceType") != testDeviceTypeName)
-        return false;
+        return changed;
 
     storage.removeProperty (tracktion::SettingID::audio_device_setup);
     storage.removePropertyItem (tracktion::SettingID::audiosettings, testDeviceTypeName);
@@ -139,6 +157,19 @@ TestMidiInput::InjectResult TestMidiInput::inject (std::span<const TestMidiEvent
         return result;
     }
 
+    // The stream the events belong to: the snapshot's for relative times; otherwise the running stream, or the next
+    // one while the device is not streaming.
+    std::uint64_t epoch = 0;
+    if (relativeToNow)
+    {
+        epoch = snapshot->epoch;
+    }
+    else
+    {
+        const auto streamState = clock->state();
+        epoch = streamState.running ? streamState.epoch : streamState.epoch + 1;
+    }
+
     {
         const std::scoped_lock lock (producerMutex);
         if (fifo.getFreeSpace() < static_cast<int> (events.size()))
@@ -155,7 +186,7 @@ TestMidiInput::InjectResult TestMidiInput::inject (std::span<const TestMidiEvent
                 auto event = events[source++];
                 if (relativeToNow)
                     event.sampleTime += snapshot->blockStartSample;
-                fifoStorage[static_cast<size_t> (index)] = event;
+                fifoStorage[static_cast<size_t> (index)] = QueuedEvent{event, epoch};
             });
     }
 
@@ -175,7 +206,7 @@ bool TestMidiInput::isQuiet (const DeviceStreamClock::Snapshot& latest) const no
 
 void TestMidiInput::runDelivery (juce::Thread& thread)
 {
-    std::vector<TestMidiEvent> pending; // sorted by sampleTime (stable: injection order for equal times)
+    std::vector<QueuedEvent> pending; // sorted by sampleTime (stable: injection order for equal times)
     pending.reserve (static_cast<size_t> (fifoCapacity));
 
     while (!thread.threadShouldExit())
@@ -185,17 +216,29 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
             scope.forEach (
                 [&] (int index)
                 {
-                    const auto& event = fifoStorage[static_cast<size_t> (index)];
-                    const auto at = std::upper_bound (pending.begin(), pending.end(), event.sampleTime,
-                                                      [] (std::int64_t time, const TestMidiEvent& e)
-                                                      { return time < e.sampleTime; });
-                    pending.insert (at, event);
+                    const auto& queued = fifoStorage[static_cast<size_t> (index)];
+                    const auto at = std::upper_bound (pending.begin(), pending.end(), queued.event.sampleTime,
+                                                      [] (std::int64_t time, const QueuedEvent& e)
+                                                      { return time < e.event.sampleTime; });
+                    pending.insert (at, queued);
                 });
         }
 
         double waitMs = 50.0;
         bool waitForQuiet = false;
         const auto snapshot = clock->read();
+
+        // T-070: discard events of a stream that has restarted or stopped (their sample times belong to it).
+        {
+            const auto streamState = clock->state();
+            const auto currentEpoch = snapshot.has_value() ? snapshot->epoch : streamState.epoch;
+            const bool running = snapshot.has_value() || streamState.running;
+            const auto stale = [&] (const QueuedEvent& e)
+            { return running ? e.epoch < currentEpoch : e.epoch <= currentEpoch; };
+            const auto removed = std::erase_if (pending, stale);
+            if (removed > 0)
+                discarded.fetch_add (static_cast<std::uint64_t> (removed));
+        }
 
         if (snapshot.has_value() && !pending.empty())
         {
@@ -213,9 +256,9 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
 
             size_t done = 0;
             while (done < pending.size() &&
-                   dueWallMs (*snapshot, pending[done].sampleTime) <= juce::Time::getMillisecondCounterHiRes())
+                   dueWallMs (*snapshot, pending[done].event.sampleTime) <= juce::Time::getMillisecondCounterHiRes())
             {
-                const auto& event = pending[done];
+                const auto& event = pending[done].event;
                 if (device == nullptr)
                 {
                     dropped.fetch_add (1);
@@ -226,7 +269,7 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
                 // Deliver only while Tracktion's per-block state is stable (see the class comment); otherwise
                 // wait for the block boundary to pass (the timestamp does not depend on when we deliver).
                 const auto latest = clock->read();
-                if (!latest.has_value() || !isQuiet (*latest))
+                if (!latest.has_value() || latest->epoch != snapshot->epoch || !isQuiet (*latest))
                 {
                     waitForQuiet = true;
                     break;
@@ -247,7 +290,7 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
             if (waitForQuiet)
                 waitMs = 0.0;
             else if (!pending.empty())
-                waitMs = std::clamp (dueWallMs (*snapshot, pending.front().sampleTime) -
+                waitMs = std::clamp (dueWallMs (*snapshot, pending.front().event.sampleTime) -
                                          juce::Time::getMillisecondCounterHiRes(),
                                      0.0, 50.0);
         }
@@ -375,6 +418,8 @@ void TestDevices::detach()
 
 RealtimeDeviceOptions TestDevices::deviceOptions() const
 {
-    return RealtimeDeviceOptions::testDevice (input, streamClock);
+    auto options = RealtimeDeviceOptions::testDevice (input, streamClock);
+    options.openFailures = openFailures;
+    return options;
 }
 } // namespace vibe::audio

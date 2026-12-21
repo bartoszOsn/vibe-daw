@@ -15,6 +15,10 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("project.render")).toBe("render_project"); // T-089
     expect(toolNameForCommand("export.audio")).toBe("export_audio"); // T-083 (override)
     expect(toolNameForCommand("recovery.list")).toBe("list_recoveries"); // T-086 (override)
+    expect(toolNameForCommand("audio.getDevices")).toBe("get_audio_devices"); // T-070 (override)
+    expect(toolNameForCommand("audio.setDevice")).toBe("set_audio_device"); // T-070 (override)
+    expect(toolNameForCommand("midi.listInputs")).toBe("list_midi_inputs"); // T-070 (override)
+    expect(toolNameForCommand("midi.setInputEnabled")).toBe("set_midi_input_enabled"); // T-070 (override)
   });
 
   it("rejects command names that are not <noun>.<verb>", () => {

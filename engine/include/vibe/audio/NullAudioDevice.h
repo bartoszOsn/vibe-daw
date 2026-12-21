@@ -33,6 +33,9 @@ struct RealtimeDeviceOptions
     std::shared_ptr<const TestAudioInput> input;
     /** Optional: receives the stream position and wall-clock time of every block (test MIDI input timing). */
     std::shared_ptr<DeviceStreamClock> clock;
+    /** Optional test hook (T-070, TestDevices::failNextOpens): while the count is positive, open() fails (and
+        decrements it); a negative count fails every open(). */
+    std::shared_ptr<std::atomic<int>> openFailures;
 
     /** The T-069 test device ("Vibe Test"): `input` feeds its inputs (TestAudioInput::silent() if nullptr). */
     [[nodiscard]] static RealtimeDeviceOptions testDevice (std::shared_ptr<const TestAudioInput> input,

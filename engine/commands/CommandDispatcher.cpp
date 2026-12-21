@@ -3,6 +3,7 @@
 #include "AnalysisCommands.h"
 #include "AppCommands.h"
 #include "AudioClipCommands.h"
+#include "AudioDeviceCommands.h"
 #include "AutomationCommands.h"
 #include "ClipCommands.h"
 #include "ClipEditCommands.h"
@@ -179,6 +180,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerAutomationCommands (*this);   // T-077
     registerVersionCommands (*this);      // T-079
     registerRecoveryCommands (*this);     // T-086
+    registerAudioDeviceCommands (*this);  // T-070
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (

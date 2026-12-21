@@ -1,0 +1,13 @@
+{
+  "name": "audio.getDevices",
+  "description": "Return the audio devices: every device type (driver) with its output and input devices, the open device (current: type, devices, sample rate, buffer size, active channels, latency) and the sample rates and buffer sizes the open device supports. These are engine settings, not part of any project. Read-only query; works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": { "$ref": "../types/AudioDevices.json" }
+}

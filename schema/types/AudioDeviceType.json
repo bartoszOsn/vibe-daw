@@ -1,0 +1,27 @@
+{
+  "title": "AudioDeviceType",
+  "description": "An audio device type (driver) the engine offers, with the devices it found. The headless engine offers only \"Vibe Null\" (no hardware, output discarded); with --test-devices also \"Vibe Test\" (test inputs playing a file); the desktop app also offers the system types (\"Windows Audio\" = WASAPI shared mode on Windows, \"CoreAudio\" on macOS).",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "Type name, used as audio.setDevice type.",
+      "type": "string"
+    },
+    "outputDevices": {
+      "description": "Names of the output devices of this type (audio.setDevice outputDevice).",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "inputDevices": {
+      "description": "Names of the input devices of this type (audio.setDevice inputDevice); empty if it has no inputs.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "separateInputsAndOutputs": {
+      "description": "True if an input device can be chosen independently of the output device; false if one device has both (then inputDevice is the output device or empty).",
+      "type": "boolean"
+    }
+  },
+  "required": ["name", "outputDevices", "inputDevices", "separateInputsAndOutputs"],
+  "additionalProperties": false
+}

@@ -726,3 +726,95 @@ describe("T-080 A/B comparison tools", () => {
     }
   });
 });
+
+describe("T-070 audio and MIDI device tools", () => {
+  let engine: RunningEngine | undefined;
+  let session: McpSession | undefined;
+
+  beforeAll(async () => {
+    engine = await startEngine(["--test-devices"]);
+    session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+  });
+
+  afterAll(async () => {
+    await session?.close();
+    await engine?.stop();
+  });
+
+  const mcp = (): McpSession => {
+    if (!session) throw new Error("MCP session not started");
+    return session;
+  };
+
+  interface Devices {
+    types: { name: string; outputDevices: string[]; inputDevices: string[] }[];
+    current?: { type: string; sampleRate: number; bufferSize: number; inputChannels: string[] };
+    sampleRates: number[];
+    bufferSizes: number[];
+  }
+
+  it("T-070 the device tools are listed with read-only hints for the queries", async () => {
+    const { tools } = await mcp().client.listTools();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    for (const [name, readOnly] of [
+      ["get_audio_devices", true],
+      ["set_audio_device", false],
+      ["list_midi_inputs", true],
+      ["set_midi_input_enabled", false],
+    ] as const) {
+      expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(readOnly);
+    }
+  });
+
+  it("T-070 AC1 set_audio_device selects the test device at 48 kHz / 256 and get_audio_devices reports it", async () => {
+    await call(mcp(), "set_audio_device", { type: "Vibe Null", sampleRate: 44100, bufferSize: 512 });
+    const selected = (await call(mcp(), "set_audio_device", {
+      type: "Vibe Test",
+      sampleRate: 48000,
+      bufferSize: 256,
+    })) as Devices;
+    const devices = (await call(mcp(), "get_audio_devices")) as Devices;
+    expect(selected).toEqual(devices);
+    expect(devices.current).toMatchObject({ type: "Vibe Test", sampleRate: 48000, bufferSize: 256 });
+    expect(devices.current?.inputChannels).toEqual(["Test In 1", "Test In 2"]);
+    expect(devices.types.map((t) => t.name).sort()).toEqual(["Vibe Null", "Vibe Test"]);
+  });
+
+  it("T-070 AC3 an unsupported sample rate is an invalid_params tool error and keeps the device", async () => {
+    const before = (await call(mcp(), "get_audio_devices")) as Devices;
+    const result = (await mcp().client.callTool({
+      name: "set_audio_device",
+      arguments: { sampleRate: 12345 },
+    })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    const { error } = JSON.parse(textOf(result)) as { error: { code: string; data: { supported: number[] } } };
+    expect(error.code).toBe("invalid_params");
+    expect(error.data.supported).toEqual(before.sampleRates);
+    expect(await call(mcp(), "get_audio_devices")).toEqual(before);
+  });
+
+  it("T-070 list_midi_inputs and set_midi_input_enabled toggle the virtual test MIDI input", async () => {
+    type Input = { id: string; name: string; enabled: boolean };
+    let input: Input | undefined;
+    const deadline = Date.now() + 10_000; // Tracktion builds its MIDI device list asynchronously at start-up
+    while (!input && Date.now() < deadline) {
+      const { inputs } = (await call(mcp(), "list_midi_inputs")) as { inputs: Input[] };
+      input = inputs.find((i) => i.name === "Vibe Test MIDI In");
+      if (!input) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(input?.enabled).toBe(true);
+    const id = input?.id ?? "";
+
+    expect(await call(mcp(), "set_midi_input_enabled", { id, enabled: false })).toEqual({ ...input, enabled: false });
+    const { inputs } = (await call(mcp(), "list_midi_inputs")) as { inputs: Input[] };
+    expect(inputs.find((i) => i.id === id)?.enabled).toBe(false);
+    await call(mcp(), "set_midi_input_enabled", { id, enabled: true });
+
+    const unknown = (await mcp().client.callTool({
+      name: "set_midi_input_enabled",
+      arguments: { id: "no-such-input", enabled: true },
+    })) as CallToolResult;
+    expect(unknown.isError).toBe(true);
+    expect((JSON.parse(textOf(unknown)) as { error: { code: string } }).error.code).toBe("invalid_params");
+  });
+});

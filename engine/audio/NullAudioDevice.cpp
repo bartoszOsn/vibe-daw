@@ -124,7 +124,13 @@ juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& inputChann
     const auto rate = newSampleRate > 0.0 ? newSampleRate : defaultNullSampleRate;
     const auto size = bufferSizeSamples > 0 ? bufferSizeSamples : defaultNullBufferSize;
 
-    if (!(rate >= minSampleRate && rate <= maxSampleRate))
+    if (deviceOptions.openFailures != nullptr && deviceOptions.openFailures->load() != 0)
+    {
+        if (deviceOptions.openFailures->load() > 0)
+            --*deviceOptions.openFailures;
+        lastError = "the device refused to open (test hook)";
+    }
+    else if (!(rate >= minSampleRate && rate <= maxSampleRate))
         lastError = "Unsupported sample rate: " + juce::String (rate);
     else if (size < minBufferSize || size > maxBufferSize)
         lastError = "Unsupported buffer size: " + juce::String (size);

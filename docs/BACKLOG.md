@@ -930,15 +930,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: The audio input delivers the WAV samples unchanged to an input monitor tap (Catch2)
 
 ### T-070: Audio and MIDI device settings commands
-- Status: in_progress
+- Status: done
 - Depends: T-069, T-091
 - Attempts: 0/3
 - Milestone: M4
 - Description: Commands `audio.getDevices` (types, inputs, outputs, sample rates, buffer sizes, current), `audio.setDevice`, `midi.listInputs`, `midi.setInputEnabled`. Stored in engine settings (not the project), not undoable, `mcp: true`. `audio.setDevice` and `midi.setInputEnabled` are `mutates: true` (they change settings/devices, ADR-021 `mutates` rule); `audio.getDevices` and `midi.listInputs` are `mutates: false`.
 - Acceptance:
-  - [ ] AC1: Selecting the test device with 48 kHz / 256 samples is reported back by `audio.getDevices` (integration test)
-  - [ ] AC2: Settings persist across an engine restart with the same settings folder (integration test)
-  - [ ] AC3: An unsupported sample rate returns `invalid_params` and keeps the previous device (integration test)
+  - [x] AC1: Selecting the test device with 48 kHz / 256 samples is reported back by `audio.getDevices` (integration test)
+  - [x] AC2: Settings persist across an engine restart with the same settings folder (integration test)
+  - [x] AC3: An unsupported sample rate returns `invalid_params` and keeps the previous device (integration test)
 
 ### T-071: Track inputs, arm and monitoring
 - Status: todo

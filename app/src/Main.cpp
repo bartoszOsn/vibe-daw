@@ -430,6 +430,8 @@ private:
 
     void logAudioDevice()
     {
+        if (const auto& restoreError = host->audioDeviceRestoreError(); !restoreError.empty())
+            log (juce::String (restoreError) + "; using the default audio device instead");
         const auto& reason = host->audioDeviceFallbackReason();
         if (!reason.empty())
             log ("no system audio output, falling back to the null device (nothing is audible): " +

@@ -20,12 +20,29 @@ std::optional<DeviceStreamClock::Snapshot> DeviceStreamClock::read() const noexc
             continue; // a publish is in progress (a few instructions on the audio thread)
 
         const Snapshot snapshot{startSample.load (std::memory_order_relaxed), wallMs.load (std::memory_order_relaxed),
-                                rate.load (std::memory_order_relaxed), blockLength.load (std::memory_order_relaxed)};
+                                rate.load (std::memory_order_relaxed), blockLength.load (std::memory_order_relaxed),
+                                epochCount.load (std::memory_order_relaxed)};
         const bool valid = running.load (std::memory_order_relaxed) && published.load (std::memory_order_relaxed);
         std::atomic_thread_fence (std::memory_order_acquire);
 
         if (sequence.load (std::memory_order_relaxed) == before)
             return valid ? std::optional<Snapshot> (snapshot) : std::nullopt;
+    }
+}
+
+DeviceStreamClock::State DeviceStreamClock::state() const noexcept
+{
+    for (;;)
+    {
+        const auto before = sequence.load (std::memory_order_acquire);
+        if ((before & 1U) != 0)
+            continue; // an update is in progress
+
+        const State result{epochCount.load (std::memory_order_relaxed), running.load (std::memory_order_relaxed)};
+        std::atomic_thread_fence (std::memory_order_acquire);
+
+        if (sequence.load (std::memory_order_relaxed) == before)
+            return result;
     }
 }
 
@@ -39,6 +56,7 @@ void DeviceStreamClock::start (double sampleRate) noexcept
     blockLength.store (0, std::memory_order_relaxed);
     processed.store (-1, std::memory_order_relaxed);
     published.store (false, std::memory_order_relaxed);
+    epochCount.store (epochCount.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     running.store (true, std::memory_order_relaxed);
     sequence.store (s + 2, std::memory_order_release);
 }

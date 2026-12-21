@@ -1,6 +1,6 @@
 {
   "title": "AudioOutput",
-  "description": "The audio output device the engine plays through (read-only; device selection comes later). The desktop app opens the system default output (WASAPI shared mode on Windows, CoreAudio on macOS) and falls back to the real-time null device when none can be opened; the headless engine always uses the null device.",
+  "description": "The audio output device the engine plays through (read-only here; choose it with audio.setDevice, details in audio.getDevices). Without a stored choice the desktop app opens the system default output (WASAPI shared mode on Windows, CoreAudio on macOS) and falls back to the real-time null device when none can be opened; the headless engine uses the null device (or, with --test-devices, the test device).",
   "type": "object",
   "properties": {
     "name": {

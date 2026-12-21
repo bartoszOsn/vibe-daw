@@ -84,7 +84,8 @@ json getDevices (EngineHost& host)
         result["testMidiInput"] = {{"id", audio::testMidiInputDeviceId().toStdString()},
                                    {"name", audio::testMidiInputName},
                                    {"delivered", test->midiInput().deliveredCount()},
-                                   {"dropped", test->midiInput().droppedCount()}};
+                                   {"dropped", test->midiInput().droppedCount()},
+                                   {"discarded", test->midiInput().discardedCount()}};
         const auto snapshot = test->clock()->read();
         result["streamSample"] = snapshot.has_value() ? snapshot->blockStartSample : std::int64_t{-1};
         result["tracktionStreamOffset"] = test->clock()->tracktionOffset();

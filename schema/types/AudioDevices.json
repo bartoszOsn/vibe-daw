@@ -1,0 +1,28 @@
+{
+  "title": "AudioDevices",
+  "description": "The audio devices the engine can use and the one it uses (audio.getDevices). Engine settings, not part of any project.",
+  "type": "object",
+  "properties": {
+    "types": {
+      "description": "Every device type the engine offers, with its devices.",
+      "type": "array",
+      "items": { "$ref": "AudioDeviceType.json" }
+    },
+    "current": {
+      "description": "The open device; absent when no audio device is open (offline-only engine).",
+      "$ref": "AudioDeviceSetup.json"
+    },
+    "sampleRates": {
+      "description": "Sample rates (Hz) the open device supports, ascending; empty when no device is open.",
+      "type": "array",
+      "items": { "type": "number" }
+    },
+    "bufferSizes": {
+      "description": "Buffer sizes (samples) the open device supports, ascending; empty when no device is open.",
+      "type": "array",
+      "items": { "type": "integer" }
+    }
+  },
+  "required": ["types", "sampleRates", "bufferSizes"],
+  "additionalProperties": false
+}

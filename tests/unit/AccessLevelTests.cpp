@@ -120,7 +120,8 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
                                         "device.closeEditor",     "automation.get",
                                         "automation.listTargets", "version.list",
                                         "version.diff",           "settings.get",
-                                        "recovery.list"}; // T-086
+                                        "recovery.list",                              // T-086
+                                        "audio.getDevices",       "midi.listInputs"}; // T-070
 
     for (const auto& info : vibe::schema::commandRegistry)
     {
