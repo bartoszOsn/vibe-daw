@@ -1096,7 +1096,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: An export error is shown to the user (Playwright)
 
 ### T-086: Autosave and crash recovery
-- Status: todo
+- Status: in_progress
 - Depends: T-008, T-079
 - Attempts: 0/3
 - Milestone: M4
