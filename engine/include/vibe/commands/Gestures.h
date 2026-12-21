@@ -64,8 +64,20 @@ public:
     /** Removes and returns every gesture `which` accepts, oldest call first. */
     [[nodiscard]] std::vector<OpenGesture> takeIf (const std::function<bool (const OpenGesture&)>& which);
 
-    /** Forgets every gesture without recording anything (the project is replaced). */
-    void clear() noexcept { gestures.clear(); }
+    /** Forgets every gesture without recording anything because the project is replaced (project.open,
+        version.switch, version.toggleAB, ...). Their ids are remembered as closed by the replacement, so later
+        "update"/"end" calls of those gestures (e.g. a fader drag still in progress in the UI) are ignored instead of
+        changing the new project (T-080, isClosedByReplacement). */
+    void closeForReplacement (std::chrono::steady_clock::time_point now);
+
+    /** True if gesture `id` of `owner` was closed by a project replacement and has had a call within
+        gestureIdleTimeout; refreshes that time, so a drag that keeps sending updates stays ignored. Entries idle for
+        longer are forgotten. */
+    [[nodiscard]] bool isClosedByReplacement (GestureOwner owner, const std::string& id,
+                                              std::chrono::steady_clock::time_point now);
+
+    /** Forgets that gesture `id` of `owner` was closed by a replacement (its "end" arrived, or the id begins anew). */
+    void forgetClosedByReplacement (GestureOwner owner, const std::string& id);
 
     [[nodiscard]] std::size_t size() const noexcept { return gestures.size(); }
 
@@ -74,5 +86,9 @@ public:
 
 private:
     std::map<std::pair<GestureOwner, std::string>, OpenGesture> gestures;
+    /** Gestures closed by a project replacement, with the time of their last call (T-080). */
+    std::map<std::pair<GestureOwner, std::string>, std::chrono::steady_clock::time_point> closedByReplacement;
+
+    void forgetIdleClosed (std::chrono::steady_clock::time_point now);
 };
 } // namespace vibe::commands

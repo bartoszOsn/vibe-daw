@@ -1,6 +1,9 @@
 #include "VersionCommands.h"
 
+#include "TransportCommands.h"
+
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Transport.h"
 #include "vibe/versioning/ProjectVersions.h"
 
 namespace vibe::commands
@@ -68,6 +71,88 @@ std::string autoVersionName (const std::string& targetId)
 {
     return "Before switching to " + targetId;
 }
+
+/**
+    Makes `next` the open project keeping the transport (T-080): if the old project plays, the new one plays on. The
+    playhead position is read right before the old project stops (not at the request, which precedes loading the
+    other version), so playback continues seamlessly. It is carried in beats: when both versions have the same tempo
+    the time position is the same; when the tempos differ, the same bar and beat plays on (positionSeconds changes).
+*/
+void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Project> next)
+{
+    auto& old = context.requireProject();
+    const bool playing = old.playback().isPlayRequested();
+    const auto beats = old.edit().tempoSequence.toBeats (model::playheadTime (old.edit())).inBeats();
+    if (playing)
+        old.playback().stop();
+
+    context.setProject (std::move (next));
+
+    auto& project = context.requireProject();
+    model::setPlayheadBeats (project.edit(), beats);
+    if (playing)
+        project.playback().play();
+}
+
+/**
+    Switches the open project to version `id` (version.switch, T-079): loads it first (if it cannot be loaded,
+    nothing changes), keeps changes that are not in any version as an automatic version, then replaces the project
+    keeping the transport. The A/B pair (T-080) is `newPair` if given, else the current one (after the automatic
+    version, which moves the slot being left to it); its active slot is the one holding `id`, if any.
+    Returns the automatic version, if one was saved.
+*/
+std::optional<schema::ProjectVersion> switchTo (CommandContext& context, model::Project& project, const std::string& id,
+                                                std::optional<model::ABPair> newPair = {})
+{
+    // The old version keeps playing while the new one loads; replaceKeepingTransport carries the position over.
+    auto loaded = versioning::loadVersion (context.engine(), project, id);
+    if (const auto* problem = std::get_if<versioning::VersionFailure> (&loaded))
+        fail (*problem);
+    auto switched = std::move (std::get<std::unique_ptr<model::Project>> (loaded));
+
+    std::optional<schema::ProjectVersion> autoVersion;
+    if (project.savePoint().hasUnversionedChanges() || context.gestures().size() > 0)
+    {
+        // No work is lost: keep the changes not stored in any version as an automatic version.
+        autoVersion = toSchema (save (context, project, autoVersionName (id), std::nullopt, true));
+        // The automatic version may now be what the project file holds (it was clean); then the switched
+        // state is not.
+        switched->versionLinks().projectFile = project.versionLinks().projectFile;
+        if (switched->versionLinks().projectFile != id)
+            switched->savePoint().markUnsaved();
+    }
+
+    auto ab = newPair ? std::move (newPair) : project.versionLinks().ab;
+    if (ab)
+        ab->active = id == ab->a   ? std::optional (schema::ABSlot::a)
+                     : id == ab->b ? std::optional (schema::ABSlot::b)
+                                   : std::nullopt;
+    switched->versionLinks().ab = std::move (ab);
+
+    replaceKeepingTransport (context, std::move (switched));
+    return autoVersion;
+}
+
+/** Fails with version_not_found unless `id` is a version of `project` (checked before anything changes). */
+void requireVersion (model::Project& project, const std::string& id)
+{
+    if (!versioning::versionExists (project.folder(), id))
+        throw CommandFailure (ErrorCode::versionNotFound, "No version with id \"" + id + "\"",
+                              nlohmann::json{{"versionId", id}});
+}
+
+/** The result of version.setAB / version.toggleAB: the open project, its transport and its A/B pair. */
+template <typename Result>
+Result abResult (CommandContext& context, std::optional<schema::ProjectVersion> autoVersion)
+{
+    auto& project = context.requireProject();
+    Result result;
+    result.project = project.snapshot();
+    result.transport = currentTransportState (project);
+    result.ab = model::abComparisonOf (project.versionLinks()).value();
+    result.autoVersion = std::move (autoVersion);
+    return result;
+}
 } // namespace
 
 void registerVersionCommands (CommandDispatcher& dispatcher)
@@ -94,29 +179,59 @@ void registerVersionCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::VersionSwitchParams& params)
         {
             auto& project = requireSavedProject (context);
-
-            // Load the target first: if it cannot be loaded, nothing changes (no automatic version either).
-            auto loaded = versioning::loadVersion (context.engine(), project, params.id);
-            if (const auto* problem = std::get_if<versioning::VersionFailure> (&loaded))
-                fail (*problem);
-            auto switched = std::move (std::get<std::unique_ptr<model::Project>> (loaded));
-
             schema::VersionSwitchResult result;
-            if (project.savePoint().hasUnversionedChanges() || context.gestures().size() > 0)
-            {
-                // No work is lost: keep the changes not stored in any version as an automatic version.
-                const auto kept = save (context, project, autoVersionName (params.id), std::nullopt, true);
-                result.autoVersion = toSchema (kept);
-                // The automatic version may now be what the project file holds (it was clean); then the switched
-                // state is not.
-                switched->versionLinks().projectFile = project.versionLinks().projectFile;
-                if (switched->versionLinks().projectFile != params.id)
-                    switched->savePoint().markUnsaved();
-            }
-
-            context.setProject (std::move (switched));
+            result.autoVersion = switchTo (context, project, params.id);
             result.project = context.requireProject().snapshot();
             return result;
+        });
+
+    dispatcher.registerHandler<sc::VersionSetAB> (
+        [] (CommandContext& context, const schema::VersionSetABParams& params)
+        {
+            auto& project = requireSavedProject (context);
+            if (params.a == params.b)
+                throw CommandFailure (ErrorCode::invalidParams, "params.b: must be a different version than params.a",
+                                      nlohmann::json{{"path", "params.b"}});
+            requireVersion (project, params.a);
+            requireVersion (project, params.b);
+
+            model::ABPair pair{params.a, params.b, std::nullopt};
+            const auto& current = project.versionLinks().current;
+            const bool stateIsAVersion =
+                current && !project.savePoint().hasUnversionedChanges() && context.gestures().size() == 0;
+            if (current && (*current == pair.a || *current == pair.b))
+            {
+                // The state is (based on) one of the slots: nothing to load, that slot is active.
+                pair.active = *current == pair.a ? schema::ABSlot::a : schema::ABSlot::b;
+                std::optional<schema::ProjectVersion> autoVersion;
+                if (!stateIsAVersion)
+                {
+                    // Edits since that version: kept as an automatic version that takes the slot, as toggleAB does
+                    // with the slot being left. Saved before the pair is set, so a failure changes nothing.
+                    auto& slot = *pair.active == schema::ABSlot::a ? pair.a : pair.b;
+                    autoVersion = toSchema (
+                        save (context, project,
+                              std::string ("Edits kept in A/B slot ") + (*pair.active == schema::ABSlot::a ? "A" : "B"),
+                              std::nullopt, true));
+                    slot = autoVersion->id;
+                }
+                project.versionLinks().ab = std::move (pair);
+                return abResult<schema::VersionSetABResult> (context, std::move (autoVersion));
+            }
+            const auto a = pair.a;
+            return abResult<schema::VersionSetABResult> (context, switchTo (context, project, a, std::move (pair)));
+        });
+
+    dispatcher.registerHandler<sc::VersionToggleAB> (
+        [] (CommandContext& context, const schema::VersionToggleABParams&)
+        {
+            auto& project = requireSavedProject (context);
+            const auto& ab = project.versionLinks().ab;
+            if (!ab)
+                throw CommandFailure (ErrorCode::abNotSet,
+                                      "No A/B pair is set; pick two versions with version.setAB first");
+            const auto target = ab->active == schema::ABSlot::a ? ab->b : ab->a;
+            return abResult<schema::VersionToggleABResult> (context, switchTo (context, project, target));
         });
 }
 } // namespace vibe::commands

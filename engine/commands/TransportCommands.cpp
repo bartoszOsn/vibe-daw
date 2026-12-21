@@ -31,14 +31,19 @@ void requireTimelinePosition (tracktion::Edit& edit, double beats, const std::st
         throw invalidParam (path, "is beyond the end of the timeline");
 }
 
-/** Current transport state. First restarts playback that Tracktion stopped on its own (PlaybackController), so
-    `playing` (the real play-head state) has no gap while Tracktion rebuilds its playback graph. */
 schema::TransportState currentState (model::Project& project)
 {
-    project.playback().keepPlaying();
-    return model::transportStateOf (project.edit());
+    return currentTransportState (project);
 }
 } // namespace
+
+schema::TransportState currentTransportState (model::Project& project)
+{
+    project.playback().keepPlaying();
+    auto state = model::transportStateOf (project.edit());
+    state.ab = model::abComparisonOf (project.versionLinks());
+    return state;
+}
 
 void registerTransportCommands (CommandDispatcher& dispatcher)
 {

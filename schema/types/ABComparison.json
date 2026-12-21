@@ -1,0 +1,21 @@
+{
+  "title": "ABComparison",
+  "description": "The A/B comparison pair set with version.setAB: the version id held by each slot and which slot the open project's state belongs to. A slot follows the work done in it: when version.toggleAB leaves a slot (or version.save runs while it is active), the slot takes the id of the version that holds that state (e.g. the automatic version kept by the toggle), so toggling back returns to the edited state.",
+  "type": "object",
+  "properties": {
+    "a": {
+      "description": "Version id in slot A (ProjectVersion.id).",
+      "type": "string"
+    },
+    "b": {
+      "description": "Version id in slot B (ProjectVersion.id).",
+      "type": "string"
+    },
+    "active": {
+      "$ref": "ABSlot.json",
+      "description": "The slot the open project's state belongs to; absent after version.switch to a version that is in neither slot (then version.toggleAB goes to A)."
+    }
+  },
+  "required": ["a", "b"],
+  "additionalProperties": false
+}

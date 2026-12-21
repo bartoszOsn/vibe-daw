@@ -269,6 +269,9 @@ std::variant<VersionInfo, VersionFailure> saveVersion (model::Project& project, 
 
     const bool projectFileHoldsState = !project.savePoint().isDirty() && !liveChangesOpen;
     project.versionLinks().current = info.id;
+    // T-080: the active A/B slot follows the state worked on in it.
+    if (auto& ab = project.versionLinks().ab; ab && ab->active)
+        (*ab->active == schema::ABSlot::a ? ab->a : ab->b) = info.id;
     project.savePoint().markVersioned (liveChangesOpen);
     if (projectFileHoldsState)
     {

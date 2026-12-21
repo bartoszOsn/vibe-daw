@@ -1031,15 +1031,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Versions survive closing and reopening the project (Catch2)
 
 ### T-080: A/B comparison
-- Status: in_progress
+- Status: done
 - Depends: T-079, T-016, T-090
 - Attempts: 0/3
 - Milestone: M4
 - Description: Commands `version.setAB {a, b}` and `version.toggleAB` switching between two versions quickly, keeping transport position and play state; `transport.get`/`project.get` report which slot is active. Both are `mutates: true` (ADR-021 `mutates` rule).
 - Acceptance:
-  - [ ] AC1: Toggling during headless playback swaps `project.get` to the other version and playback continues from the same position ±50 ms (integration test)
-  - [ ] AC2: A toggle on a 16-track project completes in < 500 ms on CI Linux (Catch2 timing)
-  - [ ] AC3: Toggling never loses unsaved edits (they are saved as an automatic version first) (Catch2)
+  - [x] AC1: Toggling during headless playback swaps `project.get` to the other version and playback continues from the same position ±50 ms (integration test)
+  - [x] AC2: A toggle on a 16-track project completes in < 500 ms on CI Linux (Catch2 timing)
+  - [x] AC3: Toggling never loses unsaved edits (they are saved as an automatic version first) (Catch2)
 
 ### T-081: Version diff summary
 - Status: todo

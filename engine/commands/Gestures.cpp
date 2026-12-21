@@ -36,6 +36,35 @@ std::optional<OpenGesture> GestureRegistry::take (GestureOwner owner, const std:
     return gesture;
 }
 
+void GestureRegistry::closeForReplacement (std::chrono::steady_clock::time_point now)
+{
+    forgetIdleClosed (now);
+    for (const auto& [key, gesture] : gestures)
+        closedByReplacement.insert_or_assign (key, now);
+    gestures.clear();
+}
+
+bool GestureRegistry::isClosedByReplacement (GestureOwner owner, const std::string& id,
+                                             std::chrono::steady_clock::time_point now)
+{
+    forgetIdleClosed (now);
+    const auto it = closedByReplacement.find ({owner, id});
+    if (it == closedByReplacement.end())
+        return false;
+    it->second = now;
+    return true;
+}
+
+void GestureRegistry::forgetClosedByReplacement (GestureOwner owner, const std::string& id)
+{
+    closedByReplacement.erase ({owner, id});
+}
+
+void GestureRegistry::forgetIdleClosed (std::chrono::steady_clock::time_point now)
+{
+    std::erase_if (closedByReplacement, [now] (const auto& entry) { return now - entry.second >= gestureIdleTimeout; });
+}
+
 std::vector<OpenGesture> GestureRegistry::takeIf (const std::function<bool (const OpenGesture&)>& which)
 {
     std::vector<OpenGesture> taken;
@@ -113,6 +142,7 @@ void openAfterCreation (CommandContext& context, const schema::Gesture& gesture,
     if (gesture.phase == schema::GesturePhase::end)
         return;
 
+    context.gestures().forgetClosedByReplacement (context.caller(), gesture.id); // a new gesture (T-080)
     // The creation step: this command's transaction (already holding the creation).
     auto record = unlessCreationIsNewest (context, std::move (recorder));
     context.gestures().open (OpenGesture{context.caller(), gesture.id, std::string (method), target, std::move (record),
@@ -135,6 +165,18 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
     auto& registry = context.gestures();
     const auto owner = context.caller();
     auto* open = registry.find (owner, id);
+    if (open == nullptr && registry.isClosedByReplacement (owner, id, std::chrono::steady_clock::now()))
+    {
+        // T-080: the gesture was open when the project was replaced (e.g. a fader drag during version.toggleAB). Its
+        // value belonged to the old project, so its remaining calls change nothing; "begin" starts a new gesture.
+        if (gesture->phase != schema::GesturePhase::begin)
+        {
+            if (gesture->phase == schema::GesturePhase::end)
+                registry.forgetClosedByReplacement (owner, id);
+            return;
+        }
+        registry.forgetClosedByReplacement (owner, id);
+    }
     if (open != nullptr && open->target != target)
         throw CommandFailure (ErrorCode::invalidParams,
                               "params.gesture.id: gesture \"" + id + "\" is open for another control (" + open->method +

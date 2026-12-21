@@ -14,6 +14,15 @@
 
 namespace vibe::model
 {
+/** T-080: the A/B comparison pair (version.setAB): a version id per slot and the slot the state belongs to. */
+struct ABPair
+{
+    std::string a;
+    std::string b;
+    /** The slot the open project's state belongs to; nothing after a switch to a version in neither slot. */
+    std::optional<schema::ABSlot> active;
+};
+
 /** T-079: how the open project relates to its saved versions (vibe/versioning/ProjectVersions.h). */
 struct VersionLinks
 {
@@ -21,7 +30,12 @@ struct VersionLinks
     std::optional<std::string> current;
     /** The version whose state the project file (project.tracktionedit) holds, if known. */
     std::optional<std::string> projectFile;
+    /** T-080: the A/B pair; versions of this project folder only, so it goes with the other links. */
+    std::optional<ABPair> ab;
 };
+
+/** T-080: `ab` of project.get / transport.get: the pair and its active slot, nothing when no pair is set. */
+[[nodiscard]] std::optional<schema::ABComparison> abComparisonOf (const VersionLinks& links);
 
 /** Initial settings of a new project. */
 struct ProjectSettings

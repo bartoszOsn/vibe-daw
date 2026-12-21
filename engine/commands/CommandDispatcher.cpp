@@ -97,6 +97,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "not_supported";
     case ErrorCode::versionNotFound: // T-079
         return "version_not_found";
+    case ErrorCode::abNotSet: // T-080
+        return "ab_not_set";
     }
     return "internal_error";
 }
@@ -124,8 +126,8 @@ model::Project& CommandContext::requireProject()
 
 void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
 {
-    // Gestures hold values of the old Edit (T-101); forget them before it goes.
-    openGestures.clear();
+    // Gestures hold values of the old Edit (T-101); forget them before it goes. Their later calls are ignored (T-080).
+    openGestures.closeForReplacement (std::chrono::steady_clock::now());
     // Destroy the old Edit before the new one takes its place.
     openProject.reset();
     openProject = std::move (newProject);

@@ -1,0 +1,36 @@
+{
+  "name": "version.setAB",
+  "description": "Pick two saved versions (from version.list) to compare by ear: a goes into slot A, b into slot B; then version.toggleAB switches between them. If the open project's state is version a or b (saved as or switched to that version), that slot becomes active and nothing is loaded; changes made since that version are first saved as an automatic version (returned as autoVersion) that takes the slot's place, as version.toggleAB does. Otherwise version a is loaded as by version.switch (changes not stored in any version are first saved as an automatic version, returned as autoVersion) and slot A is active. The transport keeps its play state and its position in beats: playback continues (if the tempos differ, from the same bar and beat, so positionSeconds changes). project.get and transport.get report the pair and the active slot (ab); project.new, project.open and project.save to another folder clear it. Requires a saved project: fails with no_path if the project has never been saved, with version_not_found for an unknown id and with invalid_params if a and b are the same version. Not undoable.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "a": {
+        "description": "Version id for slot A (ProjectVersion.id, e.g. \"v1\").",
+        "type": "string"
+      },
+      "b": {
+        "description": "Version id for slot B (ProjectVersion.id, e.g. \"v2\"); must differ from a.",
+        "type": "string"
+      }
+    },
+    "required": ["a", "b"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "project": { "$ref": "../types/Project.json" },
+      "transport": { "$ref": "../types/TransportState.json" },
+      "ab": { "$ref": "../types/ABComparison.json" },
+      "autoVersion": {
+        "$ref": "../types/ProjectVersion.json",
+        "description": "The automatic version saved to keep the changes that were not in any version (before loading version a, or in the active slot if nothing was loaded); absent if there were none."
+      }
+    },
+    "required": ["project", "transport", "ab"],
+    "additionalProperties": false
+  }
+}

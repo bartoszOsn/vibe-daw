@@ -9,6 +9,17 @@
 
 namespace vibe::model
 {
+std::optional<schema::ABComparison> abComparisonOf (const VersionLinks& links)
+{
+    if (!links.ab)
+        return std::nullopt;
+    schema::ABComparison comparison;
+    comparison.a = links.ab->a;
+    comparison.b = links.ab->b;
+    comparison.active = links.ab->active;
+    return comparison;
+}
+
 std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const ProjectSettings& settings)
 {
     JUCE_ASSERT_MESSAGE_THREAD
@@ -174,6 +185,7 @@ schema::Project Project::snapshot() const
     result.master = toSchemaMaster (editRef);
 
     result.dirty = savedState.isDirty();
+    result.ab = abComparisonOf (versions);
 
     if (projectFolder != juce::File{})
     {

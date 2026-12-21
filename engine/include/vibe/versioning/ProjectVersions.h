@@ -87,7 +87,8 @@ struct VersionFailure
 [[nodiscard]] std::vector<VersionInfo> listVersions (const juce::File& projectFolder);
 
 /** Stores the project's current state as a new version (automatic = kept by a switch). On success the version
-    becomes the project's current one (VersionLinks::current, savePoint().markVersioned()); if the project has no
+    becomes the project's current one (VersionLinks::current, savePoint().markVersioned()) and, if an A/B slot is
+    active (T-080), that slot's version; if the project has no
     unsaved changes the project file holds this state too, which is recorded in head.json. `liveChangesOpen`: live
     gestures are open (T-101), so the state is no undo step's state and stays "unversioned".
     Does not touch the undo history. */
@@ -97,7 +98,8 @@ struct VersionFailure
 
 /** Loads version `id` of `project` (which must have a folder) as a new Project: empty undo history, same folder,
     VersionLinks::current = id, state counted as versioned; clean only if the project file holds the same version
-    (VersionLinks::projectFile, taken over from `project`), otherwise dirty. `project` is not changed. */
+    (VersionLinks::projectFile, taken over from `project`), otherwise dirty; no A/B pair (the caller carries it
+    over, T-080). `project` is not changed. */
 [[nodiscard]] std::variant<std::unique_ptr<model::Project>, VersionFailure>
 loadVersion (tracktion::Engine& engine, model::Project& project, std::string_view id);
 

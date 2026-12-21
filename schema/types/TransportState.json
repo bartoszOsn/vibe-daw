@@ -34,6 +34,10 @@
     "audioOutput": {
       "$ref": "AudioOutput.json",
       "description": "The audio output device (read-only)."
+    },
+    "ab": {
+      "$ref": "ABComparison.json",
+      "description": "The A/B comparison and its active slot; same as project.get ab. Absent when no pair is set."
     }
   },
   "required": ["playing", "position", "positionSeconds", "tempoBpm", "timeSignature", "loop", "audioOutput"],

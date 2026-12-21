@@ -616,3 +616,70 @@ describe("T-079 project version tools", () => {
     }
   });
 });
+
+describe("T-080 A/B comparison tools", () => {
+  it("T-080 AC1 toggle_ab_version during headless playback swaps the project and playback continues from the same position (±50 ms)", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-ab-"));
+    try {
+      expect(toolNameForCommand("version.setAB")).toBe("set_ab_version");
+      expect(toolNameForCommand("version.toggleAB")).toBe("toggle_ab_version");
+
+      await call(session, "new_project", { tempoBpm: 120 });
+      await call(session, "create_track", { kind: "midi", name: "Lead" });
+      await call(session, "save_project", { path: join(dir, "ab.vibe") });
+      await call(session, "save_version", { name: "A" });
+      const aProject = (await call(session, "get_project")) as Record<string, unknown>;
+      await call(session, "create_track", { kind: "audio", name: "Vox" });
+      await call(session, "save_version", { name: "B" });
+
+      const unset = (await session.client.callTool({ name: "toggle_ab_version", arguments: {} })) as CallToolResult;
+      expect(unset.isError).toBe(true);
+      expect(JSON.parse(textOf(unset))).toMatchObject({ error: { code: "ab_not_set" } });
+
+      const set = (await call(session, "set_ab_version", { a: "v1", b: "v2" })) as { ab: unknown };
+      expect(set.ab).toEqual({ a: "v1", b: "v2", active: "b" });
+
+      await call(session, "play_transport");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      type Transport = { playing: boolean; positionSeconds: number; ab?: { active?: string } };
+      // The time of a reading: the middle of the call.
+      const timedTransport = async (): Promise<{ transport: Transport; at: number }> => {
+        const started = performance.now();
+        const transport = (await call(session, "get_transport")) as Transport;
+        return { transport, at: (started + performance.now()) / 2 };
+      };
+      const { transport: before, at: beforeAt } = await timedTransport();
+      expect(before.playing).toBe(true);
+      const toggled = (await call(session, "toggle_ab_version")) as {
+        project: { tracks: unknown[]; ab?: unknown };
+        transport: Transport;
+        ab: unknown;
+      };
+      expect(toggled.ab).toEqual({ a: "v1", b: "v2", active: "a" });
+      expect(toggled.transport.playing).toBe(true);
+      // Both versions are at 120 BPM. The real discontinuity: the playhead of the new version against where
+      // uninterrupted playback would be (the old position plus the wall time elapsed).
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const { transport: resumed, at: resumedAt } = await timedTransport();
+      const discontinuity = resumed.positionSeconds - before.positionSeconds - (resumedAt - beforeAt) / 1000;
+      expect(resumed.playing).toBe(true);
+      expect(Math.abs(discontinuity)).toBeLessThanOrEqual(0.05);
+      const aState = (await call(session, "get_project")) as Record<string, unknown>;
+      expect(aState["ab"]).toEqual(toggled.ab);
+      for (const snapshot of [aState, aProject]) {
+        delete snapshot["dirty"];
+        delete snapshot["ab"];
+      }
+      expect(aState).toEqual(aProject);
+      const after = (await call(session, "get_transport")) as Transport;
+      expect(after.playing).toBe(true);
+      expect(after.ab?.active).toBe("a");
+      await call(session, "stop_transport");
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

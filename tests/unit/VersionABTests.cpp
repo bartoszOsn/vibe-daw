@@ -1,0 +1,560 @@
+// T-080: A/B comparison of project versions (version.setAB, version.toggleAB) and switches that keep the transport.
+
+#include "support/AudioFixtures.h"
+#include "support/TestEngine.h"
+#include "vibe/commands/CommandDispatcher.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using nlohmann::json;
+using vibe::commands::CommandDispatcher;
+using vibe::commands::ErrorCode;
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+
+json call (CommandDispatcher& dispatcher, std::string_view method, const json& params = json::object())
+{
+    const auto result = dispatcher.dispatch (method, params);
+    INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump().substr (0, 2000));
+    REQUIRE (result.ok());
+    return result.value();
+}
+
+vibe::commands::CommandError failure (CommandDispatcher& dispatcher, std::string_view method,
+                                      const json& params = json::object())
+{
+    const auto result = dispatcher.dispatch (method, params);
+    INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
+    REQUIRE_FALSE (result.ok());
+    return result.error();
+}
+
+std::string pathOf (const juce::File& file)
+{
+    return file.getFullPathName().toStdString();
+}
+
+/** project.get without what describes the file or the comparison rather than the version's state. */
+json state (const json& snapshot)
+{
+    auto copy = snapshot;
+    copy.erase ("dirty");
+    copy.erase ("ab");
+    return copy;
+}
+
+json state (CommandDispatcher& dispatcher)
+{
+    return state (call (dispatcher, "project.get"));
+}
+
+double secondsSince (Clock::time_point start)
+{
+    return std::chrono::duration<double> (Clock::now() - start).count();
+}
+
+void pumpFor (double seconds)
+{
+    vibe::test::pumpMessageLoop (static_cast<int> (seconds * 1000.0));
+}
+
+/** transport.get and the time it was read (the middle of the call). */
+std::pair<json, Clock::time_point> timedTransport (CommandDispatcher& dispatcher)
+{
+    const auto started = Clock::now();
+    auto transport = call (dispatcher, "transport.get");
+    const auto finished = Clock::now();
+    return {std::move (transport), started + (finished - started) / 2};
+}
+
+std::string firstTrackId (CommandDispatcher& dispatcher)
+{
+    return call (dispatcher, "project.get").at ("tracks")[0].at ("id").get<std::string>();
+}
+
+/** A saved project (120 BPM, one MIDI track "Lead") with versions v1 (as is) and v2 (track renamed, an audio track
+    added). Leaves the project on v2. */
+juce::File projectWithTwoVersions (CommandDispatcher& dispatcher, const vibe::test::TempDir& dir)
+{
+    const auto folder = dir.file ("Song.vibe");
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
+    call (dispatcher, "project.save", {{"path", pathOf (folder)}});
+    call (dispatcher, "version.save", {{"name", "A mix"}});
+    call (dispatcher, "track.rename", {{"trackId", firstTrackId (dispatcher)}, {"name", "Lead B"}});
+    call (dispatcher, "track.create", {{"kind", "audio"}, {"name", "Vox"}});
+    call (dispatcher, "version.save", {{"name", "B mix"}});
+    return folder;
+}
+
+/** A 16-track project (12 MIDI tracks with the built-in synth, an EQ and a clip of 64 notes, 4 audio tracks with a
+    10 s clip and a compressor), saved, with version v1 and a v2 that changes every track's volume and the tempo. */
+void sixteenTrackProject (CommandDispatcher& dispatcher, const vibe::test::TempDir& dir)
+{
+    const auto wav = dir.file ("loop.wav");
+    REQUIRE (vibe::test::writeSineWav (wav, 10.0, 220.0, 48000.0, 2));
+
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    std::vector<std::string> trackIds;
+    for (int i = 0; i < 12; ++i)
+    {
+        const auto track =
+            call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Synth " + std::to_string (i + 1)}})
+                .at ("track");
+        const auto trackId = track.at ("id").get<std::string>();
+        trackIds.push_back (trackId);
+        call (dispatcher, "device.addInstrument", {{"trackId", trackId}, {"pluginId", "synth"}});
+        call (dispatcher, "device.addEffect", {{"trackId", trackId}, {"pluginId", "eq"}});
+        const auto clip =
+            call (dispatcher, "clip.createMidi", {{"trackId", trackId}, {"start", 0.0}, {"length", 32.0}}).at ("clip");
+        json notes = json::array();
+        for (int n = 0; n < 64; ++n)
+            notes.push_back ({{"pitch", 48 + (n * 7 + i) % 36}, {"start", n * 0.5}, {"length", 0.5}});
+        call (dispatcher, "notes.add", {{"clipId", clip.at ("id")}, {"notes", notes}});
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto track =
+            call (dispatcher, "track.create", {{"kind", "audio"}, {"name", "Audio " + std::to_string (i + 1)}})
+                .at ("track");
+        const auto trackId = track.at ("id").get<std::string>();
+        trackIds.push_back (trackId);
+        call (dispatcher, "clip.importAudio", {{"trackId", trackId}, {"filePath", pathOf (wav)}, {"start", 0.0}});
+        call (dispatcher, "device.addEffect", {{"trackId", trackId}, {"pluginId", "compressor"}});
+    }
+    REQUIRE (call (dispatcher, "project.get").at ("tracks").size() == 16);
+
+    call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Big.vibe"))}});
+    call (dispatcher, "version.save", {{"name", "A"}});
+    for (const auto& trackId : trackIds)
+        call (dispatcher, "mixer.setVolume", {{"trackId", trackId}, {"volumeDb", -6.0}});
+    call (dispatcher, "transport.setTempo", {{"tempoBpm", 124.0}});
+    call (dispatcher, "version.save", {{"name", "B"}});
+}
+} // namespace
+
+TEST_CASE ("T-080 AC1 toggling during headless playback swaps project.get to the other version and playback continues "
+           "from the same position within 50 ms",
+           "[versions][ab][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        projectWithTwoVersions (dispatcher, dir);
+        const auto v2State = state (dispatcher);
+        call (dispatcher, "version.switch", {{"id", "v1"}});
+        const auto v1State = state (dispatcher);
+        REQUIRE (v1State != v2State);
+
+        const auto set = call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}});
+        CHECK (set.at ("ab") == json ({{"a", "v1"}, {"b", "v2"}, {"active", "a"}}));
+        CHECK_FALSE (set.contains ("autoVersion"));
+
+        REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+        pumpFor (0.6);
+
+        // Both versions have the same tempo (120 BPM), so the position carried in beats is the same time position.
+        for (const auto& [slot, expected] :
+             {std::pair{"b", &v2State}, std::pair{"a", &v1State}, std::pair{"b", &v2State}})
+        {
+            const auto [before, beforeAt] = timedTransport (dispatcher);
+            REQUIRE (before.at ("playing") == true);
+            const auto started = Clock::now();
+            const auto toggled = call (dispatcher, "version.toggleAB");
+            const auto took = secondsSince (started);
+
+            // The real discontinuity: how far the playhead of the new version is from where uninterrupted playback
+            // would be (the old position plus the wall time elapsed), measured once the new version plays.
+            pumpFor (0.15);
+            const auto [after, afterAt] = timedTransport (dispatcher);
+            const auto elapsed = std::chrono::duration<double> (afterAt - beforeAt).count();
+            const auto discontinuity =
+                after.at ("positionSeconds").get<double>() - before.at ("positionSeconds").get<double>() - elapsed;
+            std::cout << "T-080 AC1 measurement: toggle to " << slot << " took " << took * 1000.0
+                      << " ms, position before " << before.at ("positionSeconds").get<double>() << " s, "
+                      << elapsed * 1000.0 << " ms later " << after.at ("positionSeconds").get<double>()
+                      << " s, discontinuity " << discontinuity * 1000.0 << " ms" << std::endl;
+            CHECK (std::abs (discontinuity) <= 0.05);
+
+            const auto& transport = toggled.at ("transport");
+            CHECK (transport.at ("playing") == true);
+            CHECK (toggled.at ("ab").at ("active") == slot);
+            CHECK (transport.at ("ab") == toggled.at ("ab"));
+            CHECK_FALSE (toggled.contains ("autoVersion"));
+            CHECK (state (toggled.at ("project")) == *expected);
+            CHECK (state (dispatcher) == *expected);
+            CHECK (call (dispatcher, "project.get").at ("ab").at ("active") == slot);
+
+            // Playback goes on in the other version, at the normal speed (neither stalled nor jumping ahead).
+            pumpFor (0.5);
+            const auto later = call (dispatcher, "transport.get");
+            CHECK (later.at ("playing") == true);
+            CHECK (later.at ("positionSeconds").get<double>() > after.at ("positionSeconds").get<double>() + 0.3);
+            CHECK (later.at ("positionSeconds").get<double>() <
+                   after.at ("positionSeconds").get<double>() + 0.5 + 0.15);
+        }
+
+        SECTION ("toggling while stopped keeps the position and stays stopped")
+        {
+            call (dispatcher, "transport.stop");
+            call (dispatcher, "transport.setPosition", {{"position", 6.5}});
+            const auto toggled = call (dispatcher, "version.toggleAB");
+            CHECK (toggled.at ("transport").at ("playing") == false);
+            CHECK (toggled.at ("transport").at ("position").get<double>() == Catch::Approx (6.5).margin (1.0e-6));
+            pumpFor (0.3);
+            CHECK (call (dispatcher, "transport.get").at ("playing") == false);
+        }
+
+        SECTION ("version.switch keeps the transport too")
+        {
+            const auto before = call (dispatcher, "transport.get");
+            const auto switched = call (dispatcher, "version.switch", {{"id", "v1"}});
+            const auto after = call (dispatcher, "transport.get");
+            CHECK (after.at ("playing") == true);
+            CHECK (after.at ("positionSeconds").get<double>() >= before.at ("positionSeconds").get<double>() - 0.05);
+            CHECK (after.at ("positionSeconds").get<double>() <= before.at ("positionSeconds").get<double>() + 0.5);
+            CHECK (switched.at ("project").at ("ab").at ("active") == "a");
+        }
+        call (dispatcher, "transport.stop");
+    }
+}
+
+TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 ms", "[versions][ab][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        sixteenTrackProject (dispatcher, dir);
+        // The project is on v2 (B is active), so the first toggle goes to A.
+        REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
+        REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+        pumpFor (0.3);
+
+        std::vector<double> millis;
+        for (int i = 0; i < 6; ++i)
+        {
+            const auto started = Clock::now();
+            const auto toggled = call (dispatcher, "version.toggleAB");
+            millis.push_back (secondsSince (started) * 1000.0);
+            CHECK (toggled.at ("transport").at ("playing") == true);
+            CHECK (toggled.at ("project").at ("tempoBpm") == (i % 2 == 0 ? 120.0 : 124.0));
+            CHECK (toggled.at ("project").at ("tracks").size() == 16);
+            pumpFor (0.2); // the message loop runs between two requests in the real engine
+        }
+        call (dispatcher, "transport.stop");
+
+        std::cout << "T-080 AC2 measurement: toggle times (ms):";
+        for (const auto ms : millis)
+            std::cout << " " << ms;
+        std::cout << std::endl;
+        for (const auto ms : millis)
+            CHECK (ms < 500.0);
+    }
+}
+
+TEST_CASE ("T-080 AC3 toggling never loses unsaved edits: they are saved as an automatic version first",
+           "[versions][ab]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+    projectWithTwoVersions (dispatcher, dir);
+    call (dispatcher, "version.switch", {{"id", "v1"}});
+    REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "a");
+    const auto v1State = state (dispatcher);
+
+    // Unsaved edits in slot A.
+    call (dispatcher, "transport.setTempo", {{"tempoBpm", 97.0}});
+    call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Edited in A"}});
+    const auto editedA = state (dispatcher);
+    REQUIRE (editedA != v1State);
+
+    const auto toB = call (dispatcher, "version.toggleAB");
+    REQUIRE (toB.contains ("autoVersion"));
+    const auto kept = toB.at ("autoVersion");
+    CHECK (kept.at ("id") == "v3");
+    CHECK (kept.at ("auto") == true);
+    CHECK (kept.at ("name") == "Before switching to v2");
+    CHECK (kept.at ("parent") == "v1");
+    // Slot A now holds the edited state; B is active.
+    CHECK (toB.at ("ab") == json ({{"a", "v3"}, {"b", "v2"}, {"active", "b"}}));
+    CHECK (state (dispatcher).at ("tempoBpm") == 120.0);
+
+    const auto list = call (dispatcher, "version.list");
+    REQUIRE (list.at ("versions").size() == 3);
+    CHECK (list.at ("versions")[2] == kept);
+
+    SECTION ("toggling back returns to the edited state")
+    {
+        const auto toA = call (dispatcher, "version.toggleAB");
+        CHECK_FALSE (toA.contains ("autoVersion"));
+        CHECK (state (dispatcher) == editedA);
+        CHECK (toA.at ("ab") == json ({{"a", "v3"}, {"b", "v2"}, {"active", "a"}}));
+        // Clean toggles create no further versions.
+        call (dispatcher, "version.toggleAB");
+        call (dispatcher, "version.toggleAB");
+        CHECK (state (dispatcher) == editedA);
+        CHECK (call (dispatcher, "version.list").at ("versions").size() == 3);
+    }
+
+    SECTION ("edits in slot B are kept too")
+    {
+        call (dispatcher, "track.rename", {{"trackId", firstTrackId (dispatcher)}, {"name", "Edited in B"}});
+        const auto editedB = state (dispatcher);
+        const auto toA = call (dispatcher, "version.toggleAB");
+        REQUIRE (toA.contains ("autoVersion"));
+        CHECK (toA.at ("autoVersion").at ("id") == "v4");
+        CHECK (toA.at ("ab") == json ({{"a", "v3"}, {"b", "v4"}, {"active", "a"}}));
+        CHECK (state (dispatcher) == editedA);
+        call (dispatcher, "version.toggleAB");
+        CHECK (state (dispatcher) == editedB);
+    }
+
+    SECTION ("a change still in an open live gesture is kept")
+    {
+        call (dispatcher, "version.toggleAB"); // back to A (edited, versioned as v3)
+        const auto trackId = firstTrackId (dispatcher);
+        call (dispatcher, "mixer.setVolume",
+              {{"trackId", trackId}, {"volumeDb", -12.0}, {"gesture", {{"id", "g1"}, {"phase", "begin"}}}});
+        const auto toB2 = call (dispatcher, "version.toggleAB");
+        REQUIRE (toB2.contains ("autoVersion"));
+        const auto liveId = toB2.at ("autoVersion").at ("id").get<std::string>();
+        CHECK (toB2.at ("ab").at ("a") == liveId);
+        call (dispatcher, "version.toggleAB");
+        CHECK (call (dispatcher, "project.get").at ("tracks")[0].at ("volumeDb").get<double>() ==
+               Catch::Approx (-12.0).margin (0.01));
+    }
+}
+
+TEST_CASE ("T-080 version.setAB picks the active slot from the current state and validates its versions",
+           "[versions][ab]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+
+    SECTION ("an unsaved project has no versions")
+    {
+        call (dispatcher, "project.new");
+        CHECK (failure (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).code == ErrorCode::noPath);
+        CHECK (failure (dispatcher, "version.toggleAB").code == ErrorCode::noPath);
+    }
+
+    projectWithTwoVersions (dispatcher, dir); // on v2, clean
+    const auto v2State = state (dispatcher);
+
+    SECTION ("errors change nothing")
+    {
+        CHECK (failure (dispatcher, "version.toggleAB").code == ErrorCode::abNotSet);
+        const auto same = failure (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v1"}});
+        CHECK (same.code == ErrorCode::invalidParams);
+        CHECK (same.data.at ("path") == "params.b");
+        const auto missing = failure (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v7"}});
+        CHECK (missing.code == ErrorCode::versionNotFound);
+        CHECK (missing.data.at ("versionId") == "v7");
+        CHECK (failure (dispatcher, "version.setAB", {{"a", "../v1"}, {"b", "v2"}}).code == ErrorCode::versionNotFound);
+        CHECK_FALSE (call (dispatcher, "project.get").contains ("ab"));
+        CHECK_FALSE (call (dispatcher, "transport.get").contains ("ab"));
+    }
+
+    SECTION ("the state is version b: B becomes active, nothing is loaded and the undo history is kept")
+    {
+        const auto set = call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}});
+        CHECK (set.at ("ab") == json ({{"a", "v1"}, {"b", "v2"}, {"active", "b"}}));
+        CHECK_FALSE (set.contains ("autoVersion"));
+        CHECK (state (set.at ("project")) == v2State);
+        CHECK (call (dispatcher, "edit.getHistory").at ("canUndo") == true);
+        CHECK (call (dispatcher, "transport.get").at ("ab") == set.at ("ab"));
+
+        const auto toggled = call (dispatcher, "version.toggleAB");
+        CHECK (toggled.at ("ab").at ("active") == "a");
+        CHECK (state (dispatcher).at ("tracks").size() == 1);
+    }
+
+    SECTION ("T-080 review 3: unversioned edits of version a or b go into that slot, which stays active, and nothing "
+             "is loaded")
+    {
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", 140.0}});
+        const auto edited = state (dispatcher);
+        const auto set = call (dispatcher, "version.setAB", {{"a", "v2"}, {"b", "v1"}});
+        REQUIRE (set.contains ("autoVersion"));
+        CHECK (set.at ("autoVersion").at ("id") == "v3");
+        CHECK (set.at ("autoVersion").at ("auto") == true);
+        CHECK (set.at ("autoVersion").at ("parent") == "v2");
+        CHECK (set.at ("autoVersion").at ("name") == "Edits kept in A/B slot A");
+        CHECK (set.at ("ab") == json ({{"a", "v3"}, {"b", "v1"}, {"active", "a"}}));
+        // Not loaded: the edited state and its undo history stay.
+        CHECK (state (dispatcher) == edited);
+        CHECK (state (set.at ("project")) == edited);
+        CHECK (call (dispatcher, "edit.getHistory").at ("canUndo") == true);
+
+        // Toggling goes to B without another automatic version and back to the edited state.
+        const auto toB = call (dispatcher, "version.toggleAB");
+        CHECK_FALSE (toB.contains ("autoVersion"));
+        CHECK (toB.at ("ab") == json ({{"a", "v3"}, {"b", "v1"}, {"active", "b"}}));
+        CHECK (state (dispatcher).at ("tracks").size() == 1);
+        const auto toA = call (dispatcher, "version.toggleAB");
+        CHECK_FALSE (toA.contains ("autoVersion"));
+        CHECK (state (dispatcher) == edited);
+        CHECK (call (dispatcher, "version.list").at ("versions").size() == 3);
+    }
+
+    SECTION ("T-080 review 3: edits of version b go into slot B")
+    {
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", 140.0}});
+        const auto set = call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}});
+        REQUIRE (set.contains ("autoVersion"));
+        CHECK (set.at ("autoVersion").at ("name") == "Edits kept in A/B slot B");
+        CHECK (set.at ("ab") == json ({{"a", "v1"}, {"b", "v3"}, {"active", "b"}}));
+        CHECK (state (dispatcher).at ("tempoBpm") == 140.0);
+    }
+
+    SECTION ("unversioned changes of a version in neither slot: version a is loaded after keeping them")
+    {
+        call (dispatcher, "version.save", {{"name", "C"}}); // v3, the current version
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", 140.0}});
+        const auto set = call (dispatcher, "version.setAB", {{"a", "v2"}, {"b", "v1"}});
+        REQUIRE (set.contains ("autoVersion"));
+        CHECK (set.at ("autoVersion").at ("id") == "v4");
+        CHECK (set.at ("autoVersion").at ("parent") == "v3");
+        CHECK (set.at ("ab") == json ({{"a", "v2"}, {"b", "v1"}, {"active", "a"}}));
+        CHECK (state (dispatcher) == v2State);
+    }
+
+    SECTION ("version.switch and version.save update the pair; project.new and save-as clear it")
+    {
+        call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}});
+        call (dispatcher, "version.switch", {{"id", "v1"}});
+        CHECK (call (dispatcher, "project.get").at ("ab") == json ({{"a", "v1"}, {"b", "v2"}, {"active", "a"}}));
+
+        // Saving a version in the active slot moves the slot to it.
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", 100.0}});
+        const auto v3 = call (dispatcher, "version.save", {{"name", "A tweak"}}).at ("version");
+        CHECK (call (dispatcher, "project.get").at ("ab") ==
+               json ({{"a", v3.at ("id")}, {"b", "v2"}, {"active", "a"}}));
+
+        // A version in neither slot: no slot is active, toggling goes to A.
+        call (dispatcher, "version.switch", {{"id", "v1"}});
+        CHECK (call (dispatcher, "project.get").at ("ab") == json ({{"a", "v3"}, {"b", "v2"}}));
+        const auto toggled = call (dispatcher, "version.toggleAB");
+        CHECK (toggled.at ("ab") == json ({{"a", "v3"}, {"b", "v2"}, {"active", "a"}}));
+        CHECK (state (dispatcher).at ("tempoBpm") == 100.0);
+
+        SECTION ("save as")
+        {
+            call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Copy.vibe"))}});
+            CHECK_FALSE (call (dispatcher, "project.get").contains ("ab"));
+            CHECK (failure (dispatcher, "version.toggleAB").code == ErrorCode::abNotSet);
+        }
+        SECTION ("project.new")
+        {
+            call (dispatcher, "project.new");
+            CHECK_FALSE (call (dispatcher, "project.get").contains ("ab"));
+        }
+        SECTION ("project.open")
+        {
+            call (dispatcher, "project.open", {{"path", pathOf (dir.file ("Song.vibe"))}});
+            CHECK_FALSE (call (dispatcher, "project.get").contains ("ab"));
+        }
+    }
+}
+
+TEST_CASE ("T-080 AC1 the position is carried in beats: with different tempos the same bar and beat plays on",
+           "[versions][ab]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+    projectWithTwoVersions (dispatcher, dir); // v1 and v2 at 120 BPM
+    call (dispatcher, "transport.setTempo", {{"tempoBpm", 60.0}});
+    call (dispatcher, "version.save", {{"name", "Slow"}}); // v3 at 60 BPM
+    REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v3"}}).at ("ab").at ("active") == "b");
+
+    call (dispatcher, "transport.setPosition", {{"position", 8.0}});
+    REQUIRE (call (dispatcher, "transport.get").at ("positionSeconds").get<double>() == Catch::Approx (8.0));
+    const auto toA = call (dispatcher, "version.toggleAB").at ("transport");
+    CHECK (toA.at ("tempoBpm") == 120.0);
+    CHECK (toA.at ("position").get<double>() == Catch::Approx (8.0).margin (1.0e-6));
+    CHECK (toA.at ("positionSeconds").get<double>() == Catch::Approx (4.0).margin (1.0e-6));
+    const auto toB = call (dispatcher, "version.toggleAB").at ("transport");
+    CHECK (toB.at ("position").get<double>() == Catch::Approx (8.0).margin (1.0e-6));
+    CHECK (toB.at ("positionSeconds").get<double>() == Catch::Approx (8.0).margin (1.0e-6));
+}
+
+TEST_CASE ("T-080 review 4: a live gesture open during a toggle does not change the other version",
+           "[versions][ab][gestures]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engine());
+    projectWithTwoVersions (dispatcher, dir);
+    call (dispatcher, "version.switch", {{"id", "v1"}});
+    REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "a");
+
+    // A fader drag in A is still in progress when the user toggles to B.
+    const auto trackA = firstTrackId (dispatcher);
+    call (dispatcher, "mixer.setVolume",
+          {{"trackId", trackA}, {"volumeDb", -12.0}, {"gesture", {{"id", "drag"}, {"phase", "begin"}}}});
+    const auto toB = call (dispatcher, "version.toggleAB");
+    REQUIRE (toB.contains ("autoVersion"));
+    const auto bState = state (dispatcher);
+    const auto trackB = firstTrackId (dispatcher);
+    REQUIRE (trackB == trackA); // the same track exists in both versions
+    const auto volumeOf = [&dispatcher]
+    { return call (dispatcher, "project.get").at ("tracks")[0].at ("volumeDb").get<double>(); };
+    const auto bVolume = volumeOf();
+    REQUIRE (bVolume != Catch::Approx (-12.0).margin (0.01));
+
+    // The rest of the drag changes nothing in B.
+    call (dispatcher, "mixer.setVolume",
+          {{"trackId", trackB}, {"volumeDb", -20.0}, {"gesture", {{"id", "drag"}, {"phase", "update"}}}});
+    CHECK (volumeOf() == Catch::Approx (bVolume));
+    call (dispatcher, "mixer.setVolume",
+          {{"trackId", trackB}, {"volumeDb", -30.0}, {"gesture", {{"id", "drag"}, {"phase", "end"}}}});
+    CHECK (volumeOf() == Catch::Approx (bVolume));
+    CHECK (state (dispatcher) == bState);
+    CHECK (call (dispatcher, "edit.getHistory").at ("canUndo") == false);
+    // B is still exactly its version: toggling away saves no automatic version.
+    const auto toA = call (dispatcher, "version.toggleAB");
+    CHECK_FALSE (toA.contains ("autoVersion"));
+    // A kept the value the drag had reached before the toggle.
+    CHECK (volumeOf() == Catch::Approx (-12.0).margin (0.01));
+
+    SECTION ("after its end the id starts a new gesture again")
+    {
+        call (dispatcher, "mixer.setVolume",
+              {{"trackId", trackA}, {"volumeDb", -18.0}, {"gesture", {{"id", "drag"}, {"phase", "update"}}}});
+        CHECK (volumeOf() == Catch::Approx (-18.0).margin (0.01));
+        call (dispatcher, "mixer.setVolume",
+              {{"trackId", trackA}, {"volumeDb", -18.0}, {"gesture", {{"id", "drag"}, {"phase", "end"}}}});
+        CHECK (call (dispatcher, "edit.getHistory").at ("canUndo") == true);
+    }
+
+    SECTION ("a new gesture with the same id begins normally even before the old one ended")
+    {
+        call (dispatcher, "mixer.setVolume",
+              {{"trackId", trackA}, {"volumeDb", -6.0}, {"gesture", {{"id", "knob"}, {"phase", "begin"}}}});
+        call (dispatcher, "version.toggleAB"); // to B, closing "knob"
+        call (dispatcher, "mixer.setVolume",
+              {{"trackId", trackB}, {"volumeDb", -3.0}, {"gesture", {{"id", "knob"}, {"phase", "begin"}}}});
+        CHECK (volumeOf() == Catch::Approx (-3.0).margin (0.01));
+        call (dispatcher, "mixer.setVolume",
+              {{"trackId", trackB}, {"volumeDb", -4.0}, {"gesture", {{"id", "knob"}, {"phase", "end"}}}});
+        CHECK (volumeOf() == Catch::Approx (-4.0).margin (0.01));
+        CHECK (call (dispatcher, "edit.getHistory").at ("canUndo") == true);
+    }
+}

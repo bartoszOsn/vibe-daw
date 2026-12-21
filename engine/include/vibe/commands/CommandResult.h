@@ -38,6 +38,9 @@ enum class ErrorCode
 
     // T-079: project versions.
     versionNotFound, ///< "version_not_found": the project has no version with the given id (data.versionId)
+
+    // T-080: A/B comparison.
+    abNotSet, ///< "ab_not_set": version.toggleAB without an A/B pair (version.setAB first)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

@@ -143,6 +143,8 @@ TEST_CASE ("T-007 JSON-RPC protocol errors", "[rpc]")
         CHECK (vibe::commands::toString (ErrorCode::notSupported) == "not_supported");
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::versionNotFound) == -32015); // T-079
         CHECK (vibe::commands::toString (ErrorCode::versionNotFound) == "version_not_found");
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::abNotSet) == -32016); // T-080
+        CHECK (vibe::commands::toString (ErrorCode::abNotSet) == "ab_not_set");
     }
 }
 
