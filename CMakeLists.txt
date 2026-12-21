@@ -54,6 +54,10 @@ else()
 endif()
 option(VIBE_BUILD_APP "Build the desktop app (app/)" ${_vibe_build_app_default})
 
+# Shared libraries we build (libmp3lame, third_party/lame) sit next to the executables in <build>/bin. Build RPATHs
+# are relative ($ORIGIN) where the platform supports it, so a copied bin/ folder still finds them.
+set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(Dependencies)
 

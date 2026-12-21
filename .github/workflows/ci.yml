@@ -172,6 +172,27 @@ jobs:
           done
           exit $status
 
+      # T-092 AC1 AC3: the build produces libmp3lame as a shared library next to vibe-engine, the engine links it
+      # dynamically, and the LAME licence text and source pointer are in licenses/ (docs/THIRD_PARTY.md).
+      - name: Check libmp3lame shared library and licences (T-092 AC1 AC3)
+        shell: bash
+        run: |
+          bin="build/$PRESET/bin"
+          case "$RUNNER_OS" in
+            Windows) lib="$bin/libmp3lame.dll"; exe="$bin/vibe-engine.exe" ;;
+            macOS) lib="$bin/libmp3lame.0.dylib"; exe="$bin/vibe-engine" ;;
+            *) lib="$bin/libmp3lame.so.0"; exe="$bin/vibe-engine" ;;
+          esac
+          ls -l "$lib" "$bin/licenses/LAME-COPYING.txt" "$bin/licenses/LAME-LICENSE.txt" "$bin/licenses/LAME-SOURCE.txt"
+          case "$RUNNER_OS" in
+            Windows) deps="$(dumpbin //nologo //dependents "$exe")" ;;
+            macOS) deps="$(otool -L "$exe")" ;;
+            *) deps="$(ldd "$exe")" ;;
+          esac
+          echo "$deps"
+          echo "$deps" | grep -qi "libmp3lame" || { echo "::error::$exe does not link libmp3lame dynamically"; exit 1; }
+          "$exe" --version
+
       # Tests run in parallel (T-018): each test process keeps its temp and settings files in its own
       # folder (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
       - name: Test
@@ -234,10 +255,10 @@ jobs:
           timeout 180 "$VIBE_APP" --smoke-test=plugin-editor --smoke-test-plugin "$plugin" --smoke-test-timeout 90
 
       # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
-      # Windows: a folder with "Vibe DAW.exe", the bundled UI (ui/), third-party notices (licenses/) and the
-      # GPLv3 LICENSE. The Debug build links the C runtime statically (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd) and
-      # WebView2LoaderStatic.lib, so no VC++ redistributable or DLL is needed; WebView2 Runtime ships with
-      # Windows 10/11. Debug symbols (.pdb) are left out to keep the download small.
+      # Windows: a folder with "Vibe DAW.exe", libmp3lame.dll (LGPL, T-092), the bundled UI (ui/), third-party notices
+      # (licenses/, incl. LAME-*.txt) and the GPLv3 LICENSE. The Debug build links the C runtime statically
+      # (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd; libmp3lame.dll too) and WebView2LoaderStatic.lib, so no VC++ redistributable
+      # or other DLL is needed; WebView2 Runtime ships with Windows 10/11. Debug symbols (.pdb) are left out to keep the download small.
       # macOS: the unsigned .app bundle, zipped with ditto first because upload-artifact drops the executable bit.
       - name: Stage desktop app artifact (T-012 AC3)
         if: runner.os != 'Linux'
@@ -251,6 +272,7 @@ jobs:
             cp -R "$artefacts/ui" "$stage/ui"
             cp -R "$artefacts/mcp-server" "$stage/mcp-server"
             cp -R "$artefacts/licenses" "$stage/licenses"
+            cp "$artefacts/libmp3lame.dll" "$stage/"
             cp LICENSE "$stage/LICENSE.txt"
           else
             ditto -c -k --keepParent "$artefacts/Vibe DAW.app" "$stage/Vibe DAW.app.zip"
@@ -270,8 +292,17 @@ jobs:
             entry="$VIBE_APP_STAGE/mcp-server/dist/main.js"
             find "$VIBE_APP_STAGE" -type f | sort
             ls -l "$entry" "$VIBE_APP_STAGE/mcp-server/dist/THIRD_PARTY_LICENSES.txt"
+            # T-092: libmp3lame next to the exe and its licence files in licenses/.
+            ls -l "$VIBE_APP_STAGE/libmp3lame.dll" "$VIBE_APP_STAGE/licenses/LAME-COPYING.txt" \
+                  "$VIBE_APP_STAGE/licenses/LAME-LICENSE.txt" "$VIBE_APP_STAGE/licenses/LAME-SOURCE.txt"
           else
             unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
+            # T-092: libmp3lame and its licence files inside the bundle.
+            listing="$(unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip")"
+            for f in Frameworks/libmp3lame.0.dylib Resources/licenses/LAME-COPYING.txt Resources/licenses/LAME-LICENSE.txt \
+                     Resources/licenses/LAME-SOURCE.txt; do
+              echo "$listing" | grep -F "Contents/$f" || { echo "::error::missing Contents/$f in the app bundle"; exit 1; }
+            done
             check="$RUNNER_TEMP/VibeDAW-check"
             rm -rf "$check" && mkdir -p "$check"
             ditto -x -k "$VIBE_APP_STAGE/Vibe DAW.app.zip" "$check"

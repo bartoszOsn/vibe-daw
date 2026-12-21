@@ -1,0 +1,23 @@
+LAME (libmp3lame) in Vibe DAW
+=============================
+
+Vibe DAW uses the LAME MP3 encoding library (libmp3lame), https://lame.sourceforge.io/
+(formerly www.mp3dev.org), for MP3 export.
+
+Licence: GNU Library General Public License, version 2 or (at your option) any later version
+(LGPL-2.0-or-later). The full licence text is in LAME-COPYING.txt; LAME's own notes on using the
+library are in LAME-LICENSE.txt.
+
+Library file: libmp3lame (libmp3lame.dll on Windows, libmp3lame.0.dylib on macOS, libmp3lame.so.0 on
+Linux). It is a separate shared library that Vibe DAW loads at run time. You may replace it with your
+own build of LAME (a modified one, too) that provides the same API (include/lame.h).
+
+Exact source this library was built from (unmodified):
+  LAME version: @VIBE_LAME_VERSION@
+  URL:          @VIBE_LAME_URL@
+  SHA-256:      @VIBE_LAME_SHA256@
+
+Build: only the libmp3lame encoder sources (libmp3lame/*.c) of that tarball, compiled with the
+configuration header and CMake script in Vibe DAW's source repository (third_party/lame/config.h and
+third_party/lame/CMakeLists.txt; Vibe DAW is GPLv3, its full source is available from the project).
+No changes are made to the LAME sources.

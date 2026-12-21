@@ -41,6 +41,8 @@ target_sources(vibe-tests PRIVATE unit/EngineShutdownTests.cpp)
 target_sources(vibe-tests PRIVATE unit/RenderCommandsTests.cpp)
 # T-083: export.audio (WAV export: bit depth, effect tail, normalize, dither).
 target_sources(vibe-tests PRIVATE unit/ExportAudioTests.cpp)
+# T-092: libmp3lame shared library (encode with the LAME API, decode with JUCE's MP3 reader; licence files).
+target_sources(vibe-tests PRIVATE unit/LameTests.cpp)
 
 # T-021: audio file import (golden renders; fixtures generated in temp folders).
 target_sources(vibe-tests PRIVATE unit/AudioImportTests.cpp)

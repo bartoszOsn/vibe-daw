@@ -268,3 +268,25 @@ if(WIN32 AND VIBE_BUILD_APP)
   list(APPEND CMAKE_MODULE_PATH "${JUCE_CMAKE_UTILS_DIR}")
   find_package(WebView2 REQUIRED)
 endif()
+
+# LAME / libmp3lame (LGPL-2.0-or-later, GPLv3-compatible; ADR-021, T-092) for MP3 export. The official 3.100
+# source release tarball from SourceForge, verified against the pinned SHA-256 (the SHA-256 SourceForge publishes
+# for this file). LAME has no CMake build: third_party/lame/ builds only libmp3lame (no frontend, no mpglib
+# decoder) as a separate shared library that the engine links dynamically (LGPL: the user can replace it).
+# Licence texts and a pointer to this exact source go into licenses/ next to the binaries; see
+# docs/THIRD_PARTY.md. VIBE_LAME_VERSION, VIBE_LAME_URL and VIBE_LAME_SHA256 must always change together.
+set(VIBE_LAME_VERSION "3.100")
+set(VIBE_LAME_URL "https://downloads.sourceforge.net/project/lame/lame/${VIBE_LAME_VERSION}/lame-${VIBE_LAME_VERSION}.tar.gz")
+set(VIBE_LAME_SHA256 "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e")
+CPMAddPackage(
+  NAME lame
+  VERSION ${VIBE_LAME_VERSION}
+  URL "${VIBE_LAME_URL}"
+  URL_HASH "SHA256=${VIBE_LAME_SHA256}"
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  DOWNLOAD_ONLY YES)
+if(NOT EXISTS "${lame_SOURCE_DIR}/include/lame.h" OR NOT EXISTS "${lame_SOURCE_DIR}/COPYING")
+  message(FATAL_ERROR "lame: ${lame_SOURCE_DIR} does not look like the LAME ${VIBE_LAME_VERSION} sources; "
+                      "delete it and configure again.")
+endif()
+add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/lame" "${CMAKE_BINARY_DIR}/third_party/lame")

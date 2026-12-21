@@ -81,3 +81,26 @@ add_custom_target(
   COMMENT "Copying the built UI and MCP server into the desktop app"
   VERBATIM)
 add_dependencies(VibeDAW_ui VibeDAW)
+
+# T-092: libmp3lame (LGPL, a separate shared library the engine links dynamically) and its licence files go with the
+# app, so the app folder / bundle runs on its own and can be shipped as is (docs/THIRD_PARTY.md):
+#   Windows, Linux: libmp3lame next to the executable, licences in licenses/ (Linux: RPATH $ORIGIN)
+#   macOS:          Contents/Frameworks/libmp3lame.0.dylib (RPATH @executable_path/../Frameworks),
+#                   licences in Contents/Resources/licenses/
+if(APPLE)
+  set_property(TARGET VibeDAW APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
+  vibe_copy_lame_runtime(VibeDAW "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Resources")
+  add_custom_command(
+    TARGET VibeDAW
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Frameworks"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:vibe_mp3lame>"
+            "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Frameworks/$<TARGET_SONAME_FILE_NAME:vibe_mp3lame>"
+    COMMENT "Copying libmp3lame into the app bundle"
+    VERBATIM)
+else()
+  if(NOT WIN32)
+    set_property(TARGET VibeDAW APPEND PROPERTY BUILD_RPATH "$ORIGIN")
+  endif()
+  vibe_copy_lame_runtime(VibeDAW "$<TARGET_FILE_DIR:VibeDAW>" WITH_LIBRARY)
+endif()

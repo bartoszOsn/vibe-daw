@@ -118,7 +118,10 @@ target_link_libraries(
           juce::juce_dsp
           juce::juce_osc
           ixwebsocket::ixwebsocket
-  PUBLIC juce::juce_recommended_config_flags vibe::schema)
+  PUBLIC juce::juce_recommended_config_flags vibe::schema
+         # T-092: libmp3lame (LGPL) as a separate shared library, linked dynamically (docs/THIRD_PARTY.md). PUBLIC so
+         # the tests can call the LAME API directly; executables get it as a shared-library dependency.
+         vibe::mp3lame)
 
 # JUCE's WebBrowserComponent only when the desktop app is built (VIBE_BUILD_APP): JUCE modules are
 # compiled once, into this library, so the app and the engine share one configuration.
@@ -149,6 +152,9 @@ target_compile_definitions(
          JUCE_DIRECTSOUND=0
          JUCE_ASIO=0
          JUCE_ALSA=1
+         # T-092: JUCE's MP3 reader (decoder only; MP3 patents have expired, ADR-021) so MP3 files written through
+         # libmp3lame can be decoded and checked. Clip import stays WAV/AIFF/FLAC (model/AudioFiles.cpp).
+         JUCE_USE_MP3AUDIOFORMAT=1
          TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
          TRACKTION_LOG_DEVICES=0
          # Debug: route jassert failures through juce::Logger so the test binary can turn them
