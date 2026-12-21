@@ -2,6 +2,7 @@
 // the MCP server entry of the running engine). Pure functions, shared with the MCP server's test that starts
 // the server exactly as the generated JSON says (mcp-server/test/connectAi.integration.test.ts).
 import type { CommandResult } from "@vibe-daw/schema";
+import { toAsciiJson } from "../shell/asciiJson";
 
 export type McpInfo = CommandResult<"app.getMcpInfo">;
 export type McpPlatform = McpInfo["platform"];
@@ -34,12 +35,13 @@ export function mcpLaunch(
   };
 }
 
+function mcpServersConfig(launch: McpLaunch) {
+  return { mcpServers: { [launch.name]: { command: launch.command, args: launch.args, env: launch.env } } };
+}
+
 /** `{"mcpServers": {...}}`: Claude Desktop's claude_desktop_config.json and most other MCP clients. */
 export function mcpJsonConfig(launch: McpLaunch): string {
-  const config = {
-    mcpServers: { [launch.name]: { command: launch.command, args: launch.args, env: launch.env } },
-  };
-  return JSON.stringify(config, null, 2);
+  return JSON.stringify(mcpServersConfig(launch), null, 2);
 }
 
 const SHELL_SAFE = /^[A-Za-z0-9_\-./:=@%+,]+$/;
@@ -97,6 +99,45 @@ export function codexAddCommand(launch: McpLaunch, platform: McpPlatform): strin
     ],
     platform,
   );
+}
+
+/**
+ * The `--mcp-config` JSON of the temporary Claude Code session (T-105): one line, only ASCII, and `'` written as
+ * \u0027 too. So it can sit between single quotes in sh/bash/zsh and in PowerShell without any escaping (PowerShell
+ * also ends a single-quoted string at the typographic quotes U+2018-U+201B), and the console code page cannot
+ * change non-ASCII characters of a path.
+ */
+export function claudeSessionConfigJson(launch: McpLaunch): string {
+  return toAsciiJson(mcpServersConfig(launch)).replaceAll("'", "\\u0027");
+}
+
+/**
+ * T-105: one Claude Code session with this server, loaded only for that session (`claude --mcp-config`; the CLI
+ * stores nothing, so the user's MCP list stays as it was). Not `--strict-mcp-config`: the user's own servers stay
+ * available in the session. `--mcp-config` takes several values, so nothing may follow it.
+ *
+ * macOS/Linux: the JSON inline, in single quotes. Windows (PowerShell 5.1 and 7): Windows PowerShell and the npm
+ * `claude.cmd` shim drop or mangle double quotes inside a native command's argument, so the JSON goes into a
+ * temporary file (UTF-8 without BOM via .NET) that is passed by path (PowerShell quotes a path with spaces itself)
+ * and deleted when Claude exits (it stays in the temp folder if the window is closed first). Everything runs in a
+ * script block, so no variable stays in the user's shell.
+ */
+export function claudeSessionCommand(launch: McpLaunch, platform: McpPlatform): string {
+  const json = claudeSessionConfigJson(launch);
+  if (platform !== "windows") return `claude --mcp-config ${shellQuote(json, platform)}`;
+  return [
+    "& {",
+    "$config = Join-Path ([IO.Path]::GetTempPath()) ('vibe-daw-mcp-' + [guid]::NewGuid() + '.json');",
+    `[IO.File]::WriteAllText($config, ${powerShellQuote(json)});`,
+    "try { claude --mcp-config $config }",
+    "finally { Remove-Item -LiteralPath $config -ErrorAction SilentlyContinue }",
+    "}",
+  ].join(" ");
+}
+
+/** A PowerShell single-quoted (verbatim) string; `'` and its typographic variants U+2018-U+201B are doubled. */
+export function powerShellQuote(value: string): string {
+  return `'${value.replace(/['\u2018-\u201b]/g, (quote) => quote + quote)}'`;
 }
 
 /** A TOML basic string: `"` and `\` escaped (Windows paths!), control characters as \uXXXX. */

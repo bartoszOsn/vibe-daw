@@ -30,7 +30,8 @@ test("T-099 AC1 the Connect AI button opens a section per agent plus JSON; Escap
   await agent.call("project.get", {});
   await openDialog(page);
   for (const name of ["Claude Desktop", "Claude Code", "ChatGPT (OpenAI Codex)", "Other agents (JSON)"]) {
-    await expect(dialog(page).getByRole("region", { name })).toBeVisible();
+    // exact: "Try it once in Claude Code" (T-105) also contains "Claude Code".
+    await expect(dialog(page).getByRole("region", { name, exact: true })).toBeVisible();
   }
   await expect(dialog(page)).toContainText("Node.js 22");
 
@@ -93,7 +94,7 @@ test("T-099 AC2 copy falls back to a text area inside the dialog when the Clipbo
   await page.evaluate(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error("refused by the test"));
   });
-  const section = dialog(page).getByRole("region", { name: "Claude Code" });
+  const section = dialog(page).getByRole("region", { name: "Claude Code", exact: true });
   const copy = section.getByRole("button", { name: "Copy Claude Code command" });
   await copy.click();
   await expect(copy).toHaveText("Copied");

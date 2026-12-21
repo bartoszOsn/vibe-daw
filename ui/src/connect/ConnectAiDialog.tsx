@@ -1,13 +1,15 @@
 // "Connect AI" (T-099): a small top bar button and a dialog with short instructions for connecting the Vibe DAW
 // MCP server to Claude Desktop, Claude Code, OpenAI Codex (ChatGPT subscription, PM decision Q11) and any client
-// that reads an `mcpServers` JSON config. The snippets use the real values of the running engine
-// (app.getMcpInfo). Not the full "connect to AI" wizard (PRD §5, post-MVP).
+// that reads an `mcpServers` JSON config, plus a one-off Claude Code session that installs nothing (T-105). The
+// snippets use the real values of the running engine (app.getMcpInfo). Not the full "connect to AI" wizard (PRD §5,
+// post-MVP).
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
 import { DialogFrame } from "../files/DialogFrame";
 import {
   claudeCodeCommand,
   claudeDesktopConfigPath,
+  claudeSessionCommand,
   codexAddCommand,
   codexConfigPath,
   codexToml,
@@ -146,6 +148,26 @@ function Instructions({ info, engineUrl }: { info: McpInfo; engineUrl: string })
             text={claudeCodeCommand(launch, platform)}
             testId="snippet-claude-code"
           />
+        </Section>
+        <Section title="Try it once in Claude Code">
+          <p>
+            Starts one Claude Code session with Vibe DAW, ready for your prompts. Nothing is added to your
+            Claude settings: after you quit Claude or close the terminal, Vibe DAW is not in your MCP list.
+            Your own MCP servers stay available in the session.{" "}
+            {platform === "windows"
+              ? "Paste it into PowerShell (not Command Prompt). It hands the settings to Claude in a small temporary file in your Temp folder, which is normally removed when you quit Claude. That file is not an MCP setting, and it does no harm if it stays (for example when you close the window while Claude runs)."
+              : "Paste it into a terminal (bash or zsh)."}
+          </p>
+          <Snippet
+            label="temporary Claude Code session command"
+            text={claudeSessionCommand(launch, platform)}
+            testId="snippet-claude-session"
+          />
+          <p className="dialog-hint" data-testid="claude-session-name-hint">
+            If you already added Vibe DAW to Claude Code for good (the command above), remove it first with{" "}
+            <code>claude mcp remove {launch.name}</code>. Both use the name <code>{launch.name}</code>, so the
+            old entry may clash with the temporary one.
+          </p>
         </Section>
         <Section title="ChatGPT (OpenAI Codex)">
           <p>
