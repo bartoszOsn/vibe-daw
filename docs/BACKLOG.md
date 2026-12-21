@@ -875,7 +875,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: `project.get` and undo history are unchanged after audition (Catch2)
 
 ### T-066: MCP image content for analysis
-- Status: todo
+- Status: in_progress
 - Depends: T-010, T-063, T-065
 - Attempts: 0/3
 - Milestone: M3
