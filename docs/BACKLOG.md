@@ -886,7 +886,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: The image is ≤ 1 MB for the default size (Vitest)
 
 ### T-067: MCP integration scenario for M3
-- Status: todo
+- Status: in_progress
 - Depends: T-066, T-064
 - Attempts: 0/3
 - Milestone: M3
@@ -1019,7 +1019,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-079: Project versions: save, list, switch
-- Status: todo
+- Status: in_progress
 - Depends: T-008, T-021
 - Attempts: 0/3
 - Milestone: M4
