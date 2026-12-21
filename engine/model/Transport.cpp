@@ -65,6 +65,25 @@ tracktion::TimePosition playheadTime (tracktion::Edit& edit)
     return transport.getPosition();
 }
 
+tracktion::TimePosition continuedPlayheadTime (tracktion::Edit& edit, tracktion::TimePosition from,
+                                               tracktion::TimeDuration elapsed)
+{
+    auto& transport = edit.getTransport();
+    const auto loop = transport.getLoopRange();
+    const auto loopLength = loop.getLength().inSeconds();
+    if (!transport.looping.get() || loopLength <= 0.0)
+        return from + elapsed;
+
+    // Outside the loop, Tracktion starts playback at the loop start (performPlay()).
+    const auto start = from >= loop.getStart() && from < loop.getEnd() ? from : loop.getStart();
+    const auto continued = start + elapsed;
+    if (continued < loop.getEnd())
+        return continued;
+
+    const auto intoLoop = std::fmod ((continued - loop.getStart()).inSeconds(), loopLength);
+    return loop.getStart() + tracktion::TimeDuration::fromSeconds (intoLoop);
+}
+
 bool isActuallyPlaying (tracktion::Edit& edit)
 {
     auto& transport = edit.getTransport();
@@ -311,6 +330,26 @@ void PlaybackController::play()
     startTimer (keepPlayingIntervalMs);
 }
 
+void PlaybackController::playFrom (tracktion::TimePosition position)
+{
+    edit.getTransport().setPosition (position);
+    play();
+    keepLoopPosition (position);
+}
+
+void PlaybackController::keepLoopPosition (tracktion::TimePosition position)
+{
+    // With the loop on, performPlay() moves a position within 0.1 s of the loop end to the loop start. Put it back
+    // right away: while playing, setPosition() only clamps into the loop range. Both positions are posted to the
+    // play head (one pending slot, the audio thread applies the latest at its next block), so the loop start does
+    // not sound unless an audio block starts between the two posts.
+    auto& transport = edit.getTransport();
+    const auto loop = transport.getLoopRange();
+    if (transport.isPlaying() && transport.looping.get() && position >= loop.getStart() && position < loop.getEnd() &&
+        transport.getPosition() != position)
+        transport.setPosition (position);
+}
+
 void PlaybackController::stop()
 {
     endPlayRequest();
@@ -397,13 +436,13 @@ void PlaybackController::keepPlaying()
 
     // The play head stopped but Tracktion's transport timer may not have noticed yet; stop the transport the
     // way that timer would (TransportControl::timerCallback()), so that play() starts it again. The position
-    // stays where Tracktion left it.
-    // Note: with the loop on, performPlay() jumps to the loop start if the position is within 0.1 s of the
-    // loop end, so a rebuild right before the loop end skips the loop tail (harmless).
+    // stays where Tracktion left it (also in the last 0.1 s of the loop, see keepLoopPosition()).
     if (transport.isPlaying())
         transport.stop (false, false);
+    const auto position = transport.getPosition();
     transport.ensureContextAllocated();
     transport.play (false);
+    keepLoopPosition (position);
 
     if (isActuallyPlaying (edit))
         failedRestarts = 0;

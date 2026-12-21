@@ -8,6 +8,10 @@
 #include "vibe/versioning/ProjectVersions.h"
 #include "vibe/versioning/VersionDiff.h"
 
+#include <algorithm>
+#include <chrono>
+#include <optional>
+
 namespace vibe::commands
 {
 namespace
@@ -74,29 +78,84 @@ std::string autoVersionName (const std::string& targetId)
     return "Before switching to " + targetId;
 }
 
+using Clock = std::chrono::steady_clock;
+
+/** Where the open project's play head was when a switch was requested (T-104), if it was running then. */
+struct PlayheadAnchor
+{
+    std::optional<tracktion::TimePosition> runningFrom; ///< the play head position, if it was moving
+    Clock::time_point at = Clock::now();
+};
+
+/** Reads the play head now. It only moves while playing with an audio device open (without one it gets no blocks),
+    and not yet while play is pending (the audio thread has not started it). */
+PlayheadAnchor anchorPlayhead (CommandContext& context, model::Project& project)
+{
+    PlayheadAnchor anchor;
+    auto& edit = project.edit();
+    const auto* playbackContext = edit.getTransport().getCurrentPlaybackContext();
+    if (project.playback().isPlayRequested() && model::isActuallyPlaying (edit) && playbackContext != nullptr &&
+        playbackContext->isPlaying() &&
+        context.engine().getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr)
+        anchor.runningFrom = model::playheadTime (edit);
+    anchor.at = Clock::now();
+    return anchor;
+}
+
+tracktion::TimeDuration elapsedSince (Clock::time_point start)
+{
+    return tracktion::TimeDuration::fromSeconds (std::chrono::duration<double> (Clock::now() - start).count());
+}
+
 /**
     Makes `next` the open project keeping the transport (T-080): if the old project plays, the new one plays on, and
-    the metronome settings stay as they were (T-072: like the play state they are not part of the comparison). The
-    playhead position is read right before the old project stops (not at the request, which precedes loading the
-    other version), so playback continues seamlessly. It is carried in beats: when both versions have the same tempo
-    the time position is the same; when the tempos differ, the same bar and beat plays on (positionSeconds changes).
+    the metronome settings stay as they were (T-072: like the play state they are not part of the comparison).
+
+    T-104: playback resumes where uninterrupted playback would be, not where the old play head is when it stops:
+    the position at the request (`anchor`) plus the wall time elapsed since, wrapped by the loop. Loading the other
+    version can stall the audio device (seen on Windows: the old play head stood still for the whole load), so the
+    old play head alone would make the new version start late by the load time. The time the replacement itself
+    takes (destroying the old Edit, allocating the new one's playback context) is added the same way.
+
+    The position is carried in beats: when both versions have the same tempo the time position is the same; when the
+    tempos differ, the same bar and beat plays on (positionSeconds changes).
 */
-void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Project> next)
+void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Project> next,
+                              const PlayheadAnchor& anchor)
 {
     auto& old = context.requireProject();
     const bool playing = old.playback().isPlayRequested();
-    const auto beats = old.edit().tempoSequence.toBeats (model::playheadTime (old.edit())).inBeats();
-    const auto metronome = model::metronomeOf (old.edit());
+    auto& oldEdit = old.edit();
+    const auto position = playing && anchor.runningFrom
+                              ? model::continuedPlayheadTime (oldEdit, *anchor.runningFrom, elapsedSince (anchor.at))
+                              : model::playheadTime (oldEdit);
+    const auto beats = oldEdit.tempoSequence.toBeats (position).inBeats();
+    const auto metronome = model::metronomeOf (oldEdit);
+    const auto stoppedAt = Clock::now();
     if (playing)
         old.playback().stop();
 
     context.setProject (std::move (next));
 
     auto& project = context.requireProject();
-    model::setMetronome (project.edit(), metronome);
-    model::setPlayheadBeats (project.edit(), beats);
-    if (playing)
-        project.playback().play();
+    auto& edit = project.edit();
+    model::setMetronome (edit, metronome);
+    if (!playing || !anchor.runningFrom)
+    {
+        model::setPlayheadBeats (edit, beats);
+        if (playing)
+            project.playback().playFrom (edit.getTransport().getPosition());
+        return;
+    }
+
+    // Allocate the playback context first (the slow part of starting playback), then add all the time since the
+    // old project stopped.
+    edit.getTransport().ensureContextAllocated();
+    const auto resumeAt = model::continuedPlayheadTime (
+        edit, edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, beats))),
+        elapsedSince (stoppedAt));
+    // playFrom: a resume point in the last 0.1 s of the loop must not jump to the loop start.
+    project.playback().playFrom (resumeAt);
 }
 
 /**
@@ -109,11 +168,15 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
 std::optional<schema::ProjectVersion> switchTo (CommandContext& context, model::Project& project, const std::string& id,
                                                 std::optional<model::ABPair> newPair = {})
 {
-    // The old version keeps playing while the new one loads; replaceKeepingTransport carries the position over.
+    // The old version keeps playing while the new one loads; replaceKeepingTransport resumes the new one where
+    // playback would be had it never stopped (T-104).
+    const auto anchor = anchorPlayhead (context, project);
     auto loaded = versioning::loadVersion (context.engine(), project, id);
     if (const auto* problem = std::get_if<versioning::VersionFailure> (&loaded))
         fail (*problem);
     auto switched = std::move (std::get<std::unique_ptr<model::Project>> (loaded));
+    if (context.versionLoadedHookForTests)
+        context.versionLoadedHookForTests();
 
     std::optional<schema::ProjectVersion> autoVersion;
     if (project.savePoint().hasUnversionedChanges() || context.gestures().size() > 0)
@@ -134,7 +197,7 @@ std::optional<schema::ProjectVersion> switchTo (CommandContext& context, model::
                                    : std::nullopt;
     switched->versionLinks().ab = std::move (ab);
 
-    replaceKeepingTransport (context, std::move (switched));
+    replaceKeepingTransport (context, std::move (switched), anchor);
     return autoVersion;
 }
 

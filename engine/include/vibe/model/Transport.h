@@ -50,6 +50,14 @@ inline constexpr double minLoopLengthBeats = 0.25;
     stored position. */
 [[nodiscard]] tracktion::TimePosition playheadTime (tracktion::Edit& edit);
 
+/** T-104: where uninterrupted playback of `edit` started at `from` is `elapsed` later. Loop off: `from + elapsed`.
+    Loop on: playback from a position inside the loop [start, end) wraps back to the loop start at the loop end, like
+    Tracktion's play head. Playback from a position outside the loop (before its start, or at or past its end) starts
+    at the loop start, as Tracktion's TransportControl::performPlay() does (it does not roll into the loop), and then
+    wraps the same way. */
+[[nodiscard]] tracktion::TimePosition continuedPlayheadTime (tracktion::Edit& edit, tracktion::TimePosition from,
+                                                             tracktion::TimeDuration elapsed);
+
 /** TRANSPORT ValueTree properties holding the loop start and length in beats. */
 [[nodiscard]] const juce::Identifier& loopStartProperty();
 [[nodiscard]] const juce::Identifier& loopLengthProperty();
@@ -157,6 +165,12 @@ public:
     /** Starts playback from the current playhead position (no-op while playing; ignored while suspended). */
     void play();
 
+    /** T-104: starts playback at `position` (if already playing, moves the play head there). With the loop on, a
+        position inside the loop [start, end) is kept, also within the last 0.1 s before the loop end, where
+        Tracktion's performPlay() would move it to the loop start; a position outside the loop starts at the loop
+        start (Tracktion). While suspended only the position is set. */
+    void playFrom (tracktion::TimePosition position);
+
     /** Stops playback; the playhead stays where playback stopped. */
     void stop();
 
@@ -176,6 +190,8 @@ public:
 private:
     void timerCallback() override;
     void endPlayRequest();
+    /** After starting the transport: undoes Tracktion's jump to the loop start for a `position` in the loop. */
+    void keepLoopPosition (tracktion::TimePosition position);
 
     tracktion::Edit& edit;
     bool playRequested = false;

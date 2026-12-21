@@ -1,17 +1,23 @@
 // T-080: A/B comparison of project versions (version.setAB, version.toggleAB) and switches that keep the transport.
+// T-104: the playhead keeps running through a toggle, however long the version load takes.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Transport.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using nlohmann::json;
@@ -556,5 +562,451 @@ TEST_CASE ("T-080 review 4: a live gesture open during a toggle does not change 
               {{"trackId", trackB}, {"volumeDb", -4.0}, {"gesture", {{"id", "knob"}, {"phase", "end"}}}});
         CHECK (volumeOf() == Catch::Approx (-4.0).margin (0.01));
         CHECK (call (dispatcher, "edit.getHistory").at ("canUndo") == true);
+    }
+}
+
+namespace
+{
+/** How a test version load is slowed down (T-104). */
+enum class SlowLoad
+{
+    oldVersionPlaysOn, ///< the message thread is busy, the audio device keeps running
+    audioStalls,       ///< the load also holds the audio callback lock, so the old version's play head stands still
+};
+
+/** Makes every version load of `dispatcher` take `delay` longer, in the way `how` says. */
+void slowVersionLoads (CommandDispatcher& dispatcher, vibe::test::TestEngine& testEngine, SlowLoad how,
+                       std::chrono::milliseconds delay)
+{
+    dispatcher.context().versionLoadedHookForTests = [&testEngine, how, delay]
+    {
+        if (how == SlowLoad::audioStalls)
+        {
+            const juce::ScopedLock stallAudio (
+                testEngine.engine().getDeviceManager().deviceManager.getAudioCallbackLock());
+            std::this_thread::sleep_for (delay);
+        }
+        else
+        {
+            std::this_thread::sleep_for (delay);
+        }
+    };
+}
+
+using LoopSeconds = std::optional<std::pair<double, double>>;
+
+/** Where uninterrupted playback is `elapsed` seconds after `position`, with an optional loop [start, end) in
+    seconds that playback wraps at once it reaches its end. Playback from outside the loop starts at its start
+    (Tracktion). */
+double continuedPosition (double position, double elapsed, LoopSeconds loop)
+{
+    if (!loop)
+        return position + elapsed;
+    const auto start = position >= loop->first && position < loop->second ? position : loop->first;
+    auto continued = start + elapsed;
+    if (continued >= loop->second)
+        continued = loop->first + std::fmod (continued - loop->first, loop->second - loop->first);
+    return continued;
+}
+
+/** `actual - expected`, with a loop taken modulo its length (a reading right at the loop end may already have
+    wrapped, or not yet). */
+double discontinuityOf (double actual, double expected, LoopSeconds loop)
+{
+    auto discontinuity = actual - expected;
+    if (loop)
+    {
+        const auto length = loop->second - loop->first;
+        if (discontinuity > length / 2)
+            discontinuity -= length;
+        else if (discontinuity < -length / 2)
+            discontinuity += length;
+    }
+    return discontinuity;
+}
+
+/** Toggles A/B three times during playback with every version load slowed down by `delay` and checks that the
+    play head of the other version is where uninterrupted playback would be (within the T-080 AC1 bound, 50 ms).
+    `loop` is the project's loop in seconds, if on. */
+void checkTogglesKeepThePlayheadRunning (CommandDispatcher& dispatcher, std::chrono::milliseconds delay,
+                                         LoopSeconds loop)
+{
+    REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+    pumpFor (0.4);
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto [before, beforeAt] = timedTransport (dispatcher);
+        REQUIRE (before.at ("playing") == true);
+        const auto started = Clock::now();
+        const auto toggled = call (dispatcher, "version.toggleAB");
+        const auto took = secondsSince (started);
+        CHECK (took >= std::chrono::duration<double> (delay).count());
+        CHECK (toggled.at ("transport").at ("playing") == true);
+
+        pumpFor (0.15);
+        const auto [after, afterAt] = timedTransport (dispatcher);
+        REQUIRE (after.at ("playing") == true);
+        const auto elapsed = std::chrono::duration<double> (afterAt - beforeAt).count();
+        const auto expected = continuedPosition (before.at ("positionSeconds").get<double>(), elapsed, loop);
+        const auto discontinuity = discontinuityOf (after.at ("positionSeconds").get<double>(), expected, loop);
+        std::cout << "T-104 AC1 measurement: toggle took " << took * 1000.0 << " ms, position before "
+                  << before.at ("positionSeconds").get<double>() << " s, " << elapsed * 1000.0 << " ms later "
+                  << after.at ("positionSeconds").get<double>() << " s (expected " << expected << " s), discontinuity "
+                  << discontinuity * 1000.0 << " ms" << std::endl;
+        CHECK (std::abs (discontinuity) <= 0.05);
+        pumpFor (0.2);
+    }
+    call (dispatcher, "transport.stop");
+}
+} // namespace
+
+TEST_CASE ("T-104 AC1 with a version load slowed down to 250 ms a toggle during playback still continues where "
+           "uninterrupted playback would be, within 50 ms",
+           "[versions][ab][realtime]")
+{
+    constexpr auto delay = std::chrono::milliseconds (250);
+    const auto how = GENERATE (SlowLoad::oldVersionPlaysOn, SlowLoad::audioStalls);
+    INFO ((how == SlowLoad::audioStalls ? "the audio device stalls during the load" : "the old version plays on"));
+
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        projectWithTwoVersions (dispatcher, dir); // 120 BPM, on v2
+        REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
+        slowVersionLoads (dispatcher, testEngine, how, delay);
+        checkTogglesKeepThePlayheadRunning (dispatcher, delay, std::nullopt);
+    }
+}
+
+TEST_CASE ("T-104 AC1 with a slowed version load the continued position wraps at the loop end",
+           "[versions][ab][realtime]")
+{
+    constexpr auto delay = std::chrono::milliseconds (300);
+    const auto how = GENERATE (SlowLoad::oldVersionPlaysOn, SlowLoad::audioStalls);
+    INFO ((how == SlowLoad::audioStalls ? "the audio device stalls during the load" : "the old version plays on"));
+
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        // Both versions loop beats 1 to 2 (0.5 s to 1 s at 120 BPM), so the 300 ms load always crosses the loop end
+        // or ends close to it.
+        call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+        call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
+        call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 1.0}, {"length", 1.0}});
+        call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Loop.vibe"))}});
+        call (dispatcher, "version.save", {{"name", "A"}});
+        call (dispatcher, "track.rename", {{"trackId", firstTrackId (dispatcher)}, {"name", "Lead B"}});
+        call (dispatcher, "version.save", {{"name", "B"}});
+        REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
+        call (dispatcher, "transport.setPosition", {{"position", 1.0}});
+
+        slowVersionLoads (dispatcher, testEngine, how, delay);
+        checkTogglesKeepThePlayheadRunning (dispatcher, delay, std::pair{0.5, 1.0});
+    }
+}
+
+TEST_CASE ("T-104 with the metronome on and a count-in set, slowed toggles in a loop continue within 50 ms without a "
+           "count-in and keep the metronome (T-072)",
+           "[versions][ab][realtime][metronome]")
+{
+    constexpr auto delay = std::chrono::milliseconds (300);
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+        call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
+        call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 1.0}, {"length", 1.0}});
+        call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Click.vibe"))}});
+        call (dispatcher, "version.save", {{"name", "A"}});
+        call (dispatcher, "track.rename", {{"trackId", firstTrackId (dispatcher)}, {"name", "Lead B"}});
+        call (dispatcher, "version.save", {{"name", "B"}});
+        REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
+        const json metronome = {{"enabled", true}, {"countInBars", 2}, {"levelDb", -3.0}};
+        call (dispatcher, "transport.setMetronome", metronome);
+        call (dispatcher, "transport.setPosition", {{"position", 1.0}});
+
+        slowVersionLoads (dispatcher, testEngine, SlowLoad::audioStalls, delay);
+        // A count-in would start playback 2 bars before the resume point, far outside the 50 ms bound.
+        checkTogglesKeepThePlayheadRunning (dispatcher, delay, std::pair{0.5, 1.0});
+
+        CHECK (call (dispatcher, "transport.get").at ("metronome") == metronome);
+        auto& edit = dispatcher.context().requireProject().edit();
+        CHECK (edit.getCountInMode() == tracktion::Edit::CountIn::none);
+        CHECK (edit.clickTrackEnabled.get());
+    }
+}
+
+TEST_CASE ("T-104 review 3: continuedPlayheadTime continues linearly without a loop and wraps like Tracktion with one",
+           "[versions][ab]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    auto& edit = dispatcher.context().requireProject().edit();
+    const auto continued = [&edit] (double from, double elapsed)
+    {
+        return vibe::model::continuedPlayheadTime (edit, tracktion::TimePosition::fromSeconds (from),
+                                                   tracktion::TimeDuration::fromSeconds (elapsed))
+            .inSeconds();
+    };
+
+    SECTION ("loop off: from + elapsed, however far")
+    {
+        call (dispatcher, "transport.setLoop", {{"enabled", false}, {"start", 1.0}, {"length", 2.0}});
+        CHECK (continued (1.0, 2.5) == Catch::Approx (3.5));
+        CHECK (continued (0.2, 0.0) == Catch::Approx (0.2));
+        CHECK (continued (40.0, 100.0) == Catch::Approx (140.0));
+    }
+
+    SECTION ("loop on (0.5 s to 1.5 s)")
+    {
+        call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 1.0}, {"length", 2.0}});
+        CHECK (continued (1.2, 0.2) == Catch::Approx (1.4));   // before the loop end
+        CHECK (continued (1.42, 0.0) == Catch::Approx (1.42)); // in the last 0.1 s: not snapped
+        CHECK (continued (1.2, 0.3) == Catch::Approx (0.5));   // exactly at the loop end: wrapped
+        CHECK (continued (1.2, 0.35) == Catch::Approx (0.55)); // one wrap
+        CHECK (continued (0.7, 2.45) == Catch::Approx (1.15)); // several wraps
+        CHECK (continued (0.2, 0.3) == Catch::Approx (0.8));   // before the loop start: from the start
+        CHECK (continued (0.2, 1.3) == Catch::Approx (0.8));   // ... and wrapped
+        CHECK (continued (2.0, 0.25) == Catch::Approx (0.75)); // past the loop end: from the start
+        CHECK (continued (1.5, 0.0) == Catch::Approx (0.5));   // at the loop end: from the start
+    }
+}
+
+TEST_CASE ("T-104 review 1: playFrom keeps a position in the last 100 ms of the loop instead of jumping to the loop "
+           "start",
+           "[versions][ab][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    CommandDispatcher dispatcher (testEngine.engine());
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
+    call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 1.0}, {"length", 2.0}}); // 0.5 s to 1.5 s
+    auto& project = dispatcher.context().requireProject();
+    // Let Tracktion's MIDI device rescans after the first track settle (they restart the transport, ADR-027).
+    call (dispatcher, "transport.play");
+    pumpFor (0.5);
+    call (dispatcher, "transport.stop");
+
+    const auto resumeAt = GENERATE (1.41, 1.43, 1.44);
+    INFO ("resume at " << resumeAt << " s");
+    project.playback().playFrom (tracktion::TimePosition::fromSeconds (resumeAt));
+    const auto started = Clock::now();
+    pumpFor (0.03);
+    const auto [after, afterAt] = timedTransport (dispatcher);
+    REQUIRE (after.at ("playing") == true);
+    const auto elapsed = std::chrono::duration<double> (afterAt - started).count();
+    const LoopSeconds loop = std::pair{0.5, 1.5};
+    const auto discontinuity =
+        discontinuityOf (after.at ("positionSeconds").get<double>(), continuedPosition (resumeAt, elapsed, loop), loop);
+    std::cout << "T-104 playFrom " << resumeAt << " s: " << elapsed * 1000.0 << " ms later "
+              << after.at ("positionSeconds").get<double>() << " s, discontinuity " << discontinuity * 1000.0 << " ms"
+              << std::endl;
+    CHECK (after.at ("positionSeconds").get<double>() >= resumeAt); // not at the loop start (no wrap within 30 ms)
+    CHECK (std::abs (discontinuity) <= 0.05);
+    call (dispatcher, "transport.stop");
+}
+
+namespace
+{
+/** What a test version load observes (T-104 review findings 1 and 3). */
+struct ToggleTiming
+{
+    double beforePosition = 0.0;  ///< transport.get positionSeconds right before the toggle
+    Clock::time_point beforeAt;   ///< when it was read
+    double holdUntilPosition = 0; ///< the hook waits until uninterrupted playback reaches this position (if > 0)
+    LoopSeconds loop;             ///< the loop of the version being left
+    Clock::time_point loadedAt;   ///< when the hook returned
+};
+
+/** Like slowVersionLoads, but each load waits until uninterrupted playback of the version being left reaches
+    `timing.holdUntilPosition` (if > 0), else for `delay`; records when it returned. */
+void timedVersionLoads (CommandDispatcher& dispatcher, vibe::test::TestEngine& testEngine, SlowLoad how,
+                        std::chrono::milliseconds delay, ToggleTiming& timing)
+{
+    dispatcher.context().versionLoadedHookForTests = [&testEngine, how, delay, &timing]
+    {
+        auto until = Clock::now() + delay;
+        if (timing.holdUntilPosition > 0.0)
+        {
+            auto wait = timing.holdUntilPosition - timing.beforePosition;
+            if (timing.loop && wait < 0.0)
+                wait += timing.loop->second - timing.loop->first;
+            until =
+                timing.beforeAt + std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (wait));
+        }
+        if (how == SlowLoad::audioStalls)
+        {
+            const juce::ScopedLock stallAudio (
+                testEngine.engine().getDeviceManager().deviceManager.getAudioCallbackLock());
+            std::this_thread::sleep_until (until);
+        }
+        else
+        {
+            std::this_thread::sleep_until (until);
+        }
+        timing.loadedAt = Clock::now();
+    };
+}
+} // namespace
+
+TEST_CASE ("T-104 review 1: a toggle that resumes 50 to 100 ms before the loop end continues within 50 ms",
+           "[versions][ab][realtime]")
+{
+    const auto how = GENERATE (SlowLoad::oldVersionPlaysOn, SlowLoad::audioStalls);
+    INFO ((how == SlowLoad::audioStalls ? "the audio device stalls during the load" : "the old version plays on"));
+
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        // Both versions loop beats 1 to 3 (0.5 s to 1.5 s at 120 BPM).
+        call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+        call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
+        call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 1.0}, {"length", 2.0}});
+        call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Loop.vibe"))}});
+        call (dispatcher, "version.save", {{"name", "A"}});
+        call (dispatcher, "track.rename", {{"trackId", firstTrackId (dispatcher)}, {"name", "Lead B"}});
+        call (dispatcher, "version.save", {{"name", "B"}});
+        REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
+
+        const LoopSeconds loop = std::pair{0.5, 1.5};
+        ToggleTiming timing;
+        timing.loop = loop;
+        // The load ends when uninterrupted playback is 90 ms before the loop end; replacing the project takes a few
+        // ms more, so playback resumes 50 to 90 ms before the loop end (checked below).
+        timing.holdUntilPosition = loop->second - 0.09;
+        timedVersionLoads (dispatcher, testEngine, how, std::chrono::milliseconds (0), timing);
+
+        REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+        pumpFor (0.3);
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto [before, beforeAt] = timedTransport (dispatcher);
+            REQUIRE (before.at ("playing") == true);
+            timing.beforePosition = before.at ("positionSeconds").get<double>();
+            timing.beforeAt = beforeAt;
+            const auto toggled = call (dispatcher, "version.toggleAB");
+            const auto returnedAt = Clock::now();
+            CHECK (toggled.at ("transport").at ("playing") == true);
+
+            // Where playback resumed: between the end of the load and the return of the toggle.
+            const auto continuedAt = [&] (Clock::time_point at) {
+                return continuedPosition (timing.beforePosition, std::chrono::duration<double> (at - beforeAt).count(),
+                                          loop);
+            };
+            const auto resumedEarliest = continuedAt (timing.loadedAt);
+            const auto resumedLatest = continuedAt (returnedAt);
+            INFO ("resumed between " << resumedEarliest << " s and " << resumedLatest << " s");
+            REQUIRE (resumedEarliest >= loop->second - 0.1);
+            REQUIRE (resumedLatest <= loop->second - 0.05);
+
+            pumpFor (0.15);
+            const auto [after, afterAt] = timedTransport (dispatcher);
+            REQUIRE (after.at ("playing") == true);
+            const auto expected = continuedAt (afterAt);
+            const auto discontinuity = discontinuityOf (after.at ("positionSeconds").get<double>(), expected, loop);
+            std::cout << "T-104 review 1 measurement: resumed between " << resumedEarliest << " s and " << resumedLatest
+                      << " s, later " << after.at ("positionSeconds").get<double>() << " s (expected " << expected
+                      << " s), discontinuity " << discontinuity * 1000.0 << " ms" << std::endl;
+            CHECK (std::abs (discontinuity) <= 0.05);
+            pumpFor (0.2);
+        }
+        call (dispatcher, "transport.stop");
+    }
+}
+
+TEST_CASE ("T-104 review 3: slowed toggles between versions with different tempos or loops continue within 50 ms",
+           "[versions][ab][realtime]")
+{
+    struct VersionPlayback
+    {
+        double bpm;
+        LoopSeconds loop;
+    };
+    struct Case
+    {
+        const char* name;
+        VersionPlayback a, b;
+        double startBeats; // in B
+    };
+    const auto testCase = GENERATE (
+        Case{"tempos differ (120 and 90 BPM)", {120.0, std::nullopt}, {90.0, std::nullopt}, 0.5},
+        Case{"loops differ (off, and 0.5 s to 2.5 s)", {120.0, std::nullopt}, {120.0, std::pair{0.5, 2.5}}, 4.0});
+    const auto how = GENERATE (SlowLoad::oldVersionPlaysOn, SlowLoad::audioStalls);
+    INFO (testCase.name << (how == SlowLoad::audioStalls ? ", the audio device stalls during the load"
+                                                         : ", the old version plays on"));
+
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    vibe::test::TempDir dir;
+    {
+        CommandDispatcher dispatcher (testEngine.engine());
+        const auto loopBeats = [] (const VersionPlayback& version)
+        {
+            return version.loop ? json{{"enabled", true},
+                                       {"start", version.loop->first * version.bpm / 60.0},
+                                       {"length", (version.loop->second - version.loop->first) * version.bpm / 60.0}}
+                                : json{{"enabled", false}, {"start", 0.0}, {"length", 16.0}};
+        };
+        call (dispatcher, "project.new", {{"tempoBpm", testCase.a.bpm}});
+        call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
+        call (dispatcher, "transport.setLoop", loopBeats (testCase.a));
+        call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Song.vibe"))}});
+        call (dispatcher, "version.save", {{"name", "A"}});
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", testCase.b.bpm}});
+        call (dispatcher, "transport.setLoop", loopBeats (testCase.b));
+        call (dispatcher, "version.save", {{"name", "B"}});
+        REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
+        call (dispatcher, "transport.setPosition", {{"position", testCase.startBeats}});
+
+        constexpr auto delay = std::chrono::milliseconds (250);
+        ToggleTiming timing;
+        timedVersionLoads (dispatcher, testEngine, how, delay, timing);
+
+        REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+        pumpFor (0.4);
+        bool onB = true;
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& from = onB ? testCase.b : testCase.a;
+            const auto& to = onB ? testCase.a : testCase.b;
+            const auto [before, beforeAt] = timedTransport (dispatcher);
+            REQUIRE (before.at ("playing") == true);
+            timing.beforePosition = before.at ("positionSeconds").get<double>();
+            timing.beforeAt = beforeAt;
+            timing.loop = from.loop;
+            const auto toggled = call (dispatcher, "version.toggleAB");
+            CHECK (toggled.at ("transport").at ("playing") == true);
+            CHECK (toggled.at ("transport").at ("tempoBpm") == Catch::Approx (to.bpm));
+            onB = !onB;
+
+            pumpFor (0.15);
+            const auto [after, afterAt] = timedTransport (dispatcher);
+            REQUIRE (after.at ("playing") == true);
+            // Until the load ended the old version's time ran (in its seconds); then the same beat continues in the
+            // new version's seconds.
+            const auto leftAt = continuedPosition (
+                timing.beforePosition, std::chrono::duration<double> (timing.loadedAt - beforeAt).count(), from.loop);
+            const auto enteredAt = leftAt * from.bpm / to.bpm;
+            const auto expected = continuedPosition (
+                enteredAt, std::chrono::duration<double> (afterAt - timing.loadedAt).count(), to.loop);
+            const auto discontinuity = discontinuityOf (after.at ("positionSeconds").get<double>(), expected, to.loop);
+            std::cout << "T-104 review 3 measurement (" << testCase.name << "): before " << timing.beforePosition
+                      << " s, left at " << leftAt << " s, later " << after.at ("positionSeconds").get<double>()
+                      << " s (expected " << expected << " s), discontinuity " << discontinuity * 1000.0 << " ms"
+                      << std::endl;
+            CHECK (std::abs (discontinuity) <= 0.05);
+            pumpFor (0.2);
+        }
+        call (dispatcher, "transport.stop");
     }
 }

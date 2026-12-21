@@ -91,6 +91,10 @@ public:
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
 
+    /** T-104, tests only: called by version.switch / version.setAB / version.toggleAB right after the target version
+        was loaded and before the open project is replaced, so tests can make a version load slow. */
+    std::function<void()> versionLoadedHookForTests;
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;

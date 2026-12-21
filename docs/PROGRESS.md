@@ -148,3 +148,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-103 merged (macOS CI restored, ADR-098; review APPROVE; green run 50837775934 on the same tree); stays in progress until a develop CI run confirms AC1/AC2 (ADR-017).
 - 2026-12-21 UTC: T-070 done (device settings commands, ADR-099; review APPROVE + minors fixed; tester PASS 578/578 + mutations). Develop CI 272aba4: Windows flake in T-080 AC1 (toggle load time held the playhead) -> new task T-104.
 - 2026-12-21 UTC: T-072 done (metronome + count-in, ADR-100; review APPROVE + minors fixed; tester PASS 586/586 + mutations). T-104 review: CHANGES_REQUESTED (loop-end snap in performPlay), fixing.
+- 2026-12-21 UTC: T-104 merged (A/B toggle keeps the playhead running, ADR-101; review round 2 APPROVE; tester Linux PASS + mutations); in progress until Windows CI confirms AC2.
