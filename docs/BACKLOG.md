@@ -1157,3 +1157,13 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: "Build and test (macos)" passes on a CI run of develop (Actions run URL)
   - [ ] AC2: Linux and Windows CI jobs stay green on the same commit (Actions run URL)
+
+### T-104: A/B toggle must not hold back the playhead while the other version loads
+- Status: in_progress
+- Depends: T-080
+- Attempts: 0/3
+- Milestone: M4
+- Description: Windows CI (runs 50842395725, 50842444823 on 272aba4) fails "T-080 AC1 toggling during headless playback … within 50 ms" intermittently: when a toggle takes ~55 ms the playhead resumes from where it was before the toggle, so the discontinuity equals the load time (-54 ms). The position after a toggle should be where playback would be had it not stopped (old position + elapsed time, wrapped by the loop), so the discontinuity no longer grows with load time. Never loosen the T-080 bound.
+- Acceptance:
+  - [ ] AC1: A Catch2 test with an artificially slowed version load (≥ 200 ms, test hook) still meets the T-080 AC1 bound (≤ 50 ms discontinuity) (Catch2)
+  - [ ] AC2: T-080 AC1 passes 20 repeated runs on Linux and passes on Windows CI (command output, Actions run URL)
