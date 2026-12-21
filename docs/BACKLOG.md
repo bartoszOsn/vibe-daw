@@ -1167,3 +1167,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: A Catch2 test with an artificially slowed version load (≥ 200 ms, test hook) still meets the T-080 AC1 bound (≤ 50 ms discontinuity) (Catch2)
   - [ ] AC2: T-080 AC1 passes 20 repeated runs on Linux and passes on Windows CI (command output, Actions run URL)
+
+### T-105: "Connect AI": one-off temporary Claude Code session command
+- Status: in_progress
+- Depends: T-099
+- Attempts: 0/3
+- Milestone: M4
+- Description: PM request 2026-12-21: in the "Connect AI" dialog add an option with a ready-to-copy command (PowerShell on Windows, POSIX shell on macOS/Linux) that starts one temporary Claude Code session with the Vibe DAW MCP server loaded for that session only (e.g. `claude --mcp-config <inline JSON>`), so the user can prompt right away and nothing is added to their permanent MCP list; closing the terminal leaves no trace. Use the real values from `app.getMcpInfo` like the other sections. Verify the exact flags against current Claude Code docs; offer the same for OpenAI Codex only if it has an equivalent session-only option (e.g. `-c mcp_servers...` overrides), otherwise say so in the report. Quoting must survive PowerShell and bash (paths with spaces).
+- Acceptance:
+  - [ ] AC1: The dialog shows the temporary-session command for the current platform, built from `app.getMcpInfo`, with a copy button (Playwright)
+  - [ ] AC2: The generated POSIX command, run with a stub `claude` executable on PATH, passes an MCP config that starts the MCP server and lists the tools against a headless engine, and writes no Claude config file (Vitest/integration)
+  - [ ] AC3: The PowerShell command is correctly quoted for a path with spaces (unit test of the generator; Windows CI runs it through pwsh with a stub if feasible)
+  - [ ] AC4: Screenshot attached to the report (reviewer check)
+
