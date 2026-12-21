@@ -1063,7 +1063,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Diff view shows the `version.diff` summary text (Playwright + screenshot)
 
 ### T-083: WAV export
-- Status: todo
+- Status: in_progress
 - Depends: T-006, T-049, T-016, T-089
 - Attempts: 0/3
 - Milestone: M4
