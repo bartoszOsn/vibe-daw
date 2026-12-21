@@ -32,7 +32,7 @@
       "type": "string"
     },
     "dirty": {
-      "description": "True if the project has unsaved changes: false right after project.new, project.open and project.save; true after any command that changes the project (every undoable command, including edit.batch). Undoing or redoing back to the saved state makes it false again. Transport playback and position do not count as changes.",
+      "description": "True if the project has unsaved changes: false right after project.new, project.open and project.save (after version.switch only if the project file holds the version's state); true after any command that changes the project (every undoable command, including edit.batch). Undoing or redoing back to the saved state makes it false again. Transport playback and position do not count as changes.",
       "type": "boolean"
     }
   },

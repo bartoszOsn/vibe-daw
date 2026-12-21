@@ -48,6 +48,8 @@ target_sources(vibe-tests PRIVATE unit/AudioClipPropertiesTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AudioPeaksTests.cpp)
 # T-047: mixer channel commands (volume, pan, mute, solo).
 target_sources(vibe-tests PRIVATE unit/MixerCommandsTests.cpp)
+# T-079: project versions.
+target_sources(vibe-tests PRIVATE unit/VersionCommandsTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket

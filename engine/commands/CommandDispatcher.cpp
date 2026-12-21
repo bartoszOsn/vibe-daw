@@ -17,6 +17,7 @@
 #include "SendCommands.h"
 #include "TrackCommands.h"
 #include "TransportCommands.h"
+#include "VersionCommands.h"
 
 namespace vibe::commands
 {
@@ -94,6 +95,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "device_not_found";
     case ErrorCode::notSupported: // T-044
         return "not_supported";
+    case ErrorCode::versionNotFound: // T-079
+        return "version_not_found";
     }
     return "internal_error";
 }
@@ -168,6 +171,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerAppCommands (*this);          // T-099
     registerAnalysisCommands (*this);     // T-063
     registerAutomationCommands (*this);   // T-077
+    registerVersionCommands (*this);      // T-079
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (

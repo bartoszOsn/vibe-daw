@@ -104,6 +104,13 @@ std::string checkExistingFolderForSave (const Project& project, const juce::File
         return "Folder exists, is not empty and is not this project's folder or an incomplete Vibe save; refusing "
                "to overwrite it";
 
+    // T-079: a non-empty versions/ folder holds another project's versions; they must not show up as (or be
+    // switched to as) versions of this project.
+    if (const auto versions = folder.getChildFile (projectFiles::versionsFolderName);
+        versions.isDirectory() && versions.getNumberOfChildFiles (juce::File::findFilesAndDirectories, "*") > 0)
+        return "Folder contains project versions (versions/) of another project; save as into it is refused (open "
+               "it, or choose a new or empty folder)";
+
     // Manifest and Edit file both present: a complete project (possibly of a newer format) - not ours to replace.
     if (folder.getChildFile (projectFiles::manifestFileName).existsAsFile() &&
         folder.getChildFile (projectFiles::editFileName).existsAsFile())
@@ -232,7 +239,7 @@ std::variant<juce::File, ProjectFileFailure> projectFolderFromPath (std::string_
     for any plugin. Undoing a bus layout would make Tracktion apply that layout to the running plugin, so the
     current layouts are stored outside the undo history first and the flush records none.
     Exception-safe: the flush is reverted on any exit. */
-static std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project)
+std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project)
 {
     auto& edit = project.edit();
     auto& undoManager = project.undoManager();
@@ -321,6 +328,14 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
     if (!editFile.existsAsFile())
         return failure (ProjectFileError::invalidProject,
                         "Corrupt project: missing Edit file " + std::string (projectFiles::editFileName), editFile);
+
+    return loadProjectFromEditFile (engine, editFile, folder);
+}
+
+std::variant<std::unique_ptr<Project>, ProjectFileFailure>
+loadProjectFromEditFile (tracktion::Engine& engine, const juce::File& editFile, const juce::File& folder)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
 
     const auto xml = juce::parseXML (editFile);
     if (xml == nullptr)

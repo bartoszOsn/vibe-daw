@@ -43,6 +43,7 @@ namespace vibe::rpc
     | -32012 | dispatcher `permission_denied` (T-024, read-only connection)          |
     | -32013 | dispatcher `device_not_found` (T-040)                                 |
     | -32014 | dispatcher `not_supported` (T-044, e.g. editor windows when headless) |
+    | -32015 | dispatcher `version_not_found` (T-079)                                |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */
@@ -67,6 +68,7 @@ inline constexpr int clipOverlap = -32011;
 inline constexpr int permissionDenied = -32012; // T-024
 inline constexpr int deviceNotFound = -32013;   // T-040
 inline constexpr int notSupported = -32014;     // T-044
+inline constexpr int versionNotFound = -32015;  // T-079
 } // namespace errorCodes
 
 /** JSON-RPC error code of a dispatcher error code (see table above). */

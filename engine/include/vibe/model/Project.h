@@ -9,9 +9,20 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace vibe::model
 {
+/** T-079: how the open project relates to its saved versions (vibe/versioning/ProjectVersions.h). */
+struct VersionLinks
+{
+    /** The version the project's state is based on: the one saved or switched to last (the parent of the next). */
+    std::optional<std::string> current;
+    /** The version whose state the project file (project.tracktionedit) holds, if known. */
+    std::optional<std::string> projectFile;
+};
+
 /** Initial settings of a new project. */
 struct ProjectSettings
 {
@@ -62,6 +73,10 @@ public:
 
     /** Unsaved-changes tracking (`dirty` in the snapshot, T-034). A new or opened project is clean. */
     [[nodiscard]] SavePoint& savePoint() noexcept { return savedState; }
+
+    /** T-079: links to the project's saved versions; whether the state is stored in a version is tracked by
+        savePoint() (hasUnversionedChanges). Empty for a new project. */
+    [[nodiscard]] VersionLinks& versionLinks() noexcept { return versions; }
 
     /** Snapshot as returned by `project.get`. Deterministic for a given Edit state. */
     [[nodiscard]] schema::Project snapshot() const;
@@ -115,6 +130,7 @@ private:
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
     SavePoint savedState;
+    VersionLinks versions;
     std::unique_ptr<LoopTimeSync> loopTimeSync;             // destroyed before the Edit
     std::unique_ptr<PlaybackController> playbackController; // destroyed before the Edit
     std::unique_ptr<PluginOrderWatcher> pluginOrderWatcher; // destroyed before the Edit

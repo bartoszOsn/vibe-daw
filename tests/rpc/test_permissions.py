@@ -96,6 +96,11 @@ class PermissionTests(unittest.TestCase):
         self.drain_changed(full)
         sampler = self.result(full, "device.addInstrument", {"trackId": sampler_track["track"]["id"], "pluginId": "sampler"})
         self.drain_changed(full)
+        # T-079: version.list needs a saved project.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.result(full, "project.save", {"path": str(Path(folder.name) / "permissions.vibe")})
+        self.drain_changed(full)
         return {
             "trackId": track["track"]["id"],
             "clipId": clip["clip"]["id"],
@@ -168,6 +173,7 @@ class PermissionTests(unittest.TestCase):
             "edit.getHistory",
             "analysis.analyze",  # T-063: the "ears" are a query (master, whole song with the default params)
             "analysis.audition",  # T-065: a plugin alone in a temporary edit
+            "version.list",  # T-079
         ):
             self.assertIn(method, queries)
         for method in queries:

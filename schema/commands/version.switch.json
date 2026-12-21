@@ -1,0 +1,30 @@
+{
+  "name": "version.switch",
+  "description": "Replace the open project's state with a saved version (from version.list). No work is lost: if the project has changes that are not stored in any version, they are first saved as an automatic version (returned as autoVersion), which can be switched back to. The undo history is cleared (like project.open). The project file is not written: the project is dirty after the switch unless the project file already holds the version's state, and project.save stores the switched state. Requires a saved project: fails with no_path if the project has never been saved; fails with version_not_found for an unknown id. Not undoable.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "description": "Id of the version to switch to (ProjectVersion.id, e.g. \"v2\").",
+        "type": "string"
+      }
+    },
+    "required": ["id"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "project": { "$ref": "../types/Project.json" },
+      "autoVersion": {
+        "$ref": "../types/ProjectVersion.json",
+        "description": "The automatic version saved before switching to keep the changes that were not in any version; absent if there were none."
+      }
+    },
+    "required": ["project"],
+    "additionalProperties": false
+  }
+}

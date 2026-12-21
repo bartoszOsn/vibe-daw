@@ -35,6 +35,9 @@ enum class ErrorCode
 
     // T-044: plugin editor windows.
     notSupported, ///< "not_supported": this engine or device cannot do it (data.reason), e.g. a window when headless
+
+    // T-079: project versions.
+    versionNotFound, ///< "version_not_found": the project has no version with the given id (data.versionId)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

@@ -1,0 +1,30 @@
+{
+  "name": "version.save",
+  "description": "Save the current state of the open project as a new named version, stored in the project folder (versions/<id>/). The snapshot holds the whole project state (tracks, clips, devices, mixer, automation, tempo ...); audio files are referenced from the project's audio/ folder, never copied, so a version costs only a few kilobytes. The project file itself is not saved (use project.save for that) and the undo history is kept. The new version becomes the current one (the parent of the next version). Requires a saved project: fails with no_path if the project has never been saved (call project.save with a path first). Fails with invalid_params for an empty name (or only spaces), a name longer than 128 characters or a note longer than 4000 characters. Not undoable.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "description": "Version name, 1 to 128 characters (not only spaces), e.g. \"Chorus with strings\".",
+        "type": "string"
+      },
+      "note": {
+        "description": "Optional note about the version, up to 4000 characters.",
+        "type": "string"
+      }
+    },
+    "required": ["name"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "version": { "$ref": "../types/ProjectVersion.json" }
+    },
+    "required": ["version"],
+    "additionalProperties": false
+  }
+}

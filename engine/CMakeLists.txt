@@ -73,6 +73,9 @@ target_sources(vibe_engine_lib PRIVATE model/PluginEditors.cpp commands/PluginEd
 # T-077: automation (Tracktion automation curves on volume, pan, send levels and device parameters).
 target_sources(vibe_engine_lib PRIVATE model/Automation.cpp commands/AutomationCommands.cpp)
 
+# T-079: project versions (version.save, version.list, version.switch).
+target_sources(vibe_engine_lib PRIVATE versioning/ProjectVersions.cpp commands/VersionCommands.cpp)
+
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
 # T-061: spectral band analysis (average spectrum, band energies, centroid, rolloff).

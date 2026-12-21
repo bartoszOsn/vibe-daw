@@ -2,6 +2,7 @@
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/ProjectFile.h"
+#include "vibe/versioning/ProjectVersions.h"
 
 namespace vibe::commands
 {
@@ -55,6 +56,13 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
                     "The project has never been saved; pass params.path (an absolute path ending in .vibe)",
                     nlohmann::json{{"path", "params.path"}});
 
+            const bool folderChanged = folder != project.folder();
+
+            // T-079: head.json must never claim that a replaced project file holds a version (crash safety).
+            if (const auto problem = versioning::projectFileSaving (project, folder))
+                juce::Logger::writeToLog ("Vibe DAW: project.save: " + juce::String (problem->message) + " (" +
+                                          juce::String (problem->path) + ")");
+
             if (const auto result = model::saveProject (project, folder);
                 const auto* problem = std::get_if<model::ProjectFileFailure> (&result))
                 fail (*problem);
@@ -68,6 +76,13 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
 
             // T-034: dirty is false until the next change (T-101: unless live gestures are open).
             project.savePoint().markSaved (context.gestures().size() > 0);
+
+            // T-079: record which version the project file holds (versions/head.json). The project file is saved
+            // already, so a failure here is no save failure; head.json stays invalidated (projectFileSaving), so
+            // a reopened project counts as unversioned and the next switch keeps its state.
+            if (const auto problem = versioning::projectFileSaved (project, folderChanged))
+                juce::Logger::writeToLog ("Vibe DAW: project.save: " + juce::String (problem->message) + " (" +
+                                          juce::String (problem->path) + ")");
             return schema::ProjectSaveResult{folder.getFullPathName().toStdString()};
         });
 
@@ -80,6 +95,8 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
             if (const auto* problem = std::get_if<model::ProjectFileFailure> (&opened))
                 fail (*problem); // the open project (if any) is left untouched
 
+            auto& openedProject = *std::get<std::unique_ptr<model::Project>> (opened);
+            versioning::projectFileOpened (openedProject); // T-079
             context.setProject (std::move (std::get<std::unique_ptr<model::Project>> (opened)));
             return schema::ProjectOpenResult{context.requireProject().snapshot()};
         },

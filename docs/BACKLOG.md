@@ -1019,16 +1019,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Screenshot attached to the report (reviewer check)
 
 ### T-079: Project versions: save, list, switch
-- Status: in_progress
+- Status: done
 - Depends: T-008, T-021
 - Attempts: 0/3
 - Milestone: M4
 - Description: ARCHITECTURE §6. Commands `version.save {name, note?}`, `version.list`, `version.switch {id}` storing Edit snapshots in the project folder's `versions/` with metadata (id, name, note, timestamp, parent); audio is referenced, never copied. Switching first saves unsaved changes as an automatic version so no work is lost. Not undoable (the switch clears undo history), `mcp: true`. `version.save` and `version.switch` are `mutates: true` (they write files and change the project, ADR-021 `mutates` rule); `version.list` is `mutates: false`. Requires a saved project (`no_path` otherwise).
 - Acceptance:
-  - [ ] AC1: Save v1, change tempo, save v2, switch to v1: `project.get` equals the v1 state (Catch2)
-  - [ ] AC2: Ten versions of a project with a 10 MB audio file increase the folder size by < 1 MB (Catch2)
-  - [ ] AC3: Switching with unsaved changes creates an automatic version containing them (Catch2)
-  - [ ] AC4: Versions survive closing and reopening the project (Catch2)
+  - [x] AC1: Save v1, change tempo, save v2, switch to v1: `project.get` equals the v1 state (Catch2)
+  - [x] AC2: Ten versions of a project with a 10 MB audio file increase the folder size by < 1 MB (Catch2)
+  - [x] AC3: Switching with unsaved changes creates an automatic version containing them (Catch2)
+  - [x] AC4: Versions survive closing and reopening the project (Catch2)
 
 ### T-080: A/B comparison
 - Status: todo

@@ -512,3 +512,57 @@ describe("T-039 plugin catalogue tools", () => {
     }
   });
 });
+
+describe("T-079 project version tools", () => {
+  it("T-079 save_version, list_versions and switch_version keep and restore project states", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-versions-"));
+    try {
+      const { tools } = await session.client.listTools();
+      for (const [command, readOnly] of [
+        ["version.save", false],
+        ["version.list", true],
+        ["version.switch", false],
+      ] as const) {
+        const tool = tools.find((t) => t.name === toolNameForCommand(command));
+        expect(tool, command).toBeDefined();
+        expect(tool?.annotations?.readOnlyHint).toBe(readOnly);
+      }
+      expect(toolNameForCommand("version.list")).toBe("list_versions");
+
+      await call(session, "new_project");
+      const unsaved = (await session.client.callTool({ name: "list_versions", arguments: {} })) as CallToolResult;
+      expect(unsaved.isError).toBe(true);
+      expect(JSON.parse(textOf(unsaved))).toMatchObject({ error: { code: "no_path" } });
+
+      await call(session, "save_project", { path: join(dir, "song.vibe") });
+      const v1 = (await call(session, "save_version", { name: "at 120" })) as { version: { id: string } };
+      expect(v1.version).toMatchObject({ id: "v1", name: "at 120", auto: false });
+      const v1Project = await call(session, "get_project");
+
+      await call(session, "set_tempo_transport", { tempoBpm: 90 });
+      const switched = (await call(session, "switch_version", { id: "v1" })) as {
+        project: unknown;
+        autoVersion?: { id: string; auto: boolean; parent?: string };
+      };
+      expect(switched.autoVersion).toMatchObject({ id: "v2", auto: true, parent: "v1" });
+      expect(switched.project).toEqual(v1Project);
+
+      const list = (await call(session, "list_versions")) as { versions: { id: string }[]; current?: string };
+      expect(list.versions.map((v) => v.id)).toEqual(["v1", "v2"]);
+      expect(list.current).toBe("v1");
+
+      const missing = (await session.client.callTool({
+        name: "switch_version",
+        arguments: { id: "v9" },
+      })) as CallToolResult;
+      expect(missing.isError).toBe(true);
+      expect(JSON.parse(textOf(missing))).toMatchObject({
+        error: { code: "version_not_found", data: { versionId: "v9" } },
+      });
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -147,6 +147,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::deviceNotFound;
     case commands::ErrorCode::notSupported: // T-044
         return errorCodes::notSupported;
+    case commands::ErrorCode::versionNotFound: // T-079
+        return errorCodes::versionNotFound;
     }
     return errorCodes::internalError;
 }

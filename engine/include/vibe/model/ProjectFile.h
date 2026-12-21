@@ -19,7 +19,7 @@ namespace vibe::model
     | `vibe.json`             | Manifest: `{"format": "vibe-project", "formatVersion", "appVersion"}` |
     | `audio/`                | Audio files used by the project (relative paths resolve here)     |
 
-    `versions/` is reserved for project versions (ARCHITECTURE §6). Each file is written atomically
+    `versions/` holds the project versions (T-079, vibe/versioning/ProjectVersions.h). Each file is written atomically
     (temporary file in the same folder, then rename), so a failed save never leaves a half-written file.
 
     Threading: message thread only.
@@ -30,7 +30,7 @@ inline constexpr const char* folderExtension = ".vibe";
 inline constexpr const char* editFileName = "project.tracktionedit";
 inline constexpr const char* manifestFileName = "vibe.json";
 inline constexpr const char* audioFolderName = "audio";
-/** Reserved for project versions (ARCHITECTURE §6); not written yet. */
+/** Project versions (ARCHITECTURE §6, T-079). */
 inline constexpr const char* versionsFolderName = "versions";
 inline constexpr const char* formatName = "vibe-project";
 /** Manifest format version written by this build; opening a newer version fails with invalidProject. */
@@ -78,7 +78,8 @@ enum class PathRules
     - the project's own current folder, or
     - empty (hidden entries count), or
     - an incomplete project folder: nothing but Vibe's own entries (manifest, Edit file, `audio/`, `versions/`,
-      save temp files) and not both the manifest and the Edit file - e.g. left by an interrupted first save.
+      save temp files) and not both the manifest and the Edit file - e.g. left by an interrupted first save -
+      whose `versions/` folder, if any, is empty (versions of another project are never taken over, T-079).
     Anything else fails with invalidPath: an unrelated folder is never written into, and "save as" over a
     different (complete) Vibe project is refused so its files never mix with this project's.
     The manifest is written before the Edit file, so an interrupted first save stays recognisable as ours.
@@ -92,4 +93,14 @@ enum class PathRules
     signature 1..32, for every tempo and time signature change); a violation fails with invalidProject. */
 [[nodiscard]] std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktion::Engine& engine,
                                                                                       const juce::File& folder);
+
+/** The Edit state XML that saveProject writes: the Edit with current plugin and track state flushed into it. Leaves
+    the live tree and the undo history as they were (no undo actions). nullptr only if the Edit cannot be
+    serialised. Used for project versions too (T-079). */
+[[nodiscard]] std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project);
+
+/** Loads a project from an Edit file written by saveProject (or a version snapshot, T-079) whose relative audio
+    paths resolve in the project folder `folder`. Same checks and result as openProject, without the manifest. */
+[[nodiscard]] std::variant<std::unique_ptr<Project>, ProjectFileFailure>
+loadProjectFromEditFile (tracktion::Engine& engine, const juce::File& editFile, const juce::File& folder);
 } // namespace vibe::model
