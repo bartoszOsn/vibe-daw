@@ -121,6 +121,8 @@ model::Project& CommandContext::requireProject()
 
 void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
 {
+    // Gestures hold values of the old Edit (T-101); forget them before it goes.
+    openGestures.clear();
     // Destroy the old Edit before the new one takes its place.
     openProject.reset();
     openProject = std::move (newProject);
@@ -295,6 +297,55 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
     return result;
 }
 
+std::vector<std::string> CommandDispatcher::closeGesturesOf (GestureOwner owner)
+{
+    return closeGestures (
+        commandContext.gestures().takeIf ([owner] (const OpenGesture& gesture) { return gesture.owner == owner; }));
+}
+
+std::vector<std::string> CommandDispatcher::closeIdleGestures (std::chrono::steady_clock::time_point now,
+                                                               std::chrono::milliseconds idle)
+{
+    return closeGestures (commandContext.gestures().takeIf ([now, idle] (const OpenGesture& gesture)
+                                                            { return now - gesture.lastCall >= idle; }));
+}
+
+std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGesture> gestures)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    std::vector<std::string> recorded;
+    auto* const project = commandContext.project();
+    if (project == nullptr || gestures.empty())
+        return recorded;
+
+    auto& undoManager = project->undoManager();
+    for (auto& gesture : gestures)
+    {
+        if (!gesture.recordUndoStep)
+            continue;
+        undoManager.beginNewTransaction (juce::String (gesture.method));
+        try
+        {
+            gesture.recordUndoStep();
+            project->settlePendingChanges();
+        }
+        catch (...)
+        {
+            undoManager.undoCurrentTransactionOnly();
+            continue;
+        }
+        if (undoManager.getNumActionsInCurrentTransaction() > 0)
+        {
+            project->savePoint().stepAdded();
+            recorded.push_back (gesture.method);
+        }
+    }
+    // Like a command: the next command must not take these steps for asynchronous changes.
+    fingerprintAfterLastCommand = undoFingerprint();
+    return recorded;
+}
+
 CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlohmann::json& params)
 {
     const auto& spec = entry.spec;
@@ -411,6 +462,15 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
     {
         const auto& entry = *entries[index];
         const auto& subParams = batch.commands[index].params;
+        // T-101: a live gesture is a sequence of calls, each applied at once; it cannot be part of one batch.
+        if (subParams && subParams->is_object() && subParams->contains ("gesture") &&
+            !subParams->at ("gesture").is_null())
+        {
+            const auto path = "params.commands[" + std::to_string (index) + "].params.gesture";
+            throw CommandFailure (ErrorCode::invalidParams,
+                                  path + ": gestures cannot be batched (send each call of a gesture on its own)",
+                                  nlohmann::json{{"index", index}, {"method", entry.spec.name}, {"path", path}});
+        }
         auto subResult = runHandler (entry, subParams.value_or (nlohmann::json::object()), {});
 
         if (!subResult.ok())

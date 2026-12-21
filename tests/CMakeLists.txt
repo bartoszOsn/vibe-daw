@@ -207,6 +207,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 # T-077: automation commands (volume/pan/send/device parameter curves, renders, golden, undo, save/open).
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
+# T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
+target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

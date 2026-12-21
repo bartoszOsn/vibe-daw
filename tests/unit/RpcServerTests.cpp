@@ -13,9 +13,11 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using nlohmann::json;
@@ -222,6 +224,118 @@ TEST_CASE ("T-044 a local command (plugin editor gesture) runs in order and broa
     CHECK (messages[0]["params"]["cause"] == "project.new");
     CHECK (messages[0]["params"]["project"]["tempoBpm"] == 99.0);
     CHECK (server.projectVersion() == 1);
+}
+
+namespace
+{
+/** Messages of `client` that are project.changed notifications with `cause`. */
+std::size_t changesWithCause (const Client& client, const std::string& cause)
+{
+    std::size_t count = 0;
+    for (const auto& message : client.messages())
+        if (message.value ("method", std::string()) == "project.changed" && message["params"]["cause"] == cause)
+            ++count;
+    return count;
+}
+
+/** Undo steps of the open project. */
+int undoSteps (CommandDispatcher& dispatcher)
+{
+    return dispatcher.context().project()->undoManager().getUndoDescriptions().size();
+}
+
+/** Starts a project with one MIDI track through `client` and returns the track id. */
+std::string newProjectWithTrack (Client& client)
+{
+    client.send (json{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "project.new"}});
+    client.send (json{{"jsonrpc", "2.0"}, {"id", 2}, {"method", "track.create"}, {"params", {{"kind", "midi"}}}});
+    std::string trackId;
+    REQUIRE (pumpUntil (
+        [&]
+        {
+            for (const auto& message : client.messages())
+                if (message.value ("id", 0) == 2)
+                    trackId = message["result"]["track"]["id"].get<std::string>();
+            return !trackId.empty();
+        }));
+    return trackId;
+}
+} // namespace
+
+TEST_CASE ("T-101 AC3 a gesture left open by a client that disconnects is closed with one undo step",
+           "[rpc][server][gestures]")
+{
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client observer (server.port());
+    auto dragger = std::make_unique<Client> (server.port());
+    REQUIRE (pumpUntil ([&] { return observer.open.load() && dragger->open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (*dragger);
+    const auto steps = undoSteps (dispatcher);
+
+    // The same gesture id from another client is another gesture. The observer's call is sent only after the
+    // dragger's calls ran (two connections have no order between them), so the dragger's gesture starts at 0 dB.
+    const auto sendVolume = [&trackId] (Client& client, int id, double volume, const char* phase)
+    {
+        client.send (json{
+            {"jsonrpc", "2.0"},
+            {"id", id},
+            {"method", "mixer.setVolume"},
+            {"params", {{"trackId", trackId}, {"volumeDb", volume}, {"gesture", {{"id", "drag"}, {"phase", phase}}}}}});
+    };
+    sendVolume (*dragger, 10, -6.0, "begin");
+    sendVolume (*dragger, 11, -9.0, "update");
+    REQUIRE (pumpUntil ([&] { return changesWithCause (observer, "mixer.setVolume") == 2; }));
+    sendVolume (observer, 12, -3.0, "begin");
+    REQUIRE (pumpUntil (
+        [&] {
+            return dispatcher.context().gestures().size() == 2 && changesWithCause (observer, "mixer.setVolume") == 3;
+        }));
+    CHECK (undoSteps (dispatcher) == steps); // live calls add no undo step
+
+    // The dragging client goes away without "end": its gesture is closed with one undo step and project.changed.
+    dragger.reset();
+    REQUIRE (pumpUntil ([&] { return dispatcher.context().gestures().size() == 1; }));
+    REQUIRE (pumpUntil ([&] { return changesWithCause (observer, "mixer.setVolume") == 4; }));
+    CHECK (undoSteps (dispatcher) == steps + 1);
+
+    // Its undo restores the value from before the gesture (0 dB); the observer's gesture is still open.
+    const auto undo = dispatcher.dispatch ("edit.undo");
+    REQUIRE (undo.ok());
+    const auto project = dispatcher.dispatch ("project.get");
+    CHECK (project.value()["tracks"][0]["volumeDb"] == 0.0);
+}
+
+TEST_CASE ("T-101 AC3 an idle gesture is closed by the server's timer with one undo step", "[rpc][server][gestures]")
+{
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServerOptions options{0};
+    options.gestureIdleTimeoutMilliseconds = 200;
+    vibe::rpc::RpcServer server (dispatcher, options);
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client client (server.port());
+    REQUIRE (pumpUntil ([&] { return client.open.load() && server.clientCount() == 1; }));
+    const auto trackId = newProjectWithTrack (client);
+    const auto steps = undoSteps (dispatcher);
+
+    client.send (
+        json{{"jsonrpc", "2.0"},
+             {"id", 10},
+             {"method", "mixer.setPan"},
+             {"params", {{"trackId", trackId}, {"pan", 0.5}, {"gesture", {{"id", "knob"}, {"phase", "begin"}}}}}});
+    REQUIRE (pumpUntil ([&] { return changesWithCause (client, "mixer.setPan") == 1; }));
+    CHECK (dispatcher.context().gestures().size() == 1);
+    REQUIRE (pumpUntil ([&] { return changesWithCause (client, "mixer.setPan") == 2; }));
+    CHECK (dispatcher.context().gestures().size() == 0);
+    CHECK (undoSteps (dispatcher) == steps + 1);
+    CHECK (client.closeCode.load() == 0); // the client stays connected
 }
 
 namespace

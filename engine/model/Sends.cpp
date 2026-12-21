@@ -157,13 +157,18 @@ tracktion::AuxSendPlugin& addSend (tracktion::AudioTrack& track, tracktion::Audi
     return *send;
 }
 
-void setSendLevelDb (tracktion::AuxSendPlugin& send, float levelDb)
+void setSendLevelDb (tracktion::AuxSendPlugin& send, float levelDb, ChangeMode mode)
 {
     const auto position = tracktion::decibelsToVolumeFaderPosition (clampLevel (levelDb));
     // Written on the state (with undo); SendLevelSync updates the parameter. AuxSendPlugin::setGainDb() would write
     // through the parameter, without undo. T-077: setStoredValue keeps an automated parameter's explicit value.
     if (!juce::exactlyEqual (send.gainLevel.get(), position))
-        audio::setStoredValue (*send.gain, send.gainLevel, position, &send.edit.getUndoManager());
+        audio::setStoredValue (*send.gain, send.gainLevel, position, undoManagerFor (send.edit, mode));
+}
+
+StoredValue sendLevelValue (tracktion::AuxSendPlugin& send)
+{
+    return StoredValue{send.state, tracktion::IDs::auxSendSliderPos, send.gainLevel.getDefault(), true};
 }
 
 void removeSend (tracktion::AuxSendPlugin& send)

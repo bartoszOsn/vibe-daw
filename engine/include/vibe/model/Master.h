@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/LiveChanges.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -40,8 +41,12 @@ inline constexpr std::string_view masterId = "master";
 [[nodiscard]] float masterPan (tracktion::Edit& edit);
 
 /** Sets the master volume (clamped to -100..+6 dB; -100 = -inf) / pan (through the master pan fader). */
-void setMasterVolumeDb (tracktion::Edit& edit, float volumeDb);
-void setMasterPan (tracktion::Edit& edit, float pan);
+void setMasterVolumeDb (tracktion::Edit& edit, float volumeDb, ChangeMode mode = ChangeMode::undoable);
+void setMasterPan (tracktion::Edit& edit, float pan, ChangeMode mode = ChangeMode::undoable);
+
+/** T-101: where the master volume is stored, for gestures (LiveChanges.h). The master pan is the pan of the master
+    plugin list's fader (Mixer.h faderPanValue). */
+[[nodiscard]] StoredValue masterVolumeValue (tracktion::Edit& edit);
 
 /** The master as reported by project.get. */
 [[nodiscard]] schema::Master toSchemaMaster (tracktion::Edit& edit);

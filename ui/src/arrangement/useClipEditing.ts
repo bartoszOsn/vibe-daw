@@ -20,7 +20,7 @@
 //    from inside the piano roll belong to it (its note editor uses Delete etc.) and are ignored here.
 // Every gesture is one undo step: one command, or several sent as one edit.batch (all-or-nothing).
 // A drag captures the pointer; losing the capture or a move without a pressed button cancels it.
-import type { Clip, Project, TimeSignature, Track } from "@vibe-daw/schema";
+import type { Clip, Gesture, Project, TimeSignature, Track } from "@vibe-daw/schema";
 import {
   createContext,
   type MouseEvent as ReactMouseEvent,
@@ -64,10 +64,13 @@ export interface ClipEditingValue {
   onClipPointerDown(event: ReactPointerEvent<HTMLElement>, clip: Clip): void;
   onLanePointerDown(event: ReactPointerEvent<HTMLElement>, track: Track): void;
   onLaneDoubleClick(event: ReactMouseEvent<HTMLElement>, track: Track): void;
-  /** Audio clip fades (T-033): one clip.setFades (one undo step). Resolves true on success. */
-  setFades(clipId: string, fades: { fadeIn?: number; fadeOut?: number }): Promise<boolean>;
-  /** Audio clip gain (T-033): one clip.setGain (one undo step). Resolves true on success. */
-  setGain(clipId: string, gainDb: number): Promise<boolean>;
+  /**
+   * Audio clip fades (T-033): one clip.setFades (one undo step). Resolves true on success. With `gesture`
+   * it is a call of a live drag (T-101); failures of its "begin"/"update" calls are not reported.
+   */
+  setFades(clipId: string, fades: { fadeIn?: number; fadeOut?: number }, gesture?: Gesture): Promise<boolean>;
+  /** Audio clip gain (T-033): one clip.setGain (one undo step). `gesture` as for setFades. */
+  setGain(clipId: string, gainDb: number, gesture?: Gesture): Promise<boolean>;
 }
 
 export const ClipEditingContext = createContext<ClipEditingValue | null>(null);
@@ -171,15 +174,18 @@ export function useClipEditing({
   }, [selection, project]);
 
   /** Runs an edit; reports a failure as `${failure}: <reason>`. Resolves true on success. */
-  const runEdit = useCallback(async (failure: string, edit: () => Promise<void>): Promise<boolean> => {
-    try {
-      await edit();
-      return true;
-    } catch (reason: unknown) {
-      callbacks.current.onError(`${failure}: ${errorText(reason)}`);
-      return false;
-    }
-  }, []);
+  const runEdit = useCallback(
+    async (failure: string, edit: () => Promise<void>, quiet = false): Promise<boolean> => {
+      try {
+        await edit();
+        return true;
+      } catch (reason: unknown) {
+        if (!quiet) callbacks.current.onError(`${failure}: ${errorText(reason)}`);
+        return false;
+      }
+    },
+    [],
+  );
 
   /** Lane row (top and height in content px) of a track, or null if it is not rendered. */
   const laneBox = useCallback(
@@ -571,22 +577,36 @@ export function useClipEditing({
   }, [runEdit]);
 
   const setFades = useCallback(
-    (clipId: string, fades: { fadeIn?: number; fadeOut?: number }): Promise<boolean> =>
+    (clipId: string, fades: { fadeIn?: number; fadeOut?: number }, gesture?: Gesture): Promise<boolean> =>
       !latest.current.canEdit
         ? Promise.resolve(false)
-        : runEdit("Could not set the fades", async () => {
-            await latest.current.client.call("clip.setFades", { clipId, ...fades });
-          }),
+        : runEdit(
+            "Could not set the fades",
+            async () => {
+              await latest.current.client.call(
+                "clip.setFades",
+                gesture === undefined ? { clipId, ...fades } : { clipId, ...fades, gesture },
+              );
+            },
+            gesture !== undefined && gesture.phase !== "end",
+          ),
     [runEdit],
   );
 
   const setGain = useCallback(
-    (clipId: string, gainDb: number): Promise<boolean> =>
+    (clipId: string, gainDb: number, gesture?: Gesture): Promise<boolean> =>
       !latest.current.canEdit
         ? Promise.resolve(false)
-        : runEdit("Could not set the clip gain", async () => {
-            await latest.current.client.call("clip.setGain", { clipId, gainDb });
-          }),
+        : runEdit(
+            "Could not set the clip gain",
+            async () => {
+              await latest.current.client.call(
+                "clip.setGain",
+                gesture === undefined ? { clipId, gainDb } : { clipId, gainDb, gesture },
+              );
+            },
+            gesture !== undefined && gesture.phase !== "end",
+          ),
     [runEdit],
   );
 

@@ -373,6 +373,8 @@ struct WebSocketTransport::Impl
             retiredClients.push_back (client);
         }
         client->requestStop();
+        if (callbacks.onDisconnect)
+            callbacks.onDisconnect (id);
     }
 
     bool isAccepted (ClientId id) const

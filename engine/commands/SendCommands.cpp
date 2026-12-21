@@ -1,5 +1,7 @@
 #include "SendCommands.h"
 
+#include "GestureSupport.h"
+
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Sends.h"
@@ -94,8 +96,15 @@ void registerSendCommands (CommandDispatcher& dispatcher)
                                       nlohmann::json{{"what", "plugins"}, {"limit", limit}});
             }
 
-            model::addSend (track, returnTrack, static_cast<float> (params.levelDb.value_or (0.0)),
-                            params.preFader.value_or (false));
+            // T-101: a `gesture` (a knob turned from "no send") continues with send.setLevel calls of the same id.
+            if (params.gesture)
+                gesture_support::checkNewGesture (context, *params.gesture);
+            auto& send = model::addSend (track, returnTrack, static_cast<float> (params.levelDb.value_or (0.0)),
+                                         params.preFader.value_or (false));
+            if (params.gesture)
+                gesture_support::openAfterCreation (
+                    context, *params.gesture, sc::SendAdd::name, "send:" + params.trackId + ":" + params.returnTrackId,
+                    model::storedValuesUndoRecorder (edit, {model::sendLevelValue (send)}));
             return schema::SendAddResult{model::toSchemaTrack (track)};
         });
 
@@ -104,7 +113,12 @@ void registerSendCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             auto& send = requireSend (edit, params.trackId, params.returnTrackId);
-            model::setSendLevelDb (send, static_cast<float> (params.levelDb));
+            // T-101: an optional `gesture` applies the level live.
+            gesture_support::applyChange (
+                context, params.gesture, sc::SendSetLevel::name, "send:" + params.trackId + ":" + params.returnTrackId,
+                [&] { return model::storedValuesUndoRecorder (edit, {model::sendLevelValue (send)}); },
+                [&] (model::ChangeMode mode)
+                { model::setSendLevelDb (send, static_cast<float> (params.levelDb), mode); });
             return schema::SendSetLevelResult{model::toSchemaTrack (*model::findTrack (edit, params.trackId))};
         });
 

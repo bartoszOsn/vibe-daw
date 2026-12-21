@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace vibe::rpc
 {
@@ -39,6 +40,9 @@ struct RpcServerOptions
 
     /** Interval of the mixer.meters notification while the transport plays (T-050); 50 ms = 20 Hz. */
     int meterIntervalMilliseconds = 50;
+
+    /** T-101: an open live control gesture without a call for this long is closed (commands::Gestures.h). */
+    int gestureIdleTimeoutMilliseconds = static_cast<int> (commands::gestureIdleTimeout.count());
 };
 
 /**
@@ -60,6 +64,10 @@ struct RpcServerOptions
       `mixer.meters` notification (schema/notifications/mixer.meters.json, the mixer.getMeters result) is sent to
       all clients every meterIntervalMilliseconds; none while stopped. Not sent while a command is running (e.g.
       inside an offline render's nested dispatch loop).
+    - Live control gestures (T-101): commands run with the client id as CommandContext::caller(). When a client
+      disconnects, its open gestures are closed (in order after its queued requests), and gestures idle for
+      gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
+      followed by a project.changed broadcast (cause: the gesture's command).
 
     Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
@@ -102,6 +110,8 @@ private:
         std::uint64_t client;
         commands::AccessLevel access;
         std::string message;
+        /** T-101: not a request: the client disconnected (close its gestures). */
+        bool disconnected = false;
     };
 
     void handleAsyncUpdate() override;
@@ -110,6 +120,8 @@ private:
     /** Network thread: queues a request; false if the client exceeded its pending-request limits. */
     bool enqueue (std::uint64_t client, commands::AccessLevel access, std::string message);
     void processQueue();
+    /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
+    void broadcastClosedGestures (const std::vector<std::string>& causes);
 
     commands::CommandDispatcher& dispatcher;
     RpcServerOptions options;

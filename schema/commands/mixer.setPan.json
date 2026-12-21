@@ -1,6 +1,6 @@
 {
   "name": "mixer.setPan",
-  "description": "Set the pan of a track, or of the master with trackId \"master\", and return the track (result.track) or the master (result.master). -1 = hard left, 0 = centre, 1 = hard right. Constant-power law with unity gain at the centre: left gain = sqrt(2)*cos((pan+1)*pi/4), right gain = sqrt(2)*sin((pan+1)*pi/4); at -1 the right channel is silent and the left is +3.01 dB. Setting the current pan changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step).",
+  "description": "Set the pan of a track, or of the master with trackId \"master\", and return the track (result.track) or the master (result.master). -1 = hard left, 0 = centre, 1 = hard right. Constant-power law with unity gain at the centre: left gain = sqrt(2)*cos((pan+1)*pi/4), right gain = sqrt(2)*sin((pan+1)*pi/4); at -1 the right channel is silent and the left is +3.01 dB. Setting the current pan changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -17,6 +17,10 @@
         "minimum": -1,
         "maximum": 1,
         "examples": [-0.25, 0, 1]
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a continuous control gesture such as a fader drag (see Gesture): the value applies at once, and the whole gesture is one undo step. Omit for an ordinary change."
       }
     },
     "required": ["trackId", "pan"],

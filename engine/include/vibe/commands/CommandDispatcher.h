@@ -4,12 +4,14 @@
 #include "vibe/analysis/AnalysisOutputs.h"
 #include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/CommandResult.h"
+#include "vibe/commands/Gestures.h"
 #include "vibe/model/AudioPeaks.h"
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Project.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/schema/Commands.h"
 
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -74,6 +76,14 @@ public:
     [[nodiscard]] std::optional<float> takeParameterGestureStart (const std::string& deviceId,
                                                                   const std::string& parameterId);
 
+    /** T-101: the open live control gestures of the open project (Gestures.h); cleared with the project. */
+    [[nodiscard]] GestureRegistry& gestures() noexcept { return openGestures; }
+
+    /** T-101: who runs the current command (gesture ids are scoped per caller). rpc::RpcServer sets the client id
+        around each command; 0 otherwise. */
+    [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
+    void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
@@ -84,6 +94,8 @@ private:
     int servedRpcPort = 0;
     McpServerLookup mcpLookup;
     std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
+    GestureRegistry openGestures;
+    GestureOwner currentCaller = 0;
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */
@@ -181,6 +193,17 @@ public:
 
     [[nodiscard]] CommandContext& context() noexcept { return commandContext; }
 
+    /**
+        T-101: closes abandoned live control gestures (see Gestures.h): every open gesture of `owner` (its connection
+        closed), or every gesture without a call since `now` - `idle`. Each one records its single undo step (from
+        the value before the gesture to its current value) in a transaction of its own named after the command that
+        opened it, as if it had been ended. Returns the commands of the gestures that recorded an undo step (one
+        project.changed each). Call between commands only (not from inside a running command).
+    */
+    std::vector<std::string> closeGesturesOf (GestureOwner owner);
+    std::vector<std::string> closeIdleGestures (std::chrono::steady_clock::time_point now,
+                                                std::chrono::milliseconds idle = gestureIdleTimeout);
+
 private:
     struct Entry
     {
@@ -189,6 +212,7 @@ private:
     };
 
     bool addHandler (CommandSpec spec, Handler handler);
+    std::vector<std::string> closeGestures (std::vector<OpenGesture> gestures);
     CommandResult run (const Entry& entry, const nlohmann::json& params);
     CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,

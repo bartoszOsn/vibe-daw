@@ -57,6 +57,10 @@ public:
             connected (T-024). Return false to refuse it: the client is then closed with 1008 (e.g. its
             request queue is full). */
         std::function<bool (ClientId, commands::AccessLevel, std::string)> onMessage;
+
+        /** An accepted client disconnected (T-101: its open gestures are closed). Called once per accepted client,
+            after its last onMessage. */
+        std::function<void (ClientId)> onDisconnect;
     };
 
     WebSocketTransport (std::string host, int port, TransportLimits limits, Callbacks callbacks);

@@ -1,28 +1,36 @@
 // Track mixer commands for the header controls (T-055) and the mixer view (T-056): volume, pan, mute,
-// solo and send levels; trackId "master" addresses the master channel. Each user gesture
-// sends exactly one command, so it is one undo step. The values shown always come from the engine
+// solo and send levels; trackId "master" addresses the master channel. Each user gesture is one undo
+// step: a click or key press sends one command, a drag sends its value live as it moves (T-101, calls with
+// `gesture`, see engine/liveGesture.ts) and the engine records the drag as one step when it ends. The values shown always come from the engine
 // (project.get / project.changed); the controls only keep a preview while dragging and the sent value
 // until a snapshot newer than the command's answer is rendered (see usePendingValue).
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Gesture } from "@vibe-daw/schema";
 import type { EngineClient } from "../engine/rpcClient";
 import type { MeterStore } from "./meterStore";
 import { SnapshotClock, type SnapshotOrder } from "./snapshotClock";
 
-/** Stable callbacks; the promises resolve to the engine's value after the change, or null on failure. */
+/**
+ * Stable callbacks; the promises resolve to the engine's value after the change, or null on failure.
+ * `gesture` marks a call of a live drag (T-101); failures of its "begin"/"update" calls are not reported
+ * (the "end" call reports them).
+ */
 export interface MixerActions {
-  setVolume(trackId: string, volumeDb: number): Promise<number | null>;
-  setPan(trackId: string, pan: number): Promise<number | null>;
+  setVolume(trackId: string, volumeDb: number, gesture?: Gesture): Promise<number | null>;
+  setPan(trackId: string, pan: number, gesture?: Gesture): Promise<number | null>;
   setMute(trackId: string, muted: boolean): Promise<boolean | null>;
   setSolo(trackId: string, soloed: boolean): Promise<boolean | null>;
   /**
    * Sets the level of the send from `trackId` to `returnTrackId` (T-056): send.setLevel if the send
-   * exists, else send.add at that level (one command either way, so one undo step).
+   * exists, else send.add at that level (one command either way, so one undo step). A live drag from "no
+   * send" starts its gesture with send.add and continues with send.setLevel (T-101).
    */
   setSendLevel(
     trackId: string,
     returnTrackId: string,
     levelDb: number,
     exists: boolean,
+    gesture?: Gesture,
   ): Promise<number | null>;
 }
 
@@ -69,25 +77,37 @@ export function useMixer({
   );
 
   const actions = useMemo<MixerActions>(() => {
-    const run = <T, R>(label: string, call: () => Promise<T>, pick: (result: T) => R): Promise<R | null> => {
+    const run = <T, R>(
+      label: string,
+      call: () => Promise<T>,
+      pick: (result: T) => R,
+      gesture?: Gesture,
+    ): Promise<R | null> => {
       if (!latest.current.canEdit) return Promise.resolve(null);
       return call().then(pick, (reason: unknown) => {
-        latest.current.onError(`${label}: ${errorText(reason)}`);
+        if (gesture === undefined || gesture.phase === "end") {
+          latest.current.onError(`${label}: ${errorText(reason)}`);
+        }
         return null;
       });
     };
+    // The gesture is sent only when there is one (an ordinary change has no `gesture` member).
+    const withGesture = <P extends object>(params: P, gesture: Gesture | undefined): P =>
+      gesture === undefined ? params : { ...params, gesture };
     return {
-      setVolume: (trackId, volumeDb) =>
+      setVolume: (trackId, volumeDb, gesture) =>
         run(
           "Could not set the volume",
-          () => latest.current.client.call("mixer.setVolume", { trackId, volumeDb }),
+          () => latest.current.client.call("mixer.setVolume", withGesture({ trackId, volumeDb }, gesture)),
           (result) => (result.track ?? result.master)?.volumeDb ?? null, // `master` for trackId "master" (T-049)
+          gesture,
         ),
-      setPan: (trackId, pan) =>
+      setPan: (trackId, pan, gesture) =>
         run(
           "Could not set the pan",
-          () => latest.current.client.call("mixer.setPan", { trackId, pan }),
+          () => latest.current.client.call("mixer.setPan", withGesture({ trackId, pan }, gesture)),
           (result) => (result.track ?? result.master)?.pan ?? null, // `master` for trackId "master" (T-049)
+          gesture,
         ),
       setMute: (trackId, muted) =>
         run(
@@ -101,14 +121,21 @@ export function useMixer({
           () => latest.current.client.call("track.setSolo", { trackId, soloed }),
           ({ track }) => track.soloed,
         ),
-      setSendLevel: (trackId, returnTrackId, levelDb, exists) =>
+      setSendLevel: (trackId, returnTrackId, levelDb, exists, gesture) =>
         run(
           "Could not set the send level",
           () =>
             exists
-              ? latest.current.client.call("send.setLevel", { trackId, returnTrackId, levelDb })
-              : latest.current.client.call("send.add", { trackId, returnTrackId, levelDb }),
+              ? latest.current.client.call(
+                  "send.setLevel",
+                  withGesture({ trackId, returnTrackId, levelDb }, gesture),
+                )
+              : latest.current.client.call(
+                  "send.add",
+                  withGesture({ trackId, returnTrackId, levelDb }, gesture),
+                ),
           ({ track }) => track.sends.find((send) => send.returnTrackId === returnTrackId)?.levelDb ?? null,
+          gesture,
         ),
     };
   }, []);

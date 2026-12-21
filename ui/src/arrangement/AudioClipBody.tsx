@@ -6,12 +6,16 @@
 // without rebuilding the path until a new resolution arrives. A canvas would need redrawing on every zoom
 // step and is harder to inspect in tests; at most 65536 points per clip keeps the paths small enough.
 //
-// Gestures: each handle drag shows a local preview and sends ONE command on release (clip.setFades or
-// clip.setGain = one undo step). The preview stays until the engine's next snapshot of the clip arrives (or
-// the command fails), so the handle does not jump back in between. The project itself only changes through
-// project.changed.
-import type { Clip } from "@vibe-daw/schema";
+// Gestures: each handle drag shows a local preview and sends its value live while it moves (T-101:
+// clip.setFades / clip.setGain calls with `gesture`, rate-limited, so the change is audible at once); the
+// release ends the gesture, and the engine records the whole drag as one undo step. After the release the
+// final value stays shown until a snapshot newer than the engine's answer arrives (or the command fails;
+// usePendingValue with the mixer's SnapshotClock), so the handle does not jump back in between. The project
+// itself only changes through project.changed.
+import type { Clip, Gesture } from "@vibe-daw/schema";
 import { type PointerEvent as ReactPointerEvent, useContext, useMemo, useRef, useState } from "react";
+import { LiveGesture } from "../engine/liveGesture";
+import { useMixerContext, usePendingValue } from "../mixer/useMixer";
 import type { ClipPeaks } from "./useClipPeaks";
 import { ClipEditingContext } from "./useClipEditing";
 import {
@@ -128,6 +132,9 @@ interface HandleDrag {
   pressX: number;
   pressY: number;
   start: Values;
+  /** Last value sent or queued live. */
+  last: Values;
+  gesture: LiveGesture<Values, boolean>;
 }
 
 function handleOf(element: HTMLElement): Handle | null {
@@ -157,9 +164,13 @@ export function AudioClipBody({
     fadeOut: clip.fadeOut ?? 0,
     gainDb: clip.gainDb ?? 0,
   };
-  // Values shown during a drag and until the engine's answer: only for the clip snapshot it started from.
-  const [preview, setPreview] = useState<{ values: Values; base: Clip } | null>(null);
-  const shown = preview !== null && preview.base === clip ? preview.values : engineValues;
+  // Values shown during a drag and until a clip snapshot newer than the engine's answer is rendered.
+  const mixer = useMixerContext();
+  const {
+    value: shown,
+    preview,
+    commit,
+  } = usePendingValue<Values>(engineValues, clip, mixer?.snapshots ?? null);
   const drag = useRef<HandleDrag | null>(null);
   // The handle being dragged, for the gain read-out (state: refs are not read during render).
   const [activeHandle, setActiveHandle] = useState<Handle | null>(null);
@@ -183,19 +194,24 @@ export function AudioClipBody({
     return { ...start, gainDb: draggedGain(start.gainDb, event.clientY - current.pressY, dbPerPixel) };
   };
 
-  const send = (values: Values, handle: Handle): void => {
+  /** Sends the handle's value (one call; `gesture` makes it a call of a live drag). */
+  const call = (values: Values, handle: Handle, gesture?: Gesture): Promise<boolean> => {
+    if (editing === null) return Promise.resolve(false);
+    return handle === "gain"
+      ? editing.setGain(clip.id, values.gainDb, gesture)
+      : editing.setFades(
+          clip.id,
+          handle === "fade-in" ? { fadeIn: values.fadeIn } : { fadeOut: values.fadeOut },
+          gesture,
+        );
+  };
+
+  const send = (values: Values, handle: Handle, gesture?: Gesture): void => {
     if (editing === null) return;
-    setPreview({ values, base: clip });
-    const result =
-      handle === "gain"
-        ? editing.setGain(clip.id, values.gainDb)
-        : editing.setFades(
-            clip.id,
-            handle === "fade-in" ? { fadeIn: values.fadeIn } : { fadeOut: values.fadeOut },
-          );
-    void result.then((ok) => {
-      if (!ok) setPreview(null);
-    });
+    commit(
+      values,
+      call(values, handle, gesture).then((ok) => (ok ? values : null)),
+    );
   };
 
   // One set of handlers for the three handles; the handle is identified by its data-clip-handle attribute.
@@ -214,14 +230,20 @@ export function AudioClipBody({
         pressX: event.clientX,
         pressY: event.clientY,
         start: shown,
+        last: shown,
+        gesture: new LiveGesture((values: Values, gesture: Gesture) => call(values, handle, gesture)),
       };
-      setPreview({ values: shown, base: clip });
+      preview(shown);
       setActiveHandle(handle);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
       const current = drag.current;
       if (current === null || current.pointerId !== event.pointerId) return;
-      setPreview({ values: valuesFor(current, event), base: clip });
+      const values = valuesFor(current, event);
+      if (sameValues(values, current.last)) return;
+      current.last = values;
+      preview(values);
+      current.gesture.update(values);
     },
     onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
       const current = drag.current;
@@ -229,14 +251,18 @@ export function AudioClipBody({
       drag.current = null;
       setActiveHandle(null);
       const values = valuesFor(current, event);
-      if (sameValues(values, engineValues)) setPreview(null);
-      else send(values, current.handle);
+      // A started live gesture is always ended, also when the value came back to where it started.
+      const end = current.gesture.finish();
+      if (sameValues(values, current.start) && end === undefined) preview(null);
+      else send(values, current.handle, end);
     },
     onLostPointerCapture: () => {
-      if (drag.current === null) return;
+      const current = drag.current;
+      if (current === null) return;
       drag.current = null;
+      current.gesture.cancel(current.start);
       setActiveHandle(null);
-      setPreview(null);
+      preview(null);
     },
     onDoubleClick: (event: { stopPropagation(): void }) => event.stopPropagation(),
   };

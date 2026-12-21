@@ -1,8 +1,9 @@
 // Mixer section of a track header (T-055), Ableton-like: mute and solo buttons, a volume slider with a dB
 // readout, a pan knob and a stereo level meter. Values come from the Track snapshot (project.get /
-// project.changed), changes go through the mixer commands (useMixer), one command per gesture (= one undo
-// step): a drag sends its value on release, a double-click resets (0 dB / centre), each key press sends
-// one step. Keyboard: the slider and knob are focusable ARIA sliders (arrows, Shift = fine, Page keys,
+// project.changed), changes go through the mixer commands (useMixer), one undo step per gesture: a drag
+// sends its value live while it moves (T-101, rate-limited gesture calls, so the change is audible at
+// once) and the engine records the whole drag as one step; a double-click resets (0 dB / centre), each key
+// press sends one step. Keyboard: the slider and knob are focusable ARIA sliders (arrows, Shift = fine, Page keys,
 // Home/End, Delete = reset). Every keydown counts as a key press, auto-repeats too: holding an arrow
 // moves the control step by step and each step is one undo step (like separate presses). Nothing is
 // sent when the target equals the value the control shows (which may be a sent value the engine has not
@@ -12,7 +13,7 @@
 // MixerChannel (a track or the master), take a test id prefix, and the send knob (SendKnob) sets the
 // level of a track's send to a return track. T-054's device parameter sliders reuse the drag (useValueDrag)
 // and keyboard (sliderKeyValue) logic.
-import type { Track } from "@vibe-daw/schema";
+import type { Gesture, Track } from "@vibe-daw/schema";
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -21,6 +22,7 @@ import {
   useEffect,
   useRef,
 } from "react";
+import { type GestureSender, LiveGesture } from "../engine/liveGesture";
 import { type StereoLevels, decayedLevel, SILENT_LEVELS } from "../mixer/meterStore";
 import {
   describePan,
@@ -113,11 +115,16 @@ export interface DragState {
   startValue: number;
   moved: boolean;
   value: number;
+  /** The live gesture of the drag (T-101), null for a drag that sends only on release. */
+  gesture: LiveGesture<number, unknown> | null;
 }
 
 /**
- * Pointer drag shared by the volume slider and the pan knob: `valueAt` maps the pointer travel to a value;
- * the value is previewed while dragging and sent once on release (nothing is sent for a click).
+ * Pointer drag shared by the volume slider, the pan and send knobs and the device parameter sliders:
+ * `valueAt` maps the pointer travel to a value; the value is previewed while dragging. With `live`, every
+ * move is also sent at once as a gesture call (T-101, rate-limited, see LiveGesture), and the release
+ * commits the final value with the gesture's "end" (one undo step for the whole drag); without it, the
+ * value is sent once on release. Nothing is sent for a click.
  */
 export function useValueDrag({
   value,
@@ -125,12 +132,16 @@ export function useValueDrag({
   valueAt,
   preview,
   commit,
+  live,
 }: {
   value: number;
   enabled: boolean;
   valueAt: (drag: DragState, event: ReactPointerEvent<HTMLElement>) => number;
   preview: (value: number | null) => void;
-  commit: (value: number) => void;
+  /** Sends the final value; `gesture` (phase "end") closes the live gesture if one was started. */
+  commit: (value: number, gesture?: Gesture) => void;
+  /** Sends one live gesture call ("begin"/"update"). */
+  live?: GestureSender<number, unknown> | undefined;
 }) {
   const drag = useRef<DragState | null>(null);
   return {
@@ -147,6 +158,7 @@ export function useValueDrag({
         startValue: value,
         moved: false,
         value,
+        gesture: live === undefined ? null : new LiveGesture(live),
       };
     },
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
@@ -154,19 +166,26 @@ export function useValueDrag({
       if (state === null || state.pointerId !== event.pointerId) return;
       if (!state.moved && event.clientX === state.startX && event.clientY === state.startY) return;
       state.moved = true;
-      state.value = valueAt(state, event);
-      preview(state.value);
+      const next = valueAt(state, event);
+      if (next === state.value) return;
+      state.value = next;
+      preview(next);
+      state.gesture?.update(next);
     },
     onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
       stopHeaderGesture(event);
       const state = drag.current;
       if (state === null || state.pointerId !== event.pointerId) return;
       drag.current = null;
-      if (state.moved && state.value !== state.startValue) commit(state.value);
+      // A started gesture is always ended, also when the value came back to where it started.
+      const end = state.gesture?.finish();
+      if (state.moved && (state.value !== state.startValue || end !== undefined)) commit(state.value, end);
       else preview(null);
     },
     onPointerCancel: () => {
+      const state = drag.current;
       drag.current = null;
+      state?.gesture?.cancel(state.startValue);
       preview(null);
     },
   };
@@ -176,14 +195,18 @@ export function VolumeSlider({ channel, snapshot, mixer, testIdPrefix }: Channel
   const enabled = mixer?.canEdit === true;
   const { value, preview, commit } = usePendingValue(channel.volumeDb, snapshot, mixer?.snapshots ?? null);
   // The drag compares with its start value itself; keys and double-click compare with the shown value.
-  const send = (volumeDb: number): void => {
+  const send = (volumeDb: number, gesture?: Gesture): void => {
     if (mixer === null || !enabled) return;
-    commit(volumeDb, mixer.actions.setVolume(channel.id, volumeDb));
+    commit(volumeDb, mixer.actions.setVolume(channel.id, volumeDb, gesture));
   };
   const sendChange = (volumeDb: number): void => {
     if (volumeDb !== value) send(volumeDb);
   };
   const drag = useValueDrag({
+    live:
+      mixer === null
+        ? undefined
+        : (volumeDb, gesture) => mixer.actions.setVolume(channel.id, volumeDb, gesture),
     value,
     enabled,
     valueAt: (state, event) => {
@@ -282,14 +305,15 @@ export function PanKnob({ channel, snapshot, mixer, testIdPrefix }: ChannelContr
   const enabled = mixer?.canEdit === true;
   const { value, preview, commit } = usePendingValue(channel.pan, snapshot, mixer?.snapshots ?? null);
   // The drag compares with its start value itself; keys and double-click compare with the shown value.
-  const send = (pan: number): void => {
+  const send = (pan: number, gesture?: Gesture): void => {
     if (mixer === null || !enabled) return;
-    commit(pan, mixer.actions.setPan(channel.id, pan));
+    commit(pan, mixer.actions.setPan(channel.id, pan, gesture));
   };
   const sendChange = (pan: number): void => {
     if (pan !== value) send(pan);
   };
   const drag = useValueDrag({
+    live: mixer === null ? undefined : (pan, gesture) => mixer.actions.setPan(channel.id, pan, gesture),
     value,
     enabled,
     valueAt: (state, event) => {
@@ -346,7 +370,8 @@ const SEND_DRAG_PX = 200;
 /**
  * Send level knob (T-056): the level of `track`'s send to `returnTrack`, -inf when the track has no send
  * to it yet. Turning it from there creates the send at the new level (send.add), afterwards it changes
- * the level (send.setLevel); one command per gesture either way. The knob follows the volume fader's
+ * the level (send.setLevel). A drag is live (T-101): a drag that creates the send starts its gesture with
+ * send.add and continues with send.setLevel; it is still one undo step. The knob follows the volume fader's
  * curve; double-click and Delete set -inf (Ableton's default send level).
  */
 export function SendKnob({
@@ -371,14 +396,27 @@ export function SendKnob({
   // A value this knob sent and the engine has not reported yet means the send exists (or is being
   // created): the next gesture must change its level rather than add it again.
   const exists = existing !== undefined || pending;
-  const send = (levelDb: number): void => {
+  // The live gesture whose first call created the send (its later calls change the level).
+  const addedBy = useRef<string | null>(null);
+  const send = (levelDb: number, gesture?: Gesture): void => {
     if (mixer === null || !enabled) return;
-    commit(levelDb, mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, exists));
+    const added = gesture !== undefined && addedBy.current === gesture.id;
+    commit(levelDb, mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, exists || added, gesture));
   };
   const sendChange = (levelDb: number): void => {
     if (levelDb !== value) send(levelDb);
   };
   const drag = useValueDrag({
+    live:
+      mixer === null
+        ? undefined
+        : (levelDb, gesture) => {
+            if (gesture.phase === "begin" && !exists) {
+              addedBy.current = gesture.id;
+              return mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, false, gesture);
+            }
+            return mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, true, gesture);
+          },
     value,
     enabled,
     valueAt: (state, event) => {

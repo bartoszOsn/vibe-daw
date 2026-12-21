@@ -1,6 +1,7 @@
 #include "DeviceCommands.h"
 
 #include "DeviceCommandSupport.h"
+#include "GestureSupport.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/DeviceParameters.h"
 #include "vibe/model/DevicePresets.h"
@@ -229,9 +230,17 @@ void registerSetParameter (CommandDispatcher& dispatcher)
             requireParameter (plugin, params.parameterId); // invalid_params for an unknown id
 
             // T-044: a change the plugin's editor window already made restores the gesture's start on undo.
-            device_support::setParameter (
-                plugin, params.parameterId, params.value_, params.normalized, "params",
-                [&] { return context.takeParameterGestureStart (params.deviceId, params.parameterId); });
+            // T-101: an optional `gesture` applies the value live.
+            gesture_support::applyChange (
+                context, params.gesture, sc::DeviceSetParameter::name,
+                "device:" + params.deviceId + ":" + params.parameterId,
+                [&] { return model::parameterUndoRecorder (plugin, params.parameterId); },
+                [&] (model::ChangeMode mode)
+                {
+                    device_support::setParameter (
+                        plugin, params.parameterId, params.value_, params.normalized, "params",
+                        [&] { return context.takeParameterGestureStart (params.deviceId, params.parameterId); }, mode);
+                });
             return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
         });
 }

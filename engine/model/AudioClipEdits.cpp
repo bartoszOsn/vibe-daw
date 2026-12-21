@@ -48,9 +48,19 @@ double clipGainDb (const tracktion::WaveAudioClip& clip)
     return static_cast<double> (clip.state.getProperty (tracktion::IDs::gain, 0.0));
 }
 
-void setClipGainDb (tracktion::WaveAudioClip& clip, double gainDb)
+void setClipGainDb (tracktion::WaveAudioClip& clip, double gainDb, ChangeMode mode)
 {
-    clip.state.setProperty (tracktion::IDs::gain, gainDb, &clip.edit.getUndoManager());
+    clip.state.setProperty (tracktion::IDs::gain, gainDb, undoManagerFor (clip.edit, mode));
+}
+
+StoredValue clipGainValue (tracktion::WaveAudioClip& clip)
+{
+    return StoredValue{clip.state, tracktion::IDs::gain};
+}
+
+std::vector<StoredValue> fadeValues (tracktion::WaveAudioClip& clip)
+{
+    return {StoredValue{clip.state, tracktion::IDs::fadeIn}, StoredValue{clip.state, tracktion::IDs::fadeOut}};
 }
 
 double beatsPerSecondAt (tracktion::Clip& clip)
@@ -86,10 +96,10 @@ FadeBeats fadeBeats (tracktion::WaveAudioClip& clip)
     return {clip.getFadeIn().inSeconds() * beatsPerSecond, clip.getFadeOut().inSeconds() * beatsPerSecond};
 }
 
-void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades)
+void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades, ChangeMode mode)
 {
     const auto beatsPerSecond = beatsPerSecondAt (clip);
-    auto* undoManager = &clip.edit.getUndoManager();
+    auto* undoManager = undoManagerFor (clip.edit, mode);
     // Written to the state directly: AudioClipBase::setFadeIn/setFadeOut rescale the other fade when the new
     // value and the old other fade together exceed the clip, so the result would depend on the call order.
     setFadeSeconds (clip.state, fades.in / beatsPerSecond, fades.out / beatsPerSecond, undoManager);

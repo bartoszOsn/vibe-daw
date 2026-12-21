@@ -1,6 +1,9 @@
 #include "MixerCommands.h"
 
+#include "GestureSupport.h"
+
 #include "vibe/EngineHost.h"
+#include "vibe/audio/TrackFader.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Meters.h"
@@ -33,25 +36,45 @@ tracktion::AudioTrack& requireNonMasterTrack (tracktion::Edit& edit, const std::
                               nlohmann::json{{"path", "params.trackId"}});
     return requireTrack (edit, trackId);
 }
+/** T-101: adds the fader of a track that has none (projects from before T-047); true if it did. */
+bool createFader (tracktion::AudioTrack& track)
+{
+    if (model::findFader (track) != nullptr)
+        return false;
+    model::ensureFader (track);
+    return true;
+}
 } // namespace
 
 void registerMixerCommands (CommandDispatcher& dispatcher)
 {
     // The schema bounds the values (volumeDb -100..6, pan -1..1); setting the current value records nothing.
     // trackId "master" changes the master (T-049); the result then has `master` instead of `track`.
+    // T-101: an optional `gesture` applies the value live (gesture_support::applyChange).
     dispatcher.registerHandler<sc::MixerSetVolume> (
         [] (CommandContext& context, const schema::MixerSetVolumeParams& params)
         {
             auto& edit = context.requireProject().edit();
+            const auto volumeDb = static_cast<float> (params.volumeDb);
             schema::MixerSetVolumeResult result;
             if (model::isMasterId (params.trackId))
             {
-                model::setMasterVolumeDb (edit, static_cast<float> (params.volumeDb));
+                gesture_support::applyChange (
+                    context, params.gesture, sc::MixerSetVolume::name, "master:volume",
+                    [&] { return model::storedValuesUndoRecorder (edit, {model::masterVolumeValue (edit)}); },
+                    [&] (model::ChangeMode mode) { model::setMasterVolumeDb (edit, volumeDb, mode); });
                 result.master = model::toSchemaMaster (edit);
                 return result;
             }
             auto& track = requireTrack (edit, params.trackId);
-            model::setTrackVolumeDb (track, static_cast<float> (params.volumeDb));
+            gesture_support::applyChange (
+                context, params.gesture, sc::MixerSetVolume::name, "track:" + params.trackId + ":volume",
+                [&] {
+                    return model::storedValuesUndoRecorder (edit,
+                                                            {model::faderVolumeValue (model::ensureFader (track))});
+                },
+                [&] (model::ChangeMode mode) { model::setTrackVolumeDb (track, volumeDb, mode); },
+                [&] { return createFader (track); });
             result.track = model::toSchemaTrack (track);
             return result;
         });
@@ -60,15 +83,34 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::MixerSetPanParams& params)
         {
             auto& edit = context.requireProject().edit();
+            const auto pan = static_cast<float> (params.pan);
             schema::MixerSetPanResult result;
             if (model::isMasterId (params.trackId))
             {
-                model::setMasterPan (edit, static_cast<float> (params.pan));
+                gesture_support::applyChange (
+                    context, params.gesture, sc::MixerSetPan::name, "master:pan",
+                    [&]
+                    {
+                        return model::storedValuesUndoRecorder (
+                            edit, {model::faderPanValue (model::ensureFader (edit.getMasterPluginList()))});
+                    },
+                    [&] (model::ChangeMode mode) { model::setMasterPan (edit, pan, mode); },
+                    [&] // the master gets its pan fader on first use (Master.h)
+                    {
+                        if (model::findFader (edit.getMasterPluginList()) != nullptr)
+                            return false;
+                        model::ensureFader (edit.getMasterPluginList());
+                        return true;
+                    });
                 result.master = model::toSchemaMaster (edit);
                 return result;
             }
             auto& track = requireTrack (edit, params.trackId);
-            model::setTrackPan (track, static_cast<float> (params.pan));
+            gesture_support::applyChange (
+                context, params.gesture, sc::MixerSetPan::name, "track:" + params.trackId + ":pan", [&]
+                { return model::storedValuesUndoRecorder (edit, {model::faderPanValue (model::ensureFader (track))}); },
+                [&] (model::ChangeMode mode) { model::setTrackPan (track, pan, mode); },
+                [&] { return createFader (track); });
             result.track = model::toSchemaTrack (track);
             return result;
         });

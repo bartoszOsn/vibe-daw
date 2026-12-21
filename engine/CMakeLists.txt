@@ -50,7 +50,7 @@ target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
 # T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).
-target_sources(vibe_engine_lib PRIVATE model/Master.cpp)
+target_sources(vibe_engine_lib PRIVATE model/Master.cpp model/LiveChanges.cpp commands/Gestures.cpp)
 # T-048: return tracks and sends (send.add, send.setLevel, send.remove).
 target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp)
 # T-050: level metering (track/master meters, mixer.getMeters, mixer.meters notification).

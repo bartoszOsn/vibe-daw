@@ -49,18 +49,28 @@ float trackPan (tracktion::AudioTrack& track)
     return fader != nullptr ? fader->getPan() : 0.0f;
 }
 
-void setTrackVolumeDb (tracktion::AudioTrack& track, float volumeDb)
+void setTrackVolumeDb (tracktion::AudioTrack& track, float volumeDb, ChangeMode mode)
 {
     if (findFader (track) == nullptr && juce::exactlyEqual (volumeDb, 0.0f))
         return; // no fader = 0 dB already
-    ensureFader (track).setVolumeDb (volumeDb, &track.edit.getUndoManager());
+    ensureFader (track).setVolumeDb (volumeDb, undoManagerFor (track.edit, mode));
 }
 
-void setTrackPan (tracktion::AudioTrack& track, float pan)
+void setTrackPan (tracktion::AudioTrack& track, float pan, ChangeMode mode)
 {
     if (findFader (track) == nullptr && juce::exactlyEqual (pan, 0.0f))
         return; // no fader = centre already
-    ensureFader (track).setPan (pan, &track.edit.getUndoManager());
+    ensureFader (track).setPan (pan, undoManagerFor (track.edit, mode));
+}
+
+StoredValue faderVolumeValue (audio::TrackFaderPlugin& fader)
+{
+    return StoredValue{fader.state, audio::TrackFaderPlugin::volumeDbProperty()};
+}
+
+StoredValue faderPanValue (audio::TrackFaderPlugin& fader)
+{
+    return StoredValue{fader.state, audio::TrackFaderPlugin::panProperty()};
 }
 
 bool isTrackMuted (const tracktion::AudioTrack& track)

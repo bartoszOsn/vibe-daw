@@ -57,8 +57,16 @@ public:
     /** The number of redo steps that are really part of the history (see the class comment). */
     [[nodiscard]] std::size_t redoStepCount() const noexcept { return redoSteps.size(); }
 
-    /** The project was saved in its current state. */
-    void markSaved() noexcept { savedStepId = currentStepId(); }
+    /** The project was saved in its current state. `liveChangesOpen`: live gestures (T-101) are open, so the saved
+        state is no undo step's state; the project stays dirty until it is saved again. */
+    void markSaved (bool liveChangesOpen = false) noexcept
+    {
+        savedStepId = liveChangesOpen ? notSaved : currentStepId();
+    }
+
+    /** T-101: a live gesture changed the project outside the undo history. It stays dirty until it is saved again
+        (also if the gesture ends where it started or its step is undone: conservative). */
+    void liveChange() noexcept { savedStepId = notSaved; }
 
     /** True if the project's state differs from the last saved one (or from the new/opened one). */
     [[nodiscard]] bool isDirty() const noexcept { return currentStepId() != savedStepId; }
@@ -70,5 +78,8 @@ private:
     std::vector<std::uint64_t> redoSteps; // the next step to redo is at the back
     std::uint64_t nextStepId = 1;
     std::uint64_t savedStepId = 0;
+
+    /** A saved step id no step has. */
+    static constexpr std::uint64_t notSaved = ~std::uint64_t{0};
 };
 } // namespace vibe::model

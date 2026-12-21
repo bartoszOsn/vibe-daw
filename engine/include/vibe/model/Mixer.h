@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/model/LiveChanges.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 namespace vibe::audio
@@ -39,8 +41,12 @@ audio::TrackFaderPlugin& ensureFader (tracktion::AudioTrack& track);
 [[nodiscard]] float trackVolumeDb (tracktion::AudioTrack& track);
 [[nodiscard]] float trackPan (tracktion::AudioTrack& track);
 
-void setTrackVolumeDb (tracktion::AudioTrack& track, float volumeDb);
-void setTrackPan (tracktion::AudioTrack& track, float pan);
+void setTrackVolumeDb (tracktion::AudioTrack& track, float volumeDb, ChangeMode mode = ChangeMode::undoable);
+void setTrackPan (tracktion::AudioTrack& track, float pan, ChangeMode mode = ChangeMode::undoable);
+
+/** T-101: where the volume / pan of a fader (ensureFader) is stored, for gestures (LiveChanges.h). */
+[[nodiscard]] StoredValue faderVolumeValue (audio::TrackFaderPlugin& fader);
+[[nodiscard]] StoredValue faderPanValue (audio::TrackFaderPlugin& fader);
 
 [[nodiscard]] bool isTrackMuted (const tracktion::AudioTrack& track);
 [[nodiscard]] bool isTrackSoloed (const tracktion::AudioTrack& track);

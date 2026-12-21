@@ -5,6 +5,7 @@
 #include "vibe/rpc/JsonRpc.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace vibe::rpc
 {
@@ -38,7 +39,18 @@ std::optional<std::string> RpcServer::start()
     auto newTransport = std::make_unique<WebSocketTransport> (
         loopbackHost, options.port, TransportLimits{options.maxIncomingMessageBytes, options.maxOutgoingQueueBytes},
         WebSocketTransport::Callbacks{[this] (ClientId client, commands::AccessLevel access, std::string message)
-                                      { return enqueue (client, access, std::move (message)); }});
+                                      { return enqueue (client, access, std::move (message)); },
+                                      [this] (ClientId client)
+                                      {
+                                          // T-101: queued behind the client's own requests, so a gesture it ended is
+                                          // not closed twice.
+                                          {
+                                              const std::lock_guard lock (queueMutex);
+                                              queue.push_back (
+                                                  PendingRequest{client, commands::AccessLevel::read, {}, true});
+                                          }
+                                          triggerAsyncUpdate();
+                                      }});
 
     if (auto error = newTransport->start())
         return "cannot listen on " + std::string (loopbackHost) + ":" + std::to_string (options.port) + ": " + *error;
@@ -119,7 +131,15 @@ void RpcServer::timerCallback()
     JUCE_ASSERT_MESSAGE_THREAD;
 
     // Inside a running command (nested dispatch loop of an offline render) the project may be mid-change.
-    if (transport == nullptr || processing || transport->clientCount() == 0)
+    if (transport == nullptr || processing)
+        return;
+
+    // T-101: abandoned gestures (no call for a while) are closed.
+    if (dispatcher.context().gestures().size() > 0)
+        broadcastClosedGestures (dispatcher.closeIdleGestures (
+            std::chrono::steady_clock::now(), std::chrono::milliseconds (options.gestureIdleTimeoutMilliseconds)));
+
+    if (transport->clientCount() == 0)
         return;
 
     auto* project = dispatcher.context().project();
@@ -151,7 +171,8 @@ void RpcServer::processQueue()
             request = std::move (queue.front());
             queue.pop_front();
 
-            if (const auto totals = pendingTotals.find (request->client); totals != pendingTotals.end())
+            if (const auto totals = pendingTotals.find (request->client);
+                !request->disconnected && totals != pendingTotals.end())
             {
                 totals->second.bytes -= request->message.size();
                 if (--totals->second.count == 0)
@@ -159,7 +180,17 @@ void RpcServer::processQueue()
             }
         }
 
+        if (request->disconnected)
+        {
+            broadcastClosedGestures (dispatcher.closeGesturesOf (request->client));
+            if (transport == nullptr)
+                break;
+            continue;
+        }
+
+        dispatcher.context().setCaller (request->client); // T-101: gesture ids are per client
         auto outcome = handleJsonRpcMessage (request->message, dispatcher, request->access);
+        dispatcher.context().setCaller (0);
 
         // stop() may have been called by a command (e.g. a future shutdown command) or from a nested loop.
         if (transport == nullptr)
@@ -178,5 +209,17 @@ void RpcServer::processQueue()
     }
 
     processing = false;
+}
+
+void RpcServer::broadcastClosedGestures (const std::vector<std::string>& causes)
+{
+    for (const auto& cause : causes)
+    {
+        if (transport == nullptr)
+            return;
+        ++version;
+        if (auto notification = makeProjectChangedNotification (dispatcher, cause, version); !notification.empty())
+            transport->broadcast (std::move (notification));
+    }
 }
 } // namespace vibe::rpc

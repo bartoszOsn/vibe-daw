@@ -4,15 +4,17 @@
 // slider per parameter. The engine lists only the plugin's automatable parameters (ADR-066); a plugin
 // with hundreds of them gets a scrolling list.
 //
-// The sliders reuse the track mixer's drag, keyboard and pending-value logic (ADR-064): a drag sends one
-// device.setParameter on release, every key press one, a wheel gesture one after the wheel rests, a
-// double-click (or Delete) one that resets to the device's default; each command is one undo step. The
+// The sliders reuse the track mixer's drag, keyboard and pending-value logic (ADR-064): a drag and a wheel
+// gesture send their value live as they move (T-101: device.setParameter calls with `gesture`, so the
+// change is audible at once) and end when released / when the wheel rests; every key press sends one
+// change, a double-click (or Delete) one that resets to the device's default; each is one undo step. The
 // value shown is the engine's (position and display text) except while a gesture is previewed (position
 // in percent: the engine formats a value only once it is set) and until a parameter list newer than the
 // command's answer arrives (ParameterClock), so agent and plugin-window changes show up at once.
-import type { Device, DeviceParameter } from "@vibe-daw/schema";
+import type { Device, DeviceParameter, Gesture } from "@vibe-daw/schema";
 import { type CSSProperties, useEffect, useRef } from "react";
 import { sliderKeyValue, useValueDrag } from "../arrangement/TrackMixer";
+import { LiveGesture } from "../engine/liveGesture";
 import type { EngineClient } from "../engine/rpcClient";
 import { usePendingValue } from "../mixer/useMixer";
 import type { EditorAvailability } from "./useEditorAvailability";
@@ -52,12 +54,20 @@ export function DevicePanel({
   const { parameters, clock } = useDeviceParameters(client, device.id, onError);
   const presets = useDevicePresets(client, device.id);
   const showEditor = device.kind === "vst3" && editors.available(device.id);
-  const setParameter = (parameterId: string, normalized: number): Promise<ParameterDisplay | null> => {
+  const setParameter = (
+    parameterId: string,
+    normalized: number,
+    gesture?: Gesture,
+  ): Promise<ParameterDisplay | null> => {
     if (!canEdit) return Promise.resolve(null);
-    return client.call("device.setParameter", { deviceId: device.id, parameterId, normalized }).then(
+    const params = { deviceId: device.id, parameterId, normalized };
+    return client.call("device.setParameter", gesture === undefined ? params : { ...params, gesture }).then(
       ({ parameter }) => ({ normalized: parameter.normalized, text: parameter.text }),
       (reason: unknown) => {
-        onError(`Could not set ${device.name}: ${errorText(reason)}`);
+        // Live calls of a gesture (T-101) fail quietly: its "end" call reports the error.
+        if (gesture === undefined || gesture.phase === "end") {
+          onError(`Could not set ${device.name}: ${errorText(reason)}`);
+        }
         return null;
       },
     );
@@ -120,7 +130,7 @@ export function DevicePanel({
                 clock={clock}
                 enabled={canEdit}
                 testId={`parameter-${device.id}-${parameter.id}`}
-                send={(normalized) => setParameter(parameter.id, normalized)}
+                send={(normalized, gesture) => setParameter(parameter.id, normalized, gesture)}
               />
             </div>
           ))}
@@ -144,13 +154,13 @@ function ParameterSlider({
   clock: ParameterClock;
   enabled: boolean;
   testId: string;
-  send: (normalized: number) => Promise<ParameterDisplay | null>;
+  send: (normalized: number, gesture?: Gesture) => Promise<ParameterDisplay | null>;
 }) {
   const engineValue: ParameterDisplay = { normalized: parameter.normalized, text: parameter.text };
   const { value: shown, preview, commit } = usePendingValue(engineValue, parameter, clock);
-  const sendValue = (normalized: number): void => {
+  const sendValue = (normalized: number, gesture?: Gesture): void => {
     if (!enabled) return;
-    commit({ normalized, text: previewText(normalized) }, send(normalized));
+    commit({ normalized, text: previewText(normalized) }, send(normalized, gesture));
   };
   /** Keys, double-click and wheel compare with the shown value; nothing is sent for no change. */
   const sendChange = (normalized: number): void => {
@@ -170,15 +180,22 @@ function ParameterSlider({
     },
     preview: showPreview,
     commit: sendValue,
+    live: enabled ? (normalized, gesture) => send(normalized, gesture) : undefined,
   });
 
-  // Wheel: changes the value while the slider has the focus (otherwise the wheel scrolls the list); one
-  // command when the wheel rests. A native listener, because React's wheel listener is passive.
+  // Wheel: changes the value while the slider has the focus (otherwise the wheel scrolls the list), live
+  // like a drag (T-101); the gesture ends when the wheel rests. A native listener, because React's wheel
+  // listener is passive.
   const sliderRef = useRef<HTMLDivElement>(null);
-  const wheel = useRef<{ start: number; value: number; timer: number } | null>(null);
-  const latest = useRef({ shown: shown.normalized, parameter, enabled, sendValue, showPreview });
+  const wheel = useRef<{
+    start: number;
+    value: number;
+    timer: number;
+    gesture: LiveGesture<number, unknown>;
+  } | null>(null);
+  const latest = useRef({ shown: shown.normalized, parameter, enabled, sendValue, showPreview, send });
   useEffect(() => {
-    latest.current = { shown: shown.normalized, parameter, enabled, sendValue, showPreview };
+    latest.current = { shown: shown.normalized, parameter, enabled, sendValue, showPreview, send };
   });
   useEffect(() => {
     const element = sliderRef.current;
@@ -188,8 +205,10 @@ function ParameterSlider({
       if (gesture === null) return;
       window.clearTimeout(gesture.timer);
       wheel.current = null;
-      // Like a drag: compared with the value the gesture started from (the shown value is the preview).
-      if (gesture.value !== gesture.start) latest.current.sendValue(gesture.value);
+      // Like a drag: compared with the value the gesture started from (the shown value is the preview); a
+      // started live gesture is always ended.
+      const end = gesture.gesture.finish();
+      if (gesture.value !== gesture.start || end !== undefined) latest.current.sendValue(gesture.value, end);
       else latest.current.showPreview(null);
     };
     const onWheel = (event: WheelEvent): void => {
@@ -200,9 +219,12 @@ function ParameterSlider({
       const from = wheel.current?.value ?? now.shown;
       const step = parameterStep(now.parameter, event.shiftKey);
       const value = snapNormalized(from + (event.deltaY < 0 ? step : -step), now.parameter);
+      const live =
+        wheel.current?.gesture ?? new LiveGesture((n: number, g: Gesture) => latest.current.send(n, g));
       if (wheel.current !== null) window.clearTimeout(wheel.current.timer);
-      wheel.current = { start, value, timer: window.setTimeout(finish, WHEEL_IDLE_MS) };
+      wheel.current = { start, value, timer: window.setTimeout(finish, WHEEL_IDLE_MS), gesture: live };
       now.showPreview(value);
+      if (value !== from) live.update(value);
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     element.addEventListener("blur", finish);

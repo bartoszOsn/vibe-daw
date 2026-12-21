@@ -107,7 +107,7 @@ schema::DeviceParameter requireParameter (tracktion::Plugin& plugin, const std::
 
 void setParameter (tracktion::Plugin& plugin, const std::string& parameterId, std::optional<double> value,
                    std::optional<double> normalized, const std::string& pathPrefix,
-                   const std::function<std::optional<float>()>& undoFrom)
+                   const std::function<std::optional<float>()>& undoFrom, model::ChangeMode mode)
 {
     const auto parameter = model::deviceParameter (plugin, parameterId);
     if (!parameter)
@@ -123,8 +123,8 @@ void setParameter (tracktion::Plugin& plugin, const std::string& parameterId, st
         const auto n = *normalized;
         if (!std::isfinite (n) || n < 0.0 || n > 1.0)
             throw invalidParam (pathPrefix + ".normalized", "must be from 0 to 1 (got " + number (n) + ")");
-        const auto start = undoFrom ? undoFrom() : std::nullopt;
-        if (!model::setDeviceParameter (plugin, parameterId, static_cast<float> (n), start))
+        const auto start = undoFrom && mode == model::ChangeMode::undoable ? undoFrom() : std::nullopt;
+        if (!model::setDeviceParameter (plugin, parameterId, static_cast<float> (n), start, mode))
             throw std::runtime_error ("Parameter " + parameterId + " disappeared");
         return;
     }
@@ -145,7 +145,7 @@ void setParameter (tracktion::Plugin& plugin, const std::string& parameterId, st
                             "parameter \"" + parameter->name + "\" cannot be set to the plain value " + number (plain) +
                                 " exactly (the device does not show the converted value as " + number (plain) +
                                 (parameter->unit.empty() ? "" : " " + parameter->unit) + "); use normalized (0..1)");
-    if (!model::setDeviceParameterValue (plugin, parameterId, plain))
+    if (!model::setDeviceParameterValue (plugin, parameterId, plain, mode))
         throw std::runtime_error ("Parameter " + parameterId + " disappeared");
 }
 

@@ -89,8 +89,11 @@ describe("T-055 level meter", () => {
 });
 
 describe("T-055 snapshot clock", () => {
-  // Minimal stand-ins: the clock only looks at the identity of each project's track and master objects.
-  const snapshot = (volumeDb: number) => ({ tracks: [{ id: "t1", volumeDb }], master: { id: "master" } });
+  // Minimal stand-ins: the clock only looks at the identity of each project's track, clip and master objects.
+  const snapshot = (volumeDb: number) => ({
+    tracks: [{ id: "t1", volumeDb, clips: [{ id: "c1", gainDb: volumeDb }] }],
+    master: { id: "master" },
+  });
 
   it("orders track snapshots by when their project.changed was received", () => {
     const clock = new SnapshotClock();
@@ -101,6 +104,9 @@ describe("T-055 snapshot clock", () => {
     clock.received(second as never);
     expect(clock.isNewer(first.tracks[0] as object, answeredAt)).toBe(false);
     expect(clock.isNewer(second.tracks[0] as object, answeredAt)).toBe(true);
+    // T-101: clip objects are ordered the same way (audio clip gain and fade handles).
+    expect(clock.isNewer(first.tracks[0]?.clips[0] as object, answeredAt)).toBe(false);
+    expect(clock.isNewer(second.tracks[0]?.clips[0] as object, answeredAt)).toBe(true);
   });
 
   it("does not know snapshots from project.get and counts notifications without a project", () => {

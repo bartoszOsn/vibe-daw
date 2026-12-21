@@ -66,7 +66,8 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
                                       "project.save changed undoable project state while saving",
                                       nlohmann::json{{"method", "project.save"}});
 
-            project.savePoint().markSaved(); // T-034: dirty is false until the next change
+            // T-034: dirty is false until the next change (T-101: unless live gestures are open).
+            project.savePoint().markSaved (context.gestures().size() > 0);
             return schema::ProjectSaveResult{folder.getFullPathName().toStdString()};
         });
 

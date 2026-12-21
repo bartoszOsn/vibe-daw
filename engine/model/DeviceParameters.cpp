@@ -175,6 +175,31 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
     return result;
 }
 
+/** T-101: the state value of a built-in device that stores `parameter` (all Vibe built-ins attach their
+    parameters to float state values, AutomationState.h), or nullopt. */
+std::optional<StoredValue> builtinStoredValue (tracktion::Plugin& plugin,
+                                               const tracktion::AutomatableParameter& parameter)
+{
+    if (auto* owner = dynamic_cast<audio::StoredParameterValues*> (&plugin))
+        if (auto* stored = owner->storedValueOf (parameter))
+            return StoredValue{stored->getValueTree(), stored->getPropertyID(), stored->getDefault(), true};
+    return std::nullopt;
+}
+
+/** Applies a normalized value to a hosted parameter, without undo. */
+void applyHostedValue (const ParameterRef& ref, float normalized)
+{
+    if (isAutomated (ref))
+    {
+        // T-077: the value set for an automated parameter (its explicit value); the plugin gets it when the
+        // automation does not play (setParameter would also move a single automation point to it).
+        audio::setExplicitValue (*ref.parameter, normalized);
+        audio::followExplicitValue (*ref.parameter);
+        return;
+    }
+    ref.parameter->setParameter (normalized, juce::sendNotificationSync); // hosted range is 0..1
+}
+
 /** Applies a normalized value to a parameter of a hosted plugin, found by ids (see ParameterChangeAction). */
 void applyHostedValue (tracktion::Edit& edit, const juce::String& deviceId, const std::string& parameterId,
                        float normalized)
@@ -183,32 +208,28 @@ void applyHostedValue (tracktion::Edit& edit, const juce::String& deviceId, cons
     if (!location)
         return;
     if (const auto ref = findParameter (*location->plugin, parameterId))
-    {
-        if (isAutomated (*ref))
-        {
-            // T-077: the value set for an automated parameter (its explicit value); the plugin gets it when the
-            // automation does not play (setParameter would also move a single automation point to it).
-            audio::setExplicitValue (*ref->parameter, normalized);
-            audio::followExplicitValue (*ref->parameter);
-            return;
-        }
-        ref->parameter->setParameter (normalized, juce::sendNotificationSync); // hosted range is 0..1
-    }
+        applyHostedValue (*ref, normalized);
 }
 
-/** Sets a built-in parameter to a plain value (with undo: the attached state property's change is the undo
-    action). */
-void setBuiltinValue (tracktion::Plugin& plugin, const ParameterRef& ref, float plain)
+/** Sets a built-in parameter to a plain value (already clipped and snapped). Undoable: the attached state
+    property's change is the undo action. Live (T-101): the state value is written outside the undo history.
+    T-077: an automated parameter (and every live write) goes through audio::setStoredValue, which keeps the played
+    value out of the state, so a gesture changes the command value without fighting the automation. */
+void setBuiltinValue (tracktion::Plugin& plugin, const ParameterRef& ref, float plain, ChangeMode mode)
 {
     auto& parameter = *ref.parameter;
-    // T-077: an automated parameter keeps the played value out of its state (AutomationState.h).
-    if (auto* owner = dynamic_cast<audio::StoredParameterValues*> (&plugin); owner != nullptr && isAutomated (ref))
-        if (auto* stored = owner->storedValueOf (parameter))
+    if (mode == ChangeMode::live || isAutomated (ref))
+    {
+        auto* owner = dynamic_cast<audio::StoredParameterValues*> (&plugin);
+        if (auto* stored = owner != nullptr ? owner->storedValueOf (parameter) : nullptr)
         {
             if (!juce::exactlyEqual (parameter.getCurrentExplicitValue(), plain))
-                audio::setStoredValue (parameter, *stored, plain, &plugin.edit.getUndoManager());
+                audio::setStoredValue (parameter, *stored, plain, undoManagerFor (plugin.edit, mode));
             return;
         }
+        if (mode == ChangeMode::live)
+            throw std::runtime_error ("Parameter " + parameter.paramID.toStdString() + " cannot change live");
+    }
     if (!juce::exactlyEqual (parameter.getCurrentValue(), plain))
         parameter.setParameter (plain, juce::sendNotificationSync);
 }
@@ -321,7 +342,8 @@ std::optional<float> normalizedForPlainValue (tracktion::Plugin& plugin, std::st
     return detail::hostedNormalizedForPlainValue (*ref->hosted, plainValue);
 }
 
-bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue)
+bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue,
+                              ChangeMode mode)
 {
     const auto ref = findParameter (plugin, parameterId);
     if (!ref || !std::isfinite (plainValue))
@@ -329,7 +351,7 @@ bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parame
     if (ref->hosted != nullptr)
     {
         const auto normalized = detail::hostedNormalizedForPlainValue (*ref->hosted, plainValue);
-        return normalized && setDeviceParameter (plugin, parameterId, *normalized);
+        return normalized && setDeviceParameter (plugin, parameterId, *normalized, std::nullopt, mode);
     }
 
     // Built-in: the plain value itself (clipped to the range, snapped to a step for discrete parameters), so
@@ -337,12 +359,12 @@ bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parame
     // with the Edit's UndoManager: the property change is the undo action.
     auto& parameter = *ref->parameter;
     const auto plain = parameter.snapToState (parameter.getValueRange().clipValue (static_cast<float> (plainValue)));
-    setBuiltinValue (plugin, *ref, plain);
+    setBuiltinValue (plugin, *ref, plain, mode);
     return true;
 }
 
 bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized,
-                         std::optional<float> undoFrom)
+                         std::optional<float> undoFrom, ChangeMode mode)
 {
     const auto ref = findParameter (plugin, parameterId);
     if (!ref)
@@ -354,11 +376,23 @@ bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId
     {
         // Attached to a state property with the Edit's UndoManager (e.g. BuiltinSynthPlugin): the property change
         // is the undo action.
-        setBuiltinValue (plugin, *ref, parameter.valueRange.convertFrom0to1 (normalized));
+        const auto plain = parameter.valueRange.convertFrom0to1 (normalized);
+        if (mode == ChangeMode::live) // as the plain value (state values hold clipped, snapped plain values)
+            setBuiltinValue (plugin, *ref, parameter.snapToState (parameter.getValueRange().clipValue (plain)), mode);
+        else
+            setBuiltinValue (plugin, *ref, plain, mode);
         return true;
     }
 
     const auto current = hostedValueOf (*ref);
+    if (mode == ChangeMode::live)
+    {
+        // Tracktion records nothing for a hosted parameter: set it on the plugin directly (T-077: the explicit
+        // value of an automated parameter).
+        if (!juce::exactlyEqual (current, normalized))
+            applyHostedValue (*ref, normalized);
+        return true;
+    }
     const auto before = undoFrom.has_value() ? std::clamp (*undoFrom, 0.0f, 1.0f) : current;
     if (juce::exactlyEqual (before, normalized) && juce::exactlyEqual (current, normalized))
         return true;
@@ -368,6 +402,33 @@ bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId
                                        edit, plugin.itemID.toString(), std::string (parameterId), before, normalized)
                                        .release());
     return true;
+}
+
+GestureUndoRecorder parameterUndoRecorder (tracktion::Plugin& plugin, std::string_view parameterId)
+{
+    const auto ref = findParameter (plugin, parameterId);
+    if (!ref)
+        return {};
+    if (ref->hosted == nullptr)
+    {
+        const auto stored = builtinStoredValue (plugin, *ref->parameter);
+        if (!stored)
+            return {};
+        return storedValuesUndoRecorder (plugin.edit, {*stored});
+    }
+
+    // The undo action sets the value on the live plugin (looked up by id when recorded, undone and redone).
+    // T-077: an automated parameter's value is its explicit value (hostedValueOf).
+    return [&edit = plugin.edit, deviceId = plugin.itemID.toString().toStdString(), id = std::string (parameterId),
+            start = hostedValueOf (*ref)]
+    {
+        const auto location = findDevice (edit, deviceId);
+        if (!location)
+            return; // removed meanwhile
+        const auto now = findParameter (*location->plugin, id);
+        if (now && now->hosted != nullptr)
+            setDeviceParameter (*location->plugin, id, hostedValueOf (*now), start);
+    };
 }
 
 namespace detail

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/commands/CommandResult.h"
+#include "vibe/model/LiveChanges.h"
 #include "vibe/plugins/PluginCatalogue.h"
 #include "vibe/schema/Commands.h"
 
@@ -41,11 +42,13 @@ schema::DeviceParameter requireParameter (tracktion::Plugin& plugin, const std::
     Sets a parameter as device.setParameter does: exactly one of `value` (plain) or `normalized` (0..1), validated
     against the parameter; errors are invalid_params at `pathPrefix` + ".value" / ".normalized" (the parameter must
     exist, see requireParameter). `undoFrom` is asked (only for a valid normalized change) for the value the undo
-    action restores (T-044 gestures); may be empty.
+    action restores (T-044 gestures); may be empty. `mode` ChangeMode::live (T-101) sets the value without recording
+    anything (`undoFrom` is not asked).
 */
 void setParameter (tracktion::Plugin& plugin, const std::string& parameterId, std::optional<double> value,
                    std::optional<double> normalized, const std::string& pathPrefix,
-                   const std::function<std::optional<float>()>& undoFrom = {});
+                   const std::function<std::optional<float>()>& undoFrom = {},
+                   model::ChangeMode mode = model::ChangeMode::undoable);
 
 /** The device's preset with this id (as device.loadPreset accepts it): invalid_params at `path` if the device has
     no such preset, not_found for a preset file inside the plugin's preset folders that no longer exists. */

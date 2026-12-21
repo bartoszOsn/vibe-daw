@@ -25,7 +25,11 @@ export class SnapshotClock implements SnapshotOrder {
   received(project: Project | undefined): void {
     this.count += 1;
     if (project === undefined) return;
-    for (const track of project.tracks) this.receivedAt.set(track, this.count);
+    for (const track of project.tracks) {
+      this.receivedAt.set(track, this.count);
+      // Clip objects too: the audio clip gain and fade handles order their pending values by them (T-101).
+      for (const clip of track.clips) this.receivedAt.set(clip, this.count);
+    }
     this.receivedAt.set(project.master, this.count); // the master strip's snapshot (T-056)
   }
 
@@ -35,7 +39,7 @@ export class SnapshotClock implements SnapshotOrder {
   }
 
   /**
-   * True if `snapshot` (a Track or the Master object) arrived after the clock read `time`, false if it arrived at or
+   * True if `snapshot` (a Track, Clip or the Master object) arrived after the clock read `time`, false if it arrived at or
    * before it, null if it did not come with a project.changed notification (e.g. a project.get result).
    */
   isNewer(snapshot: object, time: number): boolean | null {

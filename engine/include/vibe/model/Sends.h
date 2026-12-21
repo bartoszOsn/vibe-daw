@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/LiveChanges.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -67,7 +68,10 @@ tracktion::AuxSendPlugin& addSend (tracktion::AudioTrack& track, tracktion::Audi
                                    bool preFader);
 
 /** Sets a send's level (clamped to -100..+6 dB); records nothing if it is unchanged. */
-void setSendLevelDb (tracktion::AuxSendPlugin& send, float levelDb);
+void setSendLevelDb (tracktion::AuxSendPlugin& send, float levelDb, ChangeMode mode = ChangeMode::undoable);
+
+/** T-101: where the send level is stored, for gestures (LiveChanges.h). */
+[[nodiscard]] StoredValue sendLevelValue (tracktion::AuxSendPlugin& send);
 
 void removeSend (tracktion::AuxSendPlugin& send);
 

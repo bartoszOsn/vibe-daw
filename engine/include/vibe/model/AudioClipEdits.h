@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/model/Clips.h"
+#include "vibe/model/LiveChanges.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
@@ -33,7 +34,7 @@ void useDirectAudioPlayback (tracktion::Edit& edit);
 [[nodiscard]] double clipGainDb (const tracktion::WaveAudioClip& clip);
 
 /** Sets the clip gain in dB (caller checks the range). */
-void setClipGainDb (tracktion::WaveAudioClip& clip, double gainDb);
+void setClipGainDb (tracktion::WaveAudioClip& clip, double gainDb, ChangeMode mode = ChangeMode::undoable);
 
 /** Beats per second at the clip's start (the factor between the clip's seconds-based values and beats). */
 [[nodiscard]] double beatsPerSecondAt (tracktion::Clip& clip);
@@ -59,7 +60,11 @@ struct FadeBeats
 
 /** Stores the fade lengths (beats; the caller checks in + out <= clip length). The fade curve stays Tracktion's
     default (linear). */
-void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades);
+void setFades (tracktion::WaveAudioClip& clip, const FadeBeats& fades, ChangeMode mode = ChangeMode::undoable);
+
+/** T-101: where the clip gain and the fades are stored, for gestures (LiveChanges.h). */
+[[nodiscard]] StoredValue clipGainValue (tracktion::WaveAudioClip& clip);
+[[nodiscard]] std::vector<StoredValue> fadeValues (tracktion::WaveAudioClip& clip);
 
 /** Audio clip fades as stored (unscaled, in beats at the clip-start tempo), taken before a tempo map change so
     restoreFadeBeats() can keep them the same length in beats afterwards (T-094). */

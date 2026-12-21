@@ -53,23 +53,30 @@ float masterPan (tracktion::Edit& edit)
     return fader != nullptr ? fader->getPan() : 0.0f;
 }
 
-void setMasterVolumeDb (tracktion::Edit& edit, float volumeDb)
+void setMasterVolumeDb (tracktion::Edit& edit, float volumeDb, ChangeMode mode)
 {
     auto& plugin = masterVolumePlugin (edit);
     const auto position = faderPositionFor (volumeDb);
     if (juce::exactlyEqual (plugin.volume.get(), position))
         return;
     // Written on the state (with undo) instead of through volParam, whose setParameter() writes without undo.
-    // T-077: setStoredValue keeps an automated parameter's explicit value.
-    audio::setStoredValue (*plugin.volParam, plugin.volume, position, &edit.getUndoManager());
+    // T-077: setStoredValue keeps an automated parameter's explicit value. T-101: live (gesture) writes are made
+    // outside the undo history.
+    audio::setStoredValue (*plugin.volParam, plugin.volume, position, undoManagerFor (edit, mode));
 }
 
-void setMasterPan (tracktion::Edit& edit, float pan)
+void setMasterPan (tracktion::Edit& edit, float pan, ChangeMode mode)
 {
     auto& plugins = edit.getMasterPluginList();
     if (findFader (plugins) == nullptr && juce::exactlyEqual (pan, 0.0f))
         return; // no fader = centre already
-    ensureFader (plugins).setPan (pan, &edit.getUndoManager());
+    ensureFader (plugins).setPan (pan, undoManagerFor (edit, mode));
+}
+
+StoredValue masterVolumeValue (tracktion::Edit& edit)
+{
+    auto& plugin = masterVolumePlugin (edit);
+    return StoredValue{plugin.state, tracktion::IDs::volume, plugin.volume.getDefault(), true};
 }
 
 schema::Master toSchemaMaster (tracktion::Edit& edit)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/LiveChanges.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -80,9 +81,18 @@ struct AutomatableDeviceParameter
     parameter does not exist.
     `undoFrom` (VST3 parameters only, T-044): the value the undo action restores instead of the current one, for a
     change the plugin's editor already made (a gesture that started at `undoFrom`); the action is recorded even
-    though the parameter already has `normalized`, unless `undoFrom` equals it too. */
+    though the parameter already has `normalized`, unless `undoFrom` equals it too.
+    `mode` ChangeMode::live (T-101 gestures) sets the value without recording anything (`undoFrom` is ignored); for
+    an automated parameter (T-077) it sets the explicit value (the command value), as undoable changes do. */
 bool setDeviceParameter (tracktion::Plugin& plugin, std::string_view parameterId, float normalized,
-                         std::optional<float> undoFrom = std::nullopt);
+                         std::optional<float> undoFrom = std::nullopt, ChangeMode mode = ChangeMode::undoable);
+
+/** T-101: notes the parameter's current value as the start of a gesture and returns the function that records the
+    gesture's undo step from it to the value the parameter has then (LiveChanges.h; for an automated parameter its
+    explicit value). Built-in parameters: their attached state value; VST3 parameters: a ParameterChangeAction
+    (skipped if the device is gone). Returns an empty
+    function if the parameter does not exist. */
+[[nodiscard]] GestureUndoRecorder parameterUndoRecorder (tracktion::Plugin& plugin, std::string_view parameterId);
 
 /** A reported parameter of a hosted (VST3) device: its id (as in device.listParameters) and the plugin's own
     parameter. */
@@ -99,8 +109,9 @@ struct HostedDeviceParameter
     takes the plain value itself (clipped to its range, snapped to a step if discrete), so the reported value is
     exactly the one given (T-046); a VST3 parameter takes the normalized value of normalizedForPlainValue. Returns
     false if the parameter does not exist or (VST3) cannot take this plain value. Precondition as for
-    normalizedForPlainValue. */
-bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue);
+    normalizedForPlainValue. `mode` as for setDeviceParameter. */
+bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue,
+                              ChangeMode mode = ChangeMode::undoable);
 
 /** Plain values of hosted (VST3) parameters, derived from their display texts. Exposed for unit tests. */
 namespace detail

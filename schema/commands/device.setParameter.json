@@ -1,6 +1,6 @@
 {
   "name": "device.setParameter",
-  "description": "Set one parameter of a device and return it. Give exactly one of `value` (plain value in the parameter's unit, e.g. -6 for -6 dB; the same meaning as DeviceParameter.value, only for parameters that report value, within minValue..maxValue) or `normalized` (0..1, the same meaning as DeviceParameter.normalized). A value out of range fails with invalid_params; so does a plain value the device cannot set exactly (its text parser gives a different value): then use normalized. The device may round the value to what it supports (e.g. a step of a discrete parameter or the precision of its display). Setting the current value changes nothing and adds no undo step. The value is saved with the project. Fails with device_not_found for an unknown deviceId and invalid_params for an unknown parameterId. Undoable (one step; several changes of one parameter inside one edit.batch are one change).",
+  "description": "Set one parameter of a device and return it. Give exactly one of `value` (plain value in the parameter's unit, e.g. -6 for -6 dB; the same meaning as DeviceParameter.value, only for parameters that report value, within minValue..maxValue) or `normalized` (0..1, the same meaning as DeviceParameter.normalized). A value out of range fails with invalid_params; so does a plain value the device cannot set exactly (its text parser gives a different value): then use normalized. The device may round the value to what it supports (e.g. a step of a discrete parameter or the precision of its display). Setting the current value changes nothing and adds no undo step. The value is saved with the project. Fails with device_not_found for an unknown deviceId and invalid_params for an unknown parameterId. Undoable (one step; several changes of one parameter inside one edit.batch are one change). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -24,6 +24,10 @@
         "description": "New value normalized to 0..1 (DeviceParameter.normalized; 0 = the parameter's lowest setting, 1 = its highest).",
         "type": "number",
         "examples": [0.5]
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a continuous control gesture such as a fader drag (see Gesture): the value applies at once, and the whole gesture is one undo step. Omit for an ordinary change."
       }
     },
     "required": ["deviceId", "parameterId"],

@@ -1,6 +1,6 @@
 {
   "name": "mixer.setVolume",
-  "description": "Set the fader level in dB of a track, or of the master with trackId \"master\", and return the track (result.track) or the master (result.master). Range -100 to +6 dB; -100 means -inf (fader fully down, silence). 0 dB leaves the level unchanged, -6 dB halves the amplitude. The fader comes after the track's (or master's) devices; the master volume applies to the sum of all tracks. Setting the current level changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step).",
+  "description": "Set the fader level in dB of a track, or of the master with trackId \"master\", and return the track (result.track) or the master (result.master). Range -100 to +6 dB; -100 means -inf (fader fully down, silence). 0 dB leaves the level unchanged, -6 dB halves the amplitude. The fader comes after the track's (or master's) devices; the master volume applies to the sum of all tracks. Setting the current level changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId. Undoable (one step). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -17,6 +17,10 @@
         "minimum": -100,
         "maximum": 6,
         "examples": [-6, 0, -100]
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a continuous control gesture such as a fader drag (see Gesture): the value applies at once, and the whole gesture is one undo step. Omit for an ordinary change."
       }
     },
     "required": ["trackId", "volumeDb"],

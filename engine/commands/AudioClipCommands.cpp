@@ -1,6 +1,7 @@
 #include "AudioClipCommands.h"
 
 #include "ClipCommandSupport.h"
+#include "GestureSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioClipEdits.h"
@@ -105,8 +106,15 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             if (!(params.gainDb >= model::minClipGainDb && params.gainDb <= model::maxClipGainDb))
                 throw invalidParam ("params.gainDb", "must be between -70 and 24 dB");
 
-            if (params.gainDb != model::clipGainDb (clip))
-                model::setClipGainDb (clip, params.gainDb);
+            // T-101: an optional `gesture` applies the gain live.
+            gesture_support::applyChange (
+                context, params.gesture, sc::ClipSetGain::name, "clip:" + params.clipId + ":gain",
+                [&] { return model::storedValuesUndoRecorder (clip.edit, {model::clipGainValue (clip)}); },
+                [&] (model::ChangeMode mode)
+                {
+                    if (params.gainDb != model::clipGainDb (clip))
+                        model::setClipGainDb (clip, params.gainDb, mode);
+                });
             return schema::ClipSetGainResult{model::toSchemaClip (clip)};
         });
 
@@ -133,8 +141,16 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
 
             const bool inChanged = params.fadeIn && *params.fadeIn != *reported.fadeIn;
             const bool outChanged = params.fadeOut && *params.fadeOut != *reported.fadeOut;
-            if (inChanged || outChanged)
-                model::setFades (clip, {inChanged ? fades.in : current.in, outChanged ? fades.out : current.out});
+            // T-101: an optional `gesture` applies the fades live (one gesture may move either fade).
+            gesture_support::applyChange (
+                context, params.gesture, sc::ClipSetFades::name, "clip:" + params.clipId + ":fades",
+                [&] { return model::storedValuesUndoRecorder (clip.edit, model::fadeValues (clip)); },
+                [&] (model::ChangeMode mode)
+                {
+                    if (inChanged || outChanged)
+                        model::setFades (
+                            clip, {inChanged ? fades.in : current.in, outChanged ? fades.out : current.out}, mode);
+                });
             return schema::ClipSetFadesResult{model::toSchemaClip (clip)};
         });
 
