@@ -37,16 +37,20 @@ KERNEL_BUFFER_ALLOWANCE = 16 * MIB  # loopback send + receive buffers (Linux aut
 class Engine:
     """A running `vibe-engine --headless --port 0`; the port is read from its VIBE_RPC_PORT line."""
 
-    def __init__(self, extra_args: list[str] | None = None) -> None:
-        self._home = tempfile.TemporaryDirectory(prefix="vibe-rpc-")
-        self.home = self._home.name
+    def __init__(self, extra_args: list[str] | None = None, home: str | None = None) -> None:
+        # T-086: `home` reuses a HOME folder that the caller owns (an engine restarted after a kill); otherwise a
+        # fresh temporary one is created and removed by stop().
+        self._home = tempfile.TemporaryDirectory(prefix="vibe-rpc-") if home is None else None
+        self.home = home if home is not None else self._home.name  # type: ignore[union-attr]
         env = dict(os.environ)
-        env["HOME"] = self._home.name
-        env["XDG_CONFIG_HOME"] = os.path.join(self._home.name, ".config")
-        env["APPDATA"] = os.path.join(self._home.name, "AppData")
+        env["HOME"] = self.home
+        env["XDG_CONFIG_HOME"] = os.path.join(self.home, ".config")
+        env["APPDATA"] = os.path.join(self.home, "AppData")
+        # T-086: recovery copies go to the local app data folder on Windows.
+        env["LOCALAPPDATA"] = os.path.join(self.home, "AppData", "Local")
         # T-018: the engine's temp files also stay in this per-process folder.
         for name in ("TMPDIR", "TMP", "TEMP"):
-            env[name] = self._home.name
+            env[name] = self.home
         env.pop("DISPLAY", None)
         self.proc = subprocess.Popen(
             [ENGINE_EXE, "--headless", "--port", "0", *(extra_args or [])],
@@ -113,7 +117,8 @@ class Engine:
         self._pump.join(timeout=KILL_TIMEOUT_S)
         if self.proc.stdout is not None and not self._pump.is_alive():
             self.proc.stdout.close()
-        self._home.cleanup()
+        if self._home is not None:
+            self._home.cleanup()
 
 
 def non_loopback_ipv4_addresses() -> list[str]:

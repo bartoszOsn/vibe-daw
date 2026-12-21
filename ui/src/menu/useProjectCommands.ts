@@ -47,8 +47,18 @@ export function commandForKey(event: KeyboardEvent): ProjectCommand | null {
   return null;
 }
 
+/** Outcome of the unsaved-changes check before the open project is replaced (New, Open, recovery). */
+export interface ReplaceDecision {
+  /** False: the user cancelled (or saving failed); keep the open project. */
+  proceed: boolean;
+  /** True if the user chose to discard unsaved changes (e.g. recovery.restore's discardCurrent). */
+  discardCurrent: boolean;
+}
+
 export interface ProjectCommands {
   run(command: ProjectCommand): void;
+  /** The check New and Open run first: if the open project has unsaved changes, asks Save / Discard / Cancel. */
+  confirmReplace(): Promise<ReplaceDecision>;
   /** What undo/redo would do now (for the Edit menu labels); null if it could not be read. */
   history(): Promise<EditGetHistoryResult | null>;
 }
@@ -116,16 +126,19 @@ export function useProjectCommands({
       }
     };
 
-    /** Before New/Open: asks what to do with unsaved changes. True if the project may be replaced. */
-    const mayReplace = async (): Promise<boolean> => {
+    /** Before New/Open/recovery: asks what to do with unsaved changes. */
+    const confirmReplace = async (): Promise<ReplaceDecision> => {
       // Ask the engine, not the cached state: an agent's change may not have arrived as project.changed yet.
       const current = await currentProject();
-      if (current === null || !current.dirty) return true;
+      if (current === null || !current.dirty) return { proceed: true, discardCurrent: false };
       const choice = await latest.current.confirmUnsaved(current.name ?? UNTITLED_PROJECT);
-      if (choice === "cancel") return false;
-      if (choice === "discard") return true;
-      return save();
+      if (choice === "cancel") return { proceed: false, discardCurrent: false };
+      if (choice === "discard") return { proceed: true, discardCurrent: true };
+      return { proceed: await save(), discardCurrent: false };
     };
+
+    /** True if the project may be replaced. */
+    const mayReplace = async (): Promise<boolean> => (await confirmReplace()).proceed;
 
     const runAsync = async (command: ProjectCommand): Promise<void> => {
       const { client: engine } = latest.current;
@@ -164,6 +177,7 @@ export function useProjectCommands({
         if (engine.connectionStatus !== "open" || (needsProject && !editable)) return;
         void runAsync(command);
       },
+      confirmReplace,
       history: async () => {
         try {
           return await latest.current.client.call("edit.getHistory", {});

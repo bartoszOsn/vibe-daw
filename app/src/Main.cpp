@@ -386,6 +386,12 @@ private:
             return fail ("cannot create the initial project: " + juce::String (created.toJson().dump()));
         }
 
+        // T-086: autosave unsaved work for crash recovery (recovery.list / recovery.restore).
+        // Recovery/ goes to the local (not roaming) app data folder on Windows (defaultRecoveryParent).
+        const auto prefsFolder = host->engine().getPropertyStorage().getAppPrefsFolder();
+        dispatcher->enableAutosave (prefsFolder,
+                                    recovery::defaultRecoveryParent (prefsFolder, scratchDirectory != juce::File()));
+
         const auto requestedPort = options.port.value_or (options.smokeTest ? 0 : rpc::defaultRpcPort);
         server = std::make_unique<rpc::RpcServer> (*dispatcher, rpc::RpcServerOptions{requestedPort});
         auto error = server->start();

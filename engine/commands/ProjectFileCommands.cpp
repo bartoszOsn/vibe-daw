@@ -77,6 +77,9 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
             // T-034: dirty is false until the next change (T-101: unless live gestures are open).
             project.savePoint().markSaved (context.gestures().size() > 0);
 
+            // T-086: the file just written is the base of later recovery copies (dead sessions' entries stay).
+            context.autosave().projectSaved (folder);
+
             // T-079: record which version the project file holds (versions/head.json). The project file is saved
             // already, so a failure here is no save failure; head.json stays invalidated (projectFileSaving), so
             // a reopened project counts as unversioned and the next switch keeps its state.
@@ -96,6 +99,7 @@ void registerProjectFileCommands (CommandDispatcher& dispatcher)
                 fail (*problem); // the open project (if any) is left untouched
 
             auto& openedProject = *std::get<std::unique_ptr<model::Project>> (opened);
+            context.autosave().projectFileRead (folder);   // T-086: the base of later recovery copies
             versioning::projectFileOpened (openedProject); // T-079
             context.setProject (std::move (std::get<std::unique_ptr<model::Project>> (opened)));
             return schema::ProjectOpenResult{context.requireProject().snapshot()};

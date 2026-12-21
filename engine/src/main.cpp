@@ -9,6 +9,7 @@
 //               even if the parent is killed (used by the MCP server's --spawn-engine)
 //   --settings-dir PATH  (with --headless) folder for the engine settings (e.g. the plugin catalogue, T-039)
 //               instead of the platform default (~/.config/VibeDAW on Linux); created if missing
+//               The same folder holds the autosave settings and recovery entries (T-086).
 //   --version   print version information
 //   --plugin-scan-worker FORMAT FILE OUTPUT  internal: scan one plugin file in this (child) process and write
 //               the result to OUTPUT (vibe::plugins::scanFileInChildProcess starts the engine like this, T-039)
@@ -143,6 +144,12 @@ int runHeadless (int port, bool exitOnStdinEof, const juce::File& settingsDirect
             std::cerr << "vibe-engine: cannot create the initial project: " << created.toJson().dump() << std::endl;
             return 1;
         }
+
+        // T-086: autosave unsaved work into the settings folder / project folder; recovery.list offers it after a
+        // crash.
+        const auto prefsFolder = host.engine().getPropertyStorage().getAppPrefsFolder();
+        dispatcher.enableAutosave (
+            prefsFolder, vibe::recovery::defaultRecoveryParent (prefsFolder, settingsDirectory != juce::File{}));
 
         vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{port});
 

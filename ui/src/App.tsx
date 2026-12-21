@@ -15,6 +15,8 @@ import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
 import { nativeAudioFilePicker, nativeProjectFilePicker } from "./files/filePicker";
 import { usePathInputPicker } from "./files/PathInputDialog";
+import { useRecoveryPrompt } from "./files/RecoveryDialog";
+import { isReadOnlyEngineUrl } from "./files/recoveryText";
 import { useUnsavedChangesDialog } from "./files/UnsavedChangesDialog";
 import { Splitter } from "./layout/Splitter";
 import { clamp, layoutCssVariables, layoutLimits, useLayoutState } from "./layout/layoutState";
@@ -137,6 +139,17 @@ export function App({ engineUrl }: { engineUrl: string }) {
     onError: setCommandError,
   });
 
+  // Unsaved work of an engine that stopped before it was saved (T-086): offered once after connecting.
+  // Restore asks Save / Don't save / Cancel first, like New and Open; not offered on a read-only connection.
+  const [readOnlyConnection] = useState(() => isReadOnlyEngineUrl(engineUrl));
+  const recoveryDialog = useRecoveryPrompt({
+    client,
+    status,
+    readOnly: readOnlyConnection,
+    confirmReplace: projectCommands.confirmReplace,
+    onError: showCommandError,
+  });
+
   // Incremented when a clip is opened with the keyboard, so the piano roll takes the focus (T-031).
   const [pianoRollFocusRequest, setPianoRollFocusRequest] = useState(0);
   // The last request the note editor acted on: each request focuses it once, not every later mount.
@@ -158,7 +171,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
   useEffect(
     () =>
       client.onNotification("project.changed", ({ cause }) => {
-        if (cause === "project.new" || cause === "project.open") {
+        if (cause === "project.new" || cause === "project.open" || cause === "recovery.restore") {
           setOpenClipId(null);
           setDevicesChannelId(null);
         }
@@ -429,6 +442,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
 
       {pathInput.dialog}
       {unsavedChanges.dialog}
+      {recoveryDialog}
 
       <footer className="statusbar">
         {message !== null ? (

@@ -52,6 +52,8 @@ target_sources(vibe-tests PRIVATE unit/AudioPeaksTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MixerCommandsTests.cpp)
 # T-079: project versions.
 target_sources(vibe-tests PRIVATE unit/VersionCommandsTests.cpp)
+# T-086: autosave and crash recovery
+target_sources(vibe-tests PRIVATE unit/AutosaveTests.cpp)
 # T-080: A/B comparison of versions.
 target_sources(vibe-tests PRIVATE unit/VersionABTests.cpp)
 # T-081: version diff.
@@ -153,6 +155,19 @@ add_test(NAME "T-050 meters RPC integration (AC1 AC2)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_meters.py"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-050 meters RPC integration (AC1 AC2)" PROPERTIES TIMEOUT 120)
+
+# T-086 AC1: SIGKILL the engine after the last edit, restart it with the same settings folder: recovery.list offers the
+# work and recovery.restore brings back project.get. One case follows the AC wording (default 2 min interval, kill
+# 2 min + 5 s after the last edit, ~2.5 min), one uses a 1 s interval set through settings.set.
+# LABELS slow: `ctest -LE slow` leaves it out of quick local runs; CI and the full suite run it.
+add_test(NAME "T-086 AC1 crash recovery after SIGKILL (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recovery.py"
+                 $<TARGET_FILE:vibe-engine> -k test_ac1)
+set_tests_properties("T-086 AC1 crash recovery after SIGKILL (RPC integration)" PROPERTIES TIMEOUT 420 LABELS slow)
+add_test(NAME "T-086 recovery.restore keeps unsaved changes (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recovery.py"
+                 $<TARGET_FILE:vibe-engine> -k test_restore)
+set_tests_properties("T-086 recovery.restore keeps unsaved changes (RPC integration)" PROPERTIES TIMEOUT 120)
 
 # T-024 AC1: read-only connections against a real `vibe-engine --headless --port 0`, iterating schema/commands.
 add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"

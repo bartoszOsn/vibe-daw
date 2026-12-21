@@ -122,7 +122,8 @@ snake_case; for the verb `list` the noun gets a plural `s` (unless it already en
 The server refuses to start if two commands map to the same tool name (also checked by the tests).
 
 Exceptions (T-066), because the generated names read badly: `analysis.analyze` is `analyze_audio` (not
-`analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`).
+`analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`); likewise
+`export.audio` is `export_audio` (T-083) and `recovery.list` is `list_recoveries` (T-086).
 
 - Description = command `description`; input schema = the command's params JSON Schema (with `$ref`s
   resolved); output schema = the result schema when it is an object. Queries (`mutates: false`) carry

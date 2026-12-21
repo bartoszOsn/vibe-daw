@@ -109,27 +109,18 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // Opening or closing a plugin editor window changes none of these (ADR-021, T-044); neither does writing a
     // spectrogram into the engine-owned temp folder (analysis.analyze, T-063); nor does auditioning a plugin in a
     // temporary edit (analysis.audition, T-065).
-    const std::set<std::string> queries{"analysis.analyze",
-                                        "analysis.audition",
-                                        "app.getMcpInfo",
-                                        "clip.getPeaks",
-                                        "device.getParameter",
-                                        "device.listParameters",
-                                        "device.listPresets",
-                                        "edit.getHistory",
-                                        "mixer.getMeters",
-                                        "notes.list",
-                                        "plugins.list",
-                                        "project.get",
-                                        "sampler.getSounds",
-                                        "track.list",
-                                        "transport.get",
-                                        "device.openEditor",
-                                        "device.closeEditor",
-                                        "automation.get",
-                                        "automation.listTargets",
-                                        "version.list",
-                                        "version.diff"};
+    const std::set<std::string> queries{"analysis.analyze",       "analysis.audition",
+                                        "app.getMcpInfo",         "clip.getPeaks",
+                                        "device.getParameter",    "device.listParameters",
+                                        "device.listPresets",     "edit.getHistory",
+                                        "mixer.getMeters",        "notes.list",
+                                        "plugins.list",           "project.get",
+                                        "sampler.getSounds",      "track.list",
+                                        "transport.get",          "device.openEditor",
+                                        "device.closeEditor",     "automation.get",
+                                        "automation.listTargets", "version.list",
+                                        "version.diff",           "settings.get",
+                                        "recovery.list"}; // T-086
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

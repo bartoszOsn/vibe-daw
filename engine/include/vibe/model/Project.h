@@ -109,6 +109,9 @@ public:
         audio files (T-021, ADR in DECISIONS.md). */
     [[nodiscard]] juce::File audioRoot() const;
 
+    /** T-086: this project's private staging folder (audioRoot() while it has no folder; may not exist yet). */
+    [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder.path; }
+
 private:
     /** Deletes the staging folder (if it was created) when the Project is destroyed, after the Edit. */
     struct StagingFolder final

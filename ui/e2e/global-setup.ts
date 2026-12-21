@@ -13,7 +13,7 @@ import { preview } from "vite";
 const uiDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(uiDir, "..");
 
-function engineBinary(): string {
+export function engineBinary(): string {
   const fromEnv = process.env["VIBE_ENGINE_BIN"];
   const bin = resolve(repoRoot, fromEnv ?? "build/linux-debug/bin/vibe-engine");
   if (!existsSync(bin)) {
@@ -51,7 +51,7 @@ function fakeMcpServerEntry(home: string): string {
   return entry;
 }
 
-function startEngine(bin: string, env: NodeJS.ProcessEnv): Promise<{ engine: ChildProcess; port: number }> {
+export function startEngine(bin: string, env: NodeJS.ProcessEnv): Promise<{ engine: ChildProcess; port: number }> {
   return new Promise((resolvePort, reject) => {
     const engine = spawn(bin, ["--headless", "--port", "0"], { stdio: ["ignore", "pipe", "inherit"], env });
     const timer = setTimeout(() => {
@@ -78,7 +78,7 @@ function startEngine(bin: string, env: NodeJS.ProcessEnv): Promise<{ engine: Chi
   });
 }
 
-function stopEngine(engine: ChildProcess): Promise<void> {
+export function stopEngine(engine: ChildProcess): Promise<void> {
   if (engine.exitCode !== null || engine.signalCode !== null) return Promise.resolve();
   return new Promise((done) => {
     const force = setTimeout(() => engine.kill("SIGKILL"), 10_000);

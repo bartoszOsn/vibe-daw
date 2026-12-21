@@ -12,12 +12,15 @@
 #include "PluginCommands.h"
 #include "PluginEditorCommands.h"
 #include "ProjectFileCommands.h"
+#include "RecoveryCommands.h"
 #include "RenderCommands.h"
 #include "SamplerCommands.h"
 #include "SendCommands.h"
 #include "TrackCommands.h"
 #include "TransportCommands.h"
 #include "VersionCommands.h"
+
+#include <utility>
 
 namespace vibe::commands
 {
@@ -131,6 +134,7 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
     // Destroy the old Edit before the new one takes its place.
     openProject.reset();
     openProject = std::move (newProject);
+    ++generation;                   // T-086
     parameterGestureStarts.clear(); // device ids belong to the old project
 }
 
@@ -174,6 +178,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerAnalysisCommands (*this);     // T-063
     registerAutomationCommands (*this);   // T-077
     registerVersionCommands (*this);      // T-079
+    registerRecoveryCommands (*this);     // T-086
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (
@@ -186,6 +191,10 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
 CommandDispatcher::~CommandDispatcher()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
+    autosaveTimer.reset();
+    // T-086: a clean shutdown leaves the last state recoverable (the project is destroyed with commandContext).
+    if (!commandRunning)
+        commandContext.autosave().shutdown (commandContext.project(), commandContext.projectGeneration());
 }
 
 bool CommandDispatcher::addHandler (CommandSpec spec, Handler handler)
@@ -298,9 +307,63 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
     jassert (fingerprintAfterLastCommand.project != commandContext.project() ||
              undoFingerprint().unchangedSince (fingerprintAfterLastCommand));
 
-    auto result = runInTransaction (entry, params);
+    struct RunningFlag
+    {
+        bool& flag;
+        const bool previous = std::exchange (flag, true);
+        ~RunningFlag() { flag = previous; }
+    };
+    auto result = [&]
+    {
+        const RunningFlag running{commandRunning};
+        return runInTransaction (entry, params);
+    }();
     fingerprintAfterLastCommand = undoFingerprint();
+
+    // T-086: autosave counts changes (and drops its recovery copy at once when the project is saved).
+    if (result.ok() && entry.spec.mutates)
+        commandContext.autosave().noteCommand (commandContext.project(), commandContext.projectGeneration(),
+                                               std::chrono::steady_clock::now());
     return result;
+}
+
+namespace
+{
+class AutosaveTimer final : public juce::Timer
+{
+public:
+    explicit AutosaveTimer (CommandDispatcher& owner)
+        : dispatcher (owner)
+    {
+    }
+
+    void timerCallback() override { dispatcher.runAutosave(); }
+
+private:
+    CommandDispatcher& dispatcher;
+};
+} // namespace
+
+void CommandDispatcher::enableAutosave (const juce::File& stateFolder, const juce::File& recoveryParent)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    commandContext.autosave().enable (stateFolder, recoveryParent);
+    if (autosaveTimer == nullptr)
+        autosaveTimer = std::make_unique<AutosaveTimer> (*this);
+    autosaveTimer->startTimer (1000);
+}
+
+recovery::AutosaveOutcome CommandDispatcher::runAutosave (std::chrono::steady_clock::time_point now)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (commandRunning)
+        return recovery::AutosaveOutcome::idle;
+    const auto outcome = commandContext.autosave().tick (commandContext.project(), commandContext.projectGeneration(),
+                                                         commandContext.gestures().size() > 0, now);
+    // The snapshot (flushedEditXml) reverts its own transaction; keep the between-commands check exact anyway.
+    if (outcome == recovery::AutosaveOutcome::written)
+        fingerprintAfterLastCommand = undoFingerprint();
+    return outcome;
 }
 
 std::vector<std::string> CommandDispatcher::closeGesturesOf (GestureOwner owner)

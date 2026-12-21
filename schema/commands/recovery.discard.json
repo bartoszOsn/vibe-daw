@@ -1,0 +1,29 @@
+{
+  "name": "recovery.discard",
+  "description": "Delete recovered work (an entry of recovery.list) for good; the project file is not touched. Not undoable. Fails with not_found (data.id) for an unknown id.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "description": "Recovery id from recovery.list.",
+        "type": "string"
+      }
+    },
+    "required": ["id"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "discardedId": {
+        "description": "Id of the deleted entry.",
+        "type": "string"
+      }
+    },
+    "required": ["discardedId"],
+    "additionalProperties": false
+  }
+}

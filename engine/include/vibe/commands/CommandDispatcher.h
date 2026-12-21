@@ -9,6 +9,7 @@
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Project.h"
 #include "vibe/plugins/PluginScanner.h"
+#include "vibe/recovery/Autosave.h"
 #include "vibe/schema/Commands.h"
 
 #include <chrono>
@@ -42,6 +43,12 @@ public:
 
     /** Replaces (and destroys) the open project. */
     void setProject (std::unique_ptr<model::Project> newProject);
+
+    /** T-086: counts project replacements (setProject), so autosave can tell a new project from the old one. */
+    [[nodiscard]] std::uint64_t projectGeneration() const noexcept { return generation; }
+
+    /** T-086: autosave settings and recovery files (vibe/recovery/Autosave.h). */
+    [[nodiscard]] recovery::AutosaveManager& autosave() noexcept { return autosaveManager; }
 
     /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
     [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
@@ -96,6 +103,8 @@ private:
     std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
     GestureRegistry openGestures;
     GestureOwner currentCaller = 0;
+    std::uint64_t generation = 0;
+    recovery::AutosaveManager autosaveManager;
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */
@@ -201,6 +210,20 @@ public:
         project.changed each). Call between commands only (not from inside a running command).
     */
     std::vector<std::string> closeGesturesOf (GestureOwner owner);
+
+    /**
+        T-086: turns on autosave with the engine's state folder `stateFolder` (settings file and recovery entries,
+        recovery::AutosaveManager::enable) and starts a 1 s message-thread timer that calls runAutosave(). Without it
+        nothing is autosaved (tests, tools). vibe-engine --headless and the desktop app call it with the engine's
+        settings folder. `recoveryParent`: the folder of Recovery/ (recovery::defaultRecoveryParent; `stateFolder` if
+        not given). Destroying the dispatcher writes a final copy of unsaved changes (AutosaveManager::shutdown).
+    */
+    void enableAutosave (const juce::File& stateFolder, const juce::File& recoveryParent = {});
+
+    /** T-086: one autosave tick (recovery::AutosaveManager::tick) for the open project; skipped (idle) while a
+        command runs (e.g. inside an offline render's nested dispatch loop). The timer calls it; tests may too. */
+    recovery::AutosaveOutcome
+    runAutosave (std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     std::vector<std::string> closeIdleGestures (std::chrono::steady_clock::time_point now,
                                                 std::chrono::milliseconds idle = gestureIdleTimeout);
 
@@ -240,5 +263,7 @@ private:
     CommandContext commandContext;
     std::map<std::string, Entry, std::less<>> handlers;
     UndoFingerprint fingerprintAfterLastCommand;
+    bool commandRunning = false;                // T-086: no autosave inside a command
+    std::unique_ptr<juce::Timer> autosaveTimer; // T-086
 };
 } // namespace vibe::commands

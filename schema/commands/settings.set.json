@@ -1,0 +1,38 @@
+{
+  "name": "settings.set",
+  "description": "Change engine settings (kept across engine restarts) and return all of them. Only the given fields change. autosave.enabled turns autosave of unsaved work (crash recovery) on or off; autosave.intervalSeconds (1 to 3600, default 120) is the longest time an unsaved change waits before it is autosaved; autosave.afterCommands (0 to 10000, default 25, 0 = off) also autosaves after that many changing commands. Autosave never writes the project file itself. Not undoable; works without an open project. Fails with invalid_params for values out of range and with io_error if the settings cannot be stored (nothing changes then).",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "autosave": {
+        "title": "AutosaveSettingsUpdate",
+        "description": "Autosave fields to change; absent fields keep their value.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "description": "Turn autosave on (true) or off (false).",
+            "type": "boolean"
+          },
+          "intervalSeconds": {
+            "description": "Longest time in seconds an unsaved change waits before it is autosaved.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "afterCommands": {
+            "description": "Also autosave after this many changing commands; 0 = only by time.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": { "$ref": "../types/EngineSettings.json" }
+}
