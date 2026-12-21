@@ -886,15 +886,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: The image is ≤ 1 MB for the default size (Vitest)
 
 ### T-067: MCP integration scenario for M3
-- Status: in_progress
+- Status: done
 - Depends: T-066, T-064
 - Attempts: 0/3
 - Milestone: M3
 - Description: Vitest scripted MCP session on a prepared project (bass-heavy track, quiet hi-hat track, clipping master) analysing each track, a set of tracks and the master, and auditioning a built-in synth preset.
 - Acceptance:
-  - [ ] AC1: The bass track's result has the bass band dominant, the hi-hat track's the presence/air bands (Vitest)
-  - [ ] AC2: The master result reports clipping and the description mentions it (Vitest)
-  - [ ] AC3: Every analysis tool response arrives within 15 s (Vitest timing)
+  - [x] AC1: The bass track's result has the bass band dominant, the hi-hat track's the presence/air bands (Vitest)
+  - [x] AC2: The master result reports clipping and the description mentions it (Vitest)
+  - [x] AC3: Every analysis tool response arrives within 15 s (Vitest timing)
 
 ### T-068: Real-AI scenario M3
 - Status: todo
