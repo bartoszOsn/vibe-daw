@@ -1137,7 +1137,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Checker fails on a project without the 'after' version (unit test of the checker)
 
 ### T-092: LAME (libmp3lame) build as a separate shared library
-- Status: todo
+- Status: in_progress
 - Depends: T-003
 - Attempts: 0/3
 - Milestone: M4
