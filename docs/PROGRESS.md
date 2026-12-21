@@ -7,7 +7,7 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 <!-- current-state:start -->
 - Updated: 2026-12-20
 - Phase: M0 done (16/16). M4 started (T-077 done). M3 started (T-060, T-061, T-059, T-062, T-063, T-064, T-065, T-066, T-067 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-079 (fix round 1, re-review)
+- In progress: T-079 (fix round 1, re-review), T-068
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).

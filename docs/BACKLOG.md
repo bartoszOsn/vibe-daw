@@ -897,7 +897,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Every analysis tool response arrives within 15 s (Vitest timing)
 
 ### T-068: Real-AI scenario M3
-- Status: todo
+- Status: in_progress
 - Depends: T-067, T-037
 - Attempts: 0/3
 - Milestone: M3
