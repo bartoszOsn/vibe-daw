@@ -919,7 +919,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ## M4 — Recording, automation, versioning, export
 
 ### T-069: Test audio and MIDI input devices
-- Status: todo
+- Status: in_progress
 - Depends: T-016
 - Attempts: 0/3
 - Milestone: M4
@@ -1062,7 +1062,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Diff of a version with itself is empty with summary "No changes" (Catch2)
 
 ### T-082: Versioning UI
-- Status: todo
+- Status: in_progress
 - Depends: T-080, T-081, T-026, T-032
 - Attempts: 0/3
 - Milestone: M4
