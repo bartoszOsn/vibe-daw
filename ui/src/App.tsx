@@ -32,6 +32,8 @@ import { MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
 import { useTransportStore } from "./transport/transportStore";
+import { useVersions } from "./versions/useVersions";
+import { VersionsPanel } from "./versions/VersionsPanel";
 
 const { browserWidth: browserLimits, detailHeight: detailLimits } = layoutLimits;
 /** Track list while no project is loaded; one constant so memoised consumers keep their props. */
@@ -110,6 +112,9 @@ export function App({ engineUrl }: { engineUrl: string }) {
   // Track header mixer controls and level meters (T-055).
   const meters = useMeterStore(client);
   const mixer = useMixer({ client, meters, canEdit, onError: showCommandError });
+
+  // Versions (T-082): one list and in-flight flag for the Versions panel and the transport bar's A/B button.
+  const versions = useVersions(client, project?.path, showCommandError);
 
   // "Import audio…" (T-033) and File > Open / Save As (T-034): the desktop app's native dialogs when the
   // bridge (window.vibeNative, T-035) is there, otherwise a path field. The hook always runs so the hook
@@ -269,6 +274,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
           store={transport.store}
           refresh={transport.refresh}
           onError={showCommandError}
+          versions={versions}
         />
         <div className="topbar-spacer" />
         <ConnectAiButton client={client} status={status} engineUrl={engineUrl} />
@@ -398,6 +404,9 @@ export function App({ engineUrl }: { engineUrl: string }) {
                   onAddReturn={addReturn}
                   onShowDevices={showDevices}
                 />
+              }
+              versions={
+                <VersionsPanel client={client} project={project} canEdit={canEdit} state={versions} />
               }
             >
               {devicesChannelId !== null ? (

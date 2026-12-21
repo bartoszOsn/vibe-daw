@@ -15,6 +15,8 @@ import {
   tempoLimits,
 } from "../transport/transportFormat";
 import { type TransportStore, useTransportValue } from "../transport/transportStore";
+import type { VersionsState } from "../versions/useVersions";
+import { abButtonText } from "../versions/versionModel";
 
 /** Transport commands the bar sends; each returns the new TransportState. */
 type TransportCommand =
@@ -161,6 +163,7 @@ export function Transport({
   store,
   refresh,
   onError,
+  versions,
 }: {
   client: EngineClient;
   project: Project | null;
@@ -168,6 +171,8 @@ export function Transport({
   /** Polls the transport state at once (after a command changed it). */
   refresh: () => void;
   onError: (message: string) => void;
+  /** Version list (for the A/B button's names) and the in-flight flag shared with the Versions panel. */
+  versions: VersionsState;
 }) {
   const playing = useTransportValue(store, (state) => state?.playing ?? false);
   const enabled = project !== null;
@@ -230,6 +235,19 @@ export function Transport({
       if (loopRequested.current === next) loopRequested.current = null;
     });
   }, [run]);
+
+  // A/B button (T-082): switches between the two versions picked in the Versions panel (version.setAB) and shows
+  // the active slot from the project snapshot (project.ab, updated by project.changed after every toggle, also an
+  // agent's). Not sent while another version command (a toggle, or a switch in the Versions panel) runs.
+  const ab = project?.ab;
+  const { run: runVersionCommand, busy: versionBusy, list: versionList } = versions;
+  const toggleAB = useCallback((): void => {
+    void runVersionCommand("switch A/B", () => client.call("version.toggleAB", {})).then((result) => {
+      if (result !== null) store.set(result.transport);
+      refresh(); // also after a failure, like the bar's other commands
+    });
+  }, [client, store, refresh, runVersionCommand]);
+  const abText = abButtonText(ab, versionList?.versions ?? []);
 
   // Space toggles playback anywhere except while typing, in a menu or on a focused menu button (where it
   // opens the menu). Handled on keydown and its default prevented on keyup too, so a focused button is not
@@ -333,6 +351,23 @@ export function Transport({
         </svg>
       </button>
       <PositionDisplay store={store} signature={signature} />
+      <button
+        type="button"
+        className="transport-ab"
+        aria-label={abText.label}
+        title={abText.title}
+        data-testid="ab-toggle"
+        data-active-slot={ab?.active ?? ""}
+        disabled={!enabled || ab === undefined || versionBusy}
+        onClick={toggleAB}
+      >
+        <span className="transport-ab-slot" data-active={ab?.active === "a"}>
+          A
+        </span>
+        <span className="transport-ab-slot" data-active={ab?.active === "b"}>
+          B
+        </span>
+      </button>
     </div>
   );
 }

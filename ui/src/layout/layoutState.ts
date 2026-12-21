@@ -2,8 +2,8 @@
 // UI state, not project state, so it does not go through the engine; it is kept in localStorage.
 import { useCallback, useEffect, useState } from "react";
 
-/** What the bottom panel shows (T-056): the detail view (clip / devices) or the mixer. */
-export type BottomView = "detail" | "mixer";
+/** What the bottom panel shows (T-056): the detail view (clip / devices), the mixer or the versions (T-082). */
+export type BottomView = "detail" | "mixer" | "versions";
 
 export interface LayoutState {
   /** Width of the browser sidebar in CSS px (when expanded). */
@@ -73,7 +73,7 @@ export function parseLayout(json: string | null): LayoutState {
     detailCollapsed:
       typeof stored.detailCollapsed === "boolean" ? stored.detailCollapsed : defaultLayout.detailCollapsed,
     bottomView:
-      stored.bottomView === "detail" || stored.bottomView === "mixer"
+      stored.bottomView === "detail" || stored.bottomView === "mixer" || stored.bottomView === "versions"
         ? stored.bottomView
         : defaultLayout.bottomView,
   };

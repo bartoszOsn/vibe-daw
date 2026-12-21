@@ -1062,15 +1062,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Diff of a version with itself is empty with summary "No changes" (Catch2)
 
 ### T-082: Versioning UI
-- Status: in_progress
+- Status: done
 - Depends: T-080, T-081, T-026, T-032
 - Attempts: 0/3
 - Milestone: M4
 - Description: Versions panel for non-AI users: save version (name, note), list with timestamps, switch, pick A and B and an A/B toggle button in the transport bar, diff summary view between two versions.
 - Acceptance:
-  - [ ] AC1: Saving and switching versions through the panel produce the expected `version.list` and `project.get` (Playwright)
-  - [ ] AC2: The A/B button toggles the active slot and shows which one is active (Playwright)
-  - [ ] AC3: Diff view shows the `version.diff` summary text (Playwright + screenshot)
+  - [x] AC1: Saving and switching versions through the panel produce the expected `version.list` and `project.get` (Playwright)
+  - [x] AC2: The A/B button toggles the active slot and shows which one is active (Playwright)
+  - [x] AC3: Diff view shows the `version.diff` summary text (Playwright + screenshot)
 
 ### T-083: WAV export
 - Status: done

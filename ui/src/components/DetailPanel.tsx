@@ -1,6 +1,7 @@
 // Bottom panel (Ableton's detail view): hosts the piano roll of the open clip (T-030) or a device chain
-// (T-056), and the mixer (T-056, like the mixer in Live 12's Arrangement View). Two tabs in the header
-// switch between "Detail" and "Mixer" (Ctrl+Alt+M toggles, see App); which one is shown is view state.
+// (T-056), the mixer (T-056, like the mixer in Live 12's Arrangement View) and the versions (T-082). Tabs in
+// the header switch between "Detail", "Mixer" and "Versions" (Ctrl+Alt+M toggles the mixer, see App); which
+// one is shown is view state.
 // Shows a hint while nothing is open in the detail tab.
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { BottomView } from "../layout/layoutState";
@@ -12,7 +13,14 @@ const BODY_ID = "detail-panel-body";
 const TABS: readonly { view: BottomView; label: string }[] = [
   { view: "detail", label: "Detail" },
   { view: "mixer", label: "Mixer" },
+  { view: "versions", label: "Versions" },
 ];
+
+const TAB_TITLES: Record<BottomView, string> = {
+  detail: "Clip and devices",
+  mixer: "Mixer (Ctrl+Alt+M)",
+  versions: "Saved versions, A/B comparison and differences",
+};
 
 export function DetailPanel({
   collapsed,
@@ -21,6 +29,7 @@ export function DetailPanel({
   onToggle,
   onViewChange,
   mixer,
+  versions,
   children,
 }: {
   collapsed: boolean;
@@ -33,6 +42,8 @@ export function DetailPanel({
   onViewChange: (view: BottomView) => void;
   /** Content of the mixer tab. */
   mixer: ReactNode;
+  /** Content of the versions tab. */
+  versions: ReactNode;
   /** View of the open clip or device chain; the hint is shown without one. */
   children?: ReactNode;
 }) {
@@ -82,7 +93,7 @@ export function DetailPanel({
               aria-controls={collapsed ? undefined : BODY_ID}
               tabIndex={view === tab.view ? 0 : -1}
               aria-keyshortcuts={tab.view === "mixer" ? "Control+Alt+M" : undefined}
-              title={tab.view === "mixer" ? "Mixer (Ctrl+Alt+M)" : "Clip and devices"}
+              title={TAB_TITLES[tab.view]}
               data-testid={`bottom-tab-${tab.view}`}
               onClick={() => onViewChange(tab.view)}
               onKeyDown={onTabKeyDown}
@@ -102,6 +113,10 @@ export function DetailPanel({
       {collapsed ? null : view === "mixer" ? (
         <div id={BODY_ID} role="tabpanel" aria-label="Mixer" className="panel-body detail-body-mixer">
           {mixer}
+        </div>
+      ) : view === "versions" ? (
+        <div id={BODY_ID} role="tabpanel" aria-label="Versions" className="panel-body detail-body-versions">
+          {versions}
         </div>
       ) : hasContent ? (
         <div

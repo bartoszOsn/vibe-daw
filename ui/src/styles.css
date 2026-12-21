@@ -1920,3 +1920,225 @@ button:disabled {
   padding: 0 var(--space-2);
   line-height: 1;
 }
+
+/* T-082: A/B button in the transport bar and the Versions tab of the bottom panel */
+.transport-ab {
+  display: flex;
+  gap: 1px;
+  height: 24px;
+  padding: 0;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+}
+
+.transport-ab-slot {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  color: var(--color-text-dim);
+}
+
+.transport-ab-slot[data-active="true"] {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+
+.detail-body-versions {
+  background: var(--color-surface-sunken);
+}
+
+.versions-panel {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(260px, 1fr) minmax(300px, 1fr);
+  gap: var(--space-7);
+  min-height: 100%;
+  padding: var(--space-5) var(--space-6);
+  font-size: var(--font-size-sm);
+}
+
+.versions-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.versions-save,
+.versions-ab,
+.versions-compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.versions-compare {
+  margin-top: var(--space-5);
+}
+
+.versions-heading {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.versions-field {
+  color: var(--color-text-dim);
+}
+
+.versions-panel input,
+.versions-panel textarea,
+.versions-panel select {
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-strong);
+  font: inherit;
+}
+
+.versions-panel textarea {
+  resize: vertical;
+}
+
+.versions-panel button {
+  align-self: flex-start;
+  padding: var(--space-1) var(--space-5);
+}
+
+.versions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+
+.versions-row button {
+  flex: none;
+  align-self: flex-end;
+  white-space: nowrap;
+}
+
+.versions-select {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--color-text-dim);
+}
+
+/* Long version names end in an ellipsis (the full name is in the select's tooltip). */
+.versions-select select {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.versions-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.versions-table th {
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-text-faint);
+  font-weight: normal;
+  text-align: left;
+}
+
+.versions-table td {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--color-grid);
+  vertical-align: top;
+}
+
+.versions-table tr[data-current="true"] td {
+  background: var(--color-surface);
+}
+
+.versions-id {
+  color: var(--color-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.versions-name {
+  color: var(--color-text-strong);
+}
+
+.versions-note {
+  margin-top: var(--space-1);
+  color: var(--color-text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.versions-time {
+  color: var(--color-text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.versions-badge {
+  margin-left: var(--space-3);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+}
+
+.versions-badge-current {
+  border-color: var(--color-ok);
+  color: var(--color-ok);
+}
+
+.versions-badge-slot {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.versions-info {
+  margin: 0;
+  min-height: 1.4em;
+  color: var(--color-text-dim);
+}
+
+.versions-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.versions-diff[data-outdated="true"] .versions-diff-summary,
+.versions-diff[data-outdated="true"] .versions-diff-changes {
+  opacity: 0.6;
+}
+
+.versions-diff-outdated {
+  margin: 0;
+  color: var(--color-warn);
+}
+
+.versions-diff-heading {
+  margin: 0;
+  color: var(--color-text-dim);
+}
+
+.versions-diff-summary {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-md);
+}
+
+.versions-diff-changes {
+  margin: 0;
+  padding-left: var(--space-7);
+  color: var(--color-text);
+}
