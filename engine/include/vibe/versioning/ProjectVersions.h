@@ -103,6 +103,12 @@ struct VersionFailure
 [[nodiscard]] std::variant<std::unique_ptr<model::Project>, VersionFailure>
 loadVersion (tracktion::Engine& engine, model::Project& project, std::string_view id);
 
+/** T-081: loads version `id` of the project in `projectFolder` (must not be empty) as a separate Project, only to
+    read its state (version.diff): no version links, nothing else changes. Fails with versionNotFound or
+    invalidVersion like loadVersion. */
+[[nodiscard]] std::variant<std::unique_ptr<model::Project>, VersionFailure>
+loadVersionForReading (tracktion::Engine& engine, const juce::File& projectFolder, std::string_view id);
+
 /** True if `id` names a complete version of `projectFolder`. */
 [[nodiscard]] bool versionExists (const juce::File& projectFolder, std::string_view id);
 

@@ -291,6 +291,23 @@ std::variant<std::unique_ptr<model::Project>, VersionFailure> loadVersion (track
     if (projectFolder == juce::File{})
         return failure (VersionError::noPath, "The project has never been saved, so it has no versions");
 
+    auto loaded = loadVersionForReading (engine, projectFolder, id);
+    if (auto* problem = std::get_if<VersionFailure> (&loaded))
+        return std::move (*problem);
+
+    auto switched = std::move (std::get<std::unique_ptr<model::Project>> (loaded));
+    switched->versionLinks() = model::VersionLinks{std::string (id), project.versionLinks().projectFile};
+    switched->savePoint().markVersioned();
+    if (project.versionLinks().projectFile != std::string (id))
+        switched->savePoint().markUnsaved();
+    return switched;
+}
+
+std::variant<std::unique_ptr<model::Project>, VersionFailure>
+loadVersionForReading (tracktion::Engine& engine, const juce::File& projectFolder, std::string_view id)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
     if (!versionExists (projectFolder, id))
         return VersionFailure{VersionError::versionNotFound, "No version with id \"" + std::string (id) + "\"",
                               std::string (id)};
@@ -301,13 +318,7 @@ std::variant<std::unique_ptr<model::Project>, VersionFailure> loadVersion (track
     auto loaded = model::loadProjectFromEditFile (engine, editFile, projectFolder);
     if (const auto* problem = std::get_if<model::ProjectFileFailure> (&loaded))
         return failure (VersionError::invalidVersion, problem->message, editFile);
-
-    auto switched = std::move (std::get<std::unique_ptr<model::Project>> (loaded));
-    switched->versionLinks() = model::VersionLinks{std::string (id), project.versionLinks().projectFile};
-    switched->savePoint().markVersioned();
-    if (project.versionLinks().projectFile != std::string (id))
-        switched->savePoint().markUnsaved();
-    return switched;
+    return std::move (std::get<std::unique_ptr<model::Project>> (loaded));
 }
 
 std::optional<VersionFailure> projectFileSaving (model::Project& project, const juce::File& folder)

@@ -126,6 +126,8 @@ class PermissionTests(unittest.TestCase):
             return {"trackId": ids["trackId"]}
         if method == "automation.get":
             return {"trackId": ids["trackId"], "target": "volume"}
+        if method == "version.diff":  # T-081: needs no saved version
+            return {"from": "current", "to": "current"}
         return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:
@@ -174,6 +176,7 @@ class PermissionTests(unittest.TestCase):
             "analysis.analyze",  # T-063: the "ears" are a query (master, whole song with the default params)
             "analysis.audition",  # T-065: a plugin alone in a temporary edit
             "version.list",  # T-079
+            "version.diff",  # T-081
         ):
             self.assertIn(method, queries)
         for method in queries:

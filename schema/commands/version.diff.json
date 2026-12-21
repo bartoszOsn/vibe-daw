@@ -1,0 +1,58 @@
+{
+  "name": "version.diff",
+  "description": "Compare two saved versions of the open project (from version.list), or a version with the open project's current state (\"current\"), and list what differs from `from` to `to`: tempo, time signature, loop, tracks added, removed, renamed or moved, clips added, removed, moved or changed and clips whose notes changed (with the note counts), devices added, removed, moved or bypassed and device parameter values, mixer changes (volume, pan, mute, solo), sends and automation (points or on/off). Items are matched by their stable ids. Returns the changes (at most maxChanges, then truncated is true; changeCount is always the full number) and a short English summary (\"No changes\" if the states are equal). Nothing is changed: the versions are loaded read-only for the comparison. Requires a saved project: fails with no_path if the project has never been saved and with version_not_found for an unknown id. Read-only query.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "from": {
+        "description": "The older state: a version id (ProjectVersion.id, e.g. \"v1\") or \"current\" for the open project's current state.",
+        "type": "string",
+        "examples": ["v1"]
+      },
+      "to": {
+        "description": "The newer state: a version id or \"current\" (the open project's current state, including changes not saved in any version).",
+        "type": "string",
+        "examples": ["v2", "current"]
+      },
+      "maxChanges": {
+        "description": "Largest number of changes to list, 1 to 1000 (default 200); further changes are counted in changeCount and the summary, not listed.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000,
+        "default": 200
+      }
+    },
+    "required": ["from", "to"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "from": { "description": "The `from` state compared (as given).", "type": "string" },
+      "to": { "description": "The `to` state compared (as given).", "type": "string" },
+      "summary": {
+        "description": "Short English summary of all changes, e.g. \"Tempo 120 to 100 BPM, 1 track added, 1 clip moved, 1 volume change.\"; \"No changes\" if the states are equal.",
+        "type": "string"
+      },
+      "changeCount": {
+        "description": "Number of changes found (all of them, also those not listed because of maxChanges); 0 if the states are equal.",
+        "type": "integer",
+        "minimum": 0
+      },
+      "changes": {
+        "description": "The changes in a stable order: tempo, time signature and loop, removed tracks, then track by track in arrangement order (the track itself, mixer, sends, clips, devices and their parameters, automation), then the master.",
+        "type": "array",
+        "items": { "$ref": "../types/VersionChange.json" }
+      },
+      "truncated": {
+        "description": "True if changes lists fewer than changeCount items (maxChanges reached).",
+        "type": "boolean"
+      }
+    },
+    "required": ["from", "to", "summary", "changeCount", "changes", "truncated"],
+    "additionalProperties": false
+  }
+}

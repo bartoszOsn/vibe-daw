@@ -1052,14 +1052,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Toggling never loses unsaved edits (they are saved as an automatic version first) (Catch2)
 
 ### T-081: Version diff summary
-- Status: in_progress
+- Status: done
 - Depends: T-079
 - Attempts: 0/3
 - Milestone: M4
 - Description: Command `version.diff {from, to}` (`mutates: false`) returning structured changes (tracks added/removed/renamed, clips added/removed/moved, note count changes per clip, devices and parameters changed, mixer and automation changes, tempo) and a short English text summary.
 - Acceptance:
-  - [ ] AC1: For a fixture pair (one track added, tempo 120→100, a clip moved, a volume change) every change is listed and nothing else (Catch2)
-  - [ ] AC2: Diff of a version with itself is empty with summary "No changes" (Catch2)
+  - [x] AC1: For a fixture pair (one track added, tempo 120→100, a clip moved, a volume change) every change is listed and nothing else (Catch2)
+  - [x] AC2: Diff of a version with itself is empty with summary "No changes" (Catch2)
 
 ### T-082: Versioning UI
 - Status: todo

@@ -75,6 +75,8 @@ target_sources(vibe_engine_lib PRIVATE model/Automation.cpp commands/AutomationC
 
 # T-079: project versions (version.save, version.list, version.switch).
 target_sources(vibe_engine_lib PRIVATE versioning/ProjectVersions.cpp commands/VersionCommands.cpp)
+# T-081: version.diff (differences between two project states).
+target_sources(vibe_engine_lib PRIVATE versioning/VersionDiff.cpp)
 
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)

@@ -5,6 +5,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Transport.h"
 #include "vibe/versioning/ProjectVersions.h"
+#include "vibe/versioning/VersionDiff.h"
 
 namespace vibe::commands
 {
@@ -141,6 +142,20 @@ void requireVersion (model::Project& project, const std::string& id)
                               nlohmann::json{{"versionId", id}});
 }
 
+/** version.diff's name for the open project's current state. */
+constexpr const char* currentState = "current";
+
+/** The state `id` names for version.diff: the open project's (currentState) or a version loaded read-only. */
+versioning::DiffState diffState (CommandContext& context, model::Project& project, const std::string& id)
+{
+    if (id == currentState)
+        return versioning::diffStateOf (project);
+    auto loaded = versioning::loadVersionForReading (context.engine(), project.folder(), id);
+    if (const auto* problem = std::get_if<versioning::VersionFailure> (&loaded))
+        fail (*problem);
+    return versioning::diffStateOf (*std::get<std::unique_ptr<model::Project>> (loaded));
+}
+
 /** The result of version.setAB / version.toggleAB: the open project, its transport and its A/B pair. */
 template <typename Result>
 Result abResult (CommandContext& context, std::optional<schema::ProjectVersion> autoVersion)
@@ -172,6 +187,31 @@ void registerVersionCommands (CommandDispatcher& dispatcher)
             for (const auto& info : versioning::listVersions (project.folder()))
                 result.versions.push_back (toSchema (info));
             result.current = project.versionLinks().current;
+            return result;
+        });
+
+    dispatcher.registerHandler<sc::VersionDiff> (
+        [] (CommandContext& context, const schema::VersionDiffParams& params)
+        {
+            auto& project = requireSavedProject (context);
+            // Unknown ids fail before anything is loaded.
+            for (const auto* id : {&params.from, &params.to})
+                if (*id != currentState)
+                    requireVersion (project, *id);
+
+            const auto from = diffState (context, project, params.from);
+            const auto to = params.to == params.from ? from : diffState (context, project, params.to);
+            const auto maxChanges = static_cast<std::size_t> (
+                params.maxChanges.value_or (static_cast<std::int64_t> (versioning::defaultMaxChanges)));
+            auto diff = versioning::diffStates (from, to, maxChanges);
+
+            schema::VersionDiffResult result;
+            result.from = params.from;
+            result.to = params.to;
+            result.summary = std::move (diff.summary);
+            result.changeCount = diff.changeCount;
+            result.changes = std::move (diff.changes);
+            result.truncated = diff.truncated;
             return result;
         });
 

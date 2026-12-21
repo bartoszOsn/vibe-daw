@@ -617,6 +617,49 @@ describe("T-079 project version tools", () => {
   });
 });
 
+describe("T-081 version diff tool", () => {
+  it("T-081 diff_versions lists the changes between two versions and against the current state", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-diff-"));
+    try {
+      expect(toolNameForCommand("version.diff")).toBe("diff_versions");
+      const { tools } = await session.client.listTools();
+      const tool = tools.find((t) => t.name === "diff_versions");
+      expect(tool).toBeDefined();
+      expect(tool?.annotations?.readOnlyHint).toBe(true);
+
+      await call(session, "new_project");
+      await call(session, "save_project", { path: join(dir, "song.vibe") });
+      await call(session, "save_version", { name: "at 120" });
+      await call(session, "set_tempo_transport", { tempoBpm: 100 });
+      await call(session, "create_track", { kind: "midi", name: "Pads" });
+      await call(session, "save_version", { name: "slower, pads" });
+
+      type Diff = { summary: string; changeCount: number; truncated: boolean; changes: { kind: string }[] };
+      const diff = (await call(session, "diff_versions", { from: "v1", to: "v2" })) as Diff;
+      expect(diff.summary).toBe("Tempo 120 to 100 BPM, 1 track added.");
+      expect(diff.changes.map((c) => c.kind).sort()).toEqual(["tempo", "trackAdded"]);
+      expect(diff.changeCount).toBe(2);
+      expect(diff.truncated).toBe(false);
+
+      const same = (await call(session, "diff_versions", { from: "v2", to: "current" })) as Diff;
+      expect(same).toMatchObject({ summary: "No changes", changeCount: 0, changes: [] });
+
+      const missing = (await session.client.callTool({
+        name: "diff_versions",
+        arguments: { from: "v1", to: "v7" },
+      })) as CallToolResult;
+      expect(missing.isError).toBe(true);
+      expect(JSON.parse(textOf(missing))).toMatchObject({
+        error: { code: "version_not_found", data: { versionId: "v7" } },
+      });
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("T-080 A/B comparison tools", () => {
   it("T-080 AC1 toggle_ab_version during headless playback swaps the project and playback continues from the same position (±50 ms)", async () => {
     const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });

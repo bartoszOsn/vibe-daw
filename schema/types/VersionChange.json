@@ -1,0 +1,45 @@
+{
+  "title": "VersionChange",
+  "description": "One difference between two project states (version.diff). Items are matched by their stable ids (track, clip, device, parameter, send = track + return track, automation = track + target), so a renamed or moved item is a change, not a removal plus an addition. Changes inside an added or removed track (its clips, devices, sends, automation) are not listed separately; the track's description counts them. Booleans are reported as numbers: 0 = false, 1 = true.",
+  "type": "object",
+  "properties": {
+    "kind": { "$ref": "VersionChangeKind.json" },
+    "description": {
+      "description": "The change in a short English sentence, e.g. \"Clip \\\"Verse\\\" on track \\\"Bass\\\" moved from beat 0 to beat 4\".",
+      "type": "string"
+    },
+    "trackId": {
+      "description": "The track the change is on (\"master\" for the master channel); for a moved clip the track it is on in `to`.",
+      "type": "string"
+    },
+    "trackName": {
+      "description": "Name of that track (in `to`, or in `from` if it was removed).",
+      "type": "string"
+    },
+    "clipId": { "description": "The clip (clip* kinds).", "type": "string" },
+    "deviceId": { "description": "The device (device* kinds; automation of a device parameter).", "type": "string" },
+    "parameterId": { "description": "The device parameter (kind deviceParameter).", "type": "string" },
+    "returnTrackId": { "description": "The return track the send feeds (send* kinds).", "type": "string" },
+    "target": { "description": "The automation target id (automation* kinds), e.g. \"volume\".", "type": "string" },
+    "name": {
+      "description": "Name of the clip, device or parameter the change is about (in `to`, or in `from` if it was removed).",
+      "type": "string"
+    },
+    "property": {
+      "description": "The property that changed, for kinds with several (loop, clipChanged, mixer, sendChanged, automationChanged), and \"value\" or \"normalized\" for deviceParameter (which one from/to hold).",
+      "type": "string"
+    },
+    "from": {
+      "description": "Numeric value in the `from` state (BPM, beats, dB, pan, index, count, 0|1 for booleans; deviceParameter: the plain value if both states have one, else normalized 0..1).",
+      "type": "number"
+    },
+    "to": { "description": "Numeric value in the `to` state (as `from`).", "type": "number" },
+    "fromText": {
+      "description": "Text value in the `from` state: names, colors, audio file, time signature, track id, a parameter's display text.",
+      "type": "string"
+    },
+    "toText": { "description": "Text value in the `to` state (as `fromText`).", "type": "string" }
+  },
+  "required": ["kind", "description"],
+  "additionalProperties": false
+}

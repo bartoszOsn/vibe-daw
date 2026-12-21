@@ -18,6 +18,7 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "analysis.analyze": "analyze_audio", // generated: analyze_analysis
   "analysis.audition": "audition_plugin", // generated: audition_analysis
   "export.audio": "export_audio", // generated: audio_export (T-083)
+  "version.diff": "diff_versions", // generated: diff_version (T-081)
 };
 
 export interface ToolDefinition {
