@@ -951,7 +951,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: With monitor `in`, the test audio input is audible in the track's meter while stopped (integration test)
 
 ### T-072: Metronome and count-in
-- Status: todo
+- Status: in_progress
 - Depends: T-016, T-089, T-090
 - Attempts: 0/3
 - Milestone: M4
