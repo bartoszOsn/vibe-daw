@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-20
-- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-078 (review), T-086
+- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-086 (fix round 1, re-review)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -138,3 +138,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-068 done (real-AI scenario m3-listen, A-T068; review APPROVE, tester PASS via bridge: agent analysed, found Keys, cut the EQ). M3 COMPLETE.
 - 2026-12-21 UTC: T-083 done (WAV export, ADR-090; review APPROVE + minor fixes for NaN/inf and temp location, tester PASS 517/517 + mutation check).
 - 2026-12-21 UTC: T-080 done (A/B comparison, ADR-091; review APPROVE + fix round for seamless position, tester PASS 523/523 + 2 mutation checks). ADR-092 pre-recorded for T-078 (in review).
+- 2026-12-21 UTC: T-078 done (automation lanes UI, ADR-092; review APPROVE + minor fixes, tester PASS 170 e2e + 523 ctest). Added T-102 (live audible breakpoint drags). T-086 review CHANGES_REQUESTED (restore could replace unsaved work or land on a newer saved file); fixed, re-review next.

@@ -548,13 +548,36 @@ button:disabled {
   position: sticky;
   right: 0;
   z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
   padding: 5px var(--space-5);
   background: var(--color-surface);
   border-left: 1px solid var(--color-border);
   color: var(--color-text-dim);
+}
+
+.ruler-corner-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* T-078: automation mode toggle (A), lit like Ableton's automation arm while the lanes are shown */
+.automation-toggle {
+  flex: none;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: 16px;
+  color: var(--color-text-dim);
+  background: var(--color-surface-sunken);
+}
+
+.automation-toggle[aria-pressed="true"] {
+  color: var(--color-text-on-accent);
+  background: var(--color-automation-line);
 }
 
 /* T-032: loop strip with the loop brace (above the ruler) and the playhead */
@@ -658,6 +681,106 @@ button:disabled {
 
 .track:nth-child(even) .lane {
   background-color: var(--color-lane-alt);
+}
+
+/* T-078: automation lane under the track row (automation mode) */
+.track[data-automation="true"] {
+  height: auto;
+  grid-template-rows: calc(var(--size-track-height) - var(--size-track-border)) var(--size-automation-lane);
+}
+
+.automation-lane {
+  position: relative;
+  overflow: hidden;
+  border-top: 1px solid var(--color-border);
+  background-color: var(--color-automation-lane);
+  background-image:
+    repeating-linear-gradient(to right, var(--color-grid) 0 1px, transparent 1px var(--grid-major)),
+    repeating-linear-gradient(to right, var(--color-grid-minor) 0 1px, transparent 1px var(--grid-minor));
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+
+/* Inset so points at the top and bottom of the range stay fully visible. */
+.automation-area {
+  position: absolute;
+  inset: var(--space-3) 0;
+}
+
+.automation-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.automation-line path {
+  fill: none;
+  stroke: var(--color-automation-line);
+  stroke-width: 1.5;
+}
+
+.automation-point {
+  position: absolute;
+  width: var(--size-automation-point);
+  height: var(--size-automation-point);
+  margin: calc(var(--size-automation-point) / -2) 0 0 calc(var(--size-automation-point) / -2);
+  border: 1.5px solid var(--color-automation-line);
+  border-radius: 50%;
+  background: var(--color-automation-point-fill);
+  cursor: grab;
+}
+
+/* Larger invisible hit area around each point. */
+.automation-point::before {
+  position: absolute;
+  inset: -4px;
+  content: "";
+}
+
+.automation-point:hover {
+  border-color: var(--color-automation-point-hover);
+}
+
+.automation-lane[data-enabled="false"] .automation-line path {
+  stroke: var(--color-automation-line-off);
+  stroke-dasharray: 4 3;
+}
+
+.automation-lane[data-enabled="false"] .automation-point {
+  border-color: var(--color-automation-line-off);
+}
+
+.automation-header {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
+  background: var(--color-surface-sunken);
+  border-top: 1px solid var(--color-border);
+  border-left: 4px solid var(--track-color, var(--color-accent));
+}
+
+.automation-target {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.automation-reenable {
+  align-self: flex-start;
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-xs);
+  line-height: 16px;
+  color: var(--color-text-on-accent);
+  background: var(--color-automation-line);
 }
 
 /* Clips: coloured title bar plus a darker body tinted with the clip colour */

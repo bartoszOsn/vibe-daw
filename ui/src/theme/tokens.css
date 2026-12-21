@@ -90,6 +90,12 @@
   --color-clip-handle-hover: #ffffff;
   --size-clip-handle: 8px;
   --color-backdrop: #00000080;
+  /* Automation lanes (T-078): envelope line and breakpoints; grey while switched off, as in Ableton */
+  --color-automation-lane: #1f1f1f;
+  --color-automation-line: #ff5a4f;
+  --color-automation-line-off: #7a7a7a;
+  --color-automation-point-fill: #1b1b1b;
+  --color-automation-point-hover: #ffffff;
 
   /* Transport overlays: playhead, loop brace */
   --color-playhead: #ffffff;
@@ -156,4 +162,6 @@
   --size-mixer-strip-meter-bar: 5px;
   --size-ruler-tick: 6px;
   --size-clip-title: 14px;
+  --size-automation-lane: 56px;
+  --size-automation-point: 7px;
 }

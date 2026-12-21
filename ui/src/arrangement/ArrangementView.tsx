@@ -9,6 +9,9 @@
 // T-028 adds clip editing (useClipEditing): clips and lanes get their handlers through
 // ClipEditingContext, and dragged clips are previewed by ClipGhosts.
 //
+// T-078 adds automation mode (A or the "Automation" button in the ruler corner): an automation lane under
+// each track (AutomationRow, data and commands from useAutomation through AutomationContext).
+//
 // Rendering: plain DOM in one native scroll container. The ruler row sticks to the top and the track
 // headers stick to the right, so lanes, clips and ruler share one coordinate system (x = beat * zoom from
 // the content's left edge) and stay aligned with the track rows. Lanes and clips are memoised, so a scroll
@@ -44,6 +47,7 @@ import {
   timelineBeats,
   zoomLimits,
 } from "./timeline";
+import { AutomationContext, useAutomation } from "./useAutomation";
 import { ClipEditingContext, useClipEditing } from "./useClipEditing";
 import { useClipNotes } from "./useClipNotes";
 import { useClipPeaks } from "./useClipPeaks";
@@ -234,6 +238,33 @@ export function ArrangementView({
 
   const beats = timelineBeats(songEndBeats(project), signature, pixelsPerBeat, scrollLeft, viewWidth);
   const timelineWidth = Math.max(beats * pixelsPerBeat, viewWidth);
+  const automation = useAutomation({
+    client,
+    status,
+    project,
+    canEdit,
+    pixelsPerBeat,
+    timelineWidth,
+    snapStep: editSnapStep,
+    onError,
+  });
+  const toggleAutomation = automation.toggle;
+
+  // A toggles automation mode (lanes under the tracks), as in Ableton Live; not while typing, not with
+  // modifiers and not from inside the piano roll.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key !== "a" && event.key !== "A") return;
+      if (isEditableTarget(event.target)) return;
+      if (event.target instanceof Element && event.target.closest(".pianoroll, [role=dialog]") !== null)
+        return;
+      event.preventDefault();
+      toggleAutomation();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleAutomation]);
   const grid = gridSpacing(signature, pixelsPerBeat);
   const contentStyle = {
     "--timeline-width": `${String(timelineWidth)}px`,
@@ -287,7 +318,21 @@ export function ArrangementView({
               testId="ruler-playhead"
             />
           </Ruler>
-          <div className="ruler-corner">{project === null ? "No project" : (project.name ?? "Untitled")}</div>
+          <div className="ruler-corner">
+            <span className="ruler-corner-name">
+              {project === null ? "No project" : (project.name ?? "Untitled")}
+            </span>
+            <button
+              type="button"
+              className="automation-toggle"
+              aria-pressed={automation.shown}
+              aria-keyshortcuts="A"
+              title="Show automation lanes (A)"
+              onClick={toggleAutomation}
+            >
+              Automation
+            </button>
+          </div>
         </div>
 
         <Playhead
@@ -298,17 +343,20 @@ export function ArrangementView({
         />
 
         <ClipEditingContext.Provider value={clipEditing.value}>
-          <TrackList
-            tracks={project?.tracks ?? NO_TRACKS}
-            loaded={project !== null}
-            notes={notes}
-            peaks={peaks}
-            pixelsPerBeat={pixelsPerBeat}
-            selectedTrackId={trackEditing.selectedTrackId}
-            renamingTrackId={trackEditing.renamingTrackId}
-            focusRequest={trackEditing.focusRequest}
-            actions={trackEditing.actions}
-          />
+          <AutomationContext.Provider value={automation.shown ? automation.value : null}>
+            <TrackList
+              tracks={project?.tracks ?? NO_TRACKS}
+              loaded={project !== null}
+              notes={notes}
+              peaks={peaks}
+              pixelsPerBeat={pixelsPerBeat}
+              selectedTrackId={trackEditing.selectedTrackId}
+              renamingTrackId={trackEditing.renamingTrackId}
+              focusRequest={trackEditing.focusRequest}
+              actions={trackEditing.actions}
+              automationShown={automation.shown}
+            />
+          </AutomationContext.Provider>
         </ClipEditingContext.Provider>
         <ClipGhosts ghosts={clipEditing.ghosts} />
 

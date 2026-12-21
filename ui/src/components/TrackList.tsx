@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AutomationRow } from "../arrangement/AutomationRow";
 import { ClipView } from "../arrangement/ClipView";
 import { type TrackDragHandlers, TrackHeader } from "../arrangement/TrackHeader";
 import { ClipEditingContext } from "../arrangement/useClipEditing";
@@ -183,6 +184,7 @@ export const TrackList = memo(function TrackList({
   renamingTrackId,
   focusRequest,
   actions,
+  automationShown,
 }: {
   tracks: readonly Track[];
   loaded: boolean;
@@ -193,6 +195,8 @@ export const TrackList = memo(function TrackList({
   renamingTrackId: string | null;
   focusRequest: TrackEditing["focusRequest"];
   actions: TrackEditActions;
+  /** Automation mode (T-078): each track gets its automation lane (AutomationContext) under its row. */
+  automationShown: boolean;
 }) {
   const { listRef, handlers, marker, draggedTrackId } = useTrackDrag(tracks, actions);
   return (
@@ -208,6 +212,7 @@ export const TrackList = memo(function TrackList({
             data-track-kind={track.kind}
             data-drag-source={track.id === draggedTrackId || undefined}
             data-drop={marker?.row === index ? marker.edge : undefined}
+            data-automation={automationShown || undefined}
             style={{ "--track-color": colorFor(track.id) } as CSSProperties}
           >
             <Lane track={track} notes={notes} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
@@ -221,6 +226,7 @@ export const TrackList = memo(function TrackList({
               actions={actions}
               drag={handlers}
             />
+            {automationShown ? <AutomationRow track={track} /> : null}
           </li>
         ))}
       </ul>
