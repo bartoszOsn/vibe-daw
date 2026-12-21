@@ -12,9 +12,8 @@
         "type": "string"
       },
       "range": {
-        "title": "RenderRange",
-        "description": "Which part of the arrangement to render: \"song\" (default; 0 to the end of the last clip) or \"loop\" (the transport loop range). Not allowed together with start/end.",
-        "enum": ["song", "loop"]
+        "$ref": "../types/RenderRange.json",
+        "description": "Which part of the arrangement to render: \"song\" (default; 0 to the end of the last clip) or \"loop\" (the transport loop range). Not allowed together with start/end."
       },
       "start": {
         "description": "Custom range start in beats (quarter notes) from the song start; requires `end`.",

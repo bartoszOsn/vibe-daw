@@ -1,0 +1,5 @@
+{
+  "title": "AudioExportBitDepth",
+  "description": "Sample format of a WAV export: \"16\" or \"24\" (integer PCM; values above 0 dBFS clip) or \"32f\" (32-bit IEEE float; keeps levels above 0 dBFS, never dithered).",
+  "enum": ["16", "24", "32f"]
+}

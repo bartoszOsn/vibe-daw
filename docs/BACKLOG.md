@@ -1063,16 +1063,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Diff view shows the `version.diff` summary text (Playwright + screenshot)
 
 ### T-083: WAV export
-- Status: in_progress
+- Status: done
 - Depends: T-006, T-049, T-016, T-089
 - Attempts: 0/3
 - Milestone: M4
 - Description: Command `export.audio {path, format: "wav", sampleRate 44100|48000, bitDepth 16|24|32f, range: song|loop|{start,end}, normalize?, dither?}` rendering the master; builds on `project.render` (T-089), adding format options, normalize and dither. Song range = start to end of the last clip plus effect tail (documented); `loop` uses the T-016 loop range. Not undoable, `mutates: true` (writes a file at a caller-chosen path, ADR-021 `mutates` rule).
 - Acceptance:
-  - [ ] AC1: Exported 24-bit WAV has the expected header (rate, bit depth, channels) and matches the offline render within 1 LSB (Catch2)
-  - [ ] AC2: Range `loop` exports exactly the loop length ±1 sample (Catch2)
-  - [ ] AC3: Normalize produces a sample peak of -0.1 dBFS ± 0.05 dB (Catch2)
-  - [ ] AC4: An invalid path or existing directory returns a structured error (Catch2)
+  - [x] AC1: Exported 24-bit WAV has the expected header (rate, bit depth, channels) and matches the offline render within 1 LSB (Catch2)
+  - [x] AC2: Range `loop` exports exactly the loop length ±1 sample (Catch2)
+  - [x] AC3: Normalize produces a sample peak of -0.1 dBFS ± 0.05 dB (Catch2)
+  - [x] AC4: An invalid path or existing directory returns a structured error (Catch2)
 
 ### T-084: MP3 export
 - Status: todo

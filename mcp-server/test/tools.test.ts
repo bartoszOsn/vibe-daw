@@ -13,6 +13,7 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("mixerChannel.list")).toBe("list_mixer_channels");
     expect(toolNameForCommand("analysis.list")).toBe("list_analysis");
     expect(toolNameForCommand("project.render")).toBe("render_project"); // T-089
+    expect(toolNameForCommand("export.audio")).toBe("export_audio"); // T-083 (override)
   });
 
   it("rejects command names that are not <noun>.<verb>", () => {

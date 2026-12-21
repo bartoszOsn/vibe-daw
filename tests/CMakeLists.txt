@@ -39,6 +39,8 @@ target_sources(vibe-tests PRIVATE unit/DeviceCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/EngineShutdownTests.cpp)
 # T-089: project.render (offline render command).
 target_sources(vibe-tests PRIVATE unit/RenderCommandsTests.cpp)
+# T-083: export.audio (WAV export: bit depth, effect tail, normalize, dither).
+target_sources(vibe-tests PRIVATE unit/ExportAudioTests.cpp)
 
 # T-021: audio file import (golden renders; fixtures generated in temp folders).
 target_sources(vibe-tests PRIVATE unit/AudioImportTests.cpp)

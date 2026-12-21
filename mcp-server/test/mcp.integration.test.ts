@@ -1,5 +1,5 @@
 // Integration tests: real headless engine + real MCP server process (dist/main.js) + SDK MCP client.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -19,6 +19,7 @@ import {
   spectrogramImageInputSchema,
 } from "../src/analysisTools.js";
 import { toolNameForCommand } from "../src/tools.js";
+import { readWav } from "./wav.js";
 import {
   closedPort,
   engineBinary,
@@ -358,6 +359,55 @@ describe("T-089 render_project", () => {
       })) as CallToolResult;
       expect(relative.isError).toBe(true);
       expect(JSON.parse(textOf(relative))).toMatchObject({
+        error: { code: "invalid_params", data: { path: "params.path" } },
+      });
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("T-083 export_audio", () => {
+  it("T-083 export_audio is listed as an MCP tool and writes a 24-bit WAV of a custom range", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-export-"));
+    try {
+      const { tools } = await session.client.listTools();
+      const tool = tools.find((t) => t.name === "export_audio");
+      expect(tool, "export_audio tool").toBeDefined();
+      expect(tool?.description).toBe(commandRegistry["export.audio"].description);
+      expect(tool?.annotations?.readOnlyHint).toBe(false);
+
+      await call(session, "create_track", { kind: "midi" });
+      const before = await call(session, "get_project");
+      const path = join(dir, "export.wav");
+      const result = await call(session, "export_audio", { path, format: "wav", bitDepth: "24", start: 0, end: 4 });
+      expect(result).toEqual({
+        path,
+        format: "wav",
+        sampleRate: 48000,
+        bitDepth: "24",
+        channels: 2,
+        lengthSamples: 96000,
+        tailSeconds: 0,
+        gainDb: 0,
+        peakDb: -200,
+        dither: false,
+        nonFiniteSamples: 0,
+      });
+      const wav = readWav(path);
+      expect(wav).toMatchObject({ channels: 2, sampleRate: 48000, bitsPerSample: 24, frames: 96000, peak: 0 });
+      expect(await call(session, "get_project")).toEqual(before);
+
+      const existingFolder = join(dir, "folder.wav");
+      mkdirSync(existingFolder);
+      const folder = (await session.client.callTool({
+        name: "export_audio",
+        arguments: { path: existingFolder, format: "wav" },
+      })) as CallToolResult;
+      expect(folder.isError).toBe(true);
+      expect(JSON.parse(textOf(folder))).toMatchObject({
         error: { code: "invalid_params", data: { path: "params.path" } },
       });
     } finally {

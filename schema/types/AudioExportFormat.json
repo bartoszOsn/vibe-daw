@@ -1,0 +1,5 @@
+{
+  "title": "AudioExportFormat",
+  "description": "File format of an audio export: \"wav\" (PCM / IEEE float WAV).",
+  "enum": ["wav"]
+}
