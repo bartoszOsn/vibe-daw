@@ -930,7 +930,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: The audio input delivers the WAV samples unchanged to an input monitor tap (Catch2)
 
 ### T-070: Audio and MIDI device settings commands
-- Status: todo
+- Status: in_progress
 - Depends: T-069, T-091
 - Attempts: 0/3
 - Milestone: M4
