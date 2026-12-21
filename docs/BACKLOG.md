@@ -921,7 +921,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-069: Test audio and MIDI input devices
 - Status: in_progress
 - Depends: T-016
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M4
 - Description: For headless tests: a file-backed audio device type (input plays a given WAV, output discarded) and a virtual MIDI input whose events can be injected by tests with sample-accurate timestamps; enabled only by an engine flag (`--test-devices`), never in release UI.
 - Acceptance:
