@@ -1147,3 +1147,13 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: A Catch2 test encodes 1 s of a 440 Hz sine at 192 kbps through the library API and the result decodes (JUCE MP3 reader) to 1 s ± 1 frame (Catch2)
   - [ ] AC3: The engine binary links the library dynamically (`ldd`/`dumpbin /dependents` output) and the build output contains the LAME license text (command output)
   - [ ] AC4: The source URL, version and SHA-256 are pinned and `docs/THIRD_PARTY.md` describes the LGPL compliance (file inspection)
+
+### T-103: Restore the macOS CI test job
+- Status: in_progress
+- Depends: T-003
+- Attempts: 0/3
+- Milestone: M4
+- Description: macOS CI runs only on manual dispatch and PRs to main (ADR-014), so regressions piled up unseen since 2026-12-19 (last green macOS run 50427553980). After the charconv build fix, run 50800714341 builds but 58 of 553 tests abort (SIGABRT) on macOS, all hosting the VST3 test plugins (e.g. `VibeTestGain.vst3` in TestPluginTests, MasterChannelTests, DevicePresetTests, AutomationTests) plus the T-016 PlaybackController test. Find the root cause and fix it in product or build code (never skip or weaken tests). Iterate on macOS through CI on a scratch branch.
+- Acceptance:
+  - [ ] AC1: "Build and test (macos)" passes on a CI run of develop (Actions run URL)
+  - [ ] AC2: Linux and Windows CI jobs stay green on the same commit (Actions run URL)
