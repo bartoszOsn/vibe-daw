@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-21
-- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-092 (merged, waiting for Windows/macOS CI), T-082, T-069
+- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-092 (Linux+Windows+macOS CI evidence in, report pending), T-103 (macOS CI tests)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -143,3 +143,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-081 done (version diff, ADR-093; review APPROVE, tester PASS 529/529 + mutation check). T-086 round-2 fixes APPROVED; one rare data-loss window (old copy deleted before the new copy is written) being fixed before verification.
 - 2026-12-21 UTC: T-086 done (autosave + crash recovery, ADR-094; 3 review rounds, tester PASS 553/553 incl. SIGKILL AC1, e2e 173, mutation check on write order).
 - 2026-12-21 UTC: T-082 done (Versions panel + transport A/B button, ADR-096; review APPROVE with 6 minors fixed, tester PASS: e2e 180, repeat-each 5, mutation checks). Develop CI: fixed macOS build (no floating charconv) and UI prettier; macOS tests then showed 58 VST3-hosting aborts accumulated since 2026-12-19 -> new task T-103.
+- 2026-12-21 UTC: T-069 done (test audio/MIDI input devices, ADR-097; review APPROVE + minors fixed; tester FAIL on a flaky MIDI timestamp test (attempt 1), root cause fixed, re-verification PASS 565/565, 100 repeats under load).

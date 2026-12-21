@@ -80,6 +80,9 @@ target_sources(vibe_engine_lib PRIVATE versioning/VersionDiff.cpp)
 # T-086: autosave and crash recovery
 target_sources(vibe_engine_lib PRIVATE recovery/Autosave.cpp commands/RecoveryCommands.cpp)
 
+# T-069: test audio and MIDI input devices (`vibe-engine --test-devices`) and the test.* commands.
+target_sources(vibe_engine_lib PRIVATE audio/TestAudioInput.cpp audio/TestDevices.cpp commands/TestDeviceCommands.cpp)
+
 # T-060: loudness and level statistics (analysis "ears", pure DSP on buffers).
 target_sources(vibe_engine_lib PRIVATE analysis/LevelStats.cpp)
 # T-061: spectral band analysis (average spectrum, band energies, centroid, rolloff).

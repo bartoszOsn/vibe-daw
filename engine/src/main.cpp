@@ -10,6 +10,12 @@
 //   --settings-dir PATH  (with --headless) folder for the engine settings (e.g. the plugin catalogue, T-039)
 //               instead of the platform default (~/.config/VibeDAW on Linux); created if missing
 //               The same folder holds the autosave settings and recovery entries (T-086).
+//   --test-devices  (with --headless) T-069 test devices for headless tests: the test audio device "Vibe Test" (null
+//               device pacing, output discarded, two inputs playing --test-audio-input in a loop) instead of the null
+//               device, the virtual MIDI input "Vibe Test MIDI In", and the test.injectMidi command. Never used by the
+//               desktop app.
+//   --test-audio-input PATH  (with --test-devices) absolute path of the WAV the test audio input plays (silence
+//               if not given)
 //   --version   print version information
 //   --plugin-scan-worker FORMAT FILE OUTPUT  internal: scan one plugin file in this (child) process and write
 //               the result to OUTPUT (vibe::plugins::scanFileInChildProcess starts the engine like this, T-039)
@@ -17,6 +23,7 @@
 #include "vibe/EngineHost.h"
 #include "vibe/EngineInfo.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/commands/TestDeviceCommands.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/rpc/RpcServer.h"
 
@@ -113,8 +120,18 @@ void watchStdinUntilEof()
     stdinClosed.store (true);
 }
 
-int runHeadless (int port, bool exitOnStdinEof, const juce::File& settingsDirectory)
+/** Options of the headless engine besides the RPC port. */
+struct HeadlessOptions
 {
+    bool exitOnStdinEof = false;
+    juce::File settingsDirectory;
+    bool testDevices = false;      // T-069
+    juce::File testAudioInputFile; // T-069
+};
+
+int runHeadless (int port, const HeadlessOptions& options)
+{
+    const auto& settingsDirectory = options.settingsDirectory;
     if (std::signal (SIGINT, onTerminationSignal) == SIG_ERR || std::signal (SIGTERM, onTerminationSignal) == SIG_ERR)
     {
         std::cerr << "vibe-engine: failed to install signal handlers" << std::endl;
@@ -128,16 +145,22 @@ int runHeadless (int port, bool exitOnStdinEof, const juce::File& settingsDirect
 
     {
         vibe::EngineHostOptions hostOptions;
-        hostOptions.audioDevice = vibe::AudioDeviceMode::nullRealtime; // 48 kHz / 256 samples
+        // 48 kHz / 256 samples; T-069: the test devices instead of the plain null device with --test-devices.
+        hostOptions.audioDevice =
+            options.testDevices ? vibe::AudioDeviceMode::test : vibe::AudioDeviceMode::nullRealtime;
+        hostOptions.testAudioInputFile = options.testAudioInputFile;
         hostOptions.settingsDirectory = settingsDirectory;
         vibe::EngineHost host (hostOptions);
         if (!host.audioDeviceError().empty())
         {
-            std::cerr << "vibe-engine: cannot open the null audio device: " << host.audioDeviceError() << std::endl;
+            std::cerr << "vibe-engine: cannot open the " << (options.testDevices ? "test" : "null")
+                      << " audio device: " << host.audioDeviceError() << std::endl;
             return 1;
         }
 
         vibe::commands::CommandDispatcher dispatcher (host.engine());
+        // T-069: test.getDevices, and test.injectMidi with --test-devices (custom commands, not in the schema).
+        vibe::commands::registerTestDeviceCommands (dispatcher, host);
         // Start with an empty project (like opening a new set), created through the command layer.
         if (const auto created = dispatcher.dispatch ("project.new"); !created.ok())
         {
@@ -161,16 +184,17 @@ int runHeadless (int port, bool exitOnStdinEof, const juce::File& settingsDirect
 
         const SignalWatcher watcher;
 
-        if (exitOnStdinEof)
+        if (options.exitOnStdinEof)
         {
             // Detached: it may stay blocked in read() until the process exits (e.g. after SIGTERM). It only
             // touches the stdinClosed atomic.
             std::thread (watchStdinUntilEof).detach();
         }
 
-        std::cout << "vibe-engine " << vibe::versionString()
-                  << ": headless engine running (no window, null audio device " << hostOptions.sampleRate << " Hz / "
-                  << hostOptions.bufferSize << " samples)" << std::endl;
+        std::cout << "vibe-engine " << vibe::versionString() << ": headless engine running (no window, "
+                  << (options.testDevices ? "test audio device with file input and test MIDI input, "
+                                          : "null audio device ")
+                  << hostOptions.sampleRate << " Hz / " << hostOptions.bufferSize << " samples)" << std::endl;
         // Machine-readable line for tests and the MCP server (port discovery with --port 0).
         std::cout << "VIBE_RPC_PORT=" << server.port() << std::endl;
 
@@ -188,8 +212,8 @@ int runHeadless (int port, bool exitOnStdinEof, const juce::File& settingsDirect
 
 void printUsage()
 {
-    std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof] [--settings-dir PATH]] [--version] "
-                 "[--help]\n"
+    std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof] [--settings-dir PATH]\n"
+                 "                   [--test-devices [--test-audio-input WAV]]] [--version] [--help]\n"
                  "  --headless  run the engine without window or audio hardware (stop with SIGINT/SIGTERM)\n"
                  "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
                  "  --port N    RPC port (default "
@@ -198,6 +222,9 @@ void printUsage()
                  "  --exit-on-stdin-eof  with --headless: also stop cleanly when stdin reaches end-of-file\n"
                  "  --settings-dir PATH  with --headless: keep the engine settings (plugin catalogue) in this\n"
                  "              absolute folder instead of the platform default\n"
+                 "  --test-devices  with --headless: test audio device (file-backed inputs) and virtual MIDI input\n"
+                 "              for tests\n"
+                 "  --test-audio-input WAV  with --test-devices: absolute path of the file the test input plays\n"
                  "  --version   print version information\n";
 }
 
@@ -242,8 +269,9 @@ int main (int argc, char* argv[])
         return exitCode;
 
     bool headless = false;
-    juce::File settingsDirectory;
-    bool exitOnStdinEof = false;
+    HeadlessOptions headlessOptions;
+    auto& settingsDirectory = headlessOptions.settingsDirectory;
+    auto& exitOnStdinEof = headlessOptions.exitOnStdinEof;
     int port = vibe::rpc::defaultRpcPort;
 
     for (int i = 0; i < arguments.size(); ++i)
@@ -301,13 +329,38 @@ int main (int argc, char* argv[])
             continue;
         }
 
+        if (arg == "--test-devices")
+        {
+            headlessOptions.testDevices = true;
+            continue;
+        }
+
+        if (arg == "--test-audio-input")
+        {
+            const auto path = i + 1 < arguments.size() ? arguments[i + 1] : juce::String();
+            if (!juce::File::isAbsolutePath (path))
+            {
+                std::cerr << "vibe-engine: --test-audio-input needs an absolute file path\n";
+                return 2;
+            }
+            headlessOptions.testAudioInputFile = juce::File (path);
+            ++i;
+            continue;
+        }
+
         std::cerr << "vibe-engine: unknown argument '" << arg << "'\n";
         printUsage();
         return 2;
     }
 
+    if (headlessOptions.testAudioInputFile != juce::File() && !headlessOptions.testDevices)
+    {
+        std::cerr << "vibe-engine: --test-audio-input needs --test-devices\n";
+        return 2;
+    }
+
     if (headless)
-        return runHeadless (port, exitOnStdinEof, settingsDirectory);
+        return runHeadless (port, headlessOptions);
 
     // The windowed desktop app lives in app/ (later milestone); this executable is headless only.
     std::cout << "vibe-engine: windowed mode is provided by the desktop app; use --headless.\n";

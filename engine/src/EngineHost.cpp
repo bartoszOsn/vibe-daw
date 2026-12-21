@@ -6,6 +6,7 @@
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
 
 #include <algorithm>
@@ -198,10 +199,35 @@ EngineHost::EngineHost (EngineHostOptions options)
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSamplerPlugin>(); // T-045 sampler
     audio::registerBuiltinEffects (trackEngine->getPluginManager());                  // T-046 built-in effects
 
+    // T-069: the virtual test MIDI input lives in Tracktion's persisted list of virtual MIDI devices; it exists only
+    // in AudioDeviceMode::test (also removes a leftover of a test-device run that crashed).
+    audio::setTestMidiInputRegistered (*trackEngine, false);
+    // T-069 review: a test-device run also persists its "Vibe Test" device setup; without test devices that stored
+    // setup is ignored (removed before DeviceManager::initialise), so the engine starts from its normal device.
+    if (options.audioDevice != AudioDeviceMode::test)
+        audio::discardStoredTestDeviceSetup (*trackEngine);
+
     if (options.audioDevice == AudioDeviceMode::nullRealtime)
     {
         initialiseDeviceManager();
         openNullDevice (options.sampleRate, options.bufferSize);
+    }
+    else if (options.audioDevice == AudioDeviceMode::test)
+    {
+        auto input = audio::TestAudioInput::silent();
+        if (options.testAudioInputFile != juce::File())
+            input = audio::TestAudioInput::load (options.testAudioInputFile, deviceError);
+
+        if (input != nullptr)
+        {
+            testDeviceSet = std::make_unique<audio::TestDevices> (*trackEngine, std::move (input));
+            // Before initialise(): its MIDI scan creates the virtual MIDI device from the settings.
+            audio::setTestMidiInputRegistered (*trackEngine, true);
+            initialiseDeviceManager();
+            testDeviceSet->attach (trackEngine->getDeviceManager()); // after Tracktion's own callback
+            openRealtimeDevice (audio::testDeviceTypeName, audio::testDeviceName, audio::testInputChannels,
+                                options.sampleRate, options.bufferSize, AudioDeviceMode::test);
+        }
     }
     else if (options.audioDevice == AudioDeviceMode::system)
     {
@@ -218,10 +244,13 @@ void EngineHost::initialiseDeviceManager()
     // added to the list instead of suppressing them.
     audioDeviceManager.getAvailableDeviceTypes();
     audioDeviceManager.addAudioDeviceType (std::make_unique<audio::NullRealtimeAudioIODeviceType>());
+    if (testDeviceSet != nullptr)
+        audioDeviceManager.addAudioDeviceType (
+            std::make_unique<audio::NullRealtimeAudioIODeviceType> (testDeviceSet->deviceOptions()));
 
-    // No inputs (no live input yet), stereo output. Opens the stored (or a default) device; the caller then
-    // selects the device explicitly, so stored device settings never decide which device is used.
-    trackDeviceManager.initialise (0, 2);
+    // No inputs except the test device's (T-069), stereo output. Opens the stored (or a default) device; the caller
+    // then selects the device explicitly, so stored device settings never decide which device is used.
+    trackDeviceManager.initialise (testDeviceSet != nullptr ? audio::testInputChannels : 0, 2);
 
     // Build Tracktion's MIDI device list now instead of at the first periodic MIDI check. initialise() asks for a
     // rescan in 5 ms but then restarts its MIDI check timer with the 4 s scan interval, so the first full MIDI
@@ -237,17 +266,30 @@ void EngineHost::initialiseDeviceManager()
 
 void EngineHost::openNullDevice (double sampleRate, int bufferSize)
 {
+    openRealtimeDevice (audio::nullDeviceTypeName, audio::nullDeviceName, 0, sampleRate, bufferSize,
+                        AudioDeviceMode::nullRealtime);
+}
+
+void EngineHost::openRealtimeDevice (const char* typeName, const char* deviceName, int numInputs, double sampleRate,
+                                     int bufferSize, AudioDeviceMode mode)
+{
     auto& audioDeviceManager = trackEngine->getDeviceManager().deviceManager;
 
-    audioDeviceManager.setCurrentAudioDeviceType (audio::nullDeviceTypeName, true);
+    // DeviceManager::initialise opened the stored (or a default) device; close it before switching types, so JUCE
+    // does not sleep 1.5 s on the message thread (see openDefaultSystemOutput).
+    if (audioDeviceManager.getCurrentAudioDeviceType() != typeName)
+        audioDeviceManager.closeAudioDevice();
+    audioDeviceManager.setCurrentAudioDeviceType (typeName, true);
 
     juce::AudioDeviceManager::AudioDeviceSetup setup;
-    setup.outputDeviceName = audio::nullDeviceName;
-    setup.inputDeviceName = {};
+    setup.outputDeviceName = deviceName;
+    setup.inputDeviceName = numInputs > 0 ? juce::String (deviceName) : juce::String();
     setup.sampleRate = sampleRate;
     setup.bufferSize = bufferSize;
     setup.useDefaultInputChannels = false;
     setup.inputChannels.clear();
+    if (numInputs > 0)
+        setup.inputChannels.setRange (0, numInputs, true);
     setup.useDefaultOutputChannels = false;
     setup.outputChannels.clear();
     setup.outputChannels.setRange (0, 2, true);
@@ -257,8 +299,10 @@ void EngineHost::openNullDevice (double sampleRate, int bufferSize)
 
     if (auto* device = nullAudioDevice(); deviceError.empty())
     {
-        if (device == nullptr)
-            deviceError = "the null audio device did not open";
+        if (device == nullptr || device->getTypeName() != typeName)
+            deviceError = "the " + std::string (typeName) + " audio device did not open";
+        else if (device->getActiveInputChannels().countNumberOfSetBits() != numInputs)
+            deviceError = "the " + std::string (typeName) + " audio device opened without its inputs";
         else if (std::abs (device->getCurrentSampleRate() - sampleRate) > 1.0e-6 ||
                  device->getCurrentBufferSizeSamples() != bufferSize)
             deviceError = "unsupported null device setup " + std::to_string (sampleRate) + " Hz / " +
@@ -267,7 +311,7 @@ void EngineHost::openNullDevice (double sampleRate, int bufferSize)
 
     if (deviceError.empty())
     {
-        deviceMode = AudioDeviceMode::nullRealtime;
+        deviceMode = mode;
     }
     else
     {
@@ -452,6 +496,15 @@ EngineHost::~EngineHost()
     stopBackgroundJobThreads();
     stopThumbnailCacheThread();
     stopAudioFileReaderThreads();
+    if (testDeviceSet != nullptr)
+    {
+        // T-069: the virtual MIDI input must not outlive this run in the settings. Close the device first, so the
+        // stream clock stops and the MIDI delivery thread has nothing left to deliver.
+        trackEngine->getDeviceManager().deviceManager.closeAudioDevice();
+        testDeviceSet->detach();
+        audio::setTestMidiInputRegistered (*trackEngine, false);
+        testDeviceSet.reset();
+    }
     trackEngine.reset();
 }
 } // namespace vibe

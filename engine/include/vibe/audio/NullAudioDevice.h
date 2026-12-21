@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/audio/TestAudioInput.h"
+
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <atomic>
@@ -14,8 +16,28 @@ inline constexpr const char* nullDeviceTypeName = "Vibe Null";
 /** The single device offered by NullRealtimeAudioIODeviceType. */
 inline constexpr const char* nullDeviceName = "Null Output (real-time)";
 
+/** Type name of the T-069 test audio device type (registered only with `vibe-engine --test-devices`). */
+inline constexpr const char* testDeviceTypeName = "Vibe Test";
+/** The single device offered by the test device type: the null device plus file-backed inputs. */
+inline constexpr const char* testDeviceName = "Vibe Test Audio (file input)";
+
 inline constexpr double defaultNullSampleRate = 48000.0;
 inline constexpr int defaultNullBufferSize = 256;
+
+/** What a NullRealtimeAudioIODevice(Type) is: the plain null device (default) or the T-069 test device. */
+struct RealtimeDeviceOptions
+{
+    juce::String typeName = nullDeviceTypeName;
+    juce::String deviceName = nullDeviceName;
+    /** Test device only: the signal of its testInputChannels inputs. nullptr (null device): no inputs. */
+    std::shared_ptr<const TestAudioInput> input;
+    /** Optional: receives the stream position and wall-clock time of every block (test MIDI input timing). */
+    std::shared_ptr<DeviceStreamClock> clock;
+
+    /** The T-069 test device ("Vibe Test"): `input` feeds its inputs (TestAudioInput::silent() if nullptr). */
+    [[nodiscard]] static RealtimeDeviceOptions testDevice (std::shared_ptr<const TestAudioInput> input,
+                                                           std::shared_ptr<DeviceStreamClock> clock);
+};
 
 /**
     An output-only audio device without hardware (T-090).
@@ -44,6 +66,11 @@ class NullRealtimeAudioIODevice final : public juce::AudioIODevice
 {
 public:
     NullRealtimeAudioIODevice();
+    /** T-069: with `options.input` set, the device also has testInputChannels input channels ("Test In 1",
+        "Test In 2") that play the input signal (TestAudioInput: the file in a loop from stream sample 0, stream
+        samples counted from the last start()). Inputs and the clock are served on the audio thread without
+        allocation, locks or I/O. */
+    explicit NullRealtimeAudioIODevice (RealtimeDeviceOptions options);
     ~NullRealtimeAudioIODevice() override;
 
     NullRealtimeAudioIODevice (const NullRealtimeAudioIODevice&) = delete;
@@ -56,7 +83,7 @@ public:
     int getDefaultBufferSize() override;
 
     /** Any sample rate in [8000, 384000] Hz and buffer size in [16, 8192] samples is accepted; 0 (or less)
-        selects the defaults (48 kHz / 256). Input channels are ignored (no live input). */
+        selects the defaults (48 kHz / 256). Input channels are ignored unless the device has inputs (T-069). */
     juce::String open (const juce::BigInteger& inputChannels, const juce::BigInteger& outputChannels, double sampleRate,
                        int bufferSizeSamples) override;
     /** Stops the callback (if any) and joins the audio thread. */
@@ -76,6 +103,9 @@ public:
     int getOutputLatencyInSamples() override;
     int getInputLatencyInSamples() override;
     int getXRunCount() const noexcept override;
+
+    /** True for the T-069 test device (it has input channels). */
+    [[nodiscard]] bool hasTestInputs() const noexcept { return deviceOptions.input != nullptr; }
 
     /** Number of times the attached callback has been called since the last open(). Thread-safe. */
     [[nodiscard]] std::uint64_t getCallbackCount() const noexcept;
@@ -99,13 +129,21 @@ private:
     juce::AudioIODeviceCallback* detachCallback() noexcept;
 
     std::unique_ptr<AudioThread> audioThread;
+    const RealtimeDeviceOptions deviceOptions;
 
     // Configuration; written by open() before the thread starts and read-only while it runs.
     double sampleRate = defaultNullSampleRate;
     int bufferSize = defaultNullBufferSize;
     juce::BigInteger activeOutputs;
+    juce::BigInteger activeInputs;
     juce::AudioBuffer<float> outputBuffer;
     std::vector<float*> outputPointers;
+    // T-069 inputs: all testInputChannels channels are produced; inputPointers holds the active ones.
+    juce::AudioBuffer<float> inputBuffer;
+    std::vector<float*> allInputPointers;
+    std::vector<const float*> inputPointers;
+    /** Stream sample of the next block; reset by start() before the callback is published, then audio thread only. */
+    std::atomic<std::int64_t> streamPosition{0};
     juce::String lastError;
     bool realtimePriority = false;
 
@@ -118,12 +156,13 @@ private:
     JUCE_LEAK_DETECTOR (NullRealtimeAudioIODevice)
 };
 
-/** juce::AudioIODeviceType offering one NullRealtimeAudioIODevice (output only). Register it with
-    juce::AudioDeviceManager::addAudioDeviceType. */
+/** juce::AudioIODeviceType offering one NullRealtimeAudioIODevice (output only; with test options also the
+    test device's input, T-069). Register it with juce::AudioDeviceManager::addAudioDeviceType. */
 class NullRealtimeAudioIODeviceType final : public juce::AudioIODeviceType
 {
 public:
     NullRealtimeAudioIODeviceType();
+    explicit NullRealtimeAudioIODeviceType (RealtimeDeviceOptions options);
 
     void scanForDevices() override {}
     juce::StringArray getDeviceNames (bool wantInputNames = false) const override;
@@ -133,6 +172,9 @@ public:
     /** Returns a new device the caller owns (JUCE API), or nullptr for an unknown name. */
     juce::AudioIODevice* createDevice (const juce::String& outputDeviceName,
                                        const juce::String& inputDeviceName) override;
+
+private:
+    const RealtimeDeviceOptions deviceOptions;
 };
 
 /** The device as a NullRealtimeAudioIODevice, or nullptr if it is another kind of device. */

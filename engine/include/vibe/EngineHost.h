@@ -14,6 +14,7 @@ namespace audio
 {
 class LevelMeter;
 class NullRealtimeAudioIODevice;
+class TestDevices;
 } // namespace audio
 
 /** Which audio device the EngineHost opens. */
@@ -29,6 +30,13 @@ enum class AudioDeviceMode
         null device and reports why in EngineHost::audioDeviceFallbackReason(). Only this mode registers the
         system audio device types; the other modes never touch audio hardware. */
     system,
+    /** T-069 test devices (`vibe-engine --headless --test-devices`, tests): registers the real-time null device type
+        and the test device type "Vibe Test" (vibe/audio/NullAudioDevice.h: the null device's pacing plus two input
+        channels that play EngineHostOptions::testAudioInputFile in a loop), opens the test device with both inputs
+        and adds the virtual MIDI input "Vibe Test MIDI In" (vibe/audio/TestDevices.h) whose events tests inject.
+        Never registers system devices. Only this mode creates the test devices; every other mode removes the
+        virtual MIDI input from the engine settings (a leftover of an earlier test-device run). */
+    test,
 };
 
 /** The master output meter (T-050) of an engine created by an EngineHost: post master volume and fades, live
@@ -58,6 +66,9 @@ struct EngineHostOptions
     /** AudioDeviceMode::system: the device type to open; empty = defaultSystemAudioDeviceType(). Tests set an
         unknown type to exercise the fallback. */
     std::string systemDeviceType;
+    /** AudioDeviceMode::test: the WAV (or AIFF/FLAC) file the test audio input plays, read completely at start-up;
+        empty = silent inputs. If it cannot be read, audioDeviceError() says why and no device is opened. */
+    juce::File testAudioInputFile;
 
     /** T-044: makes the engine's UIBehaviour for a host that can show plugin editor windows (the desktop app;
         vibe/model/PluginEditors.h). Empty (default, headless): Tracktion's default UIBehaviour, which shows nothing,
@@ -112,6 +123,10 @@ public:
         null device; empty if the system output is open. */
     [[nodiscard]] const std::string& audioDeviceFallbackReason() const noexcept { return fallbackReason; }
 
+    /** AudioDeviceMode::test: the test devices (input signal, stream clock, virtual MIDI input); nullptr in every
+        other mode or if the test audio input file could not be read. */
+    [[nodiscard]] audio::TestDevices* testDevices() noexcept { return testDeviceSet.get(); }
+
     /** The open real-time null device (its overrun/callback counters are for T-051), or nullptr if none is
         open. Call on the message thread. */
     [[nodiscard]] audio::NullRealtimeAudioIODevice* nullAudioDevice() noexcept;
@@ -160,14 +175,20 @@ public:
 
 private:
     void openSystemDevice (const EngineHostOptions& options);
-    /** Registers the null device type and initialises Tracktion's DeviceManager (0 inputs, 2 outputs). */
+    /** Registers the null device type (and the test device type when test devices exist) and initialises
+        Tracktion's DeviceManager (0 inputs or, with test devices, 2; 2 outputs). */
     void initialiseDeviceManager();
     /** Opens the null device that initialiseDeviceManager() registered; sets deviceMode or deviceError. */
     void openNullDevice (double sampleRate, int bufferSize);
+    /** Opens a device of one of the real-time types initialiseDeviceManager() registered ("Vibe Null" or
+        "Vibe Test", with all its inputs); sets deviceMode (to `mode`) or deviceError. */
+    void openRealtimeDevice (const char* typeName, const char* deviceName, int numInputs, double sampleRate,
+                             int bufferSize, AudioDeviceMode mode);
     /** Opens the default output of the given system device type; returns the reason on failure. */
     [[nodiscard]] std::string openDefaultSystemOutput (const juce::String& typeName);
 
     std::unique_ptr<tracktion::Engine> trackEngine;
+    std::unique_ptr<audio::TestDevices> testDeviceSet; // T-069, AudioDeviceMode::test only
     bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;

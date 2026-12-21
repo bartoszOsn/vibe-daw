@@ -55,8 +55,26 @@ private:
 };
 
 //==============================================================================
+RealtimeDeviceOptions RealtimeDeviceOptions::testDevice (std::shared_ptr<const TestAudioInput> input,
+                                                         std::shared_ptr<DeviceStreamClock> clock)
+{
+    RealtimeDeviceOptions options;
+    options.typeName = testDeviceTypeName;
+    options.deviceName = testDeviceName;
+    options.input = input != nullptr ? std::move (input) : TestAudioInput::silent();
+    options.clock = std::move (clock);
+    return options;
+}
+
+//==============================================================================
 NullRealtimeAudioIODevice::NullRealtimeAudioIODevice()
-    : juce::AudioIODevice (nullDeviceName, nullDeviceTypeName)
+    : NullRealtimeAudioIODevice (RealtimeDeviceOptions{})
+{
+}
+
+NullRealtimeAudioIODevice::NullRealtimeAudioIODevice (RealtimeDeviceOptions options)
+    : juce::AudioIODevice (options.deviceName, options.typeName)
+    , deviceOptions (std::move (options))
 {
 }
 
@@ -72,7 +90,13 @@ juce::StringArray NullRealtimeAudioIODevice::getOutputChannelNames()
 
 juce::StringArray NullRealtimeAudioIODevice::getInputChannelNames()
 {
-    return {};
+    if (!hasTestInputs())
+        return {};
+
+    juce::StringArray names;
+    for (int i = 0; i < testInputChannels; ++i)
+        names.add ("Test In " + juce::String (i + 1));
+    return names;
 }
 
 juce::Array<double> NullRealtimeAudioIODevice::getAvailableSampleRates()
@@ -90,7 +114,7 @@ int NullRealtimeAudioIODevice::getDefaultBufferSize()
     return defaultNullBufferSize;
 }
 
-juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& /*inputChannels*/,
+juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& inputChannels,
                                               const juce::BigInteger& outputChannels, double newSampleRate,
                                               int bufferSizeSamples)
 {
@@ -120,6 +144,24 @@ juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& /*inputCha
     outputPointers.assign (static_cast<size_t> (numActive), nullptr);
     for (int i = 0; i < numActive; ++i)
         outputPointers[static_cast<size_t> (i)] = outputBuffer.getWritePointer (i);
+
+    // T-069 inputs: every input channel is produced into inputBuffer; the callback gets the active ones.
+    activeInputs.clear();
+    inputPointers.clear();
+    allInputPointers.clear();
+    if (hasTestInputs())
+    {
+        activeInputs = inputChannels;
+        activeInputs.setRange (testInputChannels, activeInputs.getHighestBit() + 1, false);
+        inputBuffer.setSize (testInputChannels, bufferSize);
+        inputBuffer.clear();
+        for (int i = 0; i < testInputChannels; ++i)
+        {
+            allInputPointers.push_back (inputBuffer.getWritePointer (i));
+            if (activeInputs[i])
+                inputPointers.push_back (inputBuffer.getReadPointer (i));
+        }
+    }
 
     callbackCount.store (0);
     overrunCount.store (0);
@@ -177,13 +219,22 @@ void NullRealtimeAudioIODevice::start (juce::AudioIODeviceCallback* newCallback)
 
     stop();
     newCallback->audioDeviceAboutToStart (this);
+    // The stream restarts at sample 0 with every callback, as Tracktion's stream time does (T-069). No callback is
+    // attached here, so the audio thread does not touch the position until the store below publishes it.
+    streamPosition.store (0, std::memory_order_relaxed);
+    if (deviceOptions.clock != nullptr)
+        deviceOptions.clock->start (sampleRate);
     callback.store (newCallback);
 }
 
 void NullRealtimeAudioIODevice::stop()
 {
     if (auto* old = detachCallback())
+    {
+        if (deviceOptions.clock != nullptr)
+            deviceOptions.clock->stop();
         old->audioDeviceStopped();
+    }
 }
 
 bool NullRealtimeAudioIODevice::isPlaying()
@@ -230,7 +281,7 @@ juce::BigInteger NullRealtimeAudioIODevice::getActiveOutputChannels() const
 
 juce::BigInteger NullRealtimeAudioIODevice::getActiveInputChannels() const
 {
-    return {};
+    return activeInputs;
 }
 
 int NullRealtimeAudioIODevice::getOutputLatencyInSamples()
@@ -283,9 +334,19 @@ void NullRealtimeAudioIODevice::processBlock() noexcept
 
     if (auto* cb = callback.load())
     {
+        const auto blockStart = streamPosition.load (std::memory_order_relaxed);
+
+        if (deviceOptions.input != nullptr)
+            deviceOptions.input->read (blockStart, allInputPointers.data(), testInputChannels, bufferSize);
+
+        if (deviceOptions.clock != nullptr)
+            deviceOptions.clock->publish (blockStart, bufferSize, juce::Time::getMillisecondCounterHiRes());
+
         const juce::AudioIODeviceCallbackContext context;
-        cb->audioDeviceIOCallbackWithContext (nullptr, 0, outputPointers.data(),
+        cb->audioDeviceIOCallbackWithContext (inputPointers.empty() ? nullptr : inputPointers.data(),
+                                              static_cast<int> (inputPointers.size()), outputPointers.data(),
                                               static_cast<int> (outputPointers.size()), bufferSize, context);
+        streamPosition.store (blockStart + bufferSize, std::memory_order_relaxed);
         callbackCount.fetch_add (1, std::memory_order_relaxed);
     }
 
@@ -329,39 +390,49 @@ void NullRealtimeAudioIODevice::runAudioLoop (const juce::Thread& thread) noexce
 
 //==============================================================================
 NullRealtimeAudioIODeviceType::NullRealtimeAudioIODeviceType()
-    : juce::AudioIODeviceType (nullDeviceTypeName)
+    : NullRealtimeAudioIODeviceType (RealtimeDeviceOptions{})
+{
+}
+
+NullRealtimeAudioIODeviceType::NullRealtimeAudioIODeviceType (RealtimeDeviceOptions options)
+    : juce::AudioIODeviceType (options.typeName)
+    , deviceOptions (std::move (options))
 {
 }
 
 juce::StringArray NullRealtimeAudioIODeviceType::getDeviceNames (bool wantInputNames) const
 {
-    if (wantInputNames)
+    if (wantInputNames && deviceOptions.input == nullptr)
         return {};
 
-    return {nullDeviceName};
+    return {deviceOptions.deviceName};
 }
 
 int NullRealtimeAudioIODeviceType::getDefaultDeviceIndex (bool forInput) const
 {
-    return forInput ? -1 : 0;
+    return (forInput && deviceOptions.input == nullptr) ? -1 : 0;
 }
 
 int NullRealtimeAudioIODeviceType::getIndexOfDevice (juce::AudioIODevice* device, bool asInput) const
 {
-    return (!asInput && asNullRealtimeDevice (device) != nullptr) ? 0 : -1;
+    const auto* realtime = asNullRealtimeDevice (device);
+    if (realtime == nullptr || device->getTypeName() != getTypeName())
+        return -1;
+    return (!asInput || deviceOptions.input != nullptr) ? 0 : -1;
 }
 
 juce::AudioIODevice* NullRealtimeAudioIODeviceType::createDevice (const juce::String& outputDeviceName,
                                                                   const juce::String& inputDeviceName)
 {
-    const bool outputOk = outputDeviceName.isEmpty() || outputDeviceName == nullDeviceName;
-    const bool inputOk = inputDeviceName.isEmpty();
+    const auto& name = deviceOptions.deviceName;
+    const bool outputOk = outputDeviceName.isEmpty() || outputDeviceName == name;
+    const bool inputOk = inputDeviceName.isEmpty() || (deviceOptions.input != nullptr && inputDeviceName == name);
 
     if (!outputOk || !inputOk || (outputDeviceName.isEmpty() && inputDeviceName.isEmpty()))
         return nullptr;
 
     // JUCE's AudioIODeviceType API transfers ownership of a raw pointer to the caller.
-    return std::make_unique<NullRealtimeAudioIODevice>().release();
+    return std::make_unique<NullRealtimeAudioIODevice> (deviceOptions).release();
 }
 
 NullRealtimeAudioIODevice* asNullRealtimeDevice (juce::AudioIODevice* device) noexcept

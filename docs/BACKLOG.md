@@ -919,15 +919,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ## M4 — Recording, automation, versioning, export
 
 ### T-069: Test audio and MIDI input devices
-- Status: in_progress
+- Status: done
 - Depends: T-016
 - Attempts: 1/3
 - Milestone: M4
 - Description: For headless tests: a file-backed audio device type (input plays a given WAV, output discarded) and a virtual MIDI input whose events can be injected by tests with sample-accurate timestamps; enabled only by an engine flag (`--test-devices`), never in release UI.
 - Acceptance:
-  - [ ] AC1: With `--test-devices`, the engine lists the test audio input and virtual MIDI input (integration test)
-  - [ ] AC2: Without the flag, neither device exists (integration test)
-  - [ ] AC3: The audio input delivers the WAV samples unchanged to an input monitor tap (Catch2)
+  - [x] AC1: With `--test-devices`, the engine lists the test audio input and virtual MIDI input (integration test)
+  - [x] AC2: Without the flag, neither device exists (integration test)
+  - [x] AC3: The audio input delivers the WAV samples unchanged to an input monitor tap (Catch2)
 
 ### T-070: Audio and MIDI device settings commands
 - Status: todo
