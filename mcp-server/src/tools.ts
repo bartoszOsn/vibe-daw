@@ -5,10 +5,18 @@
 //   for the verb "list" the noun is pluralized ("track.list" -> "list_tracks").
 // Examples: project.get -> get_project, track.create -> create_track, edit.undo -> undo_edit,
 // clip.createMidi -> create_midi_clip.
+// Exceptions (TOOL_NAME_OVERRIDES): the analysis tools, whose generated names read badly (T-066).
+import { SPECTROGRAM_IMAGE_COMMANDS, SPECTROGRAM_IMAGE_NOTE, spectrogramImageInputSchema } from "./analysisTools.js";
 import { commandRegistry, type CommandInfo, type JsonSchema } from "@vibe-daw/schema";
 
 /** MCP tool names must match this (MCP spec / Claude API tool name rules). */
 const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** Tool names that do not follow the generated <verb>_<noun> rule (T-066). */
+const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
+  "analysis.analyze": "analyze_audio", // generated: analyze_analysis
+  "analysis.audition": "audition_plugin", // generated: audition_analysis
+};
 
 export interface ToolDefinition {
   name: string;
@@ -20,6 +28,8 @@ export interface ToolDefinition {
   outputSchema?: JsonSchema & { type: "object" };
   /** readOnlyHint = the command is a query (`mutates: false`). */
   annotations: { readOnlyHint: boolean };
+  /** T-066: the result is shaped as description text + stats text + spectrogram image (analysisTools.ts). */
+  spectrogramImage?: boolean;
 }
 
 function snakeCase(identifier: string): string {
@@ -32,6 +42,8 @@ function plural(noun: string): string {
 
 /** Maps a command name to its MCP tool name. Throws for names that are not "<noun>.<verb>". */
 export function toolNameForCommand(command: string): string {
+  const override = TOOL_NAME_OVERRIDES[command];
+  if (override !== undefined) return override;
   const parts = command.split(".");
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     throw new Error(`command name "${command}" is not of the form <noun>.<verb>`);
@@ -71,13 +83,15 @@ export function buildTools(
     if (!isObjectSchema(info.paramsSchema)) {
       throw new Error(`params schema of ${info.name} must be an object schema to become an MCP tool`);
     }
+    const spectrogramImage = SPECTROGRAM_IMAGE_COMMANDS.has(info.name);
     const tool: ToolDefinition = {
       name,
       command: info.name,
-      description: info.description,
-      inputSchema: info.paramsSchema,
+      description: spectrogramImage ? info.description + SPECTROGRAM_IMAGE_NOTE : info.description,
+      inputSchema: spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
       annotations: { readOnlyHint: !info.mutates },
     };
+    if (spectrogramImage) tool.spectrogramImage = true;
     if (isObjectSchema(info.resultSchema)) tool.outputSchema = info.resultSchema;
     tools.push(tool);
   }

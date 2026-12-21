@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -395,4 +396,44 @@ TEST_CASE ("T-065 invalid audition params return invalid_params with the path", 
     fixture.requireInvalidParams (
         {{"pluginId", "synth"}, {"parameters", json::array ({{{"parameterId", "level"}, {"normalized", 2}}})}},
         "params.parameters[0].normalized");
+}
+
+TEST_CASE ("T-066 analysis.audition draws a spectrogram of the plugin's output on request",
+           "[analysis][audition][commands]")
+{
+    Fixture fixture;
+    CHECK_FALSE (fixture.audition ({{"pluginId", "synth"}}).spectrogram.has_value()); // only when requested
+
+    const auto response =
+        fixture.dispatcher.dispatch ("analysis.audition", {{"pluginId", "synth"}, {"spectrogram", {{"base64", true}}}});
+    INFO (response.toJson().dump().substr (0, 2000));
+    REQUIRE (response.ok());
+    const auto result = response.value().get<vibe::schema::AnalysisAuditionResult>();
+    CHECK (json (result) == response.value()); // strict schema round trip
+    REQUIRE (result.spectrogram.has_value());
+    const auto& image = *result.spectrogram;
+    CHECK (image.width == 1024); // default size, as analysis.analyze
+    CHECK (image.height == 512);
+    const juce::File png (juce::String::fromUTF8 (image.path.c_str()));
+    CHECK (png.isAChildOf (fixture.dispatcher.context().analysisOutputs().folder()));
+    juce::MemoryBlock bytes;
+    REQUIRE (png.loadFileAsData (bytes));
+    static constexpr unsigned char signature[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    REQUIRE (bytes.getSize() > sizeof (signature));
+    CHECK (std::memcmp (bytes.getData(), signature, sizeof (signature)) == 0);
+    CHECK (image.byteSize == static_cast<std::int64_t> (bytes.getSize()));
+    CHECK (image.byteSize <= 1000000);
+    REQUIRE (image.base64.has_value());
+    juce::MemoryOutputStream decoded;
+    REQUIRE (juce::Base64::convertFromBase64 (decoded, juce::String (*image.base64)));
+    CHECK (decoded.getMemoryBlock() == bytes);
+
+    // Effects: the spectrogram shows the processed signal; custom sizes are accepted, bad sizes refused.
+    const auto reverb = fixture.audition ({{"pluginId", "reverb"}, {"spectrogram", {{"width", 256}, {"height", 128}}}});
+    REQUIRE (reverb.spectrogram.has_value());
+    CHECK (reverb.spectrogram->width == 256);
+    CHECK (reverb.spectrogram->height == 128);
+    CHECK_FALSE (reverb.spectrogram->base64.has_value());
+    fixture.requireInvalidParams ({{"pluginId", "synth"}, {"spectrogram", {{"width", 2048}}}},
+                                  "params.spectrogram.width");
 }

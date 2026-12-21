@@ -62,17 +62,17 @@ describe("tool name mapping", () => {
   });
 
   it("exposes the T-063 analysis command as a read-only tool", () => {
-    const tool = buildTools().find((t) => t.name === "analyze_analysis");
+    const tool = buildTools().find((t) => t.name === "analyze_audio");
     expect(tool?.command).toBe("analysis.analyze");
     expect(tool?.annotations.readOnlyHint).toBe(true);
-    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("analyze_analysis");
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("analyze_audio");
   });
 
-  it("T-065 exposes analysis.audition as the read-only tool audition_analysis", () => {
-    const tool = buildTools().find((t) => t.name === "audition_analysis");
+  it("T-065 exposes analysis.audition as the read-only tool audition_plugin (T-066 name)", () => {
+    const tool = buildTools().find((t) => t.name === "audition_plugin");
     expect(tool?.command).toBe("analysis.audition");
     expect(tool?.annotations.readOnlyHint).toBe(true);
-    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("audition_analysis");
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("audition_plugin");
     const input = tool?.inputSchema as { properties: Record<string, unknown>; required?: string[] } | undefined;
     expect(input?.required).toEqual(["pluginId"]);
     expect(Object.keys(input?.properties ?? {})).toEqual(
@@ -80,8 +80,8 @@ describe("tool name mapping", () => {
     );
   });
 
-  it("T-064 analyze_analysis returns a required plain-English description with its rules", () => {
-    const tool = buildTools().find((t) => t.name === "analyze_analysis");
+  it("T-064 analyze_audio returns a required plain-English description with its rules", () => {
+    const tool = buildTools().find((t) => t.name === "analyze_audio");
     const output = tool?.outputSchema as
       | { properties: Record<string, { type?: string; description?: string } | undefined>; required: string[] }
       | undefined;

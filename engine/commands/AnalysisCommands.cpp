@@ -35,9 +35,10 @@ namespace sc = vibe::schema::commands;
 /** Sample rate of every analysis render (T-063). */
 constexpr double analyzeSampleRate = 48000.0;
 
-/** Longest range a client may analyse, in seconds of song time (the render and its analysis are held in memory and
-    take a few seconds per minute in a Release build). Longer material is analysed in parts. */
-constexpr double maxAnalyzeRangeSeconds = 10.0 * 60.0;
+/** Longest range a client may analyse, in seconds of song time; longer material is analysed in parts. T-066: 5 minutes
+    keeps one call well inside the MCP server's 55 s request timeout (measured in a Linux Debug build, 3 synth+reverb
+    tracks, with a spectrogram: 60 s -> 6.3 s, 300 s -> 31 s, 600 s -> 68 s). */
+constexpr double maxAnalyzeRangeSeconds = 5.0 * 60.0;
 
 /** Spectrogram size limits for clients: the T-062 suggested per-side cap keeps the PNG well under 1 MB. */
 constexpr int defaultSpectrogramWidth = 1024;
@@ -140,7 +141,7 @@ BeatRange rangeFromParams (tracktion::Edit& edit, const schema::AnalysisAnalyzeP
     if (lengthSeconds > maxAnalyzeRangeSeconds)
         throw invalidParam (path, "the range is " +
                                       std::to_string (static_cast<long long> (std::ceil (lengthSeconds))) +
-                                      " s long; at most 600 s (10 minutes) can be analysed at once, pass start and "
+                                      " s long; at most 300 s (5 minutes) can be analysed at once, pass start and "
                                       "end to analyse it in parts");
     return range;
 }
@@ -243,6 +244,37 @@ void validatePhrase (const std::vector<schema::NoteInput>& notes)
     }
 }
 
+/** Spectrogram options for a request (sizes are range-checked by the schema when the params are parsed). */
+analysis::SpectrogramOptions spectrogramOptions (const schema::SpectrogramRequest& request, double startSeconds)
+{
+    analysis::SpectrogramOptions options;
+    options.width = static_cast<int> (request.width.value_or (defaultSpectrogramWidth));
+    options.height = static_cast<int> (request.height.value_or (defaultSpectrogramHeight));
+    options.startSeconds = startSeconds;
+    return options;
+}
+
+/** Writes the PNG into the analysis output folder and describes it for the result (io_error if it cannot be
+    written). */
+schema::AnalysisSpectrogram writeSpectrogram (analysis::AnalysisOutputs& outputs, const juce::MemoryBlock& png,
+                                              const analysis::SpectrogramOptions& options,
+                                              const schema::SpectrogramRequest& request)
+{
+    const auto file = outputs.write (png, "spectrogram", "png");
+    if (file == juce::File{})
+        throw CommandFailure (ErrorCode::ioError,
+                              "Cannot write the spectrogram into " + outputs.folder().getFullPathName().toStdString(),
+                              nlohmann::json{{"path", outputs.folder().getFullPathName().toStdString()}});
+    schema::AnalysisSpectrogram image;
+    image.path = file.getFullPathName().toStdString();
+    image.width = options.width;
+    image.height = options.height;
+    image.byteSize = static_cast<std::int64_t> (png.getSize());
+    if (request.base64.value_or (false))
+        image.base64 = juce::Base64::toBase64 (png.getData(), png.getSize()).toStdString();
+    return image;
+}
+
 /** The audition's analysis of `audio` (whole buffer). */
 struct AuditionMeasurements
 {
@@ -264,14 +296,8 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
 
             std::optional<analysis::SpectrogramOptions> spectrogram;
             if (params.spectrogram)
-            {
-                // Sizes are range-checked by the schema (minimum/maximum) when the params are parsed.
-                analysis::SpectrogramOptions options;
-                options.width = static_cast<int> (params.spectrogram->width.value_or (defaultSpectrogramWidth));
-                options.height = static_cast<int> (params.spectrogram->height.value_or (defaultSpectrogramHeight));
-                options.startSeconds = model::beatsToTime (edit, range.start).inSeconds();
-                spectrogram = options;
-            }
+                spectrogram =
+                    spectrogramOptions (*params.spectrogram, model::beatsToTime (edit, range.start).inSeconds());
 
             // Render the range with context around it (analysisWindow), then measure only the range itself.
             const auto window = analysis::analysisWindow (project, range.start, range.end, analyzeSampleRate);
@@ -312,23 +338,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             result.description = analysis::describeAnalysis (measured.levels, measured.spectrum);
 
             if (spectrogram)
-            {
-                const auto file = outputs.write (measured.png, "spectrogram", "png");
-                if (file == juce::File{})
-                    throw CommandFailure (ErrorCode::ioError,
-                                          "Cannot write the spectrogram into " +
-                                              outputs.folder().getFullPathName().toStdString(),
-                                          nlohmann::json{{"path", outputs.folder().getFullPathName().toStdString()}});
-                schema::AnalysisSpectrogram image;
-                image.path = file.getFullPathName().toStdString();
-                image.width = spectrogram->width;
-                image.height = spectrogram->height;
-                image.byteSize = static_cast<std::int64_t> (measured.png.getSize());
-                if (params.spectrogram->base64.value_or (false))
-                    image.base64 =
-                        juce::Base64::toBase64 (measured.png.getData(), measured.png.getSize()).toStdString();
-                result.spectrogram = std::move (image);
-            }
+                result.spectrogram = writeSpectrogram (outputs, measured.png, *spectrogram, *params.spectrogram);
             return result;
         });
 
@@ -409,10 +419,13 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
 
             const auto length = rendered.audio.getNumSamples();
             const analysis::AnalysisWindow window{0.0, 0.0, 0, length};
+            std::optional<analysis::SpectrogramOptions> spectrogram;
+            if (params.spectrogram)
+                spectrogram = spectrogramOptions (*params.spectrogram, 0.0);
             const auto measured = runOffMessageThread (
                 [&]
                 {
-                    AuditionMeasurements m{measure (rendered.audio, rendered.sampleRate, window, std::nullopt), {}};
+                    AuditionMeasurements m{measure (rendered.audio, rendered.sampleRate, window, spectrogram), {}};
                     if (!instrument)
                     {
                         // The dry signal over the same length (the tail is silence), measured the same way.
@@ -440,6 +453,8 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
                 result.reference = schema::AuditionReference{
                     toSchema (measured.reference->levels), toSchema (measured.reference->spectrum),
                     analysis::describeAnalysis (measured.reference->levels, measured.reference->spectrum)};
+            if (spectrogram)
+                result.spectrogram = writeSpectrogram (outputs, measured.output.png, *spectrogram, *params.spectrogram);
             return result;
         },
         ProjectRequirement::none);

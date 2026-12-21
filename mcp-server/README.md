@@ -121,6 +121,9 @@ snake_case; for the verb `list` the noun gets a plural `s` (unless it already en
 
 The server refuses to start if two commands map to the same tool name (also checked by the tests).
 
+Exceptions (T-066), because the generated names read badly: `analysis.analyze` is `analyze_audio` (not
+`analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`).
+
 - Description = command `description`; input schema = the command's params JSON Schema (with `$ref`s
   resolved); output schema = the result schema when it is an object. Queries (`mutates: false`) carry
   `readOnlyHint: true`.
@@ -128,6 +131,20 @@ The server refuses to start if two commands map to the same tool name (also chec
 - Errors from the engine (invalid params, `track_not_found`, ...) are tool results with `isError: true` and
   text `{"error": {"code", "message", "data"?}}` where `code` is the engine's `error.data.code`.
 - `null` for an optional argument is treated as absent (removed before forwarding; the engine does the same).
+
+### Analysis tools: spectrogram as image content (T-066)
+
+`analyze_audio` and `audition_plugin` ("ears") return:
+
+1. a text item with the plain-English `description`;
+2. a text item with the other statistics as JSON (levels, spectrum, ...; `spectrogram` without the bytes);
+3. unless `spectrogram: false`, one `image` item (`mimeType: "image/png"`, base64 data) with the spectrogram.
+
+`structuredContent` holds the full result (with `description`, without the base64 bytes). The `spectrogram` argument
+is `true` (default, 1024x512 px), `false` (no image, faster) or `{width, height}` (each side 128..1024 / 96..1024
+px); the server always asks the engine for the PNG bytes (`spectrogram.base64`). Size cap: at most 1024 px per side
+(engine) and at most 1,000,000 bytes of PNG (server, `MAX_SPECTROGRAM_IMAGE_BYTES`); a larger PNG is not attached
+and a text item names its file path instead. The default image is typically far below the cap (see the tests).
 
 ## Development
 

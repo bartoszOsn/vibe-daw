@@ -405,8 +405,13 @@ TEST_CASE ("T-063 AC3 unknown track id and empty range return invalid_params", "
     requireInvalidParams (fixture.analyze ({{"end", 4}}), "params.start");
     requireInvalidParams (fixture.analyze ({{"start", -1}, {"end", 4}}), "params.start");
     requireInvalidParams (fixture.analyze ({{"start", 0}, {"end", 1e-9}}), "params.end"); // shorter than one sample
-    // At most 10 minutes: 1200 beats at 120 BPM is exactly 600 s; one beat more is refused.
-    requireInvalidParams (fixture.analyze ({{"start", 0}, {"end", 1201}}), "params.end");
+    // T-066: at most 5 minutes: 600 beats at 120 BPM is exactly 300 s; one beat more is refused.
+    requireInvalidParams (fixture.analyze ({{"start", 0}, {"end", 601}}), "params.end");
+    {
+        const auto tooLong = fixture.analyze ({{"start", 10}, {"end", 611}});
+        REQUIRE_FALSE (tooLong.ok());
+        CHECK (tooLong.error().message.find ("at most 300 s (5 minutes)") != std::string::npos);
+    }
     requireInvalidParams (fixture.analyze ({{"spectrogram", {{"width", 2048}}}}), "params.spectrogram.width");
     requireInvalidParams (fixture.analyze ({{"spectrogram", {{"width", 64}}}}), "params.spectrogram.width");
     requireInvalidParams (fixture.analyze ({{"spectrogram", {{"height", 1025}}}}), "params.spectrogram.height");

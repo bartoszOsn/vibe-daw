@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-20
-- Phase: M0 done (16/16). M4 started (T-077 done). M3 started (T-060, T-061, T-059, T-062, T-063, T-064, T-065 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-066
+- Phase: M0 done (16/16). M4 started (T-077 done). M3 started (T-060, T-061, T-059, T-062, T-063, T-064, T-065, T-066 done). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: none
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -132,3 +132,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-20 22:40 UTC: T-065 done (analysis.audition, ADR-084; review APPROVE, tester PASS 468/468 + mutation check). T-077 review CHANGES_REQUESTED (master volume automation overwrote the stored volume; played values leaked into project.get for sends/built-ins); fixed in 9499d9f, re-review next. ADR-085 records the automation lock exception.
 - 2026-12-21 00:10 UTC: T-077 done (automation commands, ADR-086; 1 fix round, re-review APPROVE, tester PASS 483/483 + 157 e2e, mutation check). M4 started. T-101 review APPROVE (minors); its branch must be rebased onto T-077 (same setters; live writes must respect automation explicit values).
 - 2026-12-21 UTC: T-101 done (live values while dragging, one undo step per gesture, ADR-087; rebased onto T-077, re-review APPROVE, tester PASS 494/494 + 161 e2e). Answers PM feedback 2026-12-20.
+- 2026-12-21 UTC: T-066 done (MCP image content, tools analyze_audio/audition_plugin, analyze cap 300 s, ADR-088; review APPROVE, tester PASS 484/484 + 145 mcp tests).

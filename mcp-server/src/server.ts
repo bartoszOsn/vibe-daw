@@ -12,6 +12,7 @@ import {
   McpError,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
+import { spectrogramImageParams, spectrogramImageResult } from "./analysisTools.js";
 import { EngineConnectionError, EngineExitedError, EngineRpcError, EngineTimeoutError } from "./engineClient.js";
 import { buildTools, type ToolDefinition } from "./tools.js";
 
@@ -56,8 +57,12 @@ export async function callTool(
   args: Record<string, unknown> | undefined,
 ): Promise<CallToolResult> {
   let result: unknown;
+  const params = withoutNulls(args ?? {});
   try {
-    result = await engine.request(tool.command, withoutNulls(args ?? {}));
+    result = await engine.request(
+      tool.command,
+      tool.spectrogramImage === true ? spectrogramImageParams(params) : params,
+    );
   } catch (error) {
     if (error instanceof EngineRpcError) {
       // Engine errors (invalid params, track_not_found, ...) are tool errors the model can react to.
@@ -76,6 +81,7 @@ export async function callTool(
       return errorResult({ code: "engine_unavailable", message: error.message });
     throw error;
   }
+  if (tool.spectrogramImage === true) return spectrogramImageResult(result);
   const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(result, null, 2) }];
   if (tool.outputSchema && typeof result === "object" && result !== null && !Array.isArray(result)) {
     return { content, structuredContent: result as Record<string, unknown> };

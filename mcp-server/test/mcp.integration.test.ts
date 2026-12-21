@@ -9,9 +9,15 @@ import {
   type AutomationTarget,
   type DeviceParameter,
   type DevicePreset,
+  type JsonSchema,
   type SamplerSound,
 } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  SPECTROGRAM_IMAGE_COMMANDS,
+  SPECTROGRAM_IMAGE_NOTE,
+  spectrogramImageInputSchema,
+} from "../src/analysisTools.js";
 import { toolNameForCommand } from "../src/tools.js";
 import {
   closedPort,
@@ -237,6 +243,14 @@ describe("MCP server against a headless engine", () => {
     for (const tool of tools) {
       const command = Object.values(commandRegistry).find((info) => toolNameForCommand(info.name) === tool.name);
       expect(command, tool.name).toBeDefined();
+      if (command && SPECTROGRAM_IMAGE_COMMANDS.has(command.name)) {
+        // T-066: analysis tools add the MCP result shape to the description and take spectrogram: true|false|{size}.
+        expect(tool.description).toBe(command.description + SPECTROGRAM_IMAGE_NOTE);
+        expect(tool.inputSchema).toEqual(
+          spectrogramImageInputSchema(command.paramsSchema as JsonSchema & { type: "object" }),
+        );
+        continue;
+      }
       expect(tool.description).toBe(command?.description);
       expect(tool.inputSchema).toEqual(command?.paramsSchema);
       expect(tool.inputSchema.type).toBe("object");

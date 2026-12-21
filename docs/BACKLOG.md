@@ -875,15 +875,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: `project.get` and undo history are unchanged after audition (Catch2)
 
 ### T-066: MCP image content for analysis
-- Status: in_progress
+- Status: done
 - Depends: T-010, T-063, T-065
 - Attempts: 0/3
 - Milestone: M3
 - Description: MCP tools for `analysis.analyze` and `analysis.audition` return the text description and stats as text content and the spectrogram as MCP `image` content (`image/png`, base64), with a size cap documented in the tool description.
 - Acceptance:
-  - [ ] AC1: Tool result contains one `image` item with mimeType `image/png` whose decoded bytes start with the PNG signature, and one text item with the description (Vitest)
-  - [ ] AC2: `spectrogram: false` returns no image item (Vitest)
-  - [ ] AC3: The image is ≤ 1 MB for the default size (Vitest)
+  - [x] AC1: Tool result contains one `image` item with mimeType `image/png` whose decoded bytes start with the PNG signature, and one text item with the description (Vitest)
+  - [x] AC2: `spectrogram: false` returns no image item (Vitest)
+  - [x] AC3: The image is ≤ 1 MB for the default size (Vitest)
 
 ### T-067: MCP integration scenario for M3
 - Status: todo
