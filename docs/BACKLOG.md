@@ -1052,7 +1052,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Toggling never loses unsaved edits (they are saved as an automatic version first) (Catch2)
 
 ### T-081: Version diff summary
-- Status: todo
+- Status: in_progress
 - Depends: T-079
 - Attempts: 0/3
 - Milestone: M4
