@@ -1031,7 +1031,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Versions survive closing and reopening the project (Catch2)
 
 ### T-080: A/B comparison
-- Status: todo
+- Status: in_progress
 - Depends: T-079, T-016, T-090
 - Attempts: 0/3
 - Milestone: M4
