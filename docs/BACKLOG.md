@@ -941,7 +941,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: An unsupported sample rate returns `invalid_params` and keeps the previous device (integration test)
 
 ### T-071: Track inputs, arm and monitoring
-- Status: todo
+- Status: in_progress
 - Depends: T-070, T-009, T-090
 - Attempts: 0/3
 - Milestone: M4
@@ -1085,7 +1085,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: An invalid path or existing directory returns a structured error (Catch2)
 
 ### T-084: MP3 export
-- Status: todo
+- Status: in_progress
 - Depends: T-083, T-092
 - Attempts: 0/3
 - Milestone: M4
