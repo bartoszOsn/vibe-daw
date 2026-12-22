@@ -1210,3 +1210,13 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: After SIGKILL during a recording, the next start offers the partial take via `recovery.list` and restoring it gives a clip with the recorded audio (RPC integration)
   - [ ] AC2: A discarded offer deletes the partial file; nothing is deleted without a decision (RPC integration)
+
+### T-109: Flaky spectrogram timing test on Windows CI
+- Status: todo
+- Depends: T-062
+- Attempts: 0/3
+- Milestone: M4
+- Description: Found in CI run 51070224316 (Windows, Debug, ctest --parallel): "T-062 extreme options and sample rates return quickly with a valid PNG" took 2.3–2.6 s for 1024×512 renders against its 2 s bound (`tests/unit/SpectrogramTests.cpp:495`). Find out whether the render is genuinely slow on MSVC Debug (e.g. per-pixel juce::Image access, PNG encode) and make it fast, rather than relaxing the bound; the bound protects the agent from slow tool calls.
+- Acceptance:
+  - [ ] AC1: The test passes 10 times in a row on the Windows CI job (Debug, parallel ctest) without changing its 2 s bound (CI evidence, ADR-017)
+  - [ ] AC2: Linux timings for the same cases do not get worse (unit test output in the report)
