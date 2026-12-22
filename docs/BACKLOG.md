@@ -1182,7 +1182,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 
 
 ### T-106: Flaky A/B toggle timing under load
-- Status: todo
+- Status: in_progress
 - Depends: T-104
 - Attempts: 0/3
 - Milestone: M4
