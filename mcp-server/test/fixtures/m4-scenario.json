@@ -1,0 +1,162 @@
+{
+  "project": {
+    "ab": { "a": "v2", "active": "b", "b": "v3" },
+    "dirty": true,
+    "loop": { "enabled": false, "length": 16, "start": 0 },
+    "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": 0 },
+    "name": "song",
+    "path": "<workDir>/song.vibe",
+    "tempoBpm": 120,
+    "timeSignature": { "denominator": 4, "numerator": 4 },
+    "tracks": [
+      {
+        "armed": false,
+        "automation": [
+          { "enabled": true, "pointCount": 3, "pointsHash": "d6b087175360023e", "target": "device:<device:1>:level" }
+        ],
+        "clips": [
+          {
+            "color": "#55FF00",
+            "id": "<clip:1>",
+            "kind": "midi",
+            "length": 4,
+            "muted": false,
+            "name": "Keys Take 1",
+            "noteCount": 3,
+            "notesHash": "<notesHash:1>",
+            "start": 0,
+            "trackId": "<track:1>"
+          }
+        ],
+        "devices": [{ "bypassed": false, "id": "<device:1>", "kind": "builtin", "name": "Synth", "pluginId": "synth" }],
+        "id": "<track:1>",
+        "input": { "available": true, "midiInput": "vmidiin_8720a6c0" },
+        "kind": "midi",
+        "monitor": "auto",
+        "muted": false,
+        "name": "Keys",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": 0
+      },
+      {
+        "armed": false,
+        "automation": [{ "enabled": true, "pointCount": 2, "pointsHash": "cf95d09b7f1a2446", "target": "volume" }],
+        "clips": [
+          {
+            "audioFile": "audio/<sha256:1>.wav",
+            "color": "#00FF00",
+            "fadeIn": 0,
+            "fadeOut": 0,
+            "gainDb": 0,
+            "id": "<clip:2>",
+            "kind": "audio",
+            "length": 4,
+            "muted": false,
+            "name": "Mic Take 1",
+            "offset": 0,
+            "start": 0,
+            "trackId": "<track:2>"
+          }
+        ],
+        "devices": [],
+        "id": "<track:2>",
+        "input": { "audioChannels": ["Test In 1"], "available": true },
+        "kind": "audio",
+        "monitor": "auto",
+        "muted": false,
+        "name": "Mic",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": -6
+      }
+    ]
+  },
+  "notes": {
+    "<clip:1>": [
+      { "muted": false, "pitch": 60, "velocity": 90, "startFromFirstNote": 0, "length": 0.2 },
+      { "muted": false, "pitch": 64, "velocity": 100, "startFromFirstNote": 0.5, "length": 0.2 },
+      { "muted": false, "pitch": 67, "velocity": 110, "startFromFirstNote": 1, "length": 0.2 }
+    ]
+  },
+  "versions": {
+    "current": "v3",
+    "versions": [
+      {
+        "auto": false,
+        "id": "v1",
+        "name": "setup",
+        "note": "Keys (synth) and Mic, nothing recorded",
+        "timestamp": "<timestamp>"
+      },
+      { "auto": false, "id": "v2", "name": "takes", "parent": "v1", "timestamp": "<timestamp>" },
+      {
+        "auto": false,
+        "id": "v3",
+        "name": "automated",
+        "note": "Mic rises, synth level dips",
+        "parent": "v2",
+        "timestamp": "<timestamp>"
+      }
+    ]
+  },
+  "diffs": [
+    {
+      "changeCount": 2,
+      "changes": [
+        {
+          "clipId": "<clip:1>",
+          "description": "Clip \"Keys Take 1\" added on track \"Keys\" at beat 0, 4 beats long, 3 notes",
+          "kind": "clipAdded",
+          "name": "Keys Take 1",
+          "to": 0,
+          "trackId": "<track:1>",
+          "trackName": "Keys"
+        },
+        {
+          "clipId": "<clip:2>",
+          "description": "Clip \"Mic Take 1\" added on track \"Mic\" at beat 0, 4 beats long",
+          "kind": "clipAdded",
+          "name": "Mic Take 1",
+          "to": 0,
+          "trackId": "<track:2>",
+          "trackName": "Mic"
+        }
+      ],
+      "from": "v1",
+      "summary": "2 clips added.",
+      "to": "v2",
+      "truncated": false
+    },
+    {
+      "changeCount": 2,
+      "changes": [
+        {
+          "description": "Automation of \"Synth\": Level on track \"Keys\" added (3 points)",
+          "deviceId": "<device:1>",
+          "kind": "automationAdded",
+          "parameterId": "level",
+          "target": "device:<device:1>:level",
+          "to": 3,
+          "trackId": "<track:1>",
+          "trackName": "Keys"
+        },
+        {
+          "description": "Automation of volume on track \"Mic\" added (2 points)",
+          "kind": "automationAdded",
+          "target": "volume",
+          "to": 2,
+          "trackId": "<track:2>",
+          "trackName": "Mic"
+        }
+      ],
+      "from": "v2",
+      "summary": "2 automation lanes added.",
+      "to": "v3",
+      "truncated": false
+    },
+    { "changeCount": 0, "changes": [], "from": "v3", "summary": "No changes", "to": "current", "truncated": false }
+  ]
+}
