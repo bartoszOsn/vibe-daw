@@ -1085,15 +1085,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: An invalid path or existing directory returns a structured error (Catch2)
 
 ### T-084: MP3 export
-- Status: in_progress
+- Status: done
 - Depends: T-083, T-092
 - Attempts: 0/3
 - Milestone: M4
 - Description: `export.audio` gains `format: "mp3"` with CBR 128/192/320 kbps and title/artist ID3 tags, using the libmp3lame shared library built by T-092 (LGPL-2.0-or-later, GPLv3-compatible; ARCHITECTURE §4).
 - Acceptance:
-  - [ ] AC1: Exported MP3 decodes (JUCE MP3 reader or ffmpeg in the test) to the same duration ±1 frame and correlation ≥ 0.95 with the WAV export (Catch2)
-  - [ ] AC2: The file header reports the requested bitrate and contains the ID3 title (Catch2)
-  - [ ] AC3: MP3 export tests pass on Linux and Windows CI using the T-092 library (Actions run URL)
+  - [x] AC1: Exported MP3 decodes (JUCE MP3 reader or ffmpeg in the test) to the same duration ±1 frame and correlation ≥ 0.95 with the WAV export (Catch2)
+  - [x] AC2: The file header reports the requested bitrate and contains the ID3 title (Catch2)
+  - [x] AC3: MP3 export tests pass on Linux and Windows CI using the T-092 library (Actions run URL)
 
 ### T-085: Export UI
 - Status: todo
