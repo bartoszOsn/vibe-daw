@@ -139,11 +139,21 @@ void RpcServer::timerCallback()
         broadcastClosedGestures (dispatcher.closeIdleGestures (
             std::chrono::steady_clock::now(), std::chrono::milliseconds (options.gestureIdleTimeoutMilliseconds)));
 
+    // T-073: a take Tracktion ended on its own, or a recording that could not start (one project.changed each).
+    broadcastClosedGestures (dispatcher.takeEngineChanges());
+
     if (transport->clientCount() == 0)
         return;
 
     auto* project = dispatcher.context().project();
-    if (project == nullptr || !model::isActuallyPlaying (project->edit()))
+    if (project == nullptr)
+        return;
+
+    // T-073: recording progress at the same rate (also during the count-in).
+    if (auto progress = makeRecordingProgressNotification (dispatcher); !progress.empty())
+        transport->broadcast (std::move (progress));
+
+    if (!model::isActuallyPlaying (project->edit()))
         return;
 
     if (auto notification = makeMixerMetersNotification (dispatcher); !notification.empty())

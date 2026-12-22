@@ -45,10 +45,14 @@ export const registryCheck: boolean =
   !!empty;
 
 // Engine -> client notifications are typed from schema/notifications.
-assertType<Equal<NotificationName, "mixer.meters" | "project.changed">>();
+assertType<Equal<NotificationName, "mixer.meters" | "project.changed" | "transport.recordingProgress">>();
 // T-050: mixer.meters carries the same data as the mixer.getMeters result.
 assertType<Equal<NotificationParams<"mixer.meters">, MixerMeters>>();
 assertType<Equal<CommandResult<"mixer.getMeters">, MixerMeters>>();
+// T-073: recording progress lists the take recorded so far per track.
+export function takeEnd(params: NotificationParams<"transport.recordingProgress">): number {
+  return params.takes.reduce((end, take) => Math.max(end, take.end), params.startBeat);
+}
 export function onNotification(method: NotificationName, params: NotificationParams<"project.changed">): number {
   const tracks = params.project?.tracks.length ?? 0;
   return notificationRegistry[method].name.length + params.version + tracks + params.cause.length;

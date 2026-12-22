@@ -74,6 +74,13 @@ describe("tool name mapping", () => {
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("set_metronome_transport");
   });
 
+  it("T-073 exposes transport.record as record_transport, not read-only", () => {
+    const tool = buildTools().find((t) => t.name === "record_transport");
+    expect(tool?.command).toBe("transport.record");
+    expect(tool?.annotations.readOnlyHint).toBe(false);
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("record_transport");
+  });
+
   it("T-071 exposes the track input, monitor and arm commands as tools that are not read-only", () => {
     for (const [name, command] of [
       ["set_input_track", "track.setInput"],

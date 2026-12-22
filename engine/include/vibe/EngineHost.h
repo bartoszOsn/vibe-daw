@@ -79,6 +79,10 @@ struct EngineHostOptions
     /** AudioDeviceMode::test: the WAV (or AIFF/FLAC) file the test audio input plays, read completely at start-up;
         empty = silent inputs. If it cannot be read, audioDeviceError() says why and no device is opened. */
     juce::File testAudioInputFile;
+    /** AudioDeviceMode::test, T-073 test hook: the input and output latency in samples the test audio device reports
+        and simulates (audio::SimulatedLatency). */
+    int testInputLatencySamples = 0;
+    int testOutputLatencySamples = 0;
 
     /** T-044: makes the engine's UIBehaviour for a host that can show plugin editor windows (the desktop app;
         vibe/model/PluginEditors.h). Empty (default, headless): Tracktion's default UIBehaviour, which shows nothing,

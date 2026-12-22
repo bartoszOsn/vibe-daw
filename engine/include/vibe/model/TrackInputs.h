@@ -46,8 +46,10 @@ class PlaybackController;
     these tracks until the conflict goes away.
 
     Every change of an assignment or monitor mode rebuilds the playback graph (Edit::restartPlayback, or Tracktion's
-    restartAllTransports for a mode change); playback goes on from where it is (tested). Whether a take being
-    recorded survives such a rebuild (another track's arm/monitor/input changed mid-take) is for T-073 to test.
+    restartAllTransports for a mode change); playback goes on from where it is (tested). T-073: a recording survives
+    the assignment rebuilds (tested), but restartAllTransports ends it, so while recording a device's monitor mode is
+    not changed; the mode follows when the take is finished (until then a changed monitor setting of another track
+    on that input is not heard).
 
     Message thread only.
 */

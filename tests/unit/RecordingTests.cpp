@@ -1,0 +1,923 @@
+// T-073: audio recording (transport.record, transport.stop finishing the take, transport.get recording).
+// AC1: 2 s recorded from the test audio device correlate >= 0.99 with the source after alignment, start error <= 1 ms
+//      (with and without simulated device latency: the compensation is tested, not only the zero-latency case).
+// AC2: two armed audio tracks record in one take into two clips.
+// AC3: the take survives save/open and is one undo step.
+// AC4 (engine side): transport.get recording is active with a growing currentBeat while recording and inactive at once
+//      after transport.stop; the notification rate is tested over RPC (tests/rpc/test_recording.py).
+// Also: count-in, overwrite of existing clips, refusals, commands that finish the take first, and (ADR-104) a take
+// surviving the graph rebuild caused by another track's input/arm/monitor change.
+
+#include "support/AudioFixtures.h"
+#include "support/TestEngine.h"
+#include "vibe/EngineHost.h"
+#include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/TestDevices.h"
+#include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Project.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using nlohmann::json;
+using vibe::AudioDeviceMode;
+using vibe::commands::CommandDispatcher;
+using vibe::commands::ErrorCode;
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+
+constexpr double sampleRate = 48000.0;
+constexpr double secondsPerBeat = 0.5; // 120 BPM (project.new default)
+
+bool waitFor (const std::function<bool()>& condition, double timeoutSeconds = 15.0)
+{
+    const auto start = Clock::now();
+    while (!condition())
+    {
+        if (std::chrono::duration<double> (Clock::now() - start).count() > timeoutSeconds)
+            return false;
+        vibe::test::pumpMessageLoop (5);
+    }
+    return true;
+}
+
+json call (CommandDispatcher& dispatcher, const std::string& method, const json& params = json::object())
+{
+    const auto result = dispatcher.dispatch (method, params);
+    INFO (method << " " << params.dump() << " -> " << result.toJson().dump());
+    REQUIRE (result.ok());
+    return result.value();
+}
+
+json callExpectingError (CommandDispatcher& dispatcher, const std::string& method, const json& params,
+                         ErrorCode expected)
+{
+    const auto result = dispatcher.dispatch (method, params);
+    INFO (method << " " << params.dump() << " -> " << result.toJson().dump());
+    REQUIRE_FALSE (result.ok());
+    CHECK (result.error().code == expected);
+    return result.error().data;
+}
+
+std::string pathOf (const juce::File& file)
+{
+    return file.getFullPathName().toStdString();
+}
+
+/** Seeded white noise at -6 dBFS, an independent sequence per channel (so each test input has its own signal). */
+juce::AudioBuffer<float> noise (double seconds, int channels, int seed)
+{
+    juce::Random random (seed);
+    juce::AudioBuffer<float> buffer (channels, static_cast<int> (seconds * sampleRate));
+    for (int ch = 0; ch < channels; ++ch)
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            buffer.setSample (ch, i, (random.nextFloat() * 2.0f - 1.0f) * 0.5f);
+    return buffer;
+}
+
+juce::AudioBuffer<float> readAll (const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    REQUIRE (reader != nullptr);
+    juce::AudioBuffer<float> buffer (static_cast<int> (reader->numChannels),
+                                     static_cast<int> (reader->lengthInSamples));
+    REQUIRE (reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true));
+    return buffer;
+}
+
+/** Captures the device output from the first block after attaching, with the device stream sample it starts at.
+    Audio thread: no allocation, locks or I/O. */
+class OutputCapture final : public vibe::audio::OutputTap
+{
+public:
+    explicit OutputCapture (int capacitySamples)
+        : samples (2, capacitySamples)
+    {
+        samples.clear();
+    }
+
+    void outputBlock (std::int64_t streamSample, const float* const* channels, int numChannels,
+                      int numSamples) noexcept override
+    {
+        const int start = written.load (std::memory_order_relaxed);
+        if (start == 0)
+            first.store (streamSample, std::memory_order_relaxed);
+        const int todo = std::min (numSamples, samples.getNumSamples() - start);
+        if (todo <= 0)
+            return;
+        for (int ch = 0; ch < std::min (numChannels, 2); ++ch)
+            std::memcpy (samples.getWritePointer (ch, start), channels[ch],
+                         sizeof (float) * static_cast<size_t> (todo));
+        written.store (start + todo, std::memory_order_release);
+    }
+
+    [[nodiscard]] int samplesWritten() const noexcept { return written.load (std::memory_order_acquire); }
+    [[nodiscard]] std::int64_t firstStreamSample() const noexcept { return first.load (std::memory_order_relaxed); }
+    [[nodiscard]] const juce::AudioBuffer<float>& buffer() const noexcept { return samples; }
+
+private:
+    juce::AudioBuffer<float> samples;
+    std::atomic<int> written{0};
+    std::atomic<std::int64_t> first{-1};
+};
+
+/** An engine with the test audio device playing `source`, a project and helpers for the recording tests. */
+struct RecordingRig
+{
+    explicit RecordingRig (int inputLatency = 0, int outputLatency = 0, int seed = 7, double sourceSeconds = 3.0)
+        : source (noise (sourceSeconds, 2, seed))
+        , sourceFile (writeSource (files, source))
+        , host (options (settings, sourceFile, inputLatency, outputLatency))
+        , dispatcher (host.engine())
+    {
+        REQUIRE (host.audioDeviceError().empty());
+        call (dispatcher, "project.new");
+        settleDevices();
+    }
+
+    /** Tracktion rebuilds its device lists asynchronously after start-up (MIDI rescan with the test MIDI input); a
+        rebuild discards a recording in progress (Recording.h), so the tests start recording only after it. */
+    void settleDevices()
+    {
+        const auto id = vibe::audio::testMidiInputDeviceId().toStdString();
+        REQUIRE (waitFor (
+            [&]
+            {
+                const auto list = call (dispatcher, "midi.listInputs");
+                return std::any_of (list.at ("inputs").begin(), list.at ("inputs").end(),
+                                    [&] (const json& input) { return input.at ("id") == id; });
+            }));
+        vibe::test::pumpMessageLoop (300);
+    }
+
+    static juce::File writeSource (const vibe::test::TempDir& dir, const juce::AudioBuffer<float>& signal)
+    {
+        auto file = dir.file ("source.wav");
+        REQUIRE (vibe::test::writeWav (file, signal, sampleRate, 32));
+        return file;
+    }
+
+    static vibe::EngineHostOptions options (const vibe::test::TempDir& settingsDir, const juce::File& input, int in,
+                                            int out)
+    {
+        vibe::EngineHostOptions result;
+        result.applicationName = "VibeDAWTests";
+        result.settingsDirectory = settingsDir.path();
+        result.audioDevice = AudioDeviceMode::test;
+        result.testAudioInputFile = input;
+        result.sampleRate = sampleRate;
+        result.bufferSize = 256;
+        result.testInputLatencySamples = in;
+        result.testOutputLatencySamples = out;
+        return result;
+    }
+
+    /** An audio track recording `channels` (monitor off: the input never reaches the master output). */
+    std::string armedTrack (const json& channels)
+    {
+        const auto id =
+            call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+        call (dispatcher, "track.setInput", {{"trackId", id}, {"audioChannels", channels}});
+        call (dispatcher, "track.setMonitor", {{"trackId", id}, {"monitor", "off"}});
+        call (dispatcher, "track.setArmed", {{"trackId", id}, {"armed", true}});
+        return id;
+    }
+
+    /** A track with a one-sample impulse clip at `beat`: marks where that timeline time is in the device output. */
+    void markerAt (double beat)
+    {
+        juce::AudioBuffer<float> impulse (1, 4800);
+        impulse.clear();
+        impulse.setSample (0, 0, 1.0f);
+        const auto file = files.file ("impulse.wav");
+        REQUIRE (vibe::test::writeWav (file, impulse, sampleRate, 32));
+        const auto id =
+            call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+        call (dispatcher, "clip.importAudio", {{"trackId", id}, {"filePath", pathOf (file)}, {"start", beat}});
+    }
+
+    json transport() { return call (dispatcher, "transport.get"); }
+
+    /** Records from `fromBeat` for `beats` beats of the take (after any count-in) and stops. */
+    json recordFor (double fromBeat, double beats)
+    {
+        call (dispatcher, "transport.setPosition", {{"position", fromBeat}});
+        const auto started = call (dispatcher, "transport.record");
+        REQUIRE (started.at ("recording").at ("active") == true);
+        const auto start = started.at ("recording").at ("startBeat").get<double>();
+        REQUIRE (
+            waitFor ([&] { return transport().at ("recording").at ("currentBeat").get<double>() >= start + beats; }));
+        return call (dispatcher, "transport.stop");
+    }
+
+    json project() { return call (dispatcher, "project.get"); }
+
+    std::vector<json> clipsOf (const std::string& trackId)
+    {
+        const auto snapshot = project(); // keep the result alive while iterating
+        for (const auto& track : snapshot.at ("tracks"))
+            if (track.at ("id") == trackId)
+                return track.at ("clips").get<std::vector<json>>();
+        FAIL ("no track " << trackId << " in " << snapshot.dump());
+        return {};
+    }
+
+    juce::File audioFileOf (const json& clip)
+    {
+        return dispatcher.context().project()->audioRoot().getChildFile (clip.at ("audioFile").get<std::string>());
+    }
+
+    vibe::audio::NullRealtimeAudioIODevice& device()
+    {
+        auto* device =
+            vibe::audio::asNullRealtimeDevice (host.engine().getDeviceManager().deviceManager.getCurrentAudioDevice());
+        REQUIRE (device != nullptr);
+        return *device;
+    }
+
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    vibe::test::TempDir settings;
+    vibe::test::TempDir files;
+    juce::AudioBuffer<float> source;
+    juce::File sourceFile;
+    vibe::EngineHost host;
+    CommandDispatcher dispatcher;
+};
+
+/** Detaches a tap when it goes out of scope. */
+struct ScopedTap
+{
+    ScopedTap (vibe::audio::NullRealtimeAudioIODevice& d, vibe::audio::OutputTap& tap)
+        : device (d)
+    {
+        device.setOutputTap (&tap);
+    }
+    ~ScopedTap() { device.setOutputTap (nullptr); }
+    ScopedTap (const ScopedTap&) = delete;
+    ScopedTap& operator= (const ScopedTap&) = delete;
+
+    vibe::audio::NullRealtimeAudioIODevice& device;
+};
+
+struct Alignment
+{
+    int lag = 0;              ///< samples the recording is late (+) or early (-) against the expectation
+    double correlation = 0.0; ///< normalised correlation at that lag
+};
+
+/** Best alignment of `recorded` (channel 0, samples [margin, length - margin)) against `source` channel
+    `sourceChannel`, where recorded sample k is expected to be source sample (expectedStart + k) mod length; lags
+    within +-maxLag are searched. */
+Alignment align (const juce::AudioBuffer<float>& recorded, const juce::AudioBuffer<float>& source, int sourceChannel,
+                 std::int64_t expectedStart, int maxLag = 960, int margin = 3000)
+{
+    const auto length = static_cast<std::int64_t> (source.getNumSamples());
+    const auto* rec = recorded.getReadPointer (0);
+    const auto* src = source.getReadPointer (sourceChannel);
+    const int count = recorded.getNumSamples();
+    REQUIRE (count > 2 * margin);
+
+    Alignment best{0, -2.0};
+    for (int lag = -maxLag; lag <= maxLag; ++lag)
+    {
+        double dot = 0.0, recEnergy = 0.0, srcEnergy = 0.0;
+        for (int k = margin; k < count - margin; ++k)
+        {
+            auto index = (expectedStart + k - lag) % length;
+            if (index < 0)
+                index += length;
+            const double r = rec[k];
+            const double s = src[index];
+            dot += r * s;
+            recEnergy += r * r;
+            srcEnergy += s * s;
+        }
+        const auto correlation = recEnergy > 0.0 && srcEnergy > 0.0 ? dot / std::sqrt (recEnergy * srcEnergy) : 0.0;
+        if (correlation > best.correlation)
+            best = {lag, correlation};
+    }
+    return best;
+}
+
+/** Where in `source` (channel `sourceChannel`) the recording starts, found from a short window: the expectedStart
+    for align() when the timing is unknown. */
+std::int64_t findSourceStart (const juce::AudioBuffer<float>& recorded, const juce::AudioBuffer<float>& source,
+                              int sourceChannel, int windowStart = 3000, int window = 512)
+{
+    REQUIRE (recorded.getNumSamples() > windowStart + window);
+    const auto length = source.getNumSamples();
+    const auto* rec = recorded.getReadPointer (0, windowStart);
+    const auto* src = source.getReadPointer (sourceChannel);
+    double bestDot = -1.0e30;
+    int best = 0;
+    for (int position = 0; position < length; ++position)
+    {
+        double dot = 0.0;
+        for (int k = 0; k < window; ++k)
+            dot += static_cast<double> (rec[k]) * src[(position + k) % length];
+        if (dot > bestDot)
+        {
+            bestDot = dot;
+            best = position;
+        }
+    }
+    return best - windowStart;
+}
+
+/** Device stream sample at which the output of the marker's timeline time was written: the impulse in the capture. */
+std::int64_t markerStreamSample (const OutputCapture& capture)
+{
+    const auto* left = capture.buffer().getReadPointer (0);
+    for (int i = 0; i < capture.samplesWritten(); ++i)
+        if (std::abs (left[i]) > 0.2f)
+            return capture.firstStreamSample() + i;
+    FAIL ("the marker impulse is not in the output");
+    return -1;
+}
+
+/** Records 2 s on one track with a marker and checks AC1 (correlation and start error). */
+void checkRecordingAlignment (RecordingRig& rig)
+{
+    constexpr double markerBeat = 4.0; // 2 s
+    constexpr double startBeat = 2.0;  // 1 s
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    rig.markerAt (markerBeat);
+
+    OutputCapture capture (static_cast<int> (10 * sampleRate));
+    const ScopedTap tap (rig.device(), capture);
+    const auto stopped = rig.recordFor (startBeat, 4.0); // 4 beats = 2 s
+    CHECK (stopped.at ("recording").at ("active") == false);
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    const auto& clip = clips.front();
+    const auto clipStart = clip.at ("start").get<double>();
+    INFO ("clip " << clip.dump());
+    // Start error of the clip on the timeline: <= 1 ms.
+    CHECK (std::abs (clipStart - startBeat) * secondsPerBeat <= 0.001);
+    CHECK (clip.at ("length").get<double>() >= 4.0 - 0.05);
+    CHECK (clip.at ("offset") == 0.0);
+
+    const auto recorded = readAll (rig.audioFileOf (clip));
+    CHECK (recorded.getNumChannels() == 1);
+    CHECK (recorded.getNumSamples() >= static_cast<int> (1.95 * sampleRate));
+
+    // The source sample that was being played (heard) when the output of timeline time clipStart was written.
+    const auto marker = markerStreamSample (capture);
+    const auto expectedStart = marker + std::llround ((clipStart - markerBeat) * secondsPerBeat * sampleRate);
+    const auto result = align (recorded, rig.source, 0, expectedStart);
+    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation);
+    CHECK (result.correlation >= 0.99);
+    CHECK (std::abs (result.lag) <= static_cast<int> (0.001 * sampleRate)); // start error of the audio <= 1 ms
+}
+} // namespace
+
+TEST_CASE ("T-073 AC1 recording 2 s from the test audio device correlates >= 0.99 with the source, start error <= 1 ms",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    checkRecordingAlignment (rig);
+}
+
+TEST_CASE ("T-073 AC1 recording compensates the device input and output latency", "[recording][realtime][testdevices]")
+{
+    // 5 ms input + 10 ms output latency, reported by the device and simulated (the input arrives 15 ms late).
+    RecordingRig rig (240, 480);
+    REQUIRE (rig.device().getInputLatencyInSamples() == 240);
+    REQUIRE (rig.device().getOutputLatencyInSamples() == 480);
+    checkRecordingAlignment (rig);
+}
+
+TEST_CASE ("T-073 AC2 two armed audio tracks record in one take into two clips", "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto left = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto right = rig.armedTrack (json::array ({"Test In 2"}));
+    const auto historyBefore = call (rig.dispatcher, "edit.getHistory");
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    const auto started = call (rig.dispatcher, "transport.record");
+    CHECK (started.at ("recording").at ("trackIds") == json::array ({left, right}));
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 4.0; }));
+    call (rig.dispatcher, "transport.stop");
+
+    const auto leftClips = rig.clipsOf (left);
+    const auto rightClips = rig.clipsOf (right);
+    REQUIRE (leftClips.size() == 1);
+    REQUIRE (rightClips.size() == 1);
+    CHECK (leftClips[0].at ("start") == rightClips[0].at ("start"));
+    CHECK (leftClips[0].at ("length") == rightClips[0].at ("length"));
+    CHECK (leftClips[0].at ("audioFile") != rightClips[0].at ("audioFile"));
+
+    // Each clip holds its own input: the same alignment against its source channel, and not the other one.
+    const auto leftAudio = readAll (rig.audioFileOf (leftClips[0]));
+    const auto rightAudio = readAll (rig.audioFileOf (rightClips[0]));
+    const auto start = findSourceStart (leftAudio, rig.source, 0);
+    const auto leftMatch = align (leftAudio, rig.source, 0, start, 2);
+    INFO ("left lag " << leftMatch.lag << " corr " << leftMatch.correlation);
+    REQUIRE (leftMatch.correlation >= 0.99);
+    // Same start (one take), the other input.
+    const auto rightMatch = align (rightAudio, rig.source, 1, start - leftMatch.lag, 0);
+    CHECK (rightMatch.correlation >= 0.99);
+    CHECK (align (rightAudio, rig.source, 0, start - leftMatch.lag, 0).correlation < 0.1);
+
+    // One take = one undo step that removes both clips.
+    const auto history = call (rig.dispatcher, "edit.getHistory");
+    CHECK (history.at ("undoDescription") == "transport.record");
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (left).empty());
+    CHECK (rig.clipsOf (right).empty());
+    const auto historyAfter = call (rig.dispatcher, "edit.getHistory");
+    CHECK (historyAfter.at ("undoDescription") == historyBefore.at ("undoDescription"));
+    CHECK (historyAfter.at ("redoDescription") == "transport.record");
+}
+
+TEST_CASE ("T-073 AC3 a take survives save and open and is undoable and redoable as one step",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1", "Test In 2"})); // stereo
+    rig.recordFor (1.0, 2.0);
+
+    auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    const auto take = clips.front();
+    const auto audioFile = take.at ("audioFile").get<std::string>();
+    INFO (take.dump());
+    // Stored like an imported file: content-addressed WAV in the (staging) store, no temporary file left.
+    CHECK (juce::String (audioFile).matchesWildcard ("audio/????????????????????????????????????????????????????????"
+                                                     "????????.wav",
+                                                     false));
+    const auto staged = rig.audioFileOf (take);
+    REQUIRE (staged.existsAsFile());
+    CHECK (readAll (staged).getNumChannels() == 2);
+    CHECK (staged.getParentDirectory().findChildFiles (juce::File::findFiles, false, "recording*").isEmpty());
+    CHECK (call (rig.dispatcher, "project.get").at ("dirty") == true);
+
+    // Undo removes the take in one step, redo brings it back.
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).empty());
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    CHECK (rig.clipsOf (track).front() == take);
+
+    // Save (the staged file is copied into the project) and open again.
+    const auto folder = rig.files.file ("Song.vibe");
+    call (rig.dispatcher, "project.save", {{"path", pathOf (folder)}});
+    const auto saved = folder.getChildFile (audioFile);
+    REQUIRE (saved.existsAsFile());
+    const auto content = readAll (staged);
+    call (rig.dispatcher, "project.new");
+    call (rig.dispatcher, "project.open", {{"path", pathOf (folder)}});
+    clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips.front() == take);
+    const auto reopened = readAll (rig.audioFileOf (clips.front()));
+    REQUIRE (reopened.getNumSamples() == content.getNumSamples());
+    CHECK (std::memcmp (reopened.getReadPointer (1), content.getReadPointer (1),
+                        sizeof (float) * static_cast<size_t> (content.getNumSamples())) == 0);
+
+    // Recording into the saved project stores the file in its own audio folder directly.
+    call (rig.dispatcher, "track.setArmed", {{"trackId", track}, {"armed", true}}); // arm is not saved
+    rig.recordFor (6.0, 1.0);
+    clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 2);
+    CHECK (folder.getChildFile (clips.back().at ("audioFile").get<std::string>()).existsAsFile());
+    CHECK (folder.getChildFile ("audio").findChildFiles (juce::File::findFiles, false, "recording*").isEmpty());
+}
+
+TEST_CASE ("T-073 AC4 transport.get reports the recording with a growing currentBeat; it ends at once on stop",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto idle = rig.transport().at ("recording");
+    CHECK (idle == json::parse (R"({"active":false,"trackIds":[]})"));
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 1.0}});
+    const auto started = call (rig.dispatcher, "transport.record").at ("recording");
+    CHECK (started.at ("active") == true);
+    CHECK (started.at ("startBeat") == 1.0);
+    CHECK (started.at ("trackIds") == json::array ({track}));
+
+    double previous = -1.0e9;
+    int samples = 0;
+    const auto until = Clock::now() + std::chrono::seconds (2);
+    while (Clock::now() < until)
+    {
+        const auto recording = rig.transport().at ("recording");
+        REQUIRE (recording.at ("active") == true);
+        const auto current = recording.at ("currentBeat").get<double>();
+        CHECK (current >= previous);
+        previous = current;
+        ++samples;
+        vibe::test::pumpMessageLoop (50);
+    }
+    CHECK (previous > 1.0 + 3.0);
+    CHECK (samples >= 20);
+
+    const auto stopped = call (rig.dispatcher, "transport.stop");
+    CHECK (stopped.at ("recording") == idle);
+    CHECK (rig.transport().at ("recording") == idle);
+    CHECK (stopped.at ("playing") == false);
+}
+
+TEST_CASE ("T-073 with a count-in the take starts at the record position after the count-in bars",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setMetronome", {{"countInBars", 1}});
+    call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+    const auto started = call (rig.dispatcher, "transport.record").at ("recording");
+    CHECK (started.at ("startBeat") == 4.0);
+    // During the count-in the playhead runs before the start (one bar = 4 beats before it), still recording.
+    CHECK (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() < 3.5; }, 2.0));
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 6.0; }));
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (std::abs (clips[0].at ("start").get<double>() - 4.0) * secondsPerBeat <= 0.001);
+    CHECK (clips[0].at ("length").get<double>() >= 1.9);
+}
+
+TEST_CASE ("T-073 a take replaces existing clips in its range and undo brings them back",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    // A 4 s clip at beat 0 (0..8 beats) on the recorded track.
+    const auto existingFile = rig.files.file ("existing.wav");
+    REQUIRE (vibe::test::writeSineWav (existingFile, 4.0));
+    call (rig.dispatcher, "clip.importAudio",
+          {{"trackId", track}, {"filePath", pathOf (existingFile)}, {"start", 0.0}});
+    const auto before = rig.clipsOf (track);
+    REQUIRE (before.size() == 1);
+
+    rig.recordFor (2.0, 2.0); // from beat 2 to about beat 4
+    const auto after = rig.clipsOf (track);
+    INFO (json (after).dump());
+    REQUIRE (after.size() == 3); // split: 0..2, the take, the rest
+    const auto takeIt = std::find_if (after.begin(), after.end(),
+                                      [&] (const json& c) { return c.at ("audioFile") != before[0].at ("audioFile"); });
+    REQUIRE (takeIt != after.end());
+    const auto takeEnd = takeIt->at ("start").get<double>() + takeIt->at ("length").get<double>();
+    for (const auto& clip : after)
+    {
+        if (&clip == &*takeIt)
+            continue;
+        const auto start = clip.at ("start").get<double>();
+        const auto end = start + clip.at ("length").get<double>();
+        CHECK ((end <= 2.0 + 1e-6 || start >= takeEnd - 1e-6)); // nothing overlaps the take
+    }
+
+    call (rig.dispatcher, "edit.undo");
+    CHECK (rig.clipsOf (track) == before);
+}
+
+TEST_CASE ("T-073 transport.record refuses without an armed input and with the loop on",
+           "[recording][commands][testdevices]")
+{
+    RecordingRig rig;
+    const auto track =
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    auto data = callExpectingError (rig.dispatcher, "transport.record", json::object(), ErrorCode::notSupported);
+    CHECK (data.at ("reason") == "nothing_armed");
+
+    // An input without arm is not enough either.
+    call (rig.dispatcher, "track.setInput", {{"trackId", track}, {"audioChannels", {"Test In 1"}}});
+    data = callExpectingError (rig.dispatcher, "transport.record", json::object(), ErrorCode::notSupported);
+    CHECK (data.at ("reason") == "nothing_armed");
+
+    call (rig.dispatcher, "track.setArmed", {{"trackId", track}, {"armed", true}});
+    call (rig.dispatcher, "transport.setLoop", {{"enabled", true}});
+    data = callExpectingError (rig.dispatcher, "transport.record", json::object(), ErrorCode::notSupported);
+    CHECK (data.at ("reason") == "loop");
+    const auto state = rig.transport();
+    CHECK (state.at ("playing") == false);
+    CHECK (state.at ("recording").at ("active") == false);
+}
+
+TEST_CASE ("T-073 transport.record without a project fails with no_project", "[recording][commands]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    callExpectingError (dispatcher, "transport.record", json::object(), ErrorCode::noProject);
+}
+
+TEST_CASE ("T-073 commands that would end a recording finish the take first as its own undo step",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+
+    SECTION ("transport.setPosition")
+    {
+        call (rig.dispatcher, "transport.record");
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
+        const auto moved = call (rig.dispatcher, "transport.setPosition", {{"position", 16.0}});
+        CHECK (moved.at ("recording").at ("active") == false);
+        CHECK (moved.at ("position") == 16.0);
+        CHECK (rig.clipsOf (track).size() == 1);
+        CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+    }
+
+    SECTION ("transport.setTempo (undoable: the take and the tempo change are two steps)")
+    {
+        call (rig.dispatcher, "transport.record");
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
+        call (rig.dispatcher, "transport.setTempo", {{"tempoBpm", 100.0}});
+        CHECK (rig.transport().at ("recording").at ("active") == false);
+        CHECK (rig.clipsOf (track).size() == 1);
+        CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.setTempo");
+        CHECK (rig.clipsOf (track).size() == 1);
+        CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+        CHECK (rig.clipsOf (track).empty());
+    }
+
+    SECTION ("project.render")
+    {
+        call (rig.dispatcher, "transport.record");
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
+        call (rig.dispatcher, "project.render",
+              {{"path", pathOf (rig.files.file ("render.wav"))}, {"start", 0.0}, {"end", 1.0}});
+        CHECK (rig.clipsOf (track).size() == 1);
+        CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+    }
+
+    SECTION ("other commands keep recording (mixer, other tracks, save)")
+    {
+        call (rig.dispatcher, "transport.record");
+        call (rig.dispatcher, "mixer.setVolume", {{"trackId", track}, {"volumeDb", -3.0}});
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}});
+        call (rig.dispatcher, "project.save", {{"path", pathOf (rig.files.file ("Live.vibe"))}});
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
+        call (rig.dispatcher, "track.create", {{"kind", "midi"}});
+        call (rig.dispatcher, "mixer.setPan", {{"trackId", track}, {"pan", 0.5}});
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 2.0; }));
+        CHECK (rig.transport().at ("recording").at ("active") == true);
+        call (rig.dispatcher, "transport.stop");
+        // Recorded into the staging folder, stored into the project folder saved meanwhile.
+        const auto clips = rig.clipsOf (track);
+        REQUIRE (clips.size() == 1);
+        CHECK (rig.files.file ("Live.vibe").getChildFile (clips[0].at ("audioFile").get<std::string>()).existsAsFile());
+    }
+}
+
+TEST_CASE ("T-073 ADR-104 a take survives the graph rebuilds caused by another track's input, arm and monitor changes",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto recordedTrack = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto other =
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    call (rig.dispatcher, "transport.record");
+    const std::vector<std::pair<std::string, json>> changes{
+        {"track.setInput", {{"trackId", other}, {"audioChannels", {"Test In 2"}}}},
+        {"track.setMonitor", {{"trackId", other}, {"monitor", "in"}}},
+        {"track.setArmed", {{"trackId", other}, {"armed", true}}},
+        {"track.setInput", {{"trackId", other}, {"audioChannels", {"Test In 1", "Test In 2"}}}},
+        {"track.setArmed", {{"trackId", other}, {"armed", false}}},
+        {"track.setInput", {{"trackId", other}}},
+    };
+    double beat = 0.5;
+    for (const auto& [method, params] : changes)
+    {
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= beat; }));
+        call (rig.dispatcher, method, params);
+        const auto recording = rig.transport().at ("recording");
+        CHECK (recording.at ("active") == true);
+        CHECK (recording.at ("trackIds").front() == recordedTrack);
+        beat += 0.5;
+    }
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 5.0; }));
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (recordedTrack);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].at ("length").get<double>() >= 4.9);
+    // Armed during the take: punched in from there until it was disarmed or the take stopped (Tracktion, like Ableton).
+    const auto punched = rig.clipsOf (other);
+    REQUIRE (punched.size() == 1);
+    CHECK (punched[0].at ("start").get<double>() >= 1.5);
+    // No gap or jump: the whole take is one contiguous stretch of the source.
+    const auto audio = readAll (rig.audioFileOf (clips[0]));
+    const auto match = align (audio, rig.source, 0, findSourceStart (audio, rig.source, 0), 2);
+    INFO ("lag " << match.lag << " corr " << match.correlation);
+    CHECK (match.correlation >= 0.99);
+}
+
+TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording][commands]")
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    for (const auto* name :
+         {"audio.setDevice", "edit.redo", "edit.undo", "export.audio", "midi.setInputEnabled", "plugins.scan",
+          "project.new", "project.open", "project.render", "recovery.restore", "transport.setLoop",
+          "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
+          "version.setAB", "version.switch", "version.toggleAB"})
+        CHECK (dispatcher.hasHandler (name));
+}
+
+namespace
+{
+/** Starts recording and waits until the take has `beats` beats. */
+void recordAtLeast (RecordingRig& rig, double beats)
+{
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= beats; }));
+}
+
+bool hasTrack (RecordingRig& rig, const std::string& trackId)
+{
+    const auto snapshot = rig.project();
+    return std::any_of (snapshot.at ("tracks").begin(), snapshot.at ("tracks").end(),
+                        [&] (const json& track) { return track.at ("id") == trackId; });
+}
+} // namespace
+
+TEST_CASE ("T-073 review 1 track.delete of a recorded track finishes the take; undo brings the track back with it",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto other =
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    recordAtLeast (rig, 1.0);
+
+    // Another track: the recording goes on.
+    call (rig.dispatcher, "track.delete", {{"trackId", other}});
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+
+    // The recorded track: the take is finished first (its own step), then the track goes.
+    call (rig.dispatcher, "track.delete", {{"trackId", track}});
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    CHECK_FALSE (hasTrack (rig, track));
+    call (rig.dispatcher, "transport.stop");
+
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "track.delete");
+    REQUIRE (hasTrack (rig, track));
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].at ("length").get<double>() >= 1.0);
+    CHECK (rig.audioFileOf (clips[0]).existsAsFile());
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).empty());
+}
+
+TEST_CASE ("T-073 review 6 edit.batch ends the take only if one of its commands would",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto other =
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    recordAtLeast (rig, 0.5);
+
+    call (rig.dispatcher, "edit.batch",
+          {{"commands", json::array ({{{"method", "track.rename"}, {"params", {{"trackId", other}, {"name", "B"}}}},
+                                      {{"method", "track.delete"}, {"params", {{"trackId", other}}}}})}});
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+    CHECK (rig.clipsOf (track).empty());
+
+    SECTION ("a batch with transport.setTempo")
+    {
+        call (rig.dispatcher, "edit.batch",
+              {{"commands", json::array ({{{"method", "transport.setTempo"}, {"params", {{"tempoBpm", 100.0}}}}})}});
+    }
+    SECTION ("a batch deleting the recorded track")
+    {
+        call (rig.dispatcher, "edit.batch",
+              {{"commands", json::array ({{{"method", "track.delete"}, {"params", {{"trackId", track}}}}})}});
+    }
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "edit.batch");
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+}
+
+TEST_CASE ("T-073 review 6 edit.undo during a recording removes the take; edit.redo brings it back",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "mixer.setVolume", {{"trackId", track}, {"volumeDb", -3.0}});
+    recordAtLeast (rig, 1.0);
+
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    CHECK (rig.clipsOf (track).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "mixer.setVolume");
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).size() == 1);
+}
+
+TEST_CASE ("T-073 review 6 edit.redo during a recording finishes the take, which clears the redo history",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "mixer.setVolume", {{"trackId", track}, {"volumeDb", -3.0}});
+    call (rig.dispatcher, "edit.undo");
+    REQUIRE (call (rig.dispatcher, "edit.getHistory").at ("redoDescription") == "mixer.setVolume");
+    recordAtLeast (rig, 1.0);
+
+    const auto redone = rig.dispatcher.dispatch ("edit.redo", json::object());
+    INFO (redone.toJson().dump());
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    const auto history = call (rig.dispatcher, "edit.getHistory");
+    CHECK (history.at ("undoDescription") == "transport.record");
+    CHECK_FALSE (history.contains ("redoDescription"));
+    REQUIRE (redone.ok());
+    CHECK (redone.value().at ("applied") == false);
+}
+
+TEST_CASE ("T-073 review 3 a take Tracktion ends on its own is one undo step of its own and is announced",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "mixer.setVolume", {{"trackId", track}, {"volumeDb", -3.0}});
+    recordAtLeast (rig, 1.0);
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+
+    // What a device-list rebuild (hotplug) does: Tracktion stops every recording transport (stopIfRecording).
+    const auto handles = tracktion::TransportControl::restartAllTransports (rig.host.engine(), false);
+    vibe::test::pumpMessageLoop (50);
+
+    CHECK (rig.dispatcher.takeEngineChanges() == std::vector<std::string>{"transport.record"});
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    CHECK (rig.audioFileOf (rig.clipsOf (track)[0]).existsAsFile());
+    CHECK (call (rig.dispatcher, "project.get").at ("dirty") == true);
+
+    // Its own step: undoing it removes only the take, the volume change before it stays.
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "mixer.setVolume");
+}
+
+TEST_CASE ("T-073 review 7 a recording whose deferred start fails ends with active false and is announced",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+    // Before the message loop runs Tracktion's record(), Tracktion's inputs are disarmed behind the command layer's
+    // back: Tracktion then refuses to record (nothing armed).
+    auto& edit = rig.dispatcher.context().project()->edit();
+    for (auto* input : edit.getAllInputDevices())
+        for (const auto target : input->getTargets())
+            input->setRecordingEnabled (target, false);
+    vibe::test::pumpMessageLoop (100);
+
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    const auto changes = rig.dispatcher.takeEngineChanges();
+    CHECK (std::count (changes.begin(), changes.end(), "transport.record") == 1);
+    CHECK (rig.clipsOf (track).empty());
+}
+
+TEST_CASE ("T-073 re-review R1 a recording Tracktion stops without a take of ours announces no change",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    rig.armedTrack (json::array ({"Test In 1"}));
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+
+    // Tracktion records and stops behind the command layer's back (discarding the recording, so it inserts no
+    // clip): its recordingStopped() calls (performStop() makes two) reach the recorder while no take is active.
+    auto& project = *rig.dispatcher.context().project();
+    auto& transport = project.edit().getTransport();
+    transport.record (false);
+    vibe::test::pumpMessageLoop (50);
+    REQUIRE (transport.isRecording());
+    CHECK_FALSE (project.recorder().isActive());
+    transport.stop (true, false);
+    vibe::test::pumpMessageLoop (50);
+
+    REQUIRE_FALSE (transport.isRecording());
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+}

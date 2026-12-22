@@ -1,0 +1,26 @@
+{
+  "title": "RecordingState",
+  "description": "The recording in progress (transport.record), as reported by transport.get and every transport.* command. While no recording runs: active false, trackIds empty, no startBeat or currentBeat.",
+  "type": "object",
+  "properties": {
+    "active": {
+      "description": "True from transport.record until the take is finished (transport.stop or another command that ends a recording, see transport.record), including the count-in.",
+      "type": "boolean"
+    },
+    "startBeat": {
+      "description": "Where the take starts on the timeline, in beats: the playhead position when transport.record was called (after the count-in, if any). Only while active.",
+      "type": "number"
+    },
+    "currentBeat": {
+      "description": "The playhead position now, in beats. Below startBeat during the count-in (the count-in plays before the start), then growing in real time. Only while active.",
+      "type": "number"
+    },
+    "trackIds": {
+      "description": "The tracks being recorded (armed with an available input when the recording started, plus tracks armed during it), in project.get order; empty while not recording.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "required": ["active", "trackIds"],
+  "additionalProperties": false
+}

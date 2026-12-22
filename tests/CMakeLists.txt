@@ -265,6 +265,25 @@ target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
 # T-072: metronome and count-in
 target_sources(vibe-tests PRIVATE unit/MetronomeTests.cpp)
+# T-073: audio recording (AC1-AC3, AC4 engine side; AC4 notifications over RPC below).
+target_sources(vibe-tests PRIVATE unit/RecordingTests.cpp)
+add_test(NAME "T-073 recording progress RPC integration (AC4)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
+                 $<TARGET_FILE:vibe-engine> -k test_ac4)
+set_tests_properties("T-073 recording progress RPC integration (AC4)" PROPERTIES TIMEOUT 120)
+# Review finding 2: SIGTERM during a take keeps it recoverable (recovery.list / recovery.restore). The cases skip
+# themselves on Windows (no SIGTERM for console processes).
+add_test(NAME "T-073 SIGTERM during a recording keeps the take recoverable (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
+                 $<TARGET_FILE:vibe-engine> -k test_sigterm_during_recording)
+set_tests_properties("T-073 SIGTERM during a recording keeps the take recoverable (RPC integration)"
+                     PROPERTIES TIMEOUT 180)
+# Re-review R2: the same with stdin EOF (--exit-on-stdin-eof, the MCP-spawned engine), on every platform.
+add_test(NAME "T-073 stdin EOF during a recording keeps the take recoverable (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
+                 $<TARGET_FILE:vibe-engine> -k test_stdin_eof_during_recording)
+set_tests_properties("T-073 stdin EOF during a recording keeps the take recoverable (RPC integration)"
+                     PROPERTIES TIMEOUT 180)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

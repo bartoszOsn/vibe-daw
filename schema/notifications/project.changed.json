@@ -5,7 +5,7 @@
     "type": "object",
     "properties": {
       "cause": {
-        "description": "Name of the command that changed the project, e.g. project.new or edit.undo.",
+        "description": "Name of the command that changed the project, e.g. project.new or edit.undo; transport.record also when the engine ended a recording by itself or could not start it (see transport.record).",
         "type": "string"
       },
       "version": {

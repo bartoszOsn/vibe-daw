@@ -39,6 +39,14 @@ public:
                               int numSamples) noexcept = 0;
 };
 
+/** T-073 test hook: the latency a test device reports (getInputLatencyInSamples / getOutputLatencyInSamples) and
+    simulates, so tests can check that recording compensates it. The device reads the values when it opens. */
+struct SimulatedLatency
+{
+    std::atomic<int> inputSamples{0};
+    std::atomic<int> outputSamples{0};
+};
+
 /** What a NullRealtimeAudioIODevice(Type) is: the plain null device (default) or the T-069 test device. */
 struct RealtimeDeviceOptions
 {
@@ -51,6 +59,11 @@ struct RealtimeDeviceOptions
     /** Optional test hook (T-070, TestDevices::failNextOpens): while the count is positive, open() fails (and
         decrements it); a negative count fails every open(). */
     std::shared_ptr<std::atomic<int>> openFailures;
+    /** Optional test hook (T-073, test device only): reported and simulated latency. A device with inputs then
+        delivers the input signal inputSamples + outputSamples late (input at stream sample n = signal sample
+        n - input - output): what a player in time with what they hear (output latency) produces at the input
+        (input latency). Reported as is. */
+    std::shared_ptr<SimulatedLatency> latency;
 
     /** The T-069 test device ("Vibe Test"): `input` feeds its inputs (TestAudioInput::silent() if nullptr). */
     [[nodiscard]] static RealtimeDeviceOptions testDevice (std::shared_ptr<const TestAudioInput> input,
@@ -157,6 +170,8 @@ private:
     // Configuration; written by open() before the thread starts and read-only while it runs.
     double sampleRate = defaultNullSampleRate;
     int bufferSize = defaultNullBufferSize;
+    int inputLatency = 0;  // T-073 SimulatedLatency, read at open()
+    int outputLatency = 0; // T-073 SimulatedLatency, read at open()
     juce::BigInteger activeOutputs;
     juce::BigInteger activeInputs;
     juce::AudioBuffer<float> outputBuffer;

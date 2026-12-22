@@ -2,12 +2,16 @@
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Metronome.h"
+#include "vibe/model/Recording.h"
 #include "vibe/model/Transport.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace vibe::commands
 {
@@ -43,7 +47,64 @@ schema::TransportState currentTransportState (model::Project& project)
     project.playback().keepPlaying();
     auto state = model::transportStateOf (project.edit());
     state.ab = model::abComparisonOf (project.versionLinks());
+    state.recording = project.recorder().state(); // T-073
     return state;
+}
+
+bool commandEndsRecording (std::string_view command) noexcept
+{
+    // Sorted. They move the playhead, change the timing or loop, replace the Edit (or its undo state) or rebuild the
+    // devices, which would make Tracktion end the recording inside the command's own undo transaction.
+    static constexpr std::array<std::string_view, 18> commands{"audio.setDevice",
+                                                               "edit.redo",
+                                                               "edit.undo",
+                                                               "export.audio",
+                                                               "midi.setInputEnabled",
+                                                               "plugins.scan",
+                                                               "project.new",
+                                                               "project.open",
+                                                               "project.render",
+                                                               "recovery.restore",
+                                                               "transport.setLoop",
+                                                               "transport.setPosition",
+                                                               "transport.setTempo",
+                                                               "transport.setTimeSignature",
+                                                               "transport.stop",
+                                                               "version.setAB",
+                                                               "version.switch",
+                                                               "version.toggleAB"};
+    return std::binary_search (commands.begin(), commands.end(), command);
+}
+
+bool commandEndsRecording (std::string_view command, const nlohmann::json& params, const model::Recorder& recorder)
+{
+    if (commandEndsRecording (command))
+        return true;
+    // Deleting a recorded track would lose its take (Tracktion deletes a file without a clip owner): finish it first,
+    // so undoing the deletion brings the track back with the take.
+    if (command == schema::commands::TrackDelete::name)
+    {
+        const auto id = params.is_object() ? params.find ("trackId") : params.end();
+        return id != params.end() && id->is_string() && recorder.isRecordingTrack (id->get<std::string>());
+    }
+    // A batch ends the take only if one of its commands would (a group drag of clips or mixer edits does not).
+    if (command == schema::commands::EditBatch::name)
+    {
+        const auto list = params.is_object() ? params.find ("commands") : params.end();
+        if (list == params.end() || !list->is_array())
+            return false; // invalid params: the batch fails without running anything
+        return std::any_of (list->begin(), list->end(),
+                            [&] (const nlohmann::json& entry)
+                            {
+                                if (!entry.is_object() || !entry.contains ("method") || !entry["method"].is_string())
+                                    return false;
+                                const auto inner = entry.find ("params");
+                                return commandEndsRecording (entry["method"].get<std::string>(),
+                                                             inner != entry.end() ? *inner : nlohmann::json::object(),
+                                                             recorder);
+                            });
+    }
+    return false;
 }
 
 void registerTransportCommands (CommandDispatcher& dispatcher)
@@ -56,6 +117,21 @@ void registerTransportCommands (CommandDispatcher& dispatcher)
         {
             auto& project = context.requireProject();
             project.playback().play();
+            return currentState (project);
+        });
+
+    // T-073: the take itself is finished by the dispatcher before this runs (commandEndsRecording).
+    dispatcher.registerHandler<sc::TransportRecord> (
+        [] (CommandContext& context, const schema::TransportRecordParams&)
+        {
+            auto& project = context.requireProject();
+            if (const auto failure = project.recorder().start())
+            {
+                const auto reason = failure->reason == model::RecordRefusal::loopEnabled    ? "loop"
+                                    : failure->reason == model::RecordRefusal::nothingArmed ? "nothing_armed"
+                                                                                            : "not_started";
+                throw CommandFailure (ErrorCode::notSupported, failure->message, nlohmann::json{{"reason", reason}});
+            }
             return currentState (project);
         });
 

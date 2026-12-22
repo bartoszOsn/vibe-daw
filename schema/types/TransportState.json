@@ -1,6 +1,6 @@
 {
   "title": "TransportState",
-  "description": "State of the transport (playback): play state, playhead position, tempo, time signature, loop, metronome and the audio output it plays through. Returned by transport.get and every transport.* command.",
+  "description": "State of the transport (playback): play state, playhead position, tempo, time signature, loop, metronome, the recording in progress and the audio output it plays through. Returned by transport.get and every transport.* command.",
   "type": "object",
   "properties": {
     "playing": {
@@ -35,6 +35,10 @@
       "$ref": "Metronome.json",
       "description": "Metronome and recording count-in settings (transport.setMetronome)."
     },
+    "recording": {
+      "$ref": "RecordingState.json",
+      "description": "The recording in progress (transport.record); active false while not recording."
+    },
     "audioOutput": {
       "$ref": "AudioOutput.json",
       "description": "The audio output device (read-only)."
@@ -44,6 +48,6 @@
       "description": "The A/B comparison and its active slot; same as project.get ab. Absent when no pair is set."
     }
   },
-  "required": ["playing", "position", "positionSeconds", "tempoBpm", "timeSignature", "loop", "metronome", "audioOutput"],
+  "required": ["playing", "position", "positionSeconds", "tempoBpm", "timeSignature", "loop", "metronome", "recording", "audioOutput"],
   "additionalProperties": false
 }

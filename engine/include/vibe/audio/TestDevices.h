@@ -210,10 +210,19 @@ public:
         failNextOpens (0)), so tests can check how a failed device switch is handled. */
     void failNextOpens (int count) noexcept { openFailures->store (count); }
 
+    /** Test hook (T-073): the latency the test audio device reports and simulates (SimulatedLatency) from its next
+        open on. */
+    void setSimulatedLatency (int inputSamples, int outputSamples) noexcept
+    {
+        simulatedLatency->inputSamples.store (inputSamples);
+        simulatedLatency->outputSamples.store (outputSamples);
+    }
+
 private:
     const std::shared_ptr<const TestAudioInput> input;
     const std::shared_ptr<DeviceStreamClock> streamClock = std::make_shared<DeviceStreamClock>();
     const std::shared_ptr<std::atomic<int>> openFailures = std::make_shared<std::atomic<int>> (0);
+    const std::shared_ptr<SimulatedLatency> simulatedLatency = std::make_shared<SimulatedLatency>();
     TestMidiInput midi;
 
     class OffsetProbe;

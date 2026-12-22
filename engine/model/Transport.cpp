@@ -330,6 +330,23 @@ void PlaybackController::play()
     startTimer (keepPlayingIntervalMs);
 }
 
+void PlaybackController::record()
+{
+    if (isSuspended())
+        return;
+
+    playRequested = true;
+    failedRestarts = 0;
+    auto& transport = edit.getTransport();
+    transport.record (false);
+    if (!transport.isRecording() && !transport.isPlaying())
+    {
+        endPlayRequest(); // Tracktion refused
+        return;
+    }
+    startTimer (keepPlayingIntervalMs);
+}
+
 void PlaybackController::playFrom (tracktion::TimePosition position)
 {
     edit.getTransport().setPosition (position);

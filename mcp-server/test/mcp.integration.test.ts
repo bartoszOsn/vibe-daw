@@ -909,6 +909,48 @@ describe("T-070 audio and MIDI device tools", () => {
     expect(error.data.supported).toEqual([["Test In 1"], ["Test In 2"], channels]);
   });
 
+  it("T-073 record_transport records the armed track and stop_transport finishes the take as one undo step", async () => {
+    type Recording = { active: boolean; startBeat?: number; currentBeat?: number; trackIds: string[] };
+    type ClipTrack = { id: string; clips: { kind: string; audioFile?: string; start: number }[] };
+    const tool = (await mcp().client.listTools()).tools.find((t) => t.name === "record_transport");
+    expect(tool?.annotations?.readOnlyHint).toBe(false);
+
+    await call(mcp(), "new_project");
+    await call(mcp(), "set_audio_device", { type: "Vibe Test" });
+    const { track } = (await call(mcp(), "create_track", { kind: "audio" })) as { track: ClipTrack };
+    // Tracktion rebuilds its device lists asynchronously after start-up and device changes, which would discard a
+    // recording in progress: let them settle first.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+
+    // Nothing armed: a not_supported tool error that records nothing.
+    const refused = (await mcp().client.callTool({ name: "record_transport", arguments: {} })) as CallToolResult;
+    expect(refused.isError).toBe(true);
+    const { error } = JSON.parse(textOf(refused)) as { error: { code: string; data: { reason: string } } };
+    expect(error).toMatchObject({ code: "not_supported", data: { reason: "nothing_armed" } });
+
+    await call(mcp(), "set_input_track", { trackId: track.id, audioChannels: ["Test In 1"] });
+    await call(mcp(), "set_armed_track", { trackId: track.id, armed: true });
+    const started = (await call(mcp(), "record_transport")) as { recording: Recording; playing: boolean };
+    expect(started.recording).toMatchObject({ active: true, startBeat: 0, trackIds: [track.id] });
+    const deadline = Date.now() + 10_000;
+    let recording = started.recording;
+    while ((recording.currentBeat ?? 0) < 1 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      recording = ((await call(mcp(), "get_transport")) as { recording: Recording }).recording;
+    }
+    expect(recording.active).toBe(true);
+    expect(recording.currentBeat).toBeGreaterThanOrEqual(1);
+
+    const stopped = (await call(mcp(), "stop_transport")) as { recording: Recording };
+    expect(stopped.recording).toEqual({ active: false, trackIds: [] });
+    const { tracks } = (await call(mcp(), "get_project")) as { tracks: ClipTrack[] };
+    const clips = tracks.find((t) => t.id === track.id)?.clips ?? [];
+    expect(clips).toHaveLength(1);
+    expect(clips[0]).toMatchObject({ kind: "audio", start: 0 });
+    expect(clips[0]?.audioFile).toMatch(/^audio\/[0-9a-f]{64}\.wav$/);
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "transport.record" });
+  });
+
   it("T-070 list_midi_inputs and set_midi_input_enabled toggle the virtual test MIDI input", async () => {
     type Input = { id: string; name: string; enabled: boolean };
     let input: Input | undefined;

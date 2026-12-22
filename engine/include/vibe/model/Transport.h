@@ -171,6 +171,11 @@ public:
         start (Tracktion). While suspended only the position is set. */
     void playFrom (tracktion::TimePosition position);
 
+    /** T-073: starts recording (tracktion::TransportControl::record; from the playhead after Tracktion's count-in when
+        stopped, at once when playing) and keeps the transport running like play(). Ignored while suspended. Use
+        model::Recorder (Recording.h), which prepares the inputs and the count-in. */
+    void record();
+
     /** Stops playback; the playhead stays where playback stopped. */
     void stop();
 

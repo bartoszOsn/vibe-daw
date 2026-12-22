@@ -85,6 +85,14 @@ struct StoredAudioFile
 [[nodiscard]] std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project,
                                                                               const juce::File& source);
 
+/** T-073: moves a file recorded into `<audioRoot>/audio/` (Recording.h) into the project's store under its store name,
+    without copying when it can (a rename within the store folder). A file recorded in another folder (the project was
+    saved for the first time meanwhile, so the store moved) or one the system refuses to rename is copied atomically
+    and then deleted (if the deletion fails the leftover is not a store file and is never referenced). If the store
+    already has the same content, the recorded file is just deleted. */
+[[nodiscard]] std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project,
+                                                                                      const juce::File& recorded);
+
 /** True if `name` has the form of a store file name (`<64 lowercase hex>.<wav|aiff|flac>`). */
 [[nodiscard]] bool isStoreFileName (const juce::String& name);
 
@@ -101,6 +109,12 @@ struct StoredAudioFile
     file length at the tempo at that position). Returns nullptr if Tracktion refused. */
 tracktion::WaveAudioClip::Ptr insertAudioClip (tracktion::AudioTrack& track, const juce::String& name,
                                                const StoredAudioFile& stored, double startBeats);
+
+/** T-073: inserts an audio clip playing `stored` from its start over `range` (a recorded take) on `track`, replacing
+    what the track has in that range (Tracktion's deleteRegion: clips are shortened, split or removed). Returns nullptr
+    if Tracktion refused. */
+tracktion::WaveAudioClip::Ptr insertRecordedAudioClip (tracktion::AudioTrack& track, const juce::String& name,
+                                                       const StoredAudioFile& stored, tracktion::TimeRange range);
 
 /** Song range in beats that an audio clip of `lengthSeconds` starting at `startBeats` would cover. */
 [[nodiscard]] BeatSpan audioClipSpan (tracktion::Edit& edit, double startBeats, double lengthSeconds);

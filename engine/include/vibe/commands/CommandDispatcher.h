@@ -231,6 +231,14 @@ public:
     std::vector<std::string> closeIdleGestures (std::chrono::steady_clock::time_point now,
                                                 std::chrono::milliseconds idle = gestureIdleTimeout);
 
+    /**
+        T-073: changes the engine made on its own between commands since the last call, one project.changed cause
+        each: a take Tracktion ended by itself (e.g. the device lists were rebuilt on a hotplug; one undo step
+        transport.record of its own) or a recording whose deferred start failed (recording.active became false).
+        See model::Recorder::takeUnannouncedChange. The RPC server calls it from its timer and broadcasts them.
+    */
+    std::vector<std::string> takeEngineChanges();
+
 private:
     struct Entry
     {
@@ -242,6 +250,12 @@ private:
     std::vector<std::string> closeGestures (std::vector<OpenGesture> gestures);
     CommandResult run (const Entry& entry, const nlohmann::json& params);
     CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);
+    /** T-073: finishes a recording in progress (its own undo step) if the command would end it. */
+    void finishRecordingBefore (const CommandSpec& spec, const nlohmann::json& params);
+    /** T-073: finishes a recording in progress as its own undo step transport.record; true if it added one. */
+    bool finishRecording();
+    /** T-073: takes a change the recorder made between commands into engineChanges (and the autosave count). */
+    void collectEngineChanges();
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
                               const std::function<void()>& rollBackOnFailure);
     /** edit.batch (T-028): runs undoable commands in the caller's undo transaction, all-or-nothing. */
@@ -268,6 +282,7 @@ private:
     std::map<std::string, Entry, std::less<>> handlers;
     UndoFingerprint fingerprintAfterLastCommand;
     bool commandRunning = false;                // T-086: no autosave inside a command
+    std::vector<std::string> engineChanges;     // T-073: see takeEngineChanges()
     std::unique_ptr<juce::Timer> autosaveTimer; // T-086
 };
 } // namespace vibe::commands

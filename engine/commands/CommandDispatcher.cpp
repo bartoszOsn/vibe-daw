@@ -20,7 +20,10 @@
 #include "TrackCommands.h"
 #include "TransportCommands.h"
 #include "VersionCommands.h"
+#include "vibe/model/Recording.h"
 
+#include <chrono>
+#include <cstdint>
 #include <utility>
 
 namespace vibe::commands
@@ -59,6 +62,35 @@ CommandResult permissionDenied (std::string_view method)
                                        "access",
                                    nlohmann::json{{"method", std::string (method)}});
 }
+
+/** T-073: tells the open project's recorder that a command runs (model::Recorder::commandStarted). The project may be
+    replaced by the command (project.open, ...); then the old one is gone and the new one never saw the start. */
+class RecorderCommandScope
+{
+public:
+    explicit RecorderCommandScope (CommandContext& owner)
+        : context (owner)
+        , project (owner.project())
+        , generation (owner.projectGeneration())
+    {
+        if (project != nullptr)
+            project->recorder().commandStarted();
+    }
+
+    ~RecorderCommandScope()
+    {
+        if (project != nullptr && context.project() == project && context.projectGeneration() == generation)
+            project->recorder().commandEnded();
+    }
+
+    RecorderCommandScope (const RecorderCommandScope&) = delete;
+    RecorderCommandScope& operator= (const RecorderCommandScope&) = delete;
+
+private:
+    CommandContext& context;
+    model::Project* const project;
+    const std::uint64_t generation;
+};
 } // namespace
 
 std::string_view toString (ErrorCode code) noexcept
@@ -196,7 +228,14 @@ CommandDispatcher::~CommandDispatcher()
     autosaveTimer.reset();
     // T-086: a clean shutdown leaves the last state recoverable (the project is destroyed with commandContext).
     if (!commandRunning)
+    {
+        // T-073: a take in progress first becomes its own undo step, so the final copy holds it (ADR-094).
+        collectEngineChanges();
+        if (finishRecording())
+            commandContext.autosave().noteCommand (commandContext.project(), commandContext.projectGeneration(),
+                                                   std::chrono::steady_clock::now());
         commandContext.autosave().shutdown (commandContext.project(), commandContext.projectGeneration());
+    }
 }
 
 bool CommandDispatcher::addHandler (CommandSpec spec, Handler handler)
@@ -303,6 +342,7 @@ bool CommandDispatcher::UndoFingerprint::unchangedSince (const UndoFingerprint& 
 
 CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& params)
 {
+    collectEngineChanges(); // T-073: a step the recorder added on its own between commands
     // Undo actions recorded between two commands come from asynchronous Edit changes (AsyncUpdater, timer)
     // that settlePendingChanges() does not cover yet: they become an unnamed undo step of their own (or,
     // after edit.undo, drop the redo history). Add the missing case to Project::settlePendingChanges().
@@ -318,6 +358,8 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
     auto result = [&]
     {
         const RunningFlag running{commandRunning};
+        finishRecordingBefore (entry.spec, params);
+        const RecorderCommandScope recorderScope{commandContext};
         return runInTransaction (entry, params);
     }();
     fingerprintAfterLastCommand = undoFingerprint();
@@ -415,6 +457,60 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     // Like a command: the next command must not take these steps for asynchronous changes.
     fingerprintAfterLastCommand = undoFingerprint();
     return recorded;
+}
+
+void CommandDispatcher::finishRecordingBefore (const CommandSpec& spec, const nlohmann::json& params)
+{
+    // T-073: the take becomes one undo step of its own, before the command's transaction (like a closed gesture).
+    auto* const project = commandContext.project();
+    if (project == nullptr || !project->recorder().isActive() ||
+        !commandEndsRecording (spec.name, params, project->recorder()))
+        return;
+    finishRecording();
+}
+
+bool CommandDispatcher::finishRecording()
+{
+    auto* const project = commandContext.project();
+    if (project == nullptr || !project->recorder().isActive())
+        return false;
+
+    auto& undoManager = project->undoManager();
+    undoManager.beginNewTransaction (juce::String (std::string (schema::commands::TransportRecord::name)));
+    try
+    {
+        project->recorder().finishTake();
+        project->settlePendingChanges();
+    }
+    catch (const std::exception& error)
+    {
+        juce::Logger::writeToLog (juce::String ("Vibe DAW: finishing the recording failed: ") + error.what());
+        undoManager.undoCurrentTransactionOnly();
+        return false;
+    }
+    if (undoManager.getNumActionsInCurrentTransaction() == 0)
+        return false;
+    project->savePoint().stepAdded();
+    return true;
+}
+
+void CommandDispatcher::collectEngineChanges()
+{
+    auto* const project = commandContext.project();
+    if (project == nullptr || !project->recorder().takeUnannouncedChange())
+        return;
+    engineChanges.emplace_back (schema::commands::TransportRecord::name);
+    fingerprintAfterLastCommand = undoFingerprint();
+    commandContext.autosave().noteCommand (project, commandContext.projectGeneration(),
+                                           std::chrono::steady_clock::now());
+}
+
+std::vector<std::string> CommandDispatcher::takeEngineChanges()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (!commandRunning)
+        collectEngineChanges();
+    return std::exchange (engineChanges, {});
 }
 
 CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlohmann::json& params)

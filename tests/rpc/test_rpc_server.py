@@ -52,8 +52,12 @@ class Engine:
         for name in ("TMPDIR", "TMP", "TEMP"):
             env[name] = self.home
         env.pop("DISPLAY", None)
+        # With --exit-on-stdin-eof the engine gets a stdin pipe of its own (as from the MCP server, spawnedEngine.ts):
+        # close_stdin() is then the clean shutdown request on every platform.
+        args = [ENGINE_EXE, "--headless", "--port", "0", *(extra_args or [])]
         self.proc = subprocess.Popen(
-            [ENGINE_EXE, "--headless", "--port", "0", *(extra_args or [])],
+            args,
+            stdin=subprocess.PIPE if "--exit-on-stdin-eof" in args else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=env,
@@ -100,6 +104,21 @@ class Engine:
             code = None
         return code, time.monotonic() - start
 
+    def close_stdin(self) -> tuple[int | None, float]:
+        """Closes the engine's stdin pipe (--exit-on-stdin-eof: the clean shutdown request, also on Windows) and
+        waits up to SHUTDOWN_TIMEOUT_S; returns (exit code or None, seconds taken)."""
+        assert self.proc.stdin is not None, "the engine was started without --exit-on-stdin-eof"
+        start = time.monotonic()
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            code: int | None = self.proc.wait(timeout=SHUTDOWN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            code = None
+        return code, time.monotonic() - start
+
     def stop(self) -> None:
         """Ends the engine with bounded waits only (terminate, then kill). The output pipe is closed only
         once the pump thread has seen EOF: closing a buffered pipe that another thread is reading blocks
@@ -114,6 +133,11 @@ class Engine:
                     self.proc.wait(timeout=KILL_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
                     print(f"\nwarning: engine pid {self.proc.pid} did not exit after kill", file=sys.stderr)
+        if self.proc.stdin is not None and not self.proc.stdin.closed:
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
         self._pump.join(timeout=KILL_TIMEOUT_S)
         if self.proc.stdout is not None and not self._pump.is_alive():
             self.proc.stdout.close()

@@ -1,6 +1,6 @@
 {
   "name": "transport.get",
-  "description": "Return the transport state: whether it is playing, the playhead position (beats and seconds), tempo, time signature, loop and the audio output device (audioOutput; isNull true means nothing is audible). Read-only; call it repeatedly to follow the playhead during playback.",
+  "description": "Return the transport state: whether it is playing, the playhead position (beats and seconds), tempo, time signature, loop, metronome, the recording in progress (recording) and the audio output device (audioOutput; isNull true means nothing is audible). Read-only; call it repeatedly to follow the playhead during playback.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

@@ -962,16 +962,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Settings appear in `transport.get` (Catch2)
 
 ### T-073: Audio recording
-- Status: in_progress
+- Status: done
 - Depends: T-071, T-021, T-072
 - Attempts: 0/3
 - Milestone: M4
 - Description: Command `transport.record` (start at the current position, after the T-072 count-in if enabled; `mutates: true`, ADR-021 `mutates` rule) and `transport.stop` finishing the take: armed audio tracks get a new audio clip whose file is stored in the project's `audio/` folder; recording latency compensated. Undo removes the recorded clips. Recording progress for clients: `transport.get` gains `recording {active, startBeat, currentBeat, trackIds}` and the engine sends a `transport.recordingProgress` notification at ≥ 10 Hz while recording (in-progress take ranges per track; T-074 adds MIDI notes recorded so far), so the UI can draw growing clips without new commands.
 - Acceptance:
-  - [ ] AC1: Recording 2 s from the test audio device yields a clip whose audio has correlation ≥ 0.99 with the source after alignment and start error ≤ 1 ms (integration test)
-  - [ ] AC2: Two armed audio tracks record in one take into two clips (integration test)
-  - [ ] AC3: The take survives save/open and is undoable as one step (integration test)
-  - [ ] AC4: During a 2 s recording, `transport.recordingProgress` notifications arrive at ≥ 10 Hz with monotonically increasing `currentBeat`, `transport.get.recording.active` is true, and both stop within 500 ms after `transport.stop` (integration test)
+  - [x] AC1: Recording 2 s from the test audio device yields a clip whose audio has correlation ≥ 0.99 with the source after alignment and start error ≤ 1 ms (integration test)
+  - [x] AC2: Two armed audio tracks record in one take into two clips (integration test)
+  - [x] AC3: The take survives save/open and is undoable as one step (integration test)
+  - [x] AC4: During a 2 s recording, `transport.recordingProgress` notifications arrive at ≥ 10 Hz with monotonically increasing `currentBeat`, `transport.get.recording.active` is true, and both stop within 500 ms after `transport.stop` (integration test)
 
 ### T-074: MIDI recording
 - Status: todo

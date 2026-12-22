@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/model/Master.h"
+#include "vibe/model/Recording.h"
 #include "vibe/model/SavePoint.h"
 #include "vibe/model/Sends.h"
 #include "vibe/model/TrackInputs.h"
@@ -80,6 +81,9 @@ public:
     /** T-071: keeps Tracktion's input assignments in step with the tracks' inputs, monitoring and arm. */
     [[nodiscard]] TrackInputSync& inputs() noexcept { return *inputSync; }
 
+    /** T-073: recording into new clips (transport.record). */
+    [[nodiscard]] Recorder& recorder() noexcept { return *takeRecorder; }
+
     /** Performs, synchronously, the follow-up changes Tracktion would otherwise make later from the message
         loop and record in the UndoManager on their own (so they would become a separate, unnamed undo step,
         or end up in whatever transaction is open when they run). Currently: TrackList's deferred
@@ -158,5 +162,6 @@ private:
     std::unique_ptr<MasterVolumeSync> masterVolumeSync;     // destroyed before the Edit
     std::unique_ptr<SendLevelSync> sendLevelSync;           // destroyed before the Edit
     std::unique_ptr<TrackInputSync> inputSync;              // destroyed before the Edit
+    std::unique_ptr<Recorder> takeRecorder;                 // destroyed first (uses playback and inputs)
 };
 } // namespace vibe::model

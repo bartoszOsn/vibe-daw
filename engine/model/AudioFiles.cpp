@@ -158,6 +158,48 @@ std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project
     return StoredAudioFile{std::string (projectFiles::audioFolderName) + "/" + name.toStdString(), target, info};
 }
 
+std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project, const juce::File& recorded)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    const auto folder = project.audioRoot().getChildFile (projectFiles::audioFolderName);
+    if (recorded.getParentDirectory() != folder)
+    {
+        // Recorded before the store moved (first save during the take): copy it into the new store.
+        auto stored = storeAudioFile (project, recorded);
+        if (std::holds_alternative<StoredAudioFile> (stored))
+            recorded.deleteFile();
+        return stored;
+    }
+
+    auto probed = probeAudioFile (recorded);
+    if (auto* problem = std::get_if<AudioFileFailure> (&probed))
+        return *problem;
+    const auto info = std::get<AudioFileInfo> (probed);
+
+    const auto hash = sha256Hex (recorded);
+    if (!hash)
+        return audioFailure (AudioFileError::ioError, "Cannot read the recorded audio file", recorded);
+
+    const auto name = *hash + "." + storeExtension (info.format);
+    const auto target = folder.getChildFile (name);
+    const StoredAudioFile result{std::string (projectFiles::audioFolderName) + "/" + name.toStdString(), target, info};
+
+    if (target.existsAsFile() && target.getSize() == recorded.getSize())
+    {
+        recorded.deleteFile(); // same name = same content
+        return result;
+    }
+    if (recorded.moveFileTo (target))
+        return result;
+
+    // The system refused the rename (e.g. the file is still open elsewhere on Windows): copy instead.
+    if (!copyAtomically (recorded, target))
+        return audioFailure (AudioFileError::ioError, "Cannot store the recorded audio file in the project", target);
+    recorded.deleteFile();
+    return result;
+}
+
 std::optional<AudioFileFailure> copyAudioStore (const juce::File& fromRoot, const juce::File& toRoot)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
@@ -198,6 +240,17 @@ tracktion::WaveAudioClip* findAudioClip (tracktion::Edit& edit, std::string_view
                 return dynamic_cast<tracktion::WaveAudioClip*> (clip);
 
     return nullptr;
+}
+
+tracktion::WaveAudioClip::Ptr insertRecordedAudioClip (tracktion::AudioTrack& track, const juce::String& name,
+                                                       const StoredAudioFile& stored, tracktion::TimeRange range)
+{
+    juce::ValueTree state (tracktion::IDs::AUDIOCLIP);
+    state.setProperty (tracktion::IDs::source, juce::String (stored.relativePath), nullptr);
+
+    auto* clip = tracktion::insertClipWithState (track, state, name, tracktion::TrackItem::Type::wave, {range, {}},
+                                                 tracktion::DeleteExistingClips::yes, false);
+    return dynamic_cast<tracktion::WaveAudioClip*> (clip);
 }
 
 BeatSpan audioClipSpan (tracktion::Edit& edit, double startBeats, double lengthSeconds)

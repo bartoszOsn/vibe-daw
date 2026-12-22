@@ -109,6 +109,13 @@ struct JsonRpcOutcome
 */
 [[nodiscard]] std::string makeMixerMetersNotification (commands::CommandDispatcher& dispatcher) noexcept;
 
+/**
+    Builds the `transport.recordingProgress` notification (schema/notifications/transport.recordingProgress.json,
+    T-073) while the open project records. Never throws; returns an empty string if nothing is being recorded or
+    serialization fails. Message thread only; reads the recorder directly, like makeMixerMetersNotification.
+*/
+[[nodiscard]] std::string makeRecordingProgressNotification (commands::CommandDispatcher& dispatcher) noexcept;
+
 /** Serializes a JSON value for the wire; invalid UTF-8 is replaced instead of throwing. */
 [[nodiscard]] std::string serialize (const nlohmann::json& value);
 } // namespace vibe::rpc

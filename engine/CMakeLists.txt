@@ -33,6 +33,7 @@ target_sources(vibe_engine_lib PRIVATE model/Transport.cpp commands/TransportCom
 target_sources(vibe_engine_lib PRIVATE model/Metronome.cpp)
 # T-071: track inputs, arm and monitoring
 target_sources(vibe_engine_lib PRIVATE model/TrackInputs.cpp)
+target_sources(vibe_engine_lib PRIVATE model/Recording.cpp) # T-073
 
 # T-020: clip editing commands (duplicate, split, update); helpers shared by the clip commands.
 target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandSupport.cpp

@@ -1,0 +1,24 @@
+{
+  "name": "transport.recordingProgress",
+  "description": "Sent by the engine to every connected client about 20 times per second while a recording runs (transport.record until the take is finished; none otherwise), so clients can draw the clips growing without polling. The last one comes before the recording ends; the finished clips then appear in project.changed.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "startBeat": {
+        "description": "Where the take starts on the timeline, in beats (transport.get recording.startBeat).",
+        "type": "number"
+      },
+      "currentBeat": {
+        "description": "The playhead position now, in beats (below startBeat during the count-in).",
+        "type": "number"
+      },
+      "takes": {
+        "description": "One entry per recorded track (recording.trackIds order): the range recorded so far.",
+        "type": "array",
+        "items": { "$ref": "../types/RecordingTake.json" }
+      }
+    },
+    "required": ["startBeat", "currentBeat", "takes"],
+    "additionalProperties": false
+  }
+}

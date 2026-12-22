@@ -228,4 +228,24 @@ std::string makeMixerMetersNotification (commands::CommandDispatcher& dispatcher
         return {};
     }
 }
+
+std::string makeRecordingProgressNotification (commands::CommandDispatcher& dispatcher) noexcept
+{
+    try
+    {
+        auto* project = dispatcher.context().project();
+        if (project == nullptr)
+            return {};
+        const auto params = project->recorder().progress();
+        if (!params)
+            return {};
+        return serialize (json{{"jsonrpc", "2.0"},
+                               {"method", std::string (schema::notifications::TransportRecordingProgress::name)},
+                               {"params", *params}});
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
 } // namespace vibe::rpc

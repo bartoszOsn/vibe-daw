@@ -56,6 +56,13 @@ added later as an additional optional field.
 while stopped); its params are the `mixer.getMeters` result (`MixerMeters`: a post-fader meter per track and
 the master output meter, levels in dBFS with -160 = -inf). Clients that do not show meters can ignore it.
 
+`transport.recordingProgress` (T-073) is sent at the same rate while a recording runs (transport.record until the take
+is finished, including the count-in; never otherwise): `startBeat`, `currentBeat` (the playhead; below startBeat during
+the count-in) and `takes` (per recorded track `{trackId, start, end}`: the range recorded so far), so a client can
+draw the clips growing. The finished clips arrive with the project.changed of the command that finished the take; a
+take the engine ended by itself (or a recording that could not start) is announced by a project.changed with cause
+`transport.record`.
+
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array), `properties`, `required`,
 `additionalProperties` (boolean only; `false` makes parsing reject unknown properties), `items`,

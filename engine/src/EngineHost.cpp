@@ -244,6 +244,7 @@ EngineHost::EngineHost (EngineHostOptions options)
         if (input != nullptr)
         {
             testDeviceSet = std::make_unique<audio::TestDevices> (*trackEngine, std::move (input));
+            testDeviceSet->setSimulatedLatency (options.testInputLatencySamples, options.testOutputLatencySamples);
             // Before initialise(): its MIDI scan creates the virtual MIDI device from the settings.
             audio::setTestMidiInputRegistered (*trackEngine, true);
             initialiseDeviceManager();

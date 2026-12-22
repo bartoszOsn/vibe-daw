@@ -140,6 +140,8 @@ juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& inputChann
 
     sampleRate = rate;
     bufferSize = size;
+    inputLatency = deviceOptions.latency != nullptr ? std::max (0, deviceOptions.latency->inputSamples.load()) : 0;
+    outputLatency = deviceOptions.latency != nullptr ? std::max (0, deviceOptions.latency->outputSamples.load()) : 0;
 
     activeOutputs = outputChannels;
     activeOutputs.setRange (numOutputChannels, activeOutputs.getHighestBit() + 1, false);
@@ -301,12 +303,12 @@ juce::BigInteger NullRealtimeAudioIODevice::getActiveInputChannels() const
 
 int NullRealtimeAudioIODevice::getOutputLatencyInSamples()
 {
-    return 0;
+    return outputLatency;
 }
 
 int NullRealtimeAudioIODevice::getInputLatencyInSamples()
 {
-    return 0;
+    return inputLatency;
 }
 
 int NullRealtimeAudioIODevice::getXRunCount() const noexcept
@@ -352,7 +354,8 @@ void NullRealtimeAudioIODevice::processBlock() noexcept
         const auto blockStart = streamPosition.load (std::memory_order_relaxed);
 
         if (deviceOptions.input != nullptr)
-            deviceOptions.input->read (blockStart, allInputPointers.data(), testInputChannels, bufferSize);
+            deviceOptions.input->read (blockStart - inputLatency - outputLatency, allInputPointers.data(),
+                                       testInputChannels, bufferSize);
 
         if (deviceOptions.clock != nullptr)
             deviceOptions.clock->publish (blockStart, bufferSize, juce::Time::getMillisecondCounterHiRes());

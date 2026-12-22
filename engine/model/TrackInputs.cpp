@@ -464,7 +464,9 @@ void TrackInputSync::apply()
         }
 
         // Only devices in use: changing a mode restarts every transport (and is stored in the engine settings).
-        if (!wants.empty() && device.getMonitorMode() != plan.mode)
+        // T-073: that restart ends a recording, so a mode change waits for the take to finish (Recorder::finishTake()
+        // applies again).
+        if (!wants.empty() && device.getMonitorMode() != plan.mode && !transport.isRecording())
             device.setMonitorMode (plan.mode);
     }
 

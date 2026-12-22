@@ -64,6 +64,11 @@ struct RpcServerOptions
       `mixer.meters` notification (schema/notifications/mixer.meters.json, the mixer.getMeters result) is sent to
       all clients every meterIntervalMilliseconds; none while stopped. Not sent while a command is running (e.g.
       inside an offline render's nested dispatch loop).
+    - Recording progress (T-073): while the open project records (transport.record, including its count-in) and a
+      client is connected, a `transport.recordingProgress` notification is sent every meterIntervalMilliseconds,
+      before mixer.meters, under the same conditions. A change the engine made on its own between commands
+      (CommandDispatcher::takeEngineChanges: a take Tracktion ended by itself, a recording that could not start) is
+      broadcast from the same timer as project.changed with cause transport.record.
     - Live control gestures (T-101): commands run with the client id as CommandContext::caller(). When a client
       disconnects, its open gestures are closed (in order after its queued requests), and gestures idle for
       gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
