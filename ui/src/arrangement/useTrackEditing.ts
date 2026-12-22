@@ -3,7 +3,7 @@
 // only keeps view state (which track is selected, being renamed or has the menu open) and sends commands.
 // Selection is view state, like zoom: it is not part of the project and never reaches the engine.
 import type { Track, TrackKind } from "@vibe-daw/schema";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 
@@ -87,7 +87,9 @@ export function useTrackEditing({
 
   // Latest values for the stable callbacks below (updated after every render).
   const latest = useRef({ client, tracks, canEdit, onError, onPressed, selected, menu });
-  useEffect(() => {
+  // A layout effect, so an event right after a render (e.g. a drop just after an agent's change) never
+  // sees the previous track list.
+  useLayoutEffect(() => {
     latest.current = { client, tracks, canEdit, onError, onPressed, selected, menu };
   });
 

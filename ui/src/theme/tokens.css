@@ -60,6 +60,9 @@
   --color-mixer-meter-low: #57d16a;
   --color-mixer-meter-mid: #f5c542;
   --color-mixer-meter-high: #ef5350;
+  /* Recording (T-075): arm and record buttons, the growing clip of a take in progress */
+  --color-record: #ef5350;
+  --color-record-region: #ef535059;
   /* Mixer view (T-056) */
   --color-mixer-strip: #2f2f2f;
   --color-mixer-strip-return: #33302b;
@@ -153,6 +156,8 @@
   --size-track-height: 44px;
   --size-track-border: 1px;
   --size-mixer-toggle: 16px;
+  --size-track-input: 57px;
+  --size-track-monitor: 38px;
   --size-mixer-control: 18px;
   --size-mixer-meter-bar: 3px;
   /* Track height minus its bottom border, the header padding and the meter padding (2 x space-1 each). */

@@ -986,15 +986,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: An injected note appears in a `transport.recordingProgress` notification within 200 ms while recording (integration test)
 
 ### T-075: Recording UI
-- Status: in_progress
+- Status: done
 - Depends: T-073, T-074, T-072, T-032, T-029
 - Attempts: 0/3
 - Milestone: M4
 - Description: Arm button and input/monitor selectors in track headers, record button (F9) in the transport bar, metronome and count-in toggles, recording clips drawn as they grow from `transport.recordingProgress` notifications (T-073/T-074).
 - Acceptance:
-  - [ ] AC1: Arm + record + stop through the UI with test devices creates a clip on the armed track (Playwright with `--test-devices`)
-  - [ ] AC2: Metronome toggle changes `transport.get` (Playwright)
-  - [ ] AC3: Screenshot during recording attached to the report (reviewer check)
+  - [x] AC1: Arm + record + stop through the UI with test devices creates a clip on the armed track (Playwright with `--test-devices`)
+  - [x] AC2: Metronome toggle changes `transport.get` (Playwright)
+  - [x] AC3: Screenshot during recording attached to the report (reviewer check)
 
 ### T-076: Audio settings UI
 - Status: in_progress

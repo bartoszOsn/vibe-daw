@@ -2250,3 +2250,149 @@ button:disabled {
   padding-left: var(--space-7);
   color: var(--color-text);
 }
+
+/* T-075: recording controls. Arm button in the header's title row (next to mute/solo), input and monitor
+   selectors in front of the volume slider; the record button, metronome and count-in in the transport
+   bar; the growing clip of a take in progress in the lane. */
+.track-header-controls {
+  grid-row: 2;
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.track-header-controls .track-mixer {
+  flex: 1;
+}
+
+.track-input,
+.track-monitor,
+.transport-count-in {
+  min-width: 0;
+  height: var(--size-mixer-control);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Compact header selectors: no native arrow (it takes a third of the width), a small drawn one instead. */
+.track-input,
+.track-monitor {
+  appearance: none;
+  padding: 0 calc(var(--space-1) + 7px) 0 var(--space-2);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--color-text-dim) 50%),
+    linear-gradient(135deg, var(--color-text-dim) 50%, transparent 50%);
+  background-position:
+    calc(100% - 6px) 50%,
+    calc(100% - 3px) 50%;
+  background-size: 3px 3px;
+  background-repeat: no-repeat;
+  overflow: hidden;
+}
+
+.track-input {
+  flex: none;
+  width: var(--size-track-input);
+}
+
+.track-input[data-unavailable] {
+  color: var(--color-text-faint);
+}
+
+.track-monitor {
+  flex: none;
+  width: var(--size-track-monitor);
+}
+
+.transport-count-in {
+  height: 24px;
+  font-size: var(--font-size-sm);
+}
+
+.track-input:focus-visible,
+.track-monitor:focus-visible,
+.transport-count-in:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.track-input:disabled,
+.track-monitor:disabled,
+.transport-count-in:disabled {
+  opacity: 0.45;
+}
+
+.track-arm {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-mixer-toggle);
+  height: var(--size-mixer-toggle);
+  padding: 0;
+  background: var(--color-surface-sunken);
+}
+
+.track-arm svg {
+  width: 8px;
+  height: 8px;
+  fill: var(--color-text-dim);
+}
+
+.track-arm[aria-pressed="true"] {
+  background: var(--color-record);
+  border-color: var(--color-record);
+}
+
+.track-arm[aria-pressed="true"] svg {
+  fill: var(--color-text-strong);
+}
+
+.transport-record svg {
+  fill: var(--color-text-dim);
+}
+
+.transport-record[aria-pressed="true"] {
+  border-color: var(--color-record);
+}
+
+.transport-record[aria-pressed="true"] svg {
+  fill: var(--color-record);
+}
+
+.transport-record[data-count-in] svg {
+  animation: record-count-in 0.5s steps(2, jump-none) infinite;
+}
+
+@keyframes record-count-in {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.25;
+  }
+}
+
+.transport-metronome svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.clip.clip-recording {
+  --clip-color: var(--color-record);
+  z-index: 1;
+  border-color: var(--color-record);
+  background: var(--color-record-region);
+  cursor: default;
+  pointer-events: none;
+}

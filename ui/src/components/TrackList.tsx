@@ -4,7 +4,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   memo,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,6 +16,7 @@ import { ClipEditingContext } from "../arrangement/useClipEditing";
 import type { NotesByClip } from "../arrangement/useClipNotes";
 import type { PeaksByClip } from "../arrangement/useClipPeaks";
 import type { TrackEditActions, TrackEditing } from "../arrangement/useTrackEditing";
+import { RecordingClip } from "../recording/RecordingClip";
 
 // Ableton-like palette (--track-palette-N in theme/tokens.css); a track's colour is derived from its id
 // so it stays stable.
@@ -73,7 +74,9 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
   const listRef = useRef<HTMLUListElement>(null);
   const drag = useRef<DragState | null>(null);
   const tracksRef = useRef(tracks);
-  useEffect(() => {
+  // A layout effect, so the list matches the rendered rows before the next pointer event: with a passive
+  // effect a pointerup right after an agent's change could aim with the new rows but the old track list.
+  useLayoutEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
   const [marker, setMarker] = useState<DropMarker | null>(null);
@@ -169,6 +172,7 @@ const Lane = memo(function Lane({
           pixelsPerBeat={pixelsPerBeat}
         />
       ))}
+      {track.kind === "return" ? null : <RecordingClip trackId={track.id} pixelsPerBeat={pixelsPerBeat} />}
     </div>
   );
 });

@@ -2,8 +2,10 @@
 // menu, Delete key, Alt+Up/Down to move, and the pointer events for drag-to-reorder (handled by TrackList,
 // which knows all rows). Everything shown comes from the Track snapshot; edits go through TrackEditActions.
 // T-055 adds the mixer section (TrackMixer): mute/solo, volume, pan and the level meter.
+// T-075 adds the recording controls (TrackRecordControls): arm button, input and monitor selectors.
 import type { Track } from "@vibe-daw/schema";
 import { type PointerEvent as ReactPointerEvent, memo, useEffect, useRef } from "react";
+import { TrackArmButton, TrackIoControls } from "../recording/TrackRecordControls";
 import { TrackLevelMeter, TrackMixerControls, TrackMuteSolo } from "./TrackMixer";
 import type { TrackEditActions } from "./useTrackEditing";
 
@@ -177,8 +179,12 @@ export const TrackHeader = memo(function TrackHeader({
           <span className="track-name">{track.name}</span>
         )}
         <TrackMuteSolo track={track} />
+        <TrackArmButton track={track} />
       </div>
-      <TrackMixerControls track={track} />
+      <div className="track-header-controls">
+        <TrackIoControls track={track} />
+        <TrackMixerControls track={track} />
+      </div>
       <TrackLevelMeter trackId={track.id} />
     </div>
   );

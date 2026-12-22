@@ -12,6 +12,9 @@
 // T-078 adds automation mode (A or the "Automation" button in the ruler corner): an automation lane under
 // each track (AutomationRow, data and commands from useAutomation through AutomationContext).
 //
+// T-075 adds recording: the track headers' arm/input/monitor controls (useTrackRecording through
+// TrackRecordingContext) and the growing clips of a take in progress (recordingProgress, RecordingClip).
+//
 // Rendering: plain DOM in one native scroll container. The ruler row sticks to the top and the track
 // headers stick to the right, so lanes, clips and ruler share one coordinate system (x = beat * zoom from
 // the content's left edge) and stay aligned with the track rows. Lanes and clips are memoised, so a scroll
@@ -32,6 +35,8 @@ import { TrackList } from "../components/TrackList";
 import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 import { useElementSize } from "../layout/useElementSize";
+import { useRecordingStore } from "../recording/recordingStore";
+import { TrackRecordingContext, useTrackRecording } from "../recording/useTrackRecording";
 import type { TransportStore } from "../transport/transportStore";
 import { ClipGhosts } from "./ClipGhosts";
 import { LoopStrip } from "./LoopStrip";
@@ -205,6 +210,15 @@ export function ArrangementView({
     onError,
   });
 
+  const recordingProgress = useRecordingStore(client, status, transportStore);
+  const trackRecording = useTrackRecording({
+    client,
+    status,
+    canEdit,
+    progress: recordingProgress,
+    onError,
+  });
+
   const setPosition = useCallback(
     (beat: number): void => {
       client.call("transport.setPosition", { position: snapBeat(beat, snapStep) }).then(
@@ -343,20 +357,22 @@ export function ArrangementView({
         />
 
         <ClipEditingContext.Provider value={clipEditing.value}>
-          <AutomationContext.Provider value={automation.shown ? automation.value : null}>
-            <TrackList
-              tracks={project?.tracks ?? NO_TRACKS}
-              loaded={project !== null}
-              notes={notes}
-              peaks={peaks}
-              pixelsPerBeat={pixelsPerBeat}
-              selectedTrackId={trackEditing.selectedTrackId}
-              renamingTrackId={trackEditing.renamingTrackId}
-              focusRequest={trackEditing.focusRequest}
-              actions={trackEditing.actions}
-              automationShown={automation.shown}
-            />
-          </AutomationContext.Provider>
+          <TrackRecordingContext.Provider value={trackRecording}>
+            <AutomationContext.Provider value={automation.shown ? automation.value : null}>
+              <TrackList
+                tracks={project?.tracks ?? NO_TRACKS}
+                loaded={project !== null}
+                notes={notes}
+                peaks={peaks}
+                pixelsPerBeat={pixelsPerBeat}
+                selectedTrackId={trackEditing.selectedTrackId}
+                renamingTrackId={trackEditing.renamingTrackId}
+                focusRequest={trackEditing.focusRequest}
+                actions={trackEditing.actions}
+                automationShown={automation.shown}
+              />
+            </AutomationContext.Provider>
+          </TrackRecordingContext.Provider>
         </ClipEditingContext.Provider>
         <ClipGhosts ghosts={clipEditing.ghosts} />
 

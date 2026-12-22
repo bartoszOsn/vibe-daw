@@ -2,10 +2,13 @@
 // playhead position in bars.beats.sixteenths. Tempo, time signature and loop come from the project
 // snapshot, play state and position from the transport store (transport.get polling); every change is an
 // engine command, so the fields show what the engine reports once the command is done.
+// T-075 adds the record button (F9, as in Ableton Live; transport.record, refusals shown in the status bar),
+// the metronome toggle and the count-in selector (transport.setMetronome), read from the transport store.
 import type { CommandParams, Project, TimeSignature, TransportState } from "@vibe-daw/schema";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
+import { recordFailureMessage } from "../recording/recordRefusal";
 import {
   formatBarsBeatsSixteenths,
   formatTempo,
@@ -24,7 +27,11 @@ type TransportCommand =
   | "transport.stop"
   | "transport.setTempo"
   | "transport.setTimeSignature"
-  | "transport.setLoop";
+  | "transport.setLoop"
+  | "transport.setMetronome";
+
+/** Count-in choices of transport.setMetronome countInBars. */
+const COUNT_IN_LABELS = ["No count-in", "Count-in 1 bar", "Count-in 2 bars"] as const;
 
 const DEFAULT_SIGNATURE: TimeSignature = { numerator: 4, denominator: 4 };
 
@@ -139,6 +146,10 @@ function CommitField({
   );
 }
 
+function isF9(event: KeyboardEvent): boolean {
+  return event.key === "F9" || event.code === "F9";
+}
+
 function PositionDisplay({ store, signature }: { store: TransportStore; signature: TimeSignature }) {
   const position = useTransportValue(store, (state) => state?.position ?? null);
   return (
@@ -175,6 +186,19 @@ export function Transport({
   versions: VersionsState;
 }) {
   const playing = useTransportValue(store, (state) => state?.playing ?? false);
+  const recordingActive = useTransportValue(store, (state) => state?.recording.active ?? false);
+  // During the count-in the playhead runs before the take's start.
+  const countingIn = useTransportValue(
+    store,
+    (state) =>
+      state?.recording.active === true &&
+      state.recording.currentBeat !== undefined &&
+      state.recording.startBeat !== undefined &&
+      state.recording.currentBeat < state.recording.startBeat,
+  );
+  const metronomeEnabled = useTransportValue(store, (state) => state?.metronome.enabled ?? false);
+  const countInBars = useTransportValue(store, (state) => state?.metronome.countInBars ?? 0);
+  const transportLoaded = useTransportValue(store, (state) => state !== null);
   const enabled = project !== null;
   const signature = project?.timeSignature ?? DEFAULT_SIGNATURE;
   const loopEnabled = project?.loop.enabled ?? false;
@@ -204,6 +228,49 @@ export function Transport({
   const togglePlay = useCallback((): void => {
     if (store.getSnapshot()?.playing === true) void run("transport.stop", {}, "stop playback");
     else void run("transport.play", {}, "start playback");
+  }, [run, store]);
+
+  // Record (button and F9): starts a recording on the armed tracks; while recording it finishes the take
+  // (transport.stop), since the engine has no "stop recording but keep playing" command. A refusal
+  // (nothing armed, loop on) is explained in the status bar.
+  const recordBusy = useRef(false);
+  const toggleRecord = useCallback((): void => {
+    if (recordBusy.current) return;
+    if (store.getSnapshot()?.recording.active === true) {
+      void run("transport.stop", {}, "stop recording");
+      return;
+    }
+    recordBusy.current = true;
+    client.call("transport.record", {}).then(
+      (state) => {
+        recordBusy.current = false;
+        store.set(state);
+        refresh();
+      },
+      (reason: unknown) => {
+        recordBusy.current = false;
+        onError(recordFailureMessage(reason));
+        refresh();
+      },
+    );
+  }, [client, store, refresh, onError, run]);
+
+  // F9 records anywhere except while typing (Ableton Live's shortcut).
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!isF9(event) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
+      event.preventDefault();
+      if (!event.repeat) toggleRecord();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [enabled, toggleRecord]);
+
+  const toggleMetronome = useCallback((): void => {
+    const current = store.getSnapshot()?.metronome.enabled ?? false;
+    void run("transport.setMetronome", { enabled: !current }, "switch the metronome");
   }, [run, store]);
 
   // The newest loop state the engine reported: from the project snapshot (project.changed, e.g. an
@@ -350,7 +417,57 @@ export function Transport({
           <path d="M4 5h7l-2-2M12 11H5l2 2" />
         </svg>
       </button>
+      <button
+        type="button"
+        className="transport-button transport-record"
+        aria-label="Record"
+        aria-pressed={recordingActive}
+        aria-keyshortcuts="F9"
+        title={recordingActive ? "Stop recording (F9)" : "Record on the armed tracks (F9)"}
+        data-testid="record-button"
+        data-recording={recordingActive}
+        data-count-in={countingIn || undefined}
+        disabled={!enabled}
+        onClick={toggleRecord}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="5" />
+        </svg>
+      </button>
       <PositionDisplay store={store} signature={signature} />
+      <button
+        type="button"
+        className="transport-button transport-metronome"
+        aria-label="Metronome"
+        aria-pressed={metronomeEnabled}
+        title="Metronome on/off. The click is never in renders or exports. It is added after the master meter, so it can push the device output above 0 dBFS while the meter shows no clipping."
+        disabled={!enabled || !transportLoaded}
+        onClick={toggleMetronome}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M6 2h4l3 12H3zM8 11l4-7" />
+        </svg>
+      </button>
+      <select
+        className="transport-count-in"
+        aria-label="Count-in"
+        title="Bars of count-in before a recording starts"
+        disabled={!enabled || !transportLoaded}
+        value={countInBars}
+        onChange={(event) =>
+          void run(
+            "transport.setMetronome",
+            { countInBars: Number(event.currentTarget.value) },
+            "set the count-in",
+          )
+        }
+      >
+        {COUNT_IN_LABELS.map((label, bars) => (
+          <option key={label} value={bars}>
+            {label}
+          </option>
+        ))}
+      </select>
       <button
         type="button"
         className="transport-ab"

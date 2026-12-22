@@ -7,8 +7,11 @@ import { ClipEditingContext } from "./useClipEditing";
 /** Smallest pitch range shown in a note preview, so a few notes do not fill the whole clip height. */
 const MIN_PREVIEW_PITCHES = 12;
 
+/** What a note preview needs of a note (also notes of a take in progress, T-075). */
+export type PreviewNote = Pick<Note, "pitch" | "start" | "length" | "muted">;
+
 /** One SVG path for all notes: a rectangle per note in a beats x pitch coordinate system. */
-function notesPath(notes: readonly Note[], topPitch: number): string {
+function notesPath(notes: readonly PreviewNote[], topPitch: number): string {
   return notes
     .map(
       (note) =>
@@ -17,7 +20,7 @@ function notesPath(notes: readonly Note[], topPitch: number): string {
     .join("");
 }
 
-function NotePreview({ notes, length }: { notes: readonly Note[]; length: number }) {
+export function NotePreview({ notes, length }: { notes: readonly PreviewNote[]; length: number }) {
   if (notes.length === 0) return null;
   let low = 127;
   let high = 0;

@@ -51,12 +51,17 @@ function fakeMcpServerEntry(home: string): string {
   return entry;
 }
 
+/** Starts `vibe-engine --headless --port 0` plus `extraArgs` (e.g. `--test-devices`, T-075) and reads its port. */
 export function startEngine(
   bin: string,
   env: NodeJS.ProcessEnv,
+  extraArgs: readonly string[] = [],
 ): Promise<{ engine: ChildProcess; port: number }> {
   return new Promise((resolvePort, reject) => {
-    const engine = spawn(bin, ["--headless", "--port", "0"], { stdio: ["ignore", "pipe", "inherit"], env });
+    const engine = spawn(bin, ["--headless", "--port", "0", ...extraArgs], {
+      stdio: ["ignore", "pipe", "inherit"],
+      env,
+    });
     const timer = setTimeout(() => {
       engine.kill("SIGKILL");
       reject(new Error("vibe-engine did not print VIBE_RPC_PORT within 60 s"));
