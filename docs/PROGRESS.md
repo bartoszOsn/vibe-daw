@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-21
-- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105, T-071, T-084, T-073, T-102, T-074, T-085, T-075, T-076, T-087 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-109 (re-review), T-110 (attempt 2 fixes, re-review)
+- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105, T-071, T-084, T-073, T-102, T-074, T-085, T-075, T-076, T-087, T-109 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-106 (review APPROVE, testing), T-110 (attempt 3 fixes, CI)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -161,3 +161,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-22 UTC: T-075 done (recording UI, ADR-109; review APPROVE, minor fixes, tester PASS, e2e 199). CI: MSVC needed /bigobj for SchemaRoundTripTests (fixed); Windows T-062 spectrogram timing flaked (2.3 s > 2 s) → T-109.
 - 2026-12-22 UTC: T-076 done (preferences dialog, ADR-110; review APPROVE, minor fixes incl. latency schema text, tester PASS; rebased onto T-075, e2e 204).
 - 2026-12-22 UTC: T-087 done (M4 MCP scenario, ADR-111, test-only devDependency mpg123-decoder MIT/LGPL-2.1 wasm; tester PASS 6/6 + mutations). T-110 attempt 1/3: Windows CI repeat step failed 3/36 recording tests (record-start races: one-block early take, count-in take ended by keepPlaying, deferred-start test timing).
+- 2026-12-22 UTC: T-109 done (spectrogram ~5x faster via vendored JUCE fallback FFT, ADR-112; Windows CI 10x evidence). T-110 attempt 2/3: one deferred-start test flaked (test race, fixed with a seam). Added T-111 (CRASH_TRACER lock inversion in the desktop app, from T-106).
