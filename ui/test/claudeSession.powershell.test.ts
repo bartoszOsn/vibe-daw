@@ -3,9 +3,18 @@
 // whose content is the server entry (path with spaces, apostrophe and non-ASCII characters). The file is gone after
 // Claude exits. Runs on Windows (CI: "PowerShell temporary session command" step) and wherever pwsh is installed.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { claudeSessionCommand, type McpInfo, mcpLaunch } from "../src/connect/mcpConfig";
 
@@ -82,8 +91,11 @@ describe.skipIf(shells.length === 0)("T-105 PowerShell temporary session command
     const record = JSON.parse(readFileSync(out, "utf8")) as StubRecord;
     expect(record.argv).toHaveLength(2);
     expect(record.argv[0]).toBe("--mcp-config");
-    expect(record.argv[1]?.startsWith(temp)).toBe(true);
-    expect(record.argv[1]).toMatch(/vibe-daw-mcp-[0-9a-f-]{36}\.json$/);
+    const file = record.argv[1] ?? "";
+    // The file is directly in the temp folder. Compared as canonical long paths: on the Windows runner os.tmpdir()
+    // is an 8.3 short path (C:\Users\RUNNER~1\...) and [IO.Path]::GetTempPath() hands back the long form.
+    expect(realpathSync.native(dirname(file))).toBe(realpathSync.native(temp));
+    expect(basename(file)).toMatch(/^vibe-daw-mcp-[0-9a-f-]{36}\.json$/);
     expect(record.config).not.toBeNull();
     // UTF-8 without BOM: plain JSON.parse must accept it.
     expect(JSON.parse(record.config ?? "")).toEqual({
