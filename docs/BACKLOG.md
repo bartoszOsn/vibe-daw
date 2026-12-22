@@ -1192,7 +1192,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: `ctest -R "T-080|T-104" --repeat until-fail:50` passes on Linux, also under 2-core load (command output)
 
 ### T-107: Exact undo for T-101 value gestures interleaved with ordinary edits
-- Status: todo
+- Status: in_progress
 - Depends: T-102
 - Attempts: 0/3
 - Milestone: M4
