@@ -13,6 +13,7 @@ import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
 import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
+import { useExportDialog } from "./export/ExportDialog";
 import { nativeAudioFilePicker, nativeProjectFilePicker } from "./files/filePicker";
 import { usePathInputPicker } from "./files/PathInputDialog";
 import { useRecoveryPrompt } from "./files/RecoveryDialog";
@@ -144,6 +145,9 @@ export function App({ engineUrl }: { engineUrl: string }) {
     onError: setCommandError,
   });
 
+  // File > Export Audio… and Ctrl/Cmd+Shift+R (T-085).
+  const exportDialog = useExportDialog({ client, project: connected ? project : null, canEdit });
+
   // Unsaved work of an engine that stopped before it was saved (T-086): offered once after connecting.
   // Restore asks Save / Don't save / Cancel first, like New and Open; not offered on a read-only connection.
   const [readOnlyConnection] = useState(() => isReadOnlyEngineUrl(engineUrl));
@@ -267,7 +271,12 @@ export function App({ engineUrl }: { engineUrl: string }) {
           <span className="brand-mark" aria-hidden="true" />
           Vibe DAW
         </div>
-        <MenuBar commands={projectCommands} connected={connected} canEdit={canEdit} />
+        <MenuBar
+          commands={projectCommands}
+          connected={connected}
+          canEdit={canEdit}
+          onExportAudio={exportDialog.open}
+        />
         <Transport
           client={client}
           project={canEdit ? project : null}
@@ -452,6 +461,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
       {pathInput.dialog}
       {unsavedChanges.dialog}
       {recoveryDialog}
+      {exportDialog.dialog}
 
       <footer className="statusbar">
         {message !== null ? (

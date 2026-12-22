@@ -1096,14 +1096,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: MP3 export tests pass on Linux and Windows CI using the T-092 library (Actions run URL)
 
 ### T-085: Export UI
-- Status: in_progress
+- Status: done
 - Depends: T-083, T-084, T-034
 - Attempts: 0/3
 - Milestone: M4
 - Description: File > Export Audio dialog: format (WAV/MP3), sample rate, bit depth or bitrate, range, normalize, path (native save dialog through the T-035 bridge when available); progress and result message.
 - Acceptance:
-  - [ ] AC1: Exporting through the dialog creates a WAV and an MP3 with the chosen settings (Playwright + file inspection in the test)
-  - [ ] AC2: An export error is shown to the user (Playwright)
+  - [x] AC1: Exporting through the dialog creates a WAV and an MP3 with the chosen settings (Playwright + file inspection in the test)
+  - [x] AC2: An export error is shown to the user (Playwright)
 
 ### T-086: Autosave and crash recovery
 - Status: done

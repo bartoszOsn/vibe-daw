@@ -1,4 +1,4 @@
-// App menu bar (T-034): File (New, Open…, Save, Save As…) and Edit (Undo, Redo with the names of the steps they
+// App menu bar (T-034): File (New, Open…, Save, Save As…, Export Audio… from T-085) and Edit (Undo, Redo with the names of the steps they
 // would undo or redo). The menus reuse the context menu (WAI-ARIA menu pattern) opened below their button.
 // The bar itself is a navigation landmark with plain menu buttons (aria-haspopup), not a WAI-ARIA menubar:
 // Tab moves between File and Edit, Enter/Space/ArrowDown open a menu.
@@ -28,6 +28,7 @@ function menuItems(
   commands: ProjectCommands,
   connected: boolean,
   canEdit: boolean,
+  onExportAudio: () => void,
 ): ContextMenuItem[] {
   if (open.name === "File") {
     return [
@@ -55,6 +56,12 @@ function menuItems(
         disabled: !canEdit,
         onSelect: () => commands.run("saveAs"),
       },
+      {
+        label: "Export Audio…",
+        shortcut: shortcutLabel("Shift+R"),
+        disabled: !canEdit,
+        onSelect: onExportAudio,
+      },
     ];
   }
   const { history } = open;
@@ -78,10 +85,13 @@ export function MenuBar({
   commands,
   connected,
   canEdit,
+  onExportAudio,
 }: {
   commands: ProjectCommands;
   connected: boolean;
   canEdit: boolean;
+  /** File > Export Audio… (T-085). */
+  onExportAudio: () => void;
 }) {
   const [open, setOpen] = useState<OpenMenu | null>(null);
   // A click on the button of the open menu closes it: the menu closes itself on the pointerdown outside it,
@@ -150,7 +160,7 @@ export function MenuBar({
           x={open.x}
           y={open.y}
           label={open.name}
-          items={menuItems(open, commands, connected, canEdit)}
+          items={menuItems(open, commands, connected, canEdit, onExportAudio)}
           onClose={close}
         />
       )}

@@ -20,6 +20,12 @@ export interface ProjectFilePicker {
   pickProjectSaveLocation(suggestedPath: string | null): Promise<string | null>;
 }
 
+export interface ExportFilePicker {
+  /** Asks where to write an audio export (T-085); resolves to an absolute path ending in the format's extension,
+      or null if cancelled. */
+  pickExportLocation(suggestedPath: string | null, format: "wav" | "mp3"): Promise<string | null>;
+}
+
 /** Every kind of path the UI asks for. */
 export type FilePicker = AudioFilePicker & ProjectFilePicker;
 
@@ -52,4 +58,15 @@ export function isAudioFilePath(path: string): boolean {
   if (dot < 0 || /[\\/]/.test(path.slice(dot))) return false;
   const extension = path.slice(dot + 1).toLowerCase();
   return (AUDIO_FILE_EXTENSIONS as readonly string[]).includes(extension);
+}
+
+/** The desktop app's native save dialog for audio exports (T-085), or null without a bridge that offers it (the
+    export dialog then only has its path field). */
+export function nativeExportFilePicker(): ExportFilePicker | null {
+  const bridge = getVibeNative();
+  if (bridge === null || typeof bridge.chooseExportLocation !== "function") return null;
+  return {
+    pickExportLocation: (suggestedPath, format) =>
+      bridge.chooseExportLocation?.(suggestedPath, format) ?? Promise.resolve(null),
+  };
 }

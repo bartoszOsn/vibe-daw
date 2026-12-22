@@ -331,7 +331,10 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
   const wav = writeWav("bridge-import.wav", 2);
   const dropped = writeWav("bridge-drop.wav", 1);
   // Cancel of the save dialog comes back as null (JUCE: void var).
-  await installFakeJuceBackend(page, { vibeNative_chooseAudioFile: wav });
+  await installFakeJuceBackend(page, {
+    vibeNative_chooseAudioFile: wav,
+    vibeNative_chooseExportLocation: "/x/Export.mp3",
+  });
   await openUi(page);
 
   const ping = await page.evaluate(() => window.vibeNative?.ping("hello"));
@@ -340,6 +343,10 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
   const unicodePing = await page.evaluate(() => window.vibeNative?.ping("Piosenka żółw — 🎵"));
   expect(unicodePing).toEqual({ pong: "Piosenka żółw — 🎵", app: "Vibe DAW", version: "test" });
   expect(await page.evaluate(() => window.vibeNative?.chooseProjectSaveLocation(null))).toBeNull();
+  // T-085: the Export Audio save dialog gets the suggested path and the format.
+  expect(await page.evaluate(() => window.vibeNative?.chooseExportLocation?.("/x/Song.wav", "mp3"))).toBe(
+    "/x/Export.mp3",
+  );
   // The bridge cannot be replaced by page scripts.
   expect(
     await page.evaluate(() => {
@@ -379,13 +386,19 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
 
   const invocations = await page.evaluate(
     () =>
-      (window as unknown as { __fakeInvocations: { name: string; asciiOnly: boolean }[] }).__fakeInvocations,
+      (window as unknown as { __fakeInvocations: { name: string; params: unknown[]; asciiOnly: boolean }[] })
+        .__fakeInvocations,
   );
+  expect(invocations.find((call) => call.name === "vibeNative_chooseExportLocation")?.params).toEqual([
+    "/x/Song.wav",
+    "mp3",
+  ]);
   expect(invocations.every((call) => call.asciiOnly)).toBe(true);
   expect(invocations.map((call) => call.name)).toEqual([
     "vibeNative_ping",
     "vibeNative_ping",
     "vibeNative_chooseProjectSaveLocation",
+    "vibeNative_chooseExportLocation",
     "vibeNative_chooseAudioFile",
   ]);
   await expect(page.locator(".statusbar-error")).toHaveCount(0);

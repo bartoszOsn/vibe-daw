@@ -20,6 +20,8 @@ inline constexpr const char* pingFunction = "vibeNative_ping";
 inline constexpr const char* chooseAudioFileFunction = "vibeNative_chooseAudioFile";
 inline constexpr const char* chooseProjectToOpenFunction = "vibeNative_chooseProjectToOpen";
 inline constexpr const char* chooseProjectSaveLocationFunction = "vibeNative_chooseProjectSaveLocation";
+/** T-085: native save dialog for File > Export Audio (arguments: suggested path, format "wav" or "mp3"). */
+inline constexpr const char* chooseExportLocationFunction = "vibeNative_chooseExportLocation";
 
 /** Event sent to the WebView when files are dropped on the window: { paths: string[], x?: number, y?: number }
     (x, y in CSS pixels of the page, when known). */
@@ -46,6 +48,14 @@ inline constexpr const char* projectFolderExtension = ".vibe";
 
 /** Where Save As writes the project: the chosen path, with the ".vibe" folder extension added when missing. */
 [[nodiscard]] juce::String projectSaveTarget (const juce::String& chosenPath);
+
+/** The file extension (".wav" or ".mp3") of an export.audio format ("wav" or "mp3"); ".wav" for anything else. */
+[[nodiscard]] juce::String exportFileExtension (const juce::String& format);
+
+/** Where Export Audio writes (T-085): the chosen path, with the format's extension (".wav" / ".mp3") added when
+    the path does not already end in it (export.audio requires the extension to match the format); the other
+    format's extension is replaced. */
+[[nodiscard]] juce::String exportSaveTarget (const juce::String& chosenPath, const juce::String& format);
 
 /** Where files were dropped, in CSS pixels of the page (= logical pixels of the WebView component). */
 struct DropPosition

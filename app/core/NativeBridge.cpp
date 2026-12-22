@@ -39,6 +39,23 @@ juce::String projectSaveTarget (const juce::String& chosenPath)
     return chosenPath + bridge::projectFolderExtension;
 }
 
+juce::String exportFileExtension (const juce::String& format)
+{
+    return format == "mp3" ? ".mp3" : ".wav";
+}
+
+juce::String exportSaveTarget (const juce::String& chosenPath, const juce::String& format)
+{
+    const auto extension = exportFileExtension (format);
+    if (chosenPath.endsWithIgnoreCase (extension))
+        return chosenPath;
+    // The other export format's extension (a name typed for the other format) is replaced.
+    const auto other = exportFileExtension (format == "mp3" ? "wav" : "mp3");
+    if (chosenPath.endsWithIgnoreCase (other))
+        return chosenPath.dropLastCharacters (other.length()) + extension;
+    return chosenPath + extension;
+}
+
 juce::var makeDropEvent (const juce::StringArray& paths, std::optional<DropPosition> position)
 {
     juce::Array<juce::var> list;

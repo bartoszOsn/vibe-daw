@@ -530,6 +530,27 @@ private:
                                             path.isString() ? juce::var (projectSaveTarget (path.toString())) : path));
                                     });
                     })
+                .withNativeFunction (
+                    bridge::chooseExportLocationFunction,
+                    [this] (const juce::Array<juce::var>& args, Completion complete)
+                    {
+                        // T-085: File > Export Audio. The suggested path is a file (e.g. next to the project).
+                        const auto suggested = argumentString (args, 0);
+                        const auto format =
+                            argumentString (args, 1) == "mp3" ? juce::String ("mp3") : juce::String ("wav");
+                        const auto start =
+                            juce::File::isAbsolutePath (suggested) ? juce::File (suggested) : juce::File();
+                        chooseFile (
+                            "Export audio", start, "*" + exportFileExtension (format),
+                            juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                                juce::FileBrowserComponent::warnAboutOverwriting,
+                            [complete = std::move (complete), format] (const juce::var& chosen)
+                            {
+                                const auto path = decodeFromWebView (chosen);
+                                complete (encodeForWebView (
+                                    path.isString() ? juce::var (exportSaveTarget (path.toString(), format)) : path));
+                            });
+                    })
                 .withResourceProvider (
                     [directory =
                          uiDirectory] (const juce::String& path) -> std::optional<juce::WebBrowserComponent::Resource>

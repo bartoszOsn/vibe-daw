@@ -52,8 +52,9 @@ TEST_CASE ("T-035 AC2 the embedded bridge script defines window.vibeNative with 
     const juce::String script (nativeBridgeScript());
     CHECK (script.contains ("window.vibeNative"));
     CHECK (script.contains ("Object.defineProperty(window, \"vibeNative\""));
-    for (const auto* name : {bridge::pingFunction, bridge::chooseAudioFileFunction, bridge::chooseProjectToOpenFunction,
-                             bridge::chooseProjectSaveLocationFunction, bridge::filesDroppedEvent})
+    for (const auto* name :
+         {bridge::pingFunction, bridge::chooseAudioFileFunction, bridge::chooseProjectToOpenFunction,
+          bridge::chooseProjectSaveLocationFunction, bridge::chooseExportLocationFunction, bridge::filesDroppedEvent})
     {
         INFO (name);
         CHECK (script.contains ("\"" + juce::String (name) + "\""));
@@ -124,6 +125,21 @@ TEST_CASE ("T-035 Save As target always has the .vibe folder extension", "[app][
     CHECK (projectSaveTarget ("/home/me/Song") == "/home/me/Song.vibe");
     CHECK (projectSaveTarget ("/home/me/Song.vibe") == "/home/me/Song.vibe");
     CHECK (projectSaveTarget ("C:\\Music\\Song.VIBE") == "C:\\Music\\Song.VIBE");
+}
+
+TEST_CASE ("T-085 AC1 Export Audio target always has the extension of the chosen format", "[app][bridge]")
+{
+    CHECK (exportFileExtension ("wav") == ".wav");
+    CHECK (exportFileExtension ("mp3") == ".mp3");
+    CHECK (exportFileExtension ("") == ".wav");
+    CHECK (exportSaveTarget ("/home/me/Song", "wav") == "/home/me/Song.wav");
+    CHECK (exportSaveTarget ("/home/me/Song.wav", "wav") == "/home/me/Song.wav");
+    CHECK (exportSaveTarget ("/home/me/Song", "mp3") == "/home/me/Song.mp3");
+    CHECK (exportSaveTarget ("C:\\Music\\Song.MP3", "mp3") == "C:\\Music\\Song.MP3");
+    // The other format's extension is replaced (export.audio refuses a mismatch).
+    CHECK (exportSaveTarget ("/home/me/Song.wav", "mp3") == "/home/me/Song.mp3");
+    CHECK (exportSaveTarget ("/home/me/Song.MP3", "wav") == "/home/me/Song.wav");
+    CHECK (exportSaveTarget ("/home/me/Song.flac", "wav") == "/home/me/Song.flac.wav");
 }
 
 TEST_CASE ("T-035 drop event payload: paths and optional position", "[app][bridge]")

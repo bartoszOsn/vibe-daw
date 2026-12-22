@@ -5,10 +5,12 @@
 //   chooseAudioFile()                     -> Promise<string | null>  native "open file" dialog (audio files)
 //   chooseProjectToOpen()                 -> Promise<string | null>  native folder dialog (<name>.vibe)
 //   chooseProjectSaveLocation(suggested)  -> Promise<string | null>  native save dialog (<name>.vibe)
+//   chooseExportLocation(suggested, fmt)  -> Promise<string | null>  native save dialog for Export Audio (T-085);
+//                                            fmt "wav" or "mp3", the path always ends in .wav / .mp3
 //   onFilesDropped(listener)              -> unsubscribe function; listener({ paths, x?, y? }) for files dropped
 //                                            from the operating system on the window (absolute paths)
 // The dialogs only return paths: the UI then sends the engine command (clip.importAudio, project.open,
-// project.save) over the WebSocket JSON-RPC bridge, like every other state change.
+// project.save, export.audio) over the WebSocket JSON-RPC bridge, like every other state change.
 //
 // Native functions use JUCE's low-level protocol (juce_gui_extra/native/javascript/index.js): emit
 // "__juce__invoke" { name, params, resultId } and wait for "__juce__complete" { promiseId, result }.
@@ -115,6 +117,12 @@
     },
     chooseProjectSaveLocation: function (suggestedPath) {
       return invoke("vibeNative_chooseProjectSaveLocation", [pathOrNull(suggestedPath) || ""]).then(pathOrNull);
+    },
+    chooseExportLocation: function (suggestedPath, format) {
+      return invoke("vibeNative_chooseExportLocation", [
+        pathOrNull(suggestedPath) || "",
+        format === "mp3" ? "mp3" : "wav",
+      ]).then(pathOrNull);
     },
     onFilesDropped: function (listener) {
       dropListeners.add(listener);
