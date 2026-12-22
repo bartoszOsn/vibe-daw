@@ -263,6 +263,8 @@ target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
+# T-102: live breakpoint gestures on automation.setPoints.
+target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
 # T-072: metronome and count-in
 target_sources(vibe-tests PRIVATE unit/MetronomeTests.cpp)
 # T-073: audio recording (AC1-AC3, AC4 engine side; AC4 notifications over RPC below).

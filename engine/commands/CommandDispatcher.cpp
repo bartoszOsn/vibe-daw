@@ -22,8 +22,11 @@
 #include "VersionCommands.h"
 #include "vibe/model/Recording.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace vibe::commands
@@ -432,28 +435,29 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     if (project == nullptr || gestures.empty())
         return recorded;
 
-    auto& undoManager = project->undoManager();
-    for (auto& gesture : gestures)
+    std::erase_if (gestures, [] (const OpenGesture& gesture)
+                   { return !gesture.recordUndoStep || gesture.restartPending; }); // nothing to record
+
+    // T-102: gestures that stay open and are split by interleaved steps are split now, in one step with the closed
+    // ones (CommandDispatcher::splitGestures).
+    auto split = commandContext.gestures().splittable();
+    if (!split.empty())
     {
-        if (!gesture.recordUndoStep)
-            continue;
-        undoManager.beginNewTransaction (juce::String (gesture.method));
-        try
-        {
-            gesture.recordUndoStep();
-            project->settlePendingChanges();
-        }
-        catch (...)
-        {
-            undoManager.undoCurrentTransactionOnly();
-            continue;
-        }
-        if (undoManager.getNumActionsInCurrentTransaction() > 0)
-        {
-            project->savePoint().stepAdded();
-            recorded.push_back (gesture.method);
-        }
+        std::vector<OpenGesture*> all = split;
+        for (auto& gesture : gestures)
+            all.push_back (&gesture);
+        std::stable_sort (all.begin(), all.end(),
+                          [] (const OpenGesture* a, const OpenGesture* b) { return a->startSerial < b->startSerial; });
+        for (const auto* gesture : recordGestureSteps (all))
+            if (std::find (split.begin(), split.end(), gesture) == split.end())
+                recorded.push_back (gesture->method);
+        fingerprintAfterLastCommand = undoFingerprint();
+        return recorded;
     }
+
+    for (auto& gesture : gestures)
+        for (const auto* done : recordGestureSteps ({&gesture}))
+            recorded.push_back (done->method);
     // Like a command: the next command must not take these steps for asynchronous changes.
     fingerprintAfterLastCommand = undoFingerprint();
     return recorded;
@@ -513,6 +517,79 @@ std::vector<std::string> CommandDispatcher::takeEngineChanges()
     return std::exchange (engineChanges, {});
 }
 
+std::vector<const OpenGesture*> CommandDispatcher::recordGestureSteps (const std::vector<OpenGesture*>& gestures)
+{
+    std::vector<const OpenGesture*> recorded;
+    auto* const project = commandContext.project();
+    if (project == nullptr || gestures.empty())
+        return recorded;
+
+    auto& undoManager = project->undoManager();
+    undoManager.beginNewTransaction (juce::String (gestures.front()->method));
+    try
+    {
+        for (auto* gesture : gestures)
+        {
+            const auto before = undoManager.getNumActionsInCurrentTransaction();
+            gesture->recordUndoStep();
+            if (undoManager.getNumActionsInCurrentTransaction() > before)
+                recorded.push_back (gesture);
+        }
+        project->settlePendingChanges();
+    }
+    catch (...)
+    {
+        undoManager.undoCurrentTransactionOnly();
+        return {};
+    }
+    if (undoManager.getNumActionsInCurrentTransaction() > 0)
+        project->savePoint().stepAdded();
+    // Split gestures (still open) restart at their next call (OpenGesture::restart).
+    for (auto* gesture : gestures)
+        if (gesture->restart)
+        {
+            gesture->recordUndoStep = {};
+            gesture->restartPending = true;
+        }
+    return recorded;
+}
+
+void CommandDispatcher::splitGestures (const std::optional<std::pair<GestureOwner, std::string>>& ends)
+{
+    auto split = commandContext.gestures().splittable();
+    // A gesture's own "end" records its step itself; it is split only together with others (see OpenGesture).
+    const bool othersOpen =
+        std::any_of (split.begin(), split.end(), [&ends] (const OpenGesture* gesture)
+                     { return !ends || gesture->owner != ends->first || gesture->id != ends->second; });
+    if (othersOpen)
+        recordGestureSteps (split);
+}
+
+namespace
+{
+/** T-102: what a command call means for open gestures. */
+struct GestureCallKind
+{
+    bool live = false; ///< a gesture's "begin"/"update" call: records no undo step, splits nothing
+    /** The gesture an "end" call ends (records its own step; split only together with others). */
+    std::optional<std::pair<GestureOwner, std::string>> ends;
+};
+
+GestureCallKind gestureCallKindOf (const nlohmann::json& params, GestureOwner caller)
+{
+    const auto it = params.find ("gesture");
+    if (it == params.end() || !it->is_object())
+        return {};
+    const auto phase = it->find ("phase");
+    if (phase != it->end() && phase->is_string() && (*phase == "begin" || *phase == "update"))
+        return {true, std::nullopt};
+    const auto id = it->find ("id");
+    if (id != it->end() && id->is_string())
+        return {false, std::make_pair (caller, id->get<std::string>())};
+    return {};
+}
+} // namespace
+
 CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlohmann::json& params)
 {
     const auto& spec = entry.spec;
@@ -524,6 +601,21 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
     // be merged into the previous command's undo step. Undoable commands name it after themselves.
     model::Project* const project = commandContext.project();
     juce::UndoManager* const undoManager = project != nullptr ? &project->undoManager() : nullptr;
+
+    // T-102: an undo step recorded while an automation gesture is open would refer to the gesture's live state; the
+    // gesture's step so far comes first, as a step of its own (OpenGesture::restart). A gesture's live calls record
+    // nothing and split nothing. edit.undo and edit.redo split too (re-review R1): undoing or redoing an earlier step
+    // under the gesture's live points would replay that step's index-based changes on a lane they do not describe.
+    // So edit.undo first records the gesture's change so far and undoes exactly that (the gesture restarts from the
+    // restored lane at its next call), and edit.redo finds the redo history dropped by that new step. The split runs
+    // before the handler, so an undoable command that then fails or changes nothing still splits (re-review R2): the
+    // gesture becomes one undo step more, and undo stays exact.
+    const bool splitsGestures =
+        spec.undoable || spec.name == schema::commands::EditUndo::name || spec.name == schema::commands::EditRedo::name;
+    if (splitsGestures && project != nullptr && commandContext.gestures().size() > 0)
+        if (const auto kind = gestureCallKindOf (params, commandContext.caller()); !kind.live)
+            splitGestures (kind.ends);
+
     if (undoManager != nullptr)
         undoManager->beginNewTransaction (spec.undoable ? juce::String (spec.name) : juce::String());
 

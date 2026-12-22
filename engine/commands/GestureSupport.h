@@ -24,10 +24,13 @@ namespace gesture_support
     `create` (optional) runs when a gesture opens, before `startRecorder`: it creates what the value needs if it is
     missing (e.g. the master's pan fader) as an ordinary undo step of this call and returns true if it did; that
     step then covers the whole gesture as long as it stays the newest one (see openAfterCreation).
+    `restart` (optional, T-102): makes the gesture split by interleaved undo steps (OpenGesture::restart); it must
+    return a new recorder from the target's current state and own everything it captures (it outlives this call).
 */
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
-                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {});
+                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {},
+                  std::function<model::GestureUndoRecorder()> restart = {});
 
 /** Checks the id of a gesture that a creating command (send.add) starts: invalid_params if it is empty, too long or
     already open, limit_exceeded if too many gestures are open. Call before creating anything. */

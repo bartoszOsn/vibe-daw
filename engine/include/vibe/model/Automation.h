@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/LiveChanges.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -102,9 +103,29 @@ struct AutomationPointValue
 
 /** Replaces the target's points from `startBeat` to `endBeat` (inclusive, 1e-9 beats tolerance) by `points` (any
     order; equal beats keep their order). Returns false (and records nothing) if the curve would not change.
+    ChangeMode::live (T-102, a breakpoint drag in progress) writes the curve outside the undo history;
+    automationUndoRecorder() records the gesture's single step later.
     Precondition: the target's parameter exists (ensureAutomationParameter), values in range. */
 bool replaceAutomationPoints (tracktion::Edit& edit, const AutomationTargetRef& target, double startBeat,
-                              double endBeat, std::vector<AutomationPointValue> points);
+                              double endBeat, std::vector<AutomationPointValue> points,
+                              ChangeMode mode = ChangeMode::undoable);
+
+/**
+    T-102: notes the target's curve now (points, switched off or not, the owner's tempo-remap flag; the start of a
+    gesture) and returns the function that records the gesture's undo step later: one undo action from the noted
+    curve to the curve it then has (none if it is the same), written outside the UndoManager on undo/redo like
+    ChangeMode::live. Undo and redo put back the curve's very point entries (ValueTree objects), so undo steps
+    recorded before or after the gesture that refer to them keep working. The target is looked up again by `channelId`
+   (a track id or "master") and its id when the step is recorded and on undo/redo; a target that no longer exists is
+   skipped. Precondition: the target's parameter exists.
+*/
+[[nodiscard]] GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string channelId,
+                                                          const AutomationTargetRef& target);
+
+/** The same for target `targetId` of channel `channelId`, looked up now (a gesture that restarts after an
+    interleaved undo step, T-102). A target that no longer exists gives a recorder that records nothing. */
+[[nodiscard]] GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string channelId,
+                                                          const std::string& targetId);
 
 /** Removes the target's points from `startBeat` to `endBeat` (inclusive; nullopt = unbounded). Returns false if there
     were none. */

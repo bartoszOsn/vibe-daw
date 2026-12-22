@@ -7,6 +7,7 @@
 //      after transport.stop; the notification rate is tested over RPC (tests/rpc/test_recording.py).
 // Also: count-in, overwrite of existing clips, refusals, commands that finish the take first, and (ADR-104) a take
 // surviving the graph rebuild caused by another track's input/arm/monitor change.
+// T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -920,4 +921,91 @@ TEST_CASE ("T-073 re-review R1 a recording Tracktion stops without a take of our
 
     REQUIRE_FALSE (transport.isRecording());
     CHECK (rig.dispatcher.takeEngineChanges().empty());
+}
+
+namespace
+{
+json volumePoints (RecordingRig& rig, const std::string& trackId)
+{
+    return call (rig.dispatcher, "automation.get", {{"trackId", trackId}, {"target", "volume"}})
+        .at ("lane")
+        .at ("points");
+}
+
+std::vector<double> beatsOf (const json& points)
+{
+    std::vector<double> beats;
+    for (const auto& point : points)
+        beats.push_back (point.at ("beat").get<double>());
+    return beats;
+}
+
+json breakpoint (double beat, double value)
+{
+    return json{{"beat", beat}, {"value", value}, {"curve", 0}};
+}
+} // namespace
+
+TEST_CASE ("T-102 T-073 edit.undo during a recording with an open breakpoint gesture finishes the take, splits the "
+           "gesture and undoes the gesture's change so far",
+           "[recording][realtime][testdevices][gestures][automation][undo]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "automation.setPoints",
+          {{"trackId", track},
+           {"target", "volume"},
+           {"points", json::array ({breakpoint (0, -20), breakpoint (8, -6)})}});
+    vibe::test::pumpMessageLoop (5);
+    recordAtLeast (rig, 1.0);
+
+    auto& gestures = rig.dispatcher.context().gestures();
+    const auto gestureCall = [&] (const std::string& phase, double beat, double value)
+    {
+        call (rig.dispatcher, "automation.setPoints",
+              {{"trackId", track},
+               {"target", "volume"},
+               {"points", json::array ({breakpoint (beat, value)})},
+               {"start", 2},
+               {"end", beat},
+               {"gesture", {{"id", "drag"}, {"phase", phase}}}});
+        vibe::test::pumpMessageLoop (5);
+    };
+    gestureCall ("begin", 2, -30);
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double>{0, 2, 8});
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+
+    // Order: the take becomes its own step, then the gesture's change so far, then edit.undo undoes the latter.
+    const auto undone = call (rig.dispatcher, "edit.undo");
+    vibe::test::pumpMessageLoop (5);
+    CHECK (undone.at ("applied") == true);
+    CHECK (undone.value ("description", std::string()) == "automation.setPoints");
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    REQUIRE (rig.clipsOf (track).size() == 1); // the take survives the undo
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 8}));
+    CHECK (gestures.size() == 1);
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+
+    // The gesture goes on from the restored lane and ends as one more step.
+    gestureCall ("end", 3, -40);
+    CHECK (gestures.size() == 0);
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 3, 8}));
+
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "automation.setPoints");
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 8}));
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).empty());
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 8}));
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "automation.setPoints");
+    CHECK (volumePoints (rig, track).empty());
+
+    // Redo all the way brings back every state.
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "automation.setPoints");
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 8}));
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).size() == 1);
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "automation.setPoints");
+    CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 3, 8}));
+    CHECK (rig.clipsOf (track).size() == 1);
 }

@@ -1,5 +1,7 @@
 #include "AutomationCommands.h"
 
+#include "GestureSupport.h"
+
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Automation.h"
 #include "vibe/model/Master.h"
@@ -126,8 +128,29 @@ void registerAutomationCommands (CommandDispatcher& dispatcher)
                         std::to_string (model::maxAutomationPoints) + " automation points",
                     nlohmann::json{{"what", "automationPoints"}, {"limit", model::maxAutomationPoints}});
 
-            model::ensureAutomationParameter (edit, target);
-            model::replaceAutomationPoints (edit, target, start, end, std::move (points));
+            // T-102: an optional `gesture` applies the points live (gesture_support::applyChange); a track's fader
+            // created for its first volume/pan points is an ordinary step that covers the gesture while it is the
+            // newest one. An ordinary undo step recorded while the gesture is open splits it in two.
+            const auto channel = model::isMasterId (params.trackId) ? std::string ("master") : params.trackId;
+            gesture_support::applyChange (
+                context, params.gesture, sc::AutomationSetPoints::name, "automation:" + channel + ":" + target.id,
+                [&] { return model::automationUndoRecorder (edit, channel, target); },
+                [&] (model::ChangeMode mode)
+                {
+                    model::ensureAutomationParameter (edit, target);
+                    model::replaceAutomationPoints (edit, target, start, end, points, mode);
+                },
+                [&]
+                {
+                    if (target.parameter != nullptr)
+                        return false;
+                    model::ensureAutomationParameter (edit, target);
+                    return true;
+                },
+                // Split by interleaved undo steps (an agent's edit or a tempo change during the drag): their actions
+                // refer to the curve's state at that moment (CommandDispatcher::splitGestures).
+                [&edit, channel, targetId = target.id]
+                { return model::automationUndoRecorder (edit, channel, targetId); });
             return schema::AutomationSetPointsResult{model::automationLane (edit, target)};
         });
 

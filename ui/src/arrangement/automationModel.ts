@@ -1,6 +1,7 @@
 // Automation lane maths (T-078): where a point value sits in the lane, the value under the pointer, and
-// the automation.setPoints request for each breakpoint gesture. Values are in the target's unit (ADR-086):
-// dB -100..6 for volume and sends, -1..1 for pan, normalized 0..1 for device parameters.
+// the automation.setPoints request for each breakpoint gesture (and for each live call of one, T-102).
+// Values are in the target's unit (ADR-086): dB -100..6 for volume and sends, -1..1 for pan, normalized
+// 0..1 for device parameters.
 //
 // The vertical axis is the one the engine interpolates on, so a straight segment between two points is
 // drawn exactly as it plays: Tracktion's fader position e^((dB - 6) / 20) for volume and send levels
@@ -160,6 +161,36 @@ export function deletePoint(points: readonly AutomationPoint[], index: number): 
   const next = points.filter((_, i) => i !== index);
   const replaced = next.filter((point) => point.beat === old.beat).map(input);
   return { points: next, request: { points: replaced, start: old.beat, end: old.beat } };
+}
+
+/** Beats a breakpoint gesture has rewritten so far (T-102), inclusive. */
+export interface BeatRange {
+  start: number;
+  end: number;
+}
+
+/** `range` widened to cover what `edit`'s request rewrites (an edit without a range rewrites nothing). */
+export function widenRange(range: BeatRange, edit: AutomationEdit): BeatRange {
+  const { start, end } = edit.request;
+  if (start === undefined || end === undefined) return range;
+  return { start: Math.min(range.start, start), end: Math.max(range.end, end) };
+}
+
+/**
+ * The request of one call of a live breakpoint gesture (T-102): rewrites the whole `range` the gesture has
+ * touched so far with the points of `points` (the lane the call should leave) inside it. Each edit changes
+ * the lane only inside its own request range, so whatever the gesture's earlier calls left in the engine
+ * (all inside `range`) is replaced, and the lane ends up as `points` even if calls in between were dropped.
+ */
+export function gestureRequest(
+  points: readonly AutomationPoint[],
+  range: BeatRange,
+): AutomationEdit["request"] {
+  return {
+    points: points.filter((point) => point.beat >= range.start && point.beat <= range.end).map(input),
+    start: range.start,
+    end: range.end,
+  };
 }
 
 /**

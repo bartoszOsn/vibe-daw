@@ -3,13 +3,14 @@
 // project.changed carry per-track summaries {target, enabled, pointCount, pointsHash} (ADR-086), the
 // points come from automation.get and are cached by pointsHash (fetched again only when the hash changes,
 // like the notes preview), the target chooser lists automation.listTargets (fetched again when the track's
-// devices or sends change). Edits go through automation.setPoints / automation.setEnabled, one command
-// (one undo step) per gesture.
+// devices or sends change). Edits go through automation.setPoints / automation.setEnabled, one undo step
+// per gesture (a breakpoint drag sends its points live, T-102: automation.setPoints calls with `gesture`).
 import type {
   AutomationLane,
   AutomationPoint,
   AutomationSetPointsParams,
   AutomationTarget,
+  Gesture,
   Project,
   Track,
 } from "@vibe-daw/schema";
@@ -44,11 +45,16 @@ export interface AutomationValue {
   /** The target the user chose for a track's lane, if any. */
   chosen: ReadonlyMap<string, string>;
   choose(trackId: string, target: string): void;
-  /** One automation.setPoints; resolves to the lane after the change, or null on failure (reported). */
+  /**
+   * One automation.setPoints; resolves to the lane after the change, or null on failure (reported, except
+   * for the live calls of a gesture: its "end" call reports). With `gesture` it is one call of a live
+   * breakpoint drag (T-102, see engine/liveGesture.ts).
+   */
   setPoints(
     trackId: string,
     target: string,
     request: Pick<AutomationSetPointsParams, "points" | "start" | "end">,
+    gesture?: Gesture,
   ): Promise<AutomationLane | null>;
   /** One automation.setEnabled; resolves to the lane after the change, or null on failure (reported). */
   setEnabled(trackId: string, target: string, enabled: boolean): Promise<AutomationLane | null>;
@@ -269,12 +275,15 @@ export function useAutomation({
     setChosen((previous) => new Map(previous).set(trackId, target));
   }, []);
 
-  const setPoints = useCallback<AutomationValue["setPoints"]>((trackId, target, request) => {
+  const setPoints = useCallback<AutomationValue["setPoints"]>((trackId, target, request, gesture) => {
     if (!latest.current.canEdit) return Promise.resolve(null);
-    return latest.current.client.call("automation.setPoints", { trackId, target, ...request }).then(
+    const params =
+      gesture === undefined ? { trackId, target, ...request } : { trackId, target, ...request, gesture };
+    return latest.current.client.call("automation.setPoints", params).then(
       ({ lane }) => lane,
       (reason: unknown) => {
-        latest.current.onError(`Could not edit the automation: ${errorText(reason)}`);
+        if (gesture === undefined || gesture.phase === "end")
+          latest.current.onError(`Could not edit the automation: ${errorText(reason)}`);
         return null;
       },
     );

@@ -792,14 +792,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Every continuous drag control in the UI uses the live gesture path; listed in the report with its test (code inspection + tests)
 
 ### T-102: Live audible breakpoint drags in automation lanes
-- Status: in_progress
+- Status: done
 - Depends: T-078, T-101
 - Attempts: 0/3
 - Milestone: M4
 - Description: Follow-up of the T-078 review (#3) in the spirit of the PM feedback that led to T-101: dragging an automation breakpoint during playback is heard only on release. Extend the ADR-087 gesture mechanism to `automation.setPoints` (live updates without undo steps, exactly one undo step per gesture, closed on disconnect/idle) and use it in the automation lane drags (move and add-while-pressed).
 - Acceptance:
-  - [ ] AC1: While the transport plays, dragging a volume breakpoint changes the engine's automation points (`automation.get`) and the measured level before the mouse is released (Playwright against a real engine)
-  - [ ] AC2: A completed breakpoint drag leaves exactly one undo step restoring the pre-gesture points; an abandoned gesture is closed with at most one step (Catch2)
+  - [x] AC1: While the transport plays, dragging a volume breakpoint changes the engine's automation points (`automation.get`) and the measured level before the mouse is released (Playwright against a real engine)
+  - [x] AC2: A completed breakpoint drag leaves exactly one undo step restoring the pre-gesture points; an abandoned gesture is closed with at most one step (Catch2)
 
 ## M3 — Ears (audio analysis)
 

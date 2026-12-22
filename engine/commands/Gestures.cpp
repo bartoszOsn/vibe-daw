@@ -83,6 +83,17 @@ std::vector<OpenGesture> GestureRegistry::takeIf (const std::function<bool (cons
     return taken;
 }
 
+std::vector<OpenGesture*> GestureRegistry::splittable()
+{
+    std::vector<OpenGesture*> result;
+    for (auto& [key, gesture] : gestures)
+        if (gesture.restart && !gesture.restartPending && gesture.recordUndoStep)
+            result.push_back (&gesture);
+    std::sort (result.begin(), result.end(),
+               [] (const OpenGesture* a, const OpenGesture* b) { return a->startSerial < b->startSerial; });
+    return result;
+}
+
 namespace gesture_support
 {
 namespace
@@ -145,13 +156,15 @@ void openAfterCreation (CommandContext& context, const schema::Gesture& gesture,
     context.gestures().forgetClosedByReplacement (context.caller(), gesture.id); // a new gesture (T-080)
     // The creation step: this command's transaction (already holding the creation).
     auto record = unlessCreationIsNewest (context, std::move (recorder));
-    context.gestures().open (OpenGesture{context.caller(), gesture.id, std::string (method), target, std::move (record),
-                                         std::chrono::steady_clock::now()});
+    auto& opened = context.gestures().open (OpenGesture{context.caller(), gesture.id, std::string (method), target,
+                                                        std::move (record), std::chrono::steady_clock::now()});
+    opened.startSerial = context.gestures().nextStartSerial();
 }
 
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
-                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create)
+                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create,
+                  std::function<model::GestureUndoRecorder()> restart)
 {
     if (!gesture)
     {
@@ -183,6 +196,15 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
                                   "); use a new id for each gesture",
                               nlohmann::json{{"path", "params.gesture.id"}});
 
+    // T-102: the gesture was split by an interleaved undo step (OpenGesture::restart); the rest of it starts from
+    // the state that step left.
+    if (open != nullptr && open->restartPending)
+    {
+        open->recordUndoStep = open->restart();
+        open->restartPending = false;
+        open->startSerial = registry.nextStartSerial();
+    }
+
     if (gesture->phase == schema::GesturePhase::end)
     {
         if (open == nullptr)
@@ -212,6 +234,8 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
             recorder = unlessCreationIsNewest (context, std::move (recorder));
         apply (model::ChangeMode::live);
         open = &registry.open (OpenGesture{owner, id, std::string (method), target, std::move (recorder), {}});
+        open->restart = std::move (restart);
+        open->startSerial = registry.nextStartSerial();
     }
     else
         apply (model::ChangeMode::live);

@@ -1,5 +1,6 @@
 // T-078 automation lane maths: value <-> lane position per target kind and the automation.setPoints request
-// each breakpoint gesture sends (one command per gesture, only the touched beats rewritten).
+// each breakpoint gesture sends (one command per gesture, only the touched beats rewritten); T-102: the
+// requests of the live calls of a gesture (the whole touched range each).
 import type { AutomationPoint } from "@vibe-daw/schema";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,12 +8,16 @@ import {
   automationPath,
   deletePoint,
   dragLimits,
+  gestureRequest,
   insertionIndex,
   insertPoint,
   levelToValue,
   movePoint,
   targetKind,
   valueToLevel,
+  widenRange,
+  type AutomationEdit,
+  type BeatRange,
 } from "../src/arrangement/automationModel";
 import { FETCH_BACKOFF_MAX_MS, FETCH_BACKOFF_MS, FetchBackoff } from "../src/arrangement/useAutomation";
 
@@ -134,5 +139,68 @@ describe("T-078 automation model", () => {
   it("draws the line flat before the first and after the last point", () => {
     expect(automationPath("pan", [], 10, 100)).toBe("");
     expect(automationPath("pan", [p(2, -1), p(4, 1)], 10, 100)).toBe("M0 100L20 100L40 0H100");
+  });
+});
+
+/** What the engine does with an automation.setPoints request (ADR-086): start..end replaced, stable by beat. */
+function applyRequest(
+  lane: readonly AutomationPoint[],
+  request: AutomationEdit["request"],
+): AutomationPoint[] {
+  const given = request.points.map((point) => p(point.beat, point.value, point.curve ?? 0));
+  const start = request.start ?? Math.min(...given.map((point) => point.beat));
+  const end = request.end ?? Math.max(...given.map((point) => point.beat));
+  const kept = lane.filter((point) => point.beat < start || point.beat > end);
+  return [...kept, ...given].sort((a, b) => a.beat - b.beat);
+}
+
+describe("T-102 live breakpoint gesture requests", () => {
+  const base = [p(0, -20), p(4, -10), p(8, -6)];
+
+  it("widens the touched range with each edit", () => {
+    let range: BeatRange = { start: 4, end: 4 };
+    range = widenRange(range, movePoint(base, 1, 6, -3));
+    expect(range).toEqual({ start: 4, end: 6 });
+    range = widenRange(range, movePoint(base, 1, 2, -3));
+    expect(range).toEqual({ start: 2, end: 6 });
+    expect(widenRange(range, { points: [], request: { points: [] } })).toEqual(range);
+  });
+
+  it("each call leaves exactly the dragged lane, whatever earlier calls left in the engine", () => {
+    // A point dragged right, then back left past its start; some calls are dropped (rate limit).
+    const beats = [5, 6, 7, 5, 3, 2.5, 3.5];
+    let range: BeatRange = { start: 4, end: 4 };
+    let engine: AutomationPoint[] = [...base];
+    beats.forEach((beat, i) => {
+      const edit = movePoint(base, 1, beat, -3 - i);
+      range = widenRange(range, edit);
+      if (i % 2 === 0) {
+        engine = applyRequest(engine, gestureRequest(edit.points, range));
+        expect(engine).toEqual(edit.points);
+      }
+    });
+    // The end call (or a cancel back to the base) is exact too.
+    const last = movePoint(base, 1, 3.5, -9);
+    expect(applyRequest(engine, gestureRequest(last.points, widenRange(range, last)))).toEqual(last.points);
+    expect(applyRequest(engine, gestureRequest(base, range))).toEqual(base);
+  });
+
+  it("a new point dragged onto a neighbour keeps the neighbour (jump order preserved)", () => {
+    let range: BeatRange = { start: 6, end: 6 };
+    const press = addPoint(base, 6, -12);
+    range = widenRange(range, press);
+    let engine = applyRequest(base, gestureRequest(press.points, range));
+    const onNeighbour = insertPoint(base, 2, 8, -12);
+    range = widenRange(range, onNeighbour);
+    engine = applyRequest(engine, gestureRequest(onNeighbour.points, range));
+    expect(engine).toEqual([p(0, -20), p(4, -10), p(8, -12), p(8, -6)]);
+    expect(gestureRequest(onNeighbour.points, range)).toEqual({
+      points: [
+        { beat: 8, value: -12, curve: 0 },
+        { beat: 8, value: -6, curve: 0 },
+      ],
+      start: 6,
+      end: 8,
+    });
   });
 });

@@ -1,10 +1,15 @@
 // A track's automation lane (T-078), shown under the track row in automation mode (A), Ableton-like: the
 // envelope of one target (chosen in the lane header) as a line through its breakpoints, flat before the
-// first and after the last point. Gestures, one automation.setPoints (one undo step) each:
+// first and after the last point. Gestures, one undo step each:
 //  - press on an empty part of the lane: adds a point there (beat snapped to the clip edit grid, Alt: no
 //    snap; a point already at that beat takes the new value); keep the button down to place it (it stays
-//    between its neighbours and keeps them, reaching a neighbour's beat makes a jump), sent on release;
-//  - drag a point: moves it (relative; it cannot pass its neighbours), sent on release;
+//    between its neighbours and keeps them, reaching a neighbour's beat makes a jump);
+//  - drag a point: moves it (relative; it cannot pass its neighbours);
+//    both are live gestures (T-102, ADR-087): the points are sent while the pointer moves (rate-limited
+//    automation.setPoints calls with `gesture`, so the change is heard at once), each call rewriting the
+//    whole beat range the gesture has touched so far; the release ends the gesture (one undo step), a
+//    cancelled drag ends it at the lane it started from (no step), a lane unmounted mid-drag ends it with
+//    its latest points; undo/redo shortcuts are ignored while the button is down;
 //  - double-click a point: deletes it (two presses on the same point within DOUBLE_CLICK_MS, neither of
 //    them a drag; a press on a point captures the pointer, so the native dblclick does not target it).
 // Presses are ignored while the lane's points are stale (pointsHash changed, new points not fetched yet),
@@ -13,23 +18,28 @@
 // automation is switched off; the lane is drawn grey then, as in Ableton.
 // Points shown come from the engine (useAutomation); a gesture's result is shown until a snapshot newer
 // than the command's answer is rendered and its points are fetched (usePendingValue, ADR-049/064).
-import type { AutomationPoint, AutomationTarget, Track } from "@vibe-daw/schema";
-import { type PointerEvent as ReactPointerEvent, useContext, useRef, useState } from "react";
+import type { AutomationLane, AutomationPoint, AutomationTarget, Gesture, Track } from "@vibe-daw/schema";
+import { type PointerEvent as ReactPointerEvent, useContext, useEffect, useRef, useState } from "react";
 import { useMixerContext, usePendingValue } from "../mixer/useMixer";
+import { LiveGesture } from "../engine/liveGesture";
+import { commandForKey } from "../menu/useProjectCommands";
 import {
   addPoint,
   type AutomationEdit,
   automationPath,
   type AutomationTargetKind,
+  type BeatRange,
   deletePoint,
   dragLimits,
   formatAutomationValue,
+  gestureRequest,
   insertionIndex,
   insertPoint,
   levelToValue,
   movePoint,
   targetKind,
   valueToLevel,
+  widenRange,
 } from "./automationModel";
 import { snapBeat } from "./timeline";
 import { AutomationContext, laneKey, shownTarget } from "./useAutomation";
@@ -58,6 +68,9 @@ interface PointDrag {
   edit: AutomationEdit | null;
   beat: number;
   value: number;
+  /** The live gesture (T-102) and the beats its calls have rewritten so far. */
+  gesture: LiveGesture<AutomationEdit["request"], AutomationLane | null>;
+  range: BeatRange;
 }
 
 function targetName(target: string, targets: readonly AutomationTarget[] | undefined): string {
@@ -106,6 +119,35 @@ function AutomationEnvelope({
   const shown = usePendingValue<readonly AutomationPoint[]>(enginePoints, fresh ? track : freshTrack, clock);
   const points = shown.value;
 
+  // Unmounted while the button is down (e.g. lanes hidden with A mid-drag): the started gesture ends now with
+  // the last points sent (one undo step) instead of being closed by the engine after its idle timeout.
+  useEffect(
+    () => () => {
+      const state = drag.current;
+      drag.current = null;
+      if (state === null) return;
+      const last = state.edit?.points ?? state.base;
+      // cancel() sends the given points with phase "end" (nothing if no call was sent yet).
+      state.gesture.cancel(gestureRequest(last, state.range));
+    },
+    [],
+  );
+
+  // Undo/redo shortcuts while the button is down do nothing (T-102 re-review R1): the drag's undo step is not
+  // finished yet. The engine would split the gesture and undo the drag so far, which the next pointer move would
+  // redo at once (an audible flicker and an undo that seems to do nothing). After the release, Ctrl+Z undoes the
+  // drag. Captured on the window, so it runs before the app's shortcut handler (useProjectCommands), which skips
+  // keys whose default is prevented.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (drag.current === null) return;
+      const command = commandForKey(event);
+      if (command === "undo" || command === "redo") event.preventDefault();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
   if (automation === null) return null;
   const { pixelsPerBeat, timelineWidth, snapStep, canEdit } = automation;
 
@@ -113,12 +155,16 @@ function AutomationEnvelope({
   const levelAt = (box: DOMRect, clientY: number): number =>
     box.height <= 0 ? 0 : 1 - (clientY - box.top) / box.height;
 
-  const send = (edit: AutomationEdit): void => {
+  const send = (edit: AutomationEdit, gesture?: Gesture): void => {
     shown.commit(
       edit.points,
-      automation.setPoints(track.id, target, edit.request).then((lane) => lane?.points ?? null),
+      automation.setPoints(track.id, target, edit.request, gesture).then((lane) => lane?.points ?? null),
     );
   };
+  const newGesture = (): PointDrag["gesture"] =>
+    new LiveGesture((request: AutomationEdit["request"], gesture: Gesture) =>
+      automation.setPoints(track.id, target, request, gesture),
+    );
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0 || !canEdit || drag.current !== null) return;
@@ -161,6 +207,8 @@ function AutomationEnvelope({
         edit: null,
         beat: point.beat,
         value: point.value,
+        gesture: newGesture(),
+        range: { start: point.beat, end: point.beat },
       };
     } else {
       const raw = Math.max(0, (event.clientX - box.left) / pixelsPerBeat);
@@ -183,8 +231,12 @@ function AutomationEnvelope({
         edit,
         beat,
         value,
+        gesture: newGesture(),
+        range: widenRange({ start: beat, end: beat }, edit),
       };
       shown.preview(edit.points);
+      // Added while pressed: heard at once.
+      state.gesture.update(gestureRequest(edit.points, state.range));
     }
     event.preventDefault();
     drag.current = state;
@@ -219,7 +271,9 @@ function AutomationEnvelope({
         ? addPoint(state.base, beat, value)
         : insertPoint(state.base, state.index, beat, value)
       : movePoint(state.base, state.index, beat, value);
+    state.range = widenRange(state.range, state.edit);
     shown.preview(state.edit.points);
+    state.gesture.update(gestureRequest(state.edit.points, state.range));
   };
 
   const finish = (event: ReactPointerEvent<HTMLDivElement>, commit: boolean): void => {
@@ -244,7 +298,20 @@ function AutomationEnvelope({
     } else {
       lastPointClick.current = null;
     }
-    if (!commit || !state.moved || state.edit === null || unchanged) {
+    if (!commit) {
+      // Cancelled: a started gesture ends at the lane it started from (no undo step).
+      state.gesture.cancel(gestureRequest(state.base, state.range));
+      shown.preview(null);
+      return;
+    }
+    // A started live gesture is always ended, also when the point came back to where it started.
+    const end = state.gesture.finish();
+    if (end !== undefined) {
+      const points = state.edit === null || unchanged ? [...state.base] : state.edit.points;
+      send({ points, request: gestureRequest(points, state.range) }, end);
+      return;
+    }
+    if (!state.moved || state.edit === null || unchanged) {
       shown.preview(null);
       return;
     }
