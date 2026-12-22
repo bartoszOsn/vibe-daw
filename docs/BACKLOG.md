@@ -1117,7 +1117,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Autosave interval is configurable and autosave can be turned off through a settings command that is `mutates: true` (ADR-021 `mutates` rule) (Catch2)
 
 ### T-087: MCP integration scenario for M4
-- Status: todo
+- Status: in_progress
 - Depends: T-010, T-073, T-074, T-077, T-080, T-081, T-084
 - Attempts: 0/3
 - Milestone: M4

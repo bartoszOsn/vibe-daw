@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-21
-- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105, T-071, T-084, T-073, T-102, T-074, T-085 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-075, T-076
+- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105, T-071, T-084, T-073, T-102, T-074, T-085, T-075 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-076 (tester PASS, rebase conflict with T-075), T-087
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -158,3 +158,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-22 UTC: T-073 done (audio recording, ADR-105; review CHANGES_REQUESTED (take lost on track.delete / shutdown) fixed, re-review APPROVE, tester PASS 629/629 + mutations per AC).
 - 2026-12-22 UTC: T-102 done (live automation drags, ADR-106; two review rounds fixed, re-review 2 APPROVE, tester PASS; rebased onto T-073 with a recording+gesture+undo test, ctest 636/636).
 - 2026-12-22 UTC: T-074 done (MIDI recording, ADR-107; review APPROVE, minor fixes, tester PASS 646/646 + mutations). T-085 done (export dialog, ADR-108; review APPROVE, minor fixes, tester PASS, e2e 192). Native Browse… compiles only on Windows/macOS CI: checked by the next all-OS dispatch.
+- 2026-12-22 UTC: T-075 done (recording UI, ADR-109; review APPROVE, minor fixes, tester PASS, e2e 199). CI: MSVC needed /bigobj for SchemaRoundTripTests (fixed); Windows T-062 spectrogram timing flaked (2.3 s > 2 s) → T-109.
