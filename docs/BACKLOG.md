@@ -792,7 +792,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: Every continuous drag control in the UI uses the live gesture path; listed in the report with its test (code inspection + tests)
 
 ### T-102: Live audible breakpoint drags in automation lanes
-- Status: todo
+- Status: in_progress
 - Depends: T-078, T-101
 - Attempts: 0/3
 - Milestone: M4
@@ -962,7 +962,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Settings appear in `transport.get` (Catch2)
 
 ### T-073: Audio recording
-- Status: todo
+- Status: in_progress
 - Depends: T-071, T-021, T-072
 - Attempts: 0/3
 - Milestone: M4
