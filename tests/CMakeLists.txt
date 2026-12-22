@@ -203,6 +203,14 @@ add_test(NAME "T-070 audio device settings RPC integration (AC1 AC2 AC3)"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-070 audio device settings RPC integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 180)
 
+# T-071: track inputs, arm and monitoring (AC1 per command, AC2 monitoring the test audio input in the track meter).
+target_sources(vibe-tests PRIVATE unit/TrackInputTests.cpp)
+# T-071 AC2 through `vibe-engine --headless --test-devices --test-audio-input`.
+add_test(NAME "T-071 track input monitoring RPC integration (AC2)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_track_inputs.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-071 track input monitoring RPC integration (AC2)" PROPERTIES TIMEOUT 120)
+
 # T-091: default audio output (AudioDeviceMode::system, null fallback, transport.get audioOutput).
 target_sources(vibe-tests PRIVATE unit/AudioOutputTests.cpp)
 

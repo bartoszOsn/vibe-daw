@@ -1,0 +1,6 @@
+{
+  "title": "TrackMonitor",
+  "description": "Input monitoring of a track (as Ableton Live's Monitor switch): \"auto\" plays the track's input through the track while the track is armed (track.setArmed), \"in\" always plays the input through the track (armed or not, playing or stopped), \"off\" never plays the input (recording still works). The monitored input goes through the track's devices, fader and sends like its clips, and shows in its meter. Never part of offline renders (project.render, export.audio, analysis).",
+  "type": "string",
+  "enum": ["auto", "in", "off"]
+}

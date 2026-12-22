@@ -210,6 +210,8 @@ TEST_CASE ("T-009 AC1 track.rename changes the name in project.get", "[commands]
                              {"pan", 0.0},
                              {"muted", false},
                              {"soloed", false},
+                             {"monitor", "auto"}, // T-071
+                             {"armed", false},
                              {"sends", json::array()},
                              {"automation", json::array()}}));
     CHECK (tracks (d).at (1) == renamed);
@@ -347,6 +349,8 @@ TEST_CASE ("T-009 AC2 track.delete is undoable and restores id, position and kin
                                        {"pan", 0.0},
                                        {"muted", false},
                                        {"soloed", false},
+                                       {"monitor", "auto"}, // T-071
+                                       {"armed", false},
                                        {"sends", json::array()},
                                        {"automation", json::array()}}));
 }
@@ -379,6 +383,8 @@ TEST_CASE ("T-009 AC2 track.rename to the current name changes nothing and adds 
                              {"pan", 0.0},
                              {"muted", false},
                              {"soloed", false},
+                             {"monitor", "auto"}, // T-071
+                             {"armed", false},
                              {"sends", json::array()},
                              {"automation", json::array()}}));
     CHECK (projectJson (d) == before);

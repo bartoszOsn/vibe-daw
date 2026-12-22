@@ -871,6 +871,44 @@ describe("T-070 audio and MIDI device tools", () => {
     expect(await call(mcp(), "get_audio_devices")).toEqual(before);
   });
 
+  it("T-071 set_input_track, set_monitor_track and set_armed_track change the track in get_project", async () => {
+    type TrackInput = { audioChannels?: string[]; midiInput?: string; available: boolean };
+    type InputTrack = { id: string; input?: TrackInput; monitor: string; armed: boolean };
+    await call(mcp(), "new_project");
+    await call(mcp(), "set_audio_device", { type: "Vibe Test" });
+    const { track } = (await call(mcp(), "create_track", { kind: "audio" })) as { track: InputTrack };
+    expect(track.input).toBeUndefined();
+    expect(track).toMatchObject({ monitor: "auto", armed: false });
+
+    const channels = ["Test In 1", "Test In 2"];
+    const withInput = (await call(mcp(), "set_input_track", { trackId: track.id, audioChannels: channels })) as {
+      track: InputTrack;
+    };
+    expect(withInput.track.input).toEqual({ audioChannels: channels, available: true });
+    await call(mcp(), "set_monitor_track", { trackId: track.id, monitor: "in" });
+    await call(mcp(), "set_armed_track", { trackId: track.id, armed: true });
+    const { tracks } = (await call(mcp(), "get_project")) as { tracks: InputTrack[] };
+    expect(tracks.find((t) => t.id === track.id)).toMatchObject({
+      input: { audioChannels: channels, available: true },
+      monitor: "in",
+      armed: true,
+    });
+
+    // Undo reverts the monitor but not the arm (not undoable).
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "track.setMonitor" });
+    const after = (await call(mcp(), "get_project")) as { tracks: InputTrack[] };
+    expect(after.tracks.find((t) => t.id === track.id)).toMatchObject({ monitor: "auto", armed: true });
+
+    const bad = (await mcp().client.callTool({
+      name: "set_input_track",
+      arguments: { trackId: track.id, audioChannels: ["Test In 2", "Test In 1"] },
+    })) as CallToolResult;
+    expect(bad.isError).toBe(true);
+    const { error } = JSON.parse(textOf(bad)) as { error: { code: string; data: { supported: string[][] } } };
+    expect(error.code).toBe("invalid_params");
+    expect(error.data.supported).toEqual([["Test In 1"], ["Test In 2"], channels]);
+  });
+
   it("T-070 list_midi_inputs and set_midi_input_enabled toggle the virtual test MIDI input", async () => {
     type Input = { id: string; name: string; enabled: boolean };
     let input: Input | undefined;

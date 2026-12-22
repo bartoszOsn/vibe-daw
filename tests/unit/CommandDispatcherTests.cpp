@@ -376,6 +376,10 @@ std::vector<UndoCase> undoCases()
              setup.push_back ({"track.setMute", {{"trackId", "$track1"}, {"muted", true}}});
              return setup;
          }()},
+        // T-071: track input and monitoring (track.setArmed is not undoable). Without an audio device only MIDI
+        // inputs exist; the audio channel case is in TrackInputTests.cpp.
+        {"track.setInput", {{"trackId", "$track0"}, {"midiInput", "all_midi_in"}}, clipWithNotesSetup()},
+        {"track.setMonitor", {{"trackId", "$track1"}, {"monitor", "in"}}, clipWithNotesSetup()},
         // T-048: return tracks and sends.
         {"track.create", {{"kind", "return"}, {"name", "Reverb"}}, audioClipSetup()},
         {"send.add",

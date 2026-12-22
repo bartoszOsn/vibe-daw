@@ -71,6 +71,8 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
     }
     // T-077: automation curves changed by the undo/redo play (and render) at once, not after Tracktion's timer.
     model::refreshAutomation (project.edit());
+    // T-071: track inputs changed by the undo/redo are assigned at once.
+    project.inputs().applyIfPending();
 
     result.applied = true;
     if (description.isNotEmpty())

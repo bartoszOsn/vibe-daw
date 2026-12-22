@@ -6,6 +6,7 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/TrackInputs.h"
 
 #include "vibe/Version.h"
 
@@ -256,7 +257,10 @@ std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project)
     undoManager.beginNewTransaction();
     const RevertFlush revert{undoManager};
     edit.flushState();
-    return edit.state.createXml();
+    auto xml = edit.state.createXml();
+    if (xml != nullptr)
+        stripRuntimeInputState (*xml); // T-071: arm state and Tracktion's input assignments are not saved
+    return xml;
 }
 
 std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, const juce::File& folder)

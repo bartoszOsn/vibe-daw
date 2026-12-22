@@ -74,6 +74,19 @@ describe("tool name mapping", () => {
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("set_metronome_transport");
   });
 
+  it("T-071 exposes the track input, monitor and arm commands as tools that are not read-only", () => {
+    for (const [name, command] of [
+      ["set_input_track", "track.setInput"],
+      ["set_monitor_track", "track.setMonitor"],
+      ["set_armed_track", "track.setArmed"],
+    ] as const) {
+      const tool = buildTools().find((t) => t.name === name);
+      expect(tool?.command, name).toBe(command);
+      expect(tool?.annotations.readOnlyHint, name).toBe(false);
+      expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain(name);
+    }
+  });
+
   it("exposes the T-063 analysis command as a read-only tool", () => {
     const tool = buildTools().find((t) => t.name === "analyze_audio");
     expect(tool?.command).toBe("analysis.analyze");

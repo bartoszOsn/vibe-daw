@@ -9,6 +9,7 @@
     "timeSignature": { "denominator": 4, "numerator": 4 },
     "tracks": [
       {
+        "armed": false,
         "automation": [],
         "clips": [
           {
@@ -30,6 +31,7 @@
         ],
         "id": "<track:1>",
         "kind": "midi",
+        "monitor": "auto",
         "muted": false,
         "name": "Lead",
         "pan": -0.3,
@@ -38,6 +40,7 @@
         "volumeDb": -2
       },
       {
+        "armed": false,
         "automation": [],
         "clips": [
           {
@@ -59,6 +62,7 @@
         ],
         "id": "<track:2>",
         "kind": "midi",
+        "monitor": "auto",
         "muted": false,
         "name": "Drums",
         "pan": 0,
@@ -67,6 +71,7 @@
         "volumeDb": 0
       },
       {
+        "armed": false,
         "automation": [],
         "clips": [
           {
@@ -94,6 +99,7 @@
         ],
         "id": "<track:3>",
         "kind": "midi",
+        "monitor": "auto",
         "muted": false,
         "name": "Pad",
         "pan": 0.4,
@@ -102,6 +108,7 @@
         "volumeDb": 0
       },
       {
+        "armed": false,
         "automation": [],
         "clips": [],
         "devices": [
@@ -109,6 +116,7 @@
         ],
         "id": "<track:4>",
         "kind": "return",
+        "monitor": "auto",
         "muted": false,
         "name": "Reverb",
         "pan": 0,

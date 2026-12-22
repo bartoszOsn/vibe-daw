@@ -941,14 +941,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: An unsupported sample rate returns `invalid_params` and keeps the previous device (integration test)
 
 ### T-071: Track inputs, arm and monitoring
-- Status: in_progress
+- Status: done
 - Depends: T-070, T-009, T-090
 - Attempts: 0/3
 - Milestone: M4
 - Description: Commands `track.setInput` (audio input channel(s) for audio tracks, MIDI input or "all" for MIDI tracks), `track.setArmed`, `track.setMonitor` (auto/in/off). Shown in `project.get`; input/monitor undoable, arm not undoable. All three are `mutates: true` (arming prepares recording, ADR-021 `mutates` rule).
 - Acceptance:
-  - [ ] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
-  - [ ] AC2: With monitor `in`, the test audio input is audible in the track's meter while stopped (integration test)
+  - [x] AC1: Each command changes `project.get` as specified (Catch2, one test per command)
+  - [x] AC2: With monitor `in`, the test audio input is audible in the track's meter while stopped (integration test)
 
 ### T-072: Metronome and count-in
 - Status: done

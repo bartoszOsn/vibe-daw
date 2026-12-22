@@ -137,7 +137,13 @@ RenderResult renderToWav (model::Project& project, tracktion::TimeRange range, c
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
-    const model::PlaybackController::ScopedSuspend suspendPlayback (project.playback());
-    return renderToWav (project.edit(), range, destination, options);
+    auto result = [&]
+    {
+        const model::PlaybackController::ScopedSuspend suspendPlayback (project.playback());
+        return renderToWav (project.edit(), range, destination, options);
+    }();
+    // T-071: the render detached the Edit from the device; monitored track inputs attach it again.
+    project.inputs().apply();
+    return result;
 }
 } // namespace vibe

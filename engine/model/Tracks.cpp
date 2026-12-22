@@ -6,6 +6,7 @@
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/TrackInputs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,6 +88,18 @@ schema::Track toSchemaTrack (const tracktion::AudioTrack& track)
     result.pan = roundTo (trackPan (mutableTrack), 1.0e4);
     result.muted = isTrackMuted (track);
     result.soloed = isTrackSoloed (track);
+    // T-071: input, monitoring and arm (a return track has none of them)
+    if (result.kind != schema::TrackKind::return_)
+    {
+        result.input = toSchemaTrackInput (track);
+        result.monitor = trackMonitor (track);
+        result.armed = isTrackArmed (track);
+    }
+    else
+    {
+        result.monitor = schema::TrackMonitor::auto_;
+        result.armed = false;
+    }
     result.sends = sendList (mutableTrack);
     result.automation = automationSummary (mutableTrack.edit, &mutableTrack);
     return result;

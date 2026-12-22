@@ -87,6 +87,10 @@ void Project::settlePendingChanges()
     // T-077: Tracktion rebuilds automation streams from a timer after a curve changes (e.g. a tempo change remaps
     // points); build them now, so playback and renders follow the command at once. Records nothing.
     refreshAutomation (*trackEdit);
+
+    // T-071: Tracktion's input assignments follow undo/redo and other track changes. Records nothing.
+    if (inputSync != nullptr)
+        inputSync->applyIfPending();
 }
 
 Project::PluginOrderWatcher::PluginOrderWatcher (tracktion::Edit& editToWatch)
@@ -127,6 +131,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , pluginOrderWatcher (std::make_unique<PluginOrderWatcher> (*trackEdit))
     , masterVolumeSync (std::make_unique<MasterVolumeSync> (*trackEdit))
     , sendLevelSync (std::make_unique<SendLevelSync> (*trackEdit))
+    , inputSync (std::make_unique<TrackInputSync> (*trackEdit, *playbackController))
 {
     pointEditAt (stagingFolder.path);
     initialiseMetronome (*trackEdit); // T-072; records no undo action
