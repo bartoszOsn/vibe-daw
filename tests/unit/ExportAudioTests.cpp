@@ -533,7 +533,8 @@ TEST_CASE ("T-083 AC4 an invalid path or an existing folder returns a structured
             const auto result = callExpectingError (d, "export.audio", withPath, ErrorCode::invalidParams);
             CHECK (errorPath (result) == where);
         };
-        expectInvalid ({{"format", "mp3"}}, "params.format");
+        expectInvalid ({{"format", "flac"}}, "params.format");
+        expectInvalid ({{"format", "mp3"}}, "params.path"); // T-084: mp3 exists, but needs a .mp3 path
         expectInvalid (json::object(), "params"); // missing required format
         expectInvalid ({{"format", "wav"}, {"bitDepth", "8"}}, "params.bitDepth");
         expectInvalid ({{"format", "wav"}, {"bitDepth", 24}}, "params.bitDepth");

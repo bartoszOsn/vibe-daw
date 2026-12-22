@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -136,6 +137,26 @@ tracktion::TimeRange renderRange (tracktion::Edit& edit, const RangeParams& para
     return atLeastOneSample ({tracktion::TimePosition(), *end}, sampleRate, "params.range", "the song");
 }
 
+/** Longest ID3 title / artist export.audio accepts, in characters (Unicode code points). */
+constexpr int maxTagCharacters = 256;
+
+/** Checks an MP3 tag text param (title, artist): at most maxTagCharacters, no control characters. */
+std::string checkedTagText (const std::optional<std::string>& value, const std::string& path)
+{
+    if (!value)
+        return {};
+    const auto text = juce::String::fromUTF8 (value->data(), static_cast<int> (value->size()));
+    if (text.length() > maxTagCharacters)
+        throw invalidParam (path, "is longer than " + std::to_string (maxTagCharacters) + " characters");
+    for (auto p = text.getCharPointer(); !p.isEmpty();)
+    {
+        const auto c = p.getAndAdvance();
+        if (c < 0x20 || (c >= 0x7F && c <= 0x9F))
+            throw invalidParam (path, "must not contain control characters (line breaks, tabs, NUL ...)");
+    }
+    return *value;
+}
+
 /** Highest absolute sample value of the file in dBFS (silencePeakDb for silence). */
 std::optional<double> peakDbOf (const juce::File& file)
 {
@@ -204,20 +225,42 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             return result;
         });
 
-    // T-083: export.audio renders the master like project.render (32-bit float, into a hidden file next to the
-    // destination), then
-    // encodeWav trims the song's effect tail, normalizes, dithers and writes the requested bit depth next to the
-    // destination before renaming it over the destination.
+    // T-083/T-084: export.audio renders the master like project.render (32-bit float, into a hidden file next to the
+    // destination), then encodeWav (trim the song's effect tail, normalize, dither, requested bit depth) or
+    // encodeMp3 (same trim and normalize, LAME CBR with ID3 and LAME tags) writes a hidden file next to the
+    // destination before it is renamed over the destination. Everything runs on the calling (message) thread; the
+    // audio thread never sees the export.
     dispatcher.registerHandler<sc::ExportAudio> (
         [] (CommandContext& context, const schema::ExportAudioParams& params)
         {
             auto& project = context.requireProject();
             auto& edit = project.edit();
 
-            // Only WAV so far; T-084 adds "mp3" (extension .mp3).
-            const juce::String extension = ".wav";
+            const bool mp3 = params.format == schema::AudioExportFormat::mp3;
+            const juce::String extension = mp3 ? ".mp3" : ".wav";
+
+            // Format-specific params are refused with the other format, so a mistaken call never silently loses
+            // e.g. the requested bit rate.
+            const auto onlyFor = [] (bool given, const std::string& path, const char* format)
+            {
+                if (given)
+                    throw invalidParam (path, std::string ("is only for format \"") + format + "\"; omit it");
+            };
+            if (mp3)
+            {
+                onlyFor (params.bitDepth.has_value(), "params.bitDepth", "wav");
+                onlyFor (params.dither.has_value(), "params.dither", "wav");
+            }
+            else
+            {
+                onlyFor (params.bitrate.has_value(), "params.bitrate", "mp3");
+                onlyFor (params.title.has_value(), "params.title", "mp3");
+                onlyFor (params.artist.has_value(), "params.artist", "mp3");
+            }
+
             const auto destination = destinationFromParam (params.path, extension);
 
+            // 44.1 and 48 kHz are MPEG-1 rates too, so MP3 needs no resampling (LAME keeps the rate).
             const auto sampleRate = params.sampleRate.value_or (48000);
             if (sampleRate != 44100 && sampleRate != 48000)
                 throw invalidParam ("params.sampleRate", "must be 44100 or 48000");
@@ -226,6 +269,13 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             const int bits = bitDepth == schema::AudioExportBitDepth::_16   ? 16
                              : bitDepth == schema::AudioExportBitDepth::_24 ? 24
                                                                             : 32;
+
+            const auto bitrate = params.bitrate.value_or (320);
+            if (std::find (std::begin (exportMp3Bitrates), std::end (exportMp3Bitrates), bitrate) ==
+                std::end (exportMp3Bitrates))
+                throw invalidParam ("params.bitrate", "must be 128, 192 or 320 (kbit/s, constant bit rate)");
+            const auto title = checkedTagText (params.title, "params.title");
+            const auto artist = checkedTagText (params.artist, "params.artist");
 
             const RangeParams rangeParams{params.range, params.start, params.end};
             auto range = renderRange (edit, rangeParams, sampleRate);
@@ -253,9 +303,9 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             // render needs room on the destination's volume, not the system temp folder); the export is renamed over
             // the destination at the end, so a failure never leaves a partial file at `path`. The TemporaryFile
             // destructors delete both on every path. The render's name (".<name>.render_temp<hex>.wav") never
-            // matches the export's (".<name>_temp<hex>.wav").
+            // matches the export's (".<name>_temp<hex>.wav"/".mp3"). The render is always a WAV.
             const juce::TemporaryFile render (
-                destination.getSiblingFile (destination.getFileNameWithoutExtension() + ".render" + extension),
+                destination.getSiblingFile (destination.getFileNameWithoutExtension() + ".render.wav"),
                 juce::TemporaryFile::useHiddenFile);
             const juce::TemporaryFile temporary (destination, juce::TemporaryFile::useHiddenFile);
 
@@ -268,7 +318,18 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
                                      " failed: " + rendered.error,
                                  destination);
 
-            const auto encoded = encodeWav (render.getFile(), temporary.getFile(), encode);
+            const auto encoded = [&]
+            {
+                if (!mp3)
+                    return encodeWav (render.getFile(), temporary.getFile(), encode);
+                Mp3EncodeOptions mp3Options;
+                mp3Options.bitrateKbps = static_cast<int> (bitrate);
+                mp3Options.normalize = encode.normalize;
+                mp3Options.tailStartSample = encode.tailStartSample;
+                mp3Options.title = title;
+                mp3Options.artist = artist;
+                return encodeMp3 (render.getFile(), temporary.getFile(), mp3Options);
+            }();
             if (!encoded.ok)
                 throw ioFailure ("Exporting to " + destination.getFullPathName().toStdString() +
                                      " failed: " + encoded.error,
@@ -281,7 +342,10 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             result.path = destination.getFullPathName().toStdString();
             result.format = params.format;
             result.sampleRate = sampleRate;
-            result.bitDepth = bitDepth;
+            if (mp3)
+                result.bitrate = bitrate;
+            else
+                result.bitDepth = bitDepth;
             result.channels = encoded.numChannels;
             result.lengthSamples = encoded.numSamples;
             result.tailSeconds = static_cast<double> (encoded.tailSamples) / static_cast<double> (sampleRate);

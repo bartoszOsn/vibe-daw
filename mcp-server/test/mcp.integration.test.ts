@@ -443,6 +443,56 @@ describe("T-083 export_audio", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("T-084 export_audio writes a 192 kbps MP3 with an ID3 title and refuses an unsupported bit rate", async () => {
+    const session = await startMcp({ args: ["--spawn-engine", engineBinary()] });
+    const dir = mkdtempSync(join(tmpdir(), "vibe-mcp-export-mp3-"));
+    try {
+      await call(session, "create_track", { kind: "midi" });
+      const path = join(dir, "export.mp3");
+      const result = await call(session, "export_audio", {
+        path,
+        format: "mp3",
+        bitrate: 192,
+        sampleRate: 44100,
+        title: "Mix",
+        start: 0,
+        end: 4,
+      });
+      expect(result).toEqual({
+        path,
+        format: "mp3",
+        sampleRate: 44100,
+        bitrate: 192,
+        channels: 2,
+        lengthSamples: 88200,
+        tailSeconds: 0,
+        gainDb: 0,
+        peakDb: -200,
+        dither: false,
+        nonFiniteSamples: 0,
+      });
+      const bytes = readFileSync(path);
+      expect(bytes.subarray(0, 3).toString("latin1")).toBe("ID3");
+      // ID3v2 size: 4 syncsafe bytes (7 bits each) after "ID3", version and flags.
+      const audioStart =
+        10 + ((bytes.readUInt8(6) << 21) | (bytes.readUInt8(7) << 14) | (bytes.readUInt8(8) << 7) | bytes.readUInt8(9));
+      expect(bytes.readUInt8(audioStart)).toBe(0xff);
+      expect(bytes.readUInt8(audioStart + 2) >> 4).toBe(11); // MPEG-1 Layer III bit rate index of 192 kbps
+
+      const bad = (await session.client.callTool({
+        name: "export_audio",
+        arguments: { path, format: "mp3", bitrate: 256, start: 0, end: 4 },
+      })) as CallToolResult;
+      expect(bad.isError).toBe(true);
+      expect(JSON.parse(textOf(bad))).toMatchObject({
+        error: { code: "invalid_params", data: { path: "params.bitrate" } },
+      });
+    } finally {
+      await session.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("T-039 plugin catalogue tools", () => {

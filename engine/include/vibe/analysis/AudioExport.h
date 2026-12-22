@@ -41,7 +41,7 @@ struct WavEncodeOptions
     std::optional<std::int64_t> tailStartSample;
 };
 
-/** Outcome of encodeWav(). No exceptions: check ok / error. */
+/** Outcome of encodeWav() and encodeMp3(). No exceptions: check ok / error. */
 struct WavEncodeResult
 {
     bool ok = false;
@@ -56,7 +56,44 @@ struct WavEncodeResult
     /** Samples of the written frames that were NaN or infinite in the source (counted per channel) and were written
         as 0. They are ignored for normalize and the tail too. Non-zero means a plugin misbehaved. */
     std::int64_t nonFiniteSamples = 0;
+    /** MP3 only: samples of encoder delay at the start and padding at the end of the stream, as recorded in the
+        LAME tag (a gapless decoder drops them; numSamples excludes them). */
+    int encoderDelay = 0;
+    int encoderPadding = 0;
 };
+
+/** The constant MP3 bit rates export offers, in kbit/s (T-084). */
+inline constexpr int exportMp3Bitrates[] = {128, 192, 320};
+
+/** How a rendered 32-bit float WAV becomes an MP3 (T-084). */
+struct Mp3EncodeOptions
+{
+    /** Constant bit rate in kbit/s: one of exportMp3Bitrates. */
+    int bitrateKbps = 320;
+
+    /** As in WavEncodeOptions. */
+    bool normalize = false;
+    std::optional<std::int64_t> tailStartSample;
+
+    /** ID3v2.3 TIT2 / TPE1 text (UTF-8); empty = no frame. Without both, no ID3 tag is written. */
+    std::string title;
+    std::string artist;
+};
+
+/** An ID3v2.3 tag with TIT2 (title) and TPE1 (artist) text frames, UTF-16 with BOM (ID3v2.3 has no UTF-8; this is
+    the encoding Windows, macOS and players read). Empty strings are skipped; empty result when both are empty. */
+[[nodiscard]] juce::MemoryBlock makeId3v2Tag (const std::string& titleUtf8, const std::string& artistUtf8);
+
+/**
+    Reads `source` like encodeWav (same tail trim and normalize; non-finite samples become 0 and are counted) and
+    writes `destination` as a constant bit rate MPEG-1 Layer III file encoded with libmp3lame: the ID3v2.3 tag (if
+    any), then the audio frames, the first of which is the LAME/Info tag frame (written into a buffer with
+    lame_get_lametag_frame and patched in at the end; no FILE* crosses the DLL boundary, docs/THIRD_PARTY.md).
+    The sample rate must be one MPEG-1 supports (32000, 44100 or 48000 Hz); it is kept (LAME never resamples).
+    Streams in blocks. Any thread except the audio thread.
+*/
+[[nodiscard]] WavEncodeResult encodeMp3 (const juce::File& source, const juce::File& destination,
+                                         const Mp3EncodeOptions& options);
 
 /**
     Reads `source` (any WAV JUCE reads; normally the 32-bit float master render) and writes `destination` as a WAV

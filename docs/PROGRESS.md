@@ -152,3 +152,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-105 merged (PM request: Connect AI temporary Claude Code session, ADR-102; review APPROVE + minors fixed; tester Linux PASS incl. PowerShell 7 on Linux); in progress until Windows CI runs the PowerShell test.
 - 2026-12-22 UTC: develop CI c2412b5 (run 50914326510): macOS and Linux green (T-103 AC1 evidence); Windows failed at the new T-105 PowerShell step (temp path mismatch in the test, attempt 1) before build/tests, so T-104 Windows evidence is still missing.
 - 2026-12-22 UTC: T-103, T-104, T-105 done (CI evidence: runs 50914326510, 50941340993, 50947737325). Tester found rare timing flakes in T-080/T-104 tests under repeated runs -> new task T-106.
+- 2026-12-22 UTC: T-084 merged (MP3 export, ADR-103; review APPROVE; tester Linux PASS incl. ffmpeg cross-check + 5 mutations); in progress until Windows CI confirms AC3.
