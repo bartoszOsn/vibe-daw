@@ -974,7 +974,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: During a 2 s recording, `transport.recordingProgress` notifications arrive at ≥ 10 Hz with monotonically increasing `currentBeat`, `transport.get.recording.active` is true, and both stop within 500 ms after `transport.stop` (integration test)
 
 ### T-074: MIDI recording
-- Status: todo
+- Status: in_progress
 - Depends: T-071, T-073, T-015
 - Attempts: 0/3
 - Milestone: M4
@@ -1096,7 +1096,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: MP3 export tests pass on Linux and Windows CI using the T-092 library (Actions run URL)
 
 ### T-085: Export UI
-- Status: todo
+- Status: in_progress
 - Depends: T-083, T-084, T-034
 - Attempts: 0/3
 - Milestone: M4
