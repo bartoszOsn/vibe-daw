@@ -1,14 +1,14 @@
-// App menu bar (T-034): File (New, Open…, Save, Save As…, Export Audio… from T-085) and Edit (Undo, Redo with the names of the steps they
-// would undo or redo). The menus reuse the context menu (WAI-ARIA menu pattern) opened below their button.
+// App menu bar (T-034): File (New, Open…, Save, Save As…, Export Audio… from T-085), Edit (Undo, Redo with the names of the steps they
+// would undo or redo) and Options (Preferences…, T-076, as in Ableton Live on Windows). The menus reuse the context menu (WAI-ARIA menu pattern) opened below their button.
 // The bar itself is a navigation landmark with plain menu buttons (aria-haspopup), not a WAI-ARIA menubar:
-// Tab moves between File and Edit, Enter/Space/ArrowDown open a menu.
+// Tab moves between File, Edit and Options, Enter/Space/ArrowDown open a menu.
 import type { EditGetHistoryResult } from "@vibe-daw/schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import "./menuBar.css";
 import { type ProjectCommands, shortcutLabel } from "./useProjectCommands";
 
-type MenuName = "File" | "Edit";
+type MenuName = "File" | "Edit" | "Options";
 
 interface OpenMenu {
   name: MenuName;
@@ -29,7 +29,18 @@ function menuItems(
   connected: boolean,
   canEdit: boolean,
   onExportAudio: () => void,
+  onPreferences: () => void,
 ): ContextMenuItem[] {
+  if (open.name === "Options") {
+    return [
+      {
+        label: "Preferences…",
+        shortcut: shortcutLabel(","),
+        disabled: !connected,
+        onSelect: onPreferences,
+      },
+    ];
+  }
   if (open.name === "File") {
     return [
       {
@@ -86,12 +97,15 @@ export function MenuBar({
   connected,
   canEdit,
   onExportAudio,
+  onPreferences,
 }: {
   commands: ProjectCommands;
   connected: boolean;
   canEdit: boolean;
   /** File > Export Audio… (T-085). */
   onExportAudio: () => void;
+  /** Options > Preferences… (T-076). */
+  onPreferences: () => void;
 }) {
   const [open, setOpen] = useState<OpenMenu | null>(null);
   // A click on the button of the open menu closes it: the menu closes itself on the pointerdown outside it,
@@ -130,7 +144,7 @@ export function MenuBar({
 
   return (
     <nav className="menubar" aria-label="Application menu">
-      {(["File", "Edit"] as const).map((name) => (
+      {(["File", "Edit", "Options"] as const).map((name) => (
         <button
           key={name}
           ref={(element) => {
@@ -160,7 +174,7 @@ export function MenuBar({
           x={open.x}
           y={open.y}
           label={open.name}
-          items={menuItems(open, commands, connected, canEdit, onExportAudio)}
+          items={menuItems(open, commands, connected, canEdit, onExportAudio, onPreferences)}
           onClose={close}
         />
       )}

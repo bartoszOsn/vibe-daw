@@ -1170,6 +1170,42 @@ button:disabled {
   word-break: break-word;
 }
 
+/* Preferences dialog (T-076): audio device and MIDI inputs */
+.prefs-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.prefs-grid select {
+  min-width: 0;
+}
+
+.prefs-latency {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.prefs-latency dt {
+  color: var(--color-text-dim);
+  font-size: var(--font-size-sm);
+}
+
+.prefs-latency dd {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.prefs-midi-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* "Connect AI" button and dialog (T-099) */
 .connect-ai-button {
   padding: var(--space-1) var(--space-4);

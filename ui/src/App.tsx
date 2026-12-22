@@ -32,6 +32,7 @@ import { MixerView } from "./mixer/MixerView";
 import { MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
+import { usePreferencesDialog } from "./preferences/PreferencesDialog";
 import { useTransportStore } from "./transport/transportStore";
 import { useVersions } from "./versions/useVersions";
 import { VersionsPanel } from "./versions/VersionsPanel";
@@ -148,9 +149,18 @@ export function App({ engineUrl }: { engineUrl: string }) {
   // File > Export Audio… and Ctrl/Cmd+Shift+R (T-085).
   const exportDialog = useExportDialog({ client, project: connected ? project : null, canEdit });
 
+  const [readOnlyConnection] = useState(() => isReadOnlyEngineUrl(engineUrl));
+
+  // Options > Preferences… and Ctrl/Cmd+, (T-076): audio device and MIDI inputs; needs no project. A read-only
+  // connection only shows them (the engine refuses audio.setDevice / midi.setInputEnabled there).
+  const preferencesDialog = usePreferencesDialog({
+    client,
+    connected,
+    canEdit: connected && !readOnlyConnection,
+  });
+
   // Unsaved work of an engine that stopped before it was saved (T-086): offered once after connecting.
   // Restore asks Save / Don't save / Cancel first, like New and Open; not offered on a read-only connection.
-  const [readOnlyConnection] = useState(() => isReadOnlyEngineUrl(engineUrl));
   const recoveryDialog = useRecoveryPrompt({
     client,
     status,
@@ -276,6 +286,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
           connected={connected}
           canEdit={canEdit}
           onExportAudio={exportDialog.open}
+          onPreferences={preferencesDialog.open}
         />
         <Transport
           client={client}
@@ -462,6 +473,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
       {unsavedChanges.dialog}
       {recoveryDialog}
       {exportDialog.dialog}
+      {preferencesDialog.dialog}
 
       <footer className="statusbar">
         {message !== null ? (

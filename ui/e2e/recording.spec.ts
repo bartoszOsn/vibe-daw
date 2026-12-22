@@ -14,27 +14,10 @@ import type { Page } from "@playwright/test";
 import type { MidiInput, Track } from "@vibe-daw/schema";
 import { EngineClient } from "../src/engine/rpcClient";
 import { expect, openUi, test, uiUrl } from "./fixtures";
-import { engineBinary, startEngine, stopEngine } from "./global-setup";
+import { engineBinary, isolatedEnv, startEngine, stopEngine } from "./global-setup";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const reportDir = resolve(repoRoot, "docs/reports/T-075");
-
-function isolatedEnv(home: string): NodeJS.ProcessEnv {
-  const dirs = {
-    HOME: home,
-    USERPROFILE: home,
-    XDG_CONFIG_HOME: join(home, ".config"),
-    APPDATA: join(home, "AppData", "Roaming"),
-    LOCALAPPDATA: join(home, "AppData", "Local"),
-    TMPDIR: home,
-    TMP: home,
-    TEMP: home,
-  };
-  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, ...dirs };
-  delete env["DISPLAY"];
-  return env;
-}
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
@@ -108,7 +91,9 @@ test.describe("with the test devices", () => {
   test.beforeAll(async () => {
     test.setTimeout(90_000);
     home = mkdtempSync(join(tmpdir(), "vibe-ui-recording-"));
-    const started = await startEngine(engineBinary(), isolatedEnv(home), ["--test-devices"]);
+    const started = await startEngine(engineBinary(), isolatedEnv(home, { fakeMcpServer: false }), [
+      "--test-devices",
+    ]);
     started.engine.removeAllListeners("exit");
     engine = started.engine;
     engineUrl = `ws://127.0.0.1:${String(started.port)}`;

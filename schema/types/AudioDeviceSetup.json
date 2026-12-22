@@ -36,12 +36,12 @@
       "items": { "type": "string" }
     },
     "inputLatencySamples": {
-      "description": "Input latency the device reports, in samples.",
+      "description": "Input latency in samples, as the audio driver reports it (JUCE AudioIODevice::getInputLatencyInSamples, not adjusted by the engine). The drivers include the buffer in it (WASAPI, DirectSound, ASIO, CoreAudio), so it is the whole input latency; do not add bufferSize. Recording compensates inputLatencySamples + outputLatencySamples.",
       "type": "integer",
       "minimum": 0
     },
     "outputLatencySamples": {
-      "description": "Output latency the device reports, in samples (excluding the buffer itself).",
+      "description": "Output latency in samples, as the audio driver reports it (JUCE AudioIODevice::getOutputLatencyInSamples, not adjusted by the engine). The drivers include the buffer in it (WASAPI, DirectSound, ASIO, CoreAudio), so it is the whole output latency; do not add bufferSize.",
       "type": "integer",
       "minimum": 0
     },

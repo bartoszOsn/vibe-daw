@@ -997,14 +997,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: Screenshot during recording attached to the report (reviewer check)
 
 ### T-076: Audio settings UI
-- Status: in_progress
+- Status: done
 - Depends: T-070, T-026
 - Attempts: 0/3
 - Milestone: M4
 - Description: Preferences dialog: audio device type, input/output devices, sample rate, buffer size (latency shown), MIDI inputs enable/disable.
 - Acceptance:
-  - [ ] AC1: Changing the buffer size in the dialog is reported by `audio.getDevices` (Playwright with `--test-devices`)
-  - [ ] AC2: Enabling the virtual MIDI input updates `midi.listInputs` (Playwright)
+  - [x] AC1: Changing the buffer size in the dialog is reported by `audio.getDevices` (Playwright with `--test-devices`)
+  - [x] AC2: Enabling the virtual MIDI input updates `midi.listInputs` (Playwright)
 
 ### T-077: Automation commands
 - Status: done

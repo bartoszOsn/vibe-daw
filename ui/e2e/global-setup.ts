@@ -22,8 +22,13 @@ export function engineBinary(): string {
   return bin;
 }
 
-/** Environment for the engine with every per-user settings location inside `home`. */
-function isolatedEnv(home: string): NodeJS.ProcessEnv {
+/** Environment for the engine with every per-user settings location inside `home`. `fakeMcpServer` (default
+    true) also points VIBE_MCP_SERVER at a stand-in entry (fakeMcpServerEntry); tests that start an engine of their
+    own (T-075, T-076) pass false, so they leave the shared VIBE_E2E_MCP_SERVER alone. */
+export function isolatedEnv(
+  home: string,
+  { fakeMcpServer = true }: { fakeMcpServer?: boolean } = {},
+): NodeJS.ProcessEnv {
   const dirs = {
     HOME: home,
     USERPROFILE: home,
@@ -36,7 +41,8 @@ function isolatedEnv(home: string): NodeJS.ProcessEnv {
     TEMP: home,
   };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, ...dirs, VIBE_MCP_SERVER: fakeMcpServerEntry(home) };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...dirs };
+  if (fakeMcpServer) env["VIBE_MCP_SERVER"] = fakeMcpServerEntry(home);
   delete env["DISPLAY"];
   return env;
 }
@@ -51,7 +57,7 @@ function fakeMcpServerEntry(home: string): string {
   return entry;
 }
 
-/** Starts `vibe-engine --headless --port 0` plus `extraArgs` (e.g. `--test-devices`, T-075) and reads its port. */
+/** Starts `vibe-engine --headless --port 0` plus `extraArgs` (e.g. `--test-devices`, ADR-097, T-075/T-076) and reads its port. */
 export function startEngine(
   bin: string,
   env: NodeJS.ProcessEnv,
