@@ -986,7 +986,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: An injected note appears in a `transport.recordingProgress` notification within 200 ms while recording (integration test)
 
 ### T-075: Recording UI
-- Status: todo
+- Status: in_progress
 - Depends: T-073, T-074, T-072, T-032, T-029
 - Attempts: 0/3
 - Milestone: M4
@@ -997,7 +997,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC3: Screenshot during recording attached to the report (reviewer check)
 
 ### T-076: Audio settings UI
-- Status: todo
+- Status: in_progress
 - Depends: T-070, T-026
 - Attempts: 0/3
 - Milestone: M4
