@@ -98,7 +98,7 @@ target_sources(vibe_engine_lib PRIVATE analysis/SpectrumStats.cpp)
 # T-059: analysis render targets (a track, a set of tracks or the master into memory, on a copy of the Edit).
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisRender.cpp)
 # T-062: spectrogram PNG (STFT, log-frequency axis, magma colour map, built-in bitmap font; headless).
-target_sources(vibe_engine_lib PRIVATE analysis/Spectrogram.cpp analysis/MagmaColourMap.cpp)
+target_sources(vibe_engine_lib PRIVATE analysis/Spectrogram.cpp analysis/SpectrogramFft.cpp analysis/MagmaColourMap.cpp)
 # T-063: analysis.analyze (loudness, bands and spectrogram of the master or tracks; engine-owned output folder).
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisOutputs.cpp commands/AnalysisCommands.cpp)
 # T-064: rule-based text description of the analysis results.

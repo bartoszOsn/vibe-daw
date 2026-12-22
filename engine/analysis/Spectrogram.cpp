@@ -1,6 +1,6 @@
 #include "vibe/analysis/Spectrogram.h"
+#include "vibe/analysis/SpectrogramFft.h"
 
-#include <juce_dsp/juce_dsp.h>
 #include <juce_graphics/juce_graphics.h>
 
 #include <algorithm>
@@ -81,24 +81,40 @@ public:
     {
     }
 
-    void set (int x, int y, RgbColour colour) noexcept
-    {
-        const auto& layout = image_.layout;
-        if (x < 0 || y < 0 || x >= layout.width || y >= layout.height)
-            return;
-        const auto offset =
-            (static_cast<std::size_t> (y) * static_cast<std::size_t> (layout.width) + static_cast<std::size_t> (x)) * 3;
-        image_.rgb[offset] = colour[0];
-        image_.rgb[offset + 1] = colour[1];
-        image_.rgb[offset + 2] = colour[2];
-    }
-
     void fill (int x, int y, int w, int h, RgbColour colour) noexcept
     {
-        for (int yy = y; yy < y + h; ++yy)
-            for (int xx = x; xx < x + w; ++xx)
-                set (xx, yy, colour);
+        const auto& layout = image_.layout;
+        const auto left = std::max (x, 0);
+        const auto right = std::min (x + w, layout.width);
+        const auto top = std::max (y, 0);
+        const auto bottom = std::min (y + h, layout.height);
+        if (left >= right || top >= bottom)
+            return;
+        // Raw pointers: this runs for every pixel of the image, and checked vector access is slow in Debug builds.
+        auto* const pixels = image_.rgb.data();
+        for (int yy = top; yy < bottom; ++yy)
+        {
+            auto* p = pixels + (static_cast<std::size_t> (yy) * static_cast<std::size_t> (layout.width) +
+                                static_cast<std::size_t> (left)) *
+                                   3;
+            for (int xx = left; xx < right; ++xx, p += 3)
+            {
+                p[0] = colour[0];
+                p[1] = colour[1];
+                p[2] = colour[2];
+            }
+        }
     }
+
+    /** Start of the pixel (x, y), which must lie inside the image; pixels run left to right, 3 bytes each. */
+    [[nodiscard]] std::uint8_t* pixelPointer (int x, int y) noexcept
+    {
+        return image_.rgb.data() + (static_cast<std::size_t> (y) * static_cast<std::size_t> (image_.layout.width) +
+                                    static_cast<std::size_t> (x)) *
+                                       3;
+    }
+
+    [[nodiscard]] std::size_t rowStride() const noexcept { return static_cast<std::size_t> (image_.layout.width) * 3; }
 
     /** Draws `text` with its top-left corner at (x, y); characters without a glyph are skipped as blanks. */
     void text (int x, int y, std::string_view text, int scale, RgbColour colour) noexcept
@@ -147,11 +163,6 @@ int frequencyY (const SpectrogramLayout& layout, double hz) noexcept
 {
     const auto u = std::log (hz / spectrogramMinHz) / logRange();
     return layout.plotY + static_cast<int> (std::lround (static_cast<double> (layout.plotHeight) * (1.0 - u)));
-}
-
-double sanitize (float sample) noexcept
-{
-    return std::isfinite (sample) ? static_cast<double> (sample) : 0.0;
 }
 
 /** Per plot row: the bins to take the maximum of and the interpolation point at the row's centre frequency. */
@@ -223,10 +234,18 @@ void paintPlot (Canvas& canvas, const SpectrogramLayout& layout, std::span<const
     const auto framesPerColumn = std::max<std::int64_t> (
         1, static_cast<std::int64_t> (std::ceil (columnSamples / static_cast<double> (fftSize / 2))));
 
-    const juce::dsp::FFT fft (order);
+    // The loops below run for every sample, bin and pixel, so they use raw pointers: checked std::vector access and
+    // std::complex calls are not inlined in Debug builds (MSVC Debug was several times slower, T-109).
+    SpectrogramFft fft (order);
     std::vector<float> work (static_cast<std::size_t> (2 * fftSize));
     std::vector<double> power (numBins);
+    auto* const workData = work.data();
+    auto* const powerData = power.data();
+    const auto* const windowData = window.data();
+    const auto* const rowData = rows.data();
+    const auto* const colourData = colours.data();
     const auto hasAudio = !channels.empty() && numSamples > 0;
+    const auto rowStride = canvas.rowStride();
 
     for (int column = 0; column < layout.plotWidth; ++column)
     {
@@ -243,39 +262,47 @@ void paintPlot (Canvas& canvas, const SpectrogramLayout& layout, std::span<const
                 {
                     if (channel == nullptr)
                         continue; // a silent channel still counts in the average
-                    std::fill (work.begin(), work.end(), 0.0f);
-                    const auto first = std::max<std::int64_t> (0, -start);
-                    const auto last = std::min<std::int64_t> (fftSize, numSamples - start);
+                    const auto first = std::clamp<std::int64_t> (-start, 0, fftSize);
+                    const auto last = std::max (first, std::min<std::int64_t> (fftSize, numSamples - start));
+                    std::fill (workData, workData + first, 0.0f);
                     for (auto n = first; n < last; ++n)
-                        work[static_cast<std::size_t> (n)] = static_cast<float> (
-                            sanitize (channel[start + n]) * static_cast<double> (window[static_cast<std::size_t> (n)]));
-                    fft.performRealOnlyForwardTransform (work.data(), true);
+                    {
+                        const auto sample = channel[start + n];
+                        const auto value = std::isfinite (sample) ? static_cast<double> (sample) : 0.0;
+                        workData[n] = static_cast<float> (value * static_cast<double> (windowData[n]));
+                    }
+                    std::fill (workData + last, workData + fftSize, 0.0f);
+                    fft.performRealOnlyForwardTransform (workData);
                     for (std::size_t k = 0; k < numBins; ++k)
                     {
-                        const auto re = static_cast<double> (work[2 * k]);
-                        const auto im = static_cast<double> (work[2 * k + 1]);
-                        power[k] += re * re + im * im;
+                        const auto re = static_cast<double> (workData[2 * k]);
+                        const auto im = static_cast<double> (workData[2 * k + 1]);
+                        powerData[k] += re * re + im * im;
                     }
                 }
             }
             const auto average =
                 scale / (static_cast<double> (framesPerColumn) * static_cast<double> (channels.size()));
-            for (auto& p : power)
-                p = std::isfinite (p) ? p * average : 0.0;
+            for (std::size_t k = 0; k < numBins; ++k)
+                powerData[k] = std::isfinite (powerData[k]) ? powerData[k] * average : 0.0;
         }
 
-        for (int row = 0; row < layout.plotHeight; ++row)
+        auto* pixel = canvas.pixelPointer (layout.plotX + column, layout.plotY);
+        for (int row = 0; row < layout.plotHeight; ++row, pixel += rowStride)
         {
-            const auto& mapping = rows[static_cast<std::size_t> (row)];
-            if (!mapping.hasData)
+            const auto& mapping = rowData[row];
+            auto colour = spectrogramNoDataColour;
+            if (mapping.hasData)
             {
-                canvas.set (layout.plotX + column, layout.plotY + row, spectrogramNoDataColour);
-                continue;
+                auto value = powerData[mapping.lower] * (1.0 - mapping.fraction) +
+                             powerData[mapping.lower + 1] * mapping.fraction;
+                for (auto k = mapping.maxFirst; k < mapping.maxLast; ++k)
+                    value = std::max (value, powerData[k]);
+                colour = colourData[colourIndex (value, floorDb, ceilingDb)];
             }
-            auto value = power[mapping.lower] * (1.0 - mapping.fraction) + power[mapping.lower + 1] * mapping.fraction;
-            for (auto k = mapping.maxFirst; k < mapping.maxLast; ++k)
-                value = std::max (value, power[k]);
-            canvas.set (layout.plotX + column, layout.plotY + row, colours[colourIndex (value, floorDb, ceilingDb)]);
+            pixel[0] = colour[0];
+            pixel[1] = colour[1];
+            pixel[2] = colour[2];
         }
     }
 }
@@ -519,19 +546,22 @@ juce::MemoryBlock encodeSpectrogramPng (const SpectrogramImage& image)
 {
     const auto& layout = image.layout;
     juce::MemoryBlock png;
-    if (layout.width <= 0 || layout.height <= 0)
+    if (layout.width <= 0 || layout.height <= 0 ||
+        image.rgb.size() < static_cast<std::size_t> (layout.width) * static_cast<std::size_t> (layout.height) * 3)
         return png;
 
     // A software image: no display or graphics context is involved.
     juce::Image pixels (juce::Image::RGB, layout.width, layout.height, false, juce::SoftwareImageType());
     {
+        // Row by row through raw pointers: per-pixel BitmapData::setPixelColour() is slow in Debug builds (T-109).
         const juce::Image::BitmapData data (pixels, juce::Image::BitmapData::writeOnly);
+        const auto* source = image.rgb.data();
         for (int y = 0; y < layout.height; ++y)
-            for (int x = 0; x < layout.width; ++x)
-            {
-                const auto [r, g, b] = image.pixel (x, y);
-                data.setPixelColour (x, y, juce::Colour (r, g, b));
-            }
+        {
+            auto* target = data.getLinePointer (y);
+            for (int x = 0; x < layout.width; ++x, source += 3, target += data.pixelStride)
+                reinterpret_cast<juce::PixelRGB*> (target)->setARGB (255, source[0], source[1], source[2]);
+        }
     }
     juce::MemoryOutputStream stream;
     juce::PNGImageFormat format;

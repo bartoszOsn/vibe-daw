@@ -16,7 +16,8 @@ namespace vibe::analysis
     scratch memory and keeps no state, so it may run on any thread except the audio thread. It needs no display,
     no message loop and no system font: pixels are computed in memory, labels are drawn with a built-in 5x7 bitmap
     font, and JUCE only encodes the finished pixels as PNG. The output is therefore byte-identical for the same input
-    on the same platform (the FFT backend may differ between platforms).
+    on the same platform (the FFT is SpectrogramFft, the same arithmetic everywhere; maths library functions such as
+    std::log10 may still differ in the last bit between platforms).
 
     Image layout (all sizes scale with layout.scale = clamp(min(width, height) / 256, 1, 4)):
     - a plot area of plotWidth x plotHeight pixels; the frequency labels (20 ... 20k, unit "Hz" above) on the left,

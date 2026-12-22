@@ -1,7 +1,9 @@
 // T-062: spectrogram PNG (vibe::analysis::renderSpectrogram / encodeSpectrogramPng).
 
 #include "vibe/analysis/Spectrogram.h"
+#include "vibe/analysis/SpectrogramFft.h"
 
+#include <juce_dsp/juce_dsp.h>
 #include <juce_graphics/juce_graphics.h>
 
 #include <catch2/catch_approx.hpp>
@@ -477,8 +479,8 @@ TEST_CASE ("T-062 extreme options and sample rates return quickly with a valid P
         Case{{.floorDb = nan, .ceilingDb = nan, .startSeconds = nan}, rate},
         Case{{.width = -1, .height = 1 << 30, .floorDb = -inf, .ceilingDb = inf, .startSeconds = inf}, rate},
         Case{{.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, 1e-300}, // huge duration
-        // Tiny duration. Empty input only: above 96 kHz every column costs a 16384-point FFT (about 4 s in Debug for
-        // any non-empty input), which is the normal cost of high sample rates and not what this test measures.
+        // Tiny duration. Empty input only: above 96 kHz every column costs a 16384-point FFT for any non-empty input,
+        // which is the normal cost of high sample rates and not what this test measures.
         Case{{.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, 1e300, false},
     };
     for (const auto& c : cases)
@@ -499,4 +501,106 @@ TEST_CASE ("T-062 extreme options and sample rates return quickly with a valid P
             CHECK (decoded.getWidth() == image.layout.width);
             CHECK (decoded.getHeight() == image.layout.height);
         }
+}
+
+TEST_CASE ("T-109 SpectrogramFft gives the same bins as juce::dsp::FFT", "[spectrogram]")
+{
+    std::mt19937 rng (109);
+    std::uniform_real_distribution<float> distribution (-1.0f, 1.0f);
+    for (const auto order : {1, 2, 3, 4, 5, 10, 12, 13, 14})
+    {
+        INFO ("order " << order);
+        const auto size = std::size_t{1} << order;
+        std::vector<float> input (2 * size, 0.0f);
+        for (std::size_t i = 0; i < size; ++i)
+            input[i] = distribution (rng);
+        auto expected = input;
+        juce::dsp::FFT (order).performRealOnlyForwardTransform (expected.data(), true);
+        auto actual = input;
+        vibe::analysis::SpectrogramFft fft (order);
+        REQUIRE (fft.size() == static_cast<int> (size));
+        fft.performRealOnlyForwardTransform (actual.data());
+        // Bins 0..size/2 are the ones the spectrogram reads (and the ones JUCE guarantees with ignoreNegativeFreqs).
+        const auto bins = size / 2 + 1;
+#if JUCE_MAC || JUCE_IOS
+        // JUCE uses vDSP here, a different algorithm: compare with a tolerance, relative (bins of the larger
+        // transforms reach a few hundred) or absolute (bins near zero).
+        for (std::size_t i = 0; i < 2 * bins; ++i)
+            CHECK (actual[i] == Catch::Approx (expected[i]).epsilon (1e-5).margin (1e-3));
+#else
+        // The portable JUCE engine: the same arithmetic in the same order, so the bits match.
+        CHECK (std::memcmp (actual.data(), expected.data(), 2 * bins * sizeof (float)) == 0);
+#endif
+    }
+}
+
+namespace
+{
+std::uint64_t fnv1a (const void* data, std::size_t size)
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto* bytes = static_cast<const std::uint8_t*> (data);
+    for (std::size_t i = 0; i < size; ++i)
+        hash = (hash ^ bytes[i]) * 1099511628211ull;
+    return hash;
+}
+} // namespace
+
+// T-109: timing and output fingerprint of the T-062 cases (plus typical renders). Hidden: run it by hand with
+// `vibe-tests "[spectrogram-benchmark]"`. The hashes show that an optimisation leaves the pixels and the PNG unchanged.
+TEST_CASE ("T-109 spectrogram render timings and output hashes", "[.][spectrogram-benchmark]")
+{
+    constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
+    constexpr auto inf = std::numeric_limits<double>::infinity();
+    const auto signal = sine (1000.0, 0.1, rate, 0.5);
+    const juce::AudioBuffer<float> empty (1, 0);
+    const auto demo = demoSignal();
+    const auto sweep96k = logSweep (50.0, 40000.0, 1.0, 96000.0);
+    const auto sine192k = sine (1000.0, 0.1, 192000.0, 0.5);
+
+    struct Case
+    {
+        const char* name;
+        SpectrogramOptions options;
+        double sampleRate;
+        const juce::AudioBuffer<float>* input;
+    };
+    const std::array cases{
+        Case{"T-062 case 1 signal", {.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, rate, &signal},
+        Case{"T-062 case 1 empty", {.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, rate, &empty},
+        Case{"T-062 case 2 signal", {.floorDb = -1e11, .ceilingDb = 0.0, .startSeconds = 9.3e18}, rate, &signal},
+        Case{"T-062 case 2 empty", {.floorDb = -1e11, .ceilingDb = 0.0, .startSeconds = 9.3e18}, rate, &empty},
+        Case{"T-062 case 3 signal", {.floorDb = nan, .ceilingDb = nan, .startSeconds = nan}, rate, &signal},
+        Case{"T-062 case 3 empty", {.floorDb = nan, .ceilingDb = nan, .startSeconds = nan}, rate, &empty},
+        Case{"T-062 case 4 signal",
+             {.width = -1, .height = 1 << 30, .floorDb = -inf, .ceilingDb = inf, .startSeconds = inf},
+             rate,
+             &signal},
+        Case{"T-062 case 4 empty",
+             {.width = -1, .height = 1 << 30, .floorDb = -inf, .ceilingDb = inf, .startSeconds = inf},
+             rate,
+             &empty},
+        Case{"T-062 case 5 signal", {.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, 1e-300, &signal},
+        Case{"T-062 case 5 empty", {.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, 1e-300, &empty},
+        Case{"T-062 case 6 empty", {.floorDb = -1e30, .ceilingDb = 1e30, .startSeconds = 1e300}, 1e300, &empty},
+        Case{"demo 4 s stereo 48 kHz", {}, rate, &demo},
+        Case{"sweep 1 s 96 kHz", {}, 96000.0, &sweep96k},
+        Case{"sine 0.1 s 192 kHz", {}, 192000.0, &sine192k},
+    };
+    for (const auto& c : cases)
+    {
+        const auto started = std::chrono::steady_clock::now();
+        const auto image = renderSpectrogram (*c.input, c.sampleRate, c.options);
+        const auto rendered = std::chrono::steady_clock::now();
+        const auto png = vibe::analysis::encodeSpectrogramPng (image);
+        const auto encoded = std::chrono::steady_clock::now();
+        const auto renderSeconds = std::chrono::duration<double> (rendered - started).count();
+        const auto encodeSeconds = std::chrono::duration<double> (encoded - rendered).count();
+        std::printf ("%-24s %4dx%-4d render %.3f s encode %.3f s total %.3f s pixels %016llx png %016llx\n", c.name,
+                     image.layout.width, image.layout.height, renderSeconds, encodeSeconds,
+                     renderSeconds + encodeSeconds,
+                     static_cast<unsigned long long> (fnv1a (image.rgb.data(), image.rgb.size())),
+                     static_cast<unsigned long long> (fnv1a (png.getData(), png.getSize())));
+        CHECK (png.getSize() > 8);
+    }
 }
