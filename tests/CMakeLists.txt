@@ -85,6 +85,10 @@ add_executable(vibe-schema-tests unit/SchemaRoundTripTests.cpp)
 target_link_libraries(vibe-schema-tests PRIVATE vibe::schema Catch2::Catch2WithMain
                                                 juce::juce_recommended_warning_flags)
 set_target_properties(vibe-schema-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+if(MSVC)
+  # The round-trip test instantiates every generated schema type (C1128 without /bigobj).
+  target_compile_options(vibe-schema-tests PRIVATE /bigobj)
+endif()
 catch_discover_tests(vibe-schema-tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
 
 # Process-level tests of the vibe-engine executable.
