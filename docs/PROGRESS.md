@@ -6,8 +6,8 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-21
-- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
-- In progress: T-103, T-104, T-105 (merged, waiting for the all-OS develop CI run), T-071, T-084
+- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105 done). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- In progress: T-071 (review fixes, verification), T-084 (merge pending Windows CI)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
 - Next step: continue M2 (PM gets the M1 build + feature checklist; no waiting, PM decision 2026-12-19).
@@ -151,3 +151,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-104 merged (A/B toggle keeps the playhead running, ADR-101; review round 2 APPROVE; tester Linux PASS + mutations); in progress until Windows CI confirms AC2.
 - 2026-12-21 UTC: T-105 merged (PM request: Connect AI temporary Claude Code session, ADR-102; review APPROVE + minors fixed; tester Linux PASS incl. PowerShell 7 on Linux); in progress until Windows CI runs the PowerShell test.
 - 2026-12-22 UTC: develop CI c2412b5 (run 50914326510): macOS and Linux green (T-103 AC1 evidence); Windows failed at the new T-105 PowerShell step (temp path mismatch in the test, attempt 1) before build/tests, so T-104 Windows evidence is still missing.
+- 2026-12-22 UTC: T-103, T-104, T-105 done (CI evidence: runs 50914326510, 50941340993, 50947737325). Tester found rare timing flakes in T-080/T-104 tests under repeated runs -> new task T-106.

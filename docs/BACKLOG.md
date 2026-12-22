@@ -1149,34 +1149,44 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: The source URL, version and SHA-256 are pinned and `docs/THIRD_PARTY.md` describes the LGPL compliance (file inspection)
 
 ### T-103: Restore the macOS CI test job
-- Status: in_progress
+- Status: done
 - Depends: T-003
 - Attempts: 0/3
 - Milestone: M4
 - Description: macOS CI runs only on manual dispatch and PRs to main (ADR-014), so regressions piled up unseen since 2026-12-19 (last green macOS run 50427553980). After the charconv build fix, run 50800714341 builds but 58 of 553 tests abort (SIGABRT) on macOS, all hosting the VST3 test plugins (e.g. `VibeTestGain.vst3` in TestPluginTests, MasterChannelTests, DevicePresetTests, AutomationTests) plus the T-016 PlaybackController test. Find the root cause and fix it in product or build code (never skip or weaken tests). Iterate on macOS through CI on a scratch branch.
 - Acceptance:
-  - [ ] AC1: "Build and test (macos)" passes on a CI run of develop (Actions run URL)
-  - [ ] AC2: Linux and Windows CI jobs stay green on the same commit (Actions run URL)
+  - [x] AC1: "Build and test (macos)" passes on a CI run of develop (Actions run URL)
+  - [x] AC2: Linux and Windows CI jobs stay green on the same commit (Actions run URL)
 
 ### T-104: A/B toggle must not hold back the playhead while the other version loads
-- Status: in_progress
+- Status: done
 - Depends: T-080
 - Attempts: 0/3
 - Milestone: M4
 - Description: Windows CI (runs 50842395725, 50842444823 on 272aba4) fails "T-080 AC1 toggling during headless playback … within 50 ms" intermittently: when a toggle takes ~55 ms the playhead resumes from where it was before the toggle, so the discontinuity equals the load time (-54 ms). The position after a toggle should be where playback would be had it not stopped (old position + elapsed time, wrapped by the loop), so the discontinuity no longer grows with load time. Never loosen the T-080 bound.
 - Acceptance:
-  - [ ] AC1: A Catch2 test with an artificially slowed version load (≥ 200 ms, test hook) still meets the T-080 AC1 bound (≤ 50 ms discontinuity) (Catch2)
-  - [ ] AC2: T-080 AC1 passes 20 repeated runs on Linux and passes on Windows CI (command output, Actions run URL)
+  - [x] AC1: A Catch2 test with an artificially slowed version load (≥ 200 ms, test hook) still meets the T-080 AC1 bound (≤ 50 ms discontinuity) (Catch2)
+  - [x] AC2: T-080 AC1 passes 20 repeated runs on Linux and passes on Windows CI (command output, Actions run URL)
 
 ### T-105: "Connect AI": one-off temporary Claude Code session command
-- Status: in_progress
+- Status: done
 - Depends: T-099
 - Attempts: 1/3
 - Milestone: M4
 - Description: PM request 2026-12-21: in the "Connect AI" dialog add an option with a ready-to-copy command (PowerShell on Windows, POSIX shell on macOS/Linux) that starts one temporary Claude Code session with the Vibe DAW MCP server loaded for that session only (e.g. `claude --mcp-config <inline JSON>`), so the user can prompt right away and nothing is added to their permanent MCP list; closing the terminal leaves no trace. Use the real values from `app.getMcpInfo` like the other sections. Verify the exact flags against current Claude Code docs; offer the same for OpenAI Codex only if it has an equivalent session-only option (e.g. `-c mcp_servers...` overrides), otherwise say so in the report. Quoting must survive PowerShell and bash (paths with spaces).
 - Acceptance:
-  - [ ] AC1: The dialog shows the temporary-session command for the current platform, built from `app.getMcpInfo`, with a copy button (Playwright)
-  - [ ] AC2: The generated POSIX command, run with a stub `claude` executable on PATH, passes an MCP config that starts the MCP server and lists the tools against a headless engine, and writes no Claude config file (Vitest/integration)
-  - [ ] AC3: The PowerShell command is correctly quoted for a path with spaces (unit test of the generator; Windows CI runs it through pwsh with a stub if feasible)
-  - [ ] AC4: Screenshot attached to the report (reviewer check)
+  - [x] AC1: The dialog shows the temporary-session command for the current platform, built from `app.getMcpInfo`, with a copy button (Playwright)
+  - [x] AC2: The generated POSIX command, run with a stub `claude` executable on PATH, passes an MCP config that starts the MCP server and lists the tools against a headless engine, and writes no Claude config file (Vitest/integration)
+  - [x] AC3: The PowerShell command is correctly quoted for a path with spaces (unit test of the generator; Windows CI runs it through pwsh with a stub if feasible)
+  - [x] AC4: Screenshot attached to the report (reviewer check)
 
+
+### T-106: Flaky A/B toggle timing under load
+- Status: todo
+- Depends: T-104
+- Attempts: 0/3
+- Milestone: M4
+- Description: Found while verifying T-104 (`ctest -R "T-080|T-104" --repeat until-fail:20` on bd23526): (1) "T-104 review 3: slowed toggles between versions with different tempos or loops continue within 50 ms" failed once with a 127 ms discontinuity (case "tempos differ (120 and 90 BPM), the old version plays on", seed 3200576039; 40/40 alone afterwards); (2) "T-080 AC2 … less than 500 ms" once measured a 1019 ms toggle (seed 1935565462). Find out whether these are real product delays (e.g. the new version starting late after the load, which T-104 does not compensate) or test-environment stalls, and fix the cause. Never loosen the bounds.
+- Acceptance:
+  - [ ] AC1: Root cause documented in the report with measurements (log of the slow toggle's phases)
+  - [ ] AC2: `ctest -R "T-080|T-104" --repeat until-fail:50` passes on Linux, also under 2-core load (command output)
