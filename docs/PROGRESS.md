@@ -150,3 +150,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-21 UTC: T-072 done (metronome + count-in, ADR-100; review APPROVE + minors fixed; tester PASS 586/586 + mutations). T-104 review: CHANGES_REQUESTED (loop-end snap in performPlay), fixing.
 - 2026-12-21 UTC: T-104 merged (A/B toggle keeps the playhead running, ADR-101; review round 2 APPROVE; tester Linux PASS + mutations); in progress until Windows CI confirms AC2.
 - 2026-12-21 UTC: T-105 merged (PM request: Connect AI temporary Claude Code session, ADR-102; review APPROVE + minors fixed; tester Linux PASS incl. PowerShell 7 on Linux); in progress until Windows CI runs the PowerShell test.
+- 2026-12-22 UTC: develop CI c2412b5 (run 50914326510): macOS and Linux green (T-103 AC1 evidence); Windows failed at the new T-105 PowerShell step (temp path mismatch in the test, attempt 1) before build/tests, so T-104 Windows evidence is still missing.

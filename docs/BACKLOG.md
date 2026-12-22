@@ -1171,7 +1171,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 ### T-105: "Connect AI": one-off temporary Claude Code session command
 - Status: in_progress
 - Depends: T-099
-- Attempts: 0/3
+- Attempts: 1/3
 - Milestone: M4
 - Description: PM request 2026-12-21: in the "Connect AI" dialog add an option with a ready-to-copy command (PowerShell on Windows, POSIX shell on macOS/Linux) that starts one temporary Claude Code session with the Vibe DAW MCP server loaded for that session only (e.g. `claude --mcp-config <inline JSON>`), so the user can prompt right away and nothing is added to their permanent MCP list; closing the terminal leaves no trace. Use the real values from `app.getMcpInfo` like the other sections. Verify the exact flags against current Claude Code docs; offer the same for OpenAI Codex only if it has an equivalent session-only option (e.g. `-c mcp_servers...` overrides), otherwise say so in the report. Quoting must survive PowerShell and bash (paths with spaces).
 - Acceptance:
