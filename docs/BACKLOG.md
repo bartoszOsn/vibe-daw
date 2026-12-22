@@ -1212,7 +1212,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: A discarded offer deletes the partial file; nothing is deleted without a decision (RPC integration)
 
 ### T-109: Flaky spectrogram timing test on Windows CI
-- Status: todo
+- Status: in_progress
 - Depends: T-062
 - Attempts: 0/3
 - Milestone: M4
