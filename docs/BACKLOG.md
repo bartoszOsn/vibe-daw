@@ -974,16 +974,16 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC4: During a 2 s recording, `transport.recordingProgress` notifications arrive at ≥ 10 Hz with monotonically increasing `currentBeat`, `transport.get.recording.active` is true, and both stop within 500 ms after `transport.stop` (integration test)
 
 ### T-074: MIDI recording
-- Status: in_progress
+- Status: done
 - Depends: T-071, T-073, T-015
 - Attempts: 0/3
 - Milestone: M4
 - Description: During `transport.record`, armed MIDI tracks record notes from their MIDI input into a new MIDI clip (overdub into an existing clip not required); undo removes the take. `transport.recordingProgress` (T-073) also carries the notes recorded so far per armed MIDI track.
 - Acceptance:
-  - [ ] AC1: Injected notes (pitch, velocity, start, length) appear in `notes.list` with timing error ≤ 2 ms at 120 BPM (integration test)
-  - [ ] AC2: A note still held at stop ends at the stop position (integration test)
-  - [ ] AC3: The take is undoable as one step (integration test)
-  - [ ] AC4: An injected note appears in a `transport.recordingProgress` notification within 200 ms while recording (integration test)
+  - [x] AC1: Injected notes (pitch, velocity, start, length) appear in `notes.list` with timing error ≤ 2 ms at 120 BPM (integration test)
+  - [x] AC2: A note still held at stop ends at the stop position (integration test)
+  - [x] AC3: The take is undoable as one step (integration test)
+  - [x] AC4: An injected note appears in a `transport.recordingProgress` notification within 200 ms while recording (integration test)
 
 ### T-075: Recording UI
 - Status: todo

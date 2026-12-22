@@ -4,6 +4,8 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,7 +31,22 @@ class Project;
     - Clips: each audio clip Tracktion inserted is replaced by an audio clip with the stored file at the same time
       range (Tracktion's recorded range: from the take start to the stop), named "<track> Take <n>". It overwrites
       what the track had there (Tracktion's deleteRegion: clips are shortened, split or removed, as in Ableton Live's
-      arrangement). Clips of other kinds (MIDI) are kept as Tracktion made them.
+      arrangement).
+    - MIDI (T-074): Tracktion records the messages of a MIDI track's input (stamped with the Edit time of their
+      stream time, moved one audio block later to match what was heard: midiRecordingAdjustment in Recording.cpp)
+      and, when the take ends, makes a MIDI clip of the take range: a note held at the stop gets its note-off at the
+      end of the take (where recording stopped: the end of the last block played, which transport.stop's frozen play
+      head reports up to one block earlier), a note held when the take started starts at the take start. The
+      Recorder makes its device settings plain before every recording (prepareMidiInput: no merging into an
+      existing clip, i.e. no overdub, no quantisation, no note-expression recording) and replaces Tracktion's clip
+      by a Vibe MIDI clip with the same range, named like an audio take, holding only the notes (pitch, velocity,
+      start, length) with Vibe note ids (Clips.h addNotes); it replaces what the track had in that range, like an
+      audio take. A MIDI take without any note still becomes an (empty) clip, as in Ableton Live.
+    - Notes so far (transport.recordingProgress): Tracktion pushes every message it records for a track into a
+      lock-free FIFO (InputDeviceInstance::getRecordingNotes, 100 messages, written by the MIDI thread); the
+      Recorder is its only reader and drains it on the message thread (a 50 Hz timer and every progress()), pairing
+      note-ons with note-offs. If more than 100 messages arrive between two drains, the excess is missing from the
+      progress (never from the clip).
     - Arming another track during the take punches it in (Tracktion's InputDeviceInstance::updateRecordingStatus,
       as in Ableton Live): it records from there and joins `trackIds`. Disarming a recording track does not stop it
       (TrackInputSync leaves recording inputs alone); it records until the take ends.
@@ -72,7 +89,14 @@ inline constexpr const char* recordingFilePrefix = "recording";
 /** Bit depth of recorded WAV files (32 = IEEE float). */
 inline constexpr int recordingBitDepth = 32;
 
-class Recorder final : private tracktion::TransportControl::Listener, private juce::AsyncUpdater
+/** The notes of a recorded MIDI take (beats from the clip start) that its Vibe clip of `clipLengthBeats` keeps: notes
+    with a positive length that start inside the clip. Tracktion keeps note-ons stamped up to 0.5 s after the take
+    end (MidiInputDeviceInstanceBase::applyRecording's maxEndPos), which can only happen if the message thread lags
+    behind the stop; such notes are dropped. */
+[[nodiscard]] std::vector<schema::NoteInput> notesInsideTake (std::vector<schema::NoteInput> notes,
+                                                              double clipLengthBeats);
+
+class Recorder final : private tracktion::TransportControl::Listener, private juce::AsyncUpdater, private juce::Timer
 {
 public:
     explicit Recorder (Project& project);
@@ -102,7 +126,7 @@ public:
     [[nodiscard]] schema::RecordingState state() const;
 
     /** The transport.recordingProgress notification; nothing while not recording. */
-    [[nodiscard]] std::optional<schema::TransportRecordingProgressParams> progress() const;
+    [[nodiscard]] std::optional<schema::TransportRecordingProgressParams> progress();
 
     /** True if the recording track ids include `trackId` (also during the count-in / before Tracktion started). */
     [[nodiscard]] bool isRecordingTrack (const std::string& trackId) const;
@@ -124,6 +148,30 @@ private:
         tracktion::Clip::Ptr clip;
     };
 
+    /** A note of a MIDI take in progress (Edit times; no end while held). */
+    struct LiveNote
+    {
+        int channel = 1;
+        int pitch = 0;
+        int velocity = 0;
+        tracktion::TimePosition start;
+        std::optional<tracktion::TimePosition> end;
+    };
+
+    using NoteFifo = choc::fifo::SingleReaderSingleWriterFIFO<juce::MidiMessage>;
+
+    /** A recorded track: where its take starts (startTime, or later for a track armed during the take, which
+        Tracktion punches in) and, for a MIDI input, the notes recorded so far. */
+    struct Take
+    {
+        tracktion::EditItemID trackId;
+        tracktion::TimePosition start;
+        bool midi = false;
+        std::shared_ptr<NoteFifo> fifo; ///< Tracktion's live notes of the take (MIDI only)
+        std::vector<LiveNote> notes;
+        std::vector<std::size_t> held; ///< indices into notes of the notes still held, oldest first
+    };
+
     void recordingFinished (tracktion::InputDeviceInstance&, tracktion::EditItemID targetID,
                             const juce::ReferenceCountedArray<tracktion::Clip>& clips) override;
     void recordingStopped (tracktion::SyncPoint, bool discardRecordings) override;
@@ -131,10 +179,17 @@ private:
     void recordingAboutToStop (tracktion::InputDeviceInstance&, tracktion::EditItemID targetID) override;
     /** The deferred Tracktion record() (see start()). */
     void handleAsyncUpdate() override;
+    /** Drains the MIDI takes' FIFOs while recording. */
+    void timerCallback() override;
 
     /** Converts the clips Tracktion inserted (see the class comment). */
     void adoptRecordedClips();
     void adoptAudioClip (tracktion::WaveAudioClip& clip);
+    void adoptMidiClip (tracktion::MidiClip& clip);
+    /** An empty MIDI clip for each MIDI take Tracktion made no clip of (no message recorded). */
+    void addEmptyMidiTakes (const std::vector<tracktion::EditItemID>& tracksWithClips);
+    void drainMidiNotes();
+    [[nodiscard]] std::vector<schema::RecordedNote> notesSoFar (const Take& take, tracktion::TimePosition now) const;
     void prepareInputs();
     [[nodiscard]] double startBeat() const;
     [[nodiscard]] double currentBeat() const;
@@ -147,9 +202,12 @@ private:
     bool unannouncedChange = false; ///< see takeUnannouncedChange()
     int runningCommands = 0;        ///< see commandStarted()
     tracktion::TimePosition startTime;
-    /** The recorded tracks and where each one's take starts (startTime, or later for a track armed during the take,
-        which Tracktion punches in). */
-    std::vector<std::pair<tracktion::EditItemID, tracktion::TimePosition>> takes;
+    /** Added to the Edit times of the live notes (see midiRecordingAdjustment in Recording.cpp). */
+    tracktion::TimeDuration liveNoteAdjustment;
+    /** Where Tracktion ended the last take (recordingStopped), nothing if it discarded it. */
+    std::optional<tracktion::TimePosition> stopTime;
+    /** The recorded tracks, in project.get track order. */
+    std::vector<Take> takes;
     std::vector<RecordedClip> recorded;
 };
 } // namespace vibe::model

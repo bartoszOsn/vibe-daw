@@ -16,6 +16,7 @@
 #include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Project.h"
+#include "vibe/model/Recording.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -141,10 +142,11 @@ private:
 /** An engine with the test audio device playing `source`, a project and helpers for the recording tests. */
 struct RecordingRig
 {
-    explicit RecordingRig (int inputLatency = 0, int outputLatency = 0, int seed = 7, double sourceSeconds = 3.0)
+    explicit RecordingRig (int inputLatency = 0, int outputLatency = 0, int seed = 7, double sourceSeconds = 3.0,
+                           int bufferSize = 256)
         : source (noise (sourceSeconds, 2, seed))
         , sourceFile (writeSource (files, source))
-        , host (options (settings, sourceFile, inputLatency, outputLatency))
+        , host (options (settings, sourceFile, inputLatency, outputLatency, bufferSize))
         , dispatcher (host.engine())
     {
         REQUIRE (host.audioDeviceError().empty());
@@ -175,7 +177,7 @@ struct RecordingRig
     }
 
     static vibe::EngineHostOptions options (const vibe::test::TempDir& settingsDir, const juce::File& input, int in,
-                                            int out)
+                                            int out, int bufferSize)
     {
         vibe::EngineHostOptions result;
         result.applicationName = "VibeDAWTests";
@@ -183,7 +185,7 @@ struct RecordingRig
         result.audioDevice = AudioDeviceMode::test;
         result.testAudioInputFile = input;
         result.sampleRate = sampleRate;
-        result.bufferSize = 256;
+        result.bufferSize = bufferSize;
         result.testInputLatencySamples = in;
         result.testOutputLatencySamples = out;
         return result;
@@ -1008,4 +1010,455 @@ TEST_CASE ("T-102 T-073 edit.undo during a recording with an open breakpoint ges
     CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "automation.setPoints");
     CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 3, 8}));
     CHECK (rig.clipsOf (track).size() == 1);
+}
+
+// T-074: MIDI recording (armed MIDI tracks record their MIDI input into a new MIDI clip).
+// AC1: injected notes (pitch, velocity, start, length) appear in notes.list with timing error <= 2 ms at 120 BPM.
+// AC2: a note still held at the stop ends at the stop position.
+// AC3: the take (MIDI alone, and MIDI + audio together) is undoable as one step.
+// AC4 (engine side): Recorder::progress() carries the notes recorded so far; the 200 ms notification latency is tested
+//      over RPC (tests/rpc/test_recording.py).
+// Also: a take replaces existing MIDI clips in its range, a take without notes is an empty clip, save/open.
+namespace
+{
+constexpr double maxTimingErrorSeconds = 0.002; // AC1
+
+/** A MIDI track recording the test MIDI input (ADR-097: "All MIDI Ins" does not forward virtual inputs). */
+std::string armedMidiTrack (RecordingRig& rig)
+{
+    const auto id = call (rig.dispatcher, "track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    call (rig.dispatcher, "track.setInput",
+          {{"trackId", id}, {"midiInput", vibe::audio::testMidiInputDeviceId().toStdString()}});
+    call (rig.dispatcher, "track.setArmed", {{"trackId", id}, {"armed", true}});
+    return id;
+}
+
+vibe::audio::TestMidiEvent midiEvent (std::int64_t sampleTime, std::uint8_t status, int pitch, int velocity)
+{
+    vibe::audio::TestMidiEvent event;
+    event.sampleTime = sampleTime;
+    event.bytes = {status, static_cast<std::uint8_t> (pitch), static_cast<std::uint8_t> (velocity)};
+    event.size = 3;
+    return event;
+}
+
+/** Queues `events` on the test MIDI input; returns the reference sample (relativeToNow: the current block start). */
+std::int64_t inject (RecordingRig& rig, const std::vector<vibe::audio::TestMidiEvent>& events,
+                     bool relativeToNow = false)
+{
+    auto* devices = rig.host.testDevices();
+    REQUIRE (devices != nullptr);
+    const auto result = devices->midiInput().inject (events, relativeToNow);
+    INFO (result.error);
+    REQUIRE (result.error.empty());
+    return result.referenceSample;
+}
+
+/** Waits until `count` more events than `before` were handed to Tracktion. */
+void waitDelivered (RecordingRig& rig, std::uint64_t before, std::uint64_t count)
+{
+    REQUIRE (waitFor ([&] { return rig.host.testDevices()->midiInput().deliveredCount() >= before + count; }));
+}
+
+std::optional<std::int64_t> findMarker (const OutputCapture& capture)
+{
+    const auto* left = capture.buffer().getReadPointer (0);
+    for (int i = 0; i < capture.samplesWritten(); ++i)
+        if (std::abs (left[i]) > 0.2f)
+            return capture.firstStreamSample() + i;
+    return std::nullopt;
+}
+
+double currentBeat (RecordingRig& rig)
+{
+    return rig.transport().at ("recording").at ("currentBeat").get<double>();
+}
+
+void waitForBeat (RecordingRig& rig, double beat)
+{
+    REQUIRE (waitFor ([&] { return currentBeat (rig) >= beat; }));
+}
+
+std::vector<json> notesOf (RecordingRig& rig, const json& clip)
+{
+    return call (rig.dispatcher, "notes.list", {{"clipId", clip.at ("id")}}).at ("notes").get<std::vector<json>>();
+}
+
+double endOf (const json& clip)
+{
+    return clip.at ("start").get<double>() + clip.at ("length").get<double>();
+}
+
+struct PlayedNote
+{
+    int pitch = 0;
+    int velocity = 0;
+    double startBeat = 0.0; ///< on the timeline
+    double lengthBeats = 0.0;
+};
+} // namespace
+
+namespace
+{
+/** AC1: records injected notes and checks them in notes.list against where the device output put their times. */
+void checkRecordedNoteTiming (RecordingRig& rig)
+{
+    const auto track = armedMidiTrack (rig);
+    constexpr double markerBeat = 1.0;
+    rig.markerAt (markerBeat); // where timeline beat 1 is in the device stream (as for T-073 AC1)
+    OutputCapture capture (static_cast<int> (10 * sampleRate));
+    const ScopedTap tap (rig.device(), capture);
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("startBeat") == 0.0);
+    std::optional<std::int64_t> marker;
+    REQUIRE (waitFor ([&] { return (marker = findMarker (capture)).has_value(); }));
+
+    // Off-grid times and every velocity extreme; two notes overlap. Device stream samples of timeline beats:
+    // marker + (beat - markerBeat) * 0.5 s.
+    const std::vector<PlayedNote> played{
+        {60, 100, 3.0, 1.0}, {64, 1, 3.5, 0.25}, {67, 127, 4.1234, 1.5}, {48, 64, 5.0, 0.0625}, {72, 90, 6.0, 0.7},
+    };
+    const auto sampleAt = [&] (double beat)
+    { return *marker + std::llround ((beat - markerBeat) * secondsPerBeat * sampleRate); };
+    std::vector<vibe::audio::TestMidiEvent> events;
+    for (const auto& note : played)
+    {
+        events.push_back (midiEvent (sampleAt (note.startBeat), 0x90, note.pitch, note.velocity));
+        events.push_back (midiEvent (sampleAt (note.startBeat + note.lengthBeats), 0x80, note.pitch, 0));
+    }
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, events);
+    waitDelivered (rig, delivered, events.size());
+    waitForBeat (rig, 7.5);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    const auto& clip = clips.front();
+    INFO ("clip " << clip.dump());
+    CHECK (clip.at ("kind") == "midi");
+    CHECK (std::abs (clip.at ("start").get<double>()) * secondsPerBeat <= 0.001);
+    CHECK (clip.at ("noteCount") == played.size());
+    const auto notes = notesOf (rig, clip);
+    REQUIRE (notes.size() == played.size());
+    std::vector<std::string> ids;
+    for (std::size_t i = 0; i < played.size(); ++i)
+    {
+        const auto& note = notes[i];
+        const auto& expected = played[i];
+        INFO ("note " << note.dump());
+        CHECK (note.at ("pitch") == expected.pitch);
+        CHECK (note.at ("velocity") == expected.velocity);
+        CHECK (note.at ("muted") == false);
+        const auto start = clip.at ("start").get<double>() + note.at ("start").get<double>();
+        const auto end = start + note.at ("length").get<double>();
+        CHECK (std::abs (start - expected.startBeat) * secondsPerBeat <= maxTimingErrorSeconds);
+        CHECK (std::abs (end - (expected.startBeat + expected.lengthBeats)) * secondsPerBeat <= maxTimingErrorSeconds);
+        CHECK (std::abs (note.at ("length").get<double>() - expected.lengthBeats) * secondsPerBeat <=
+               maxTimingErrorSeconds);
+        ids.push_back (note.at ("id").get<std::string>());
+    }
+    // Vibe note ids (Clips.h), usable by the notes.* commands.
+    std::sort (ids.begin(), ids.end());
+    CHECK (std::unique (ids.begin(), ids.end()) == ids.end());
+    CHECK_FALSE (ids.front().empty());
+    call (rig.dispatcher, "notes.update",
+          {{"clipId", clip.at ("id")}, {"notes", json::array ({{{"id", notes[0].at ("id")}, {"velocity", 10}}})}});
+    CHECK (notesOf (rig, clip)[0].at ("velocity") == 10);
+}
+} // namespace
+
+TEST_CASE (
+    "T-074 AC1 injected notes appear in notes.list with pitch, velocity, start and length within 2 ms at 120 BPM",
+    "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    checkRecordedNoteTiming (rig);
+}
+
+TEST_CASE ("T-074 AC1 the note timing holds with another audio block size (512 samples)",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig (0, 0, 7, 3.0, 512);
+    REQUIRE (rig.device().getCurrentBufferSizeSamples() == 512);
+    checkRecordedNoteTiming (rig);
+}
+
+TEST_CASE ("T-074 AC2 a note still held at the stop ends at the stop position",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = armedMidiTrack (rig);
+    call (rig.dispatcher, "transport.setPosition", {{"position", 2.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 2.5);
+
+    // One note played and released, one held (note-on only) until after the stop.
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (2400, 0x90, 50, 70), midiEvent (7200, 0x80, 50, 0), midiEvent (9600, 0x90, 62, 111)},
+            true);
+    waitDelivered (rig, delivered, 3);
+    waitForBeat (rig, currentBeat (rig) + 2.0);
+    const auto stopped = call (rig.dispatcher, "transport.stop");
+    const auto stopPosition = stopped.at ("position").get<double>();
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    const auto& clip = clips.front();
+    const auto notes = notesOf (rig, clip);
+    INFO ("clip " << clip.dump() << " notes " << json (notes).dump() << " stop " << stopPosition);
+    REQUIRE (notes.size() == 2);
+    CHECK (notes[0].at ("pitch") == 50);
+    CHECK (std::abs (notes[0].at ("length").get<double>() - 0.2) * secondsPerBeat <= maxTimingErrorSeconds);
+    CHECK (notes[1].at ("pitch") == 62);
+    CHECK (notes[1].at ("velocity") == 111);
+    // The held note ends exactly where the take (the clip) ends: where the transport stopped recording, as for audio
+    // takes. That is the end of the last audio block played; transport.stop reports the frozen play head, which is
+    // the start of that block (PlaybackController::stop), so the take ends at most one block (256 samples) after it.
+    const auto heldEnd =
+        clip.at ("start").get<double>() + notes[1].at ("start").get<double>() + notes[1].at ("length").get<double>();
+    CHECK (std::abs (heldEnd - endOf (clip)) * secondsPerBeat <= 1.0e-6);
+    const auto blockSeconds = 256.0 / sampleRate;
+    CHECK (endOf (clip) * secondsPerBeat >= stopPosition * secondsPerBeat - 1.0e-6);
+    CHECK ((endOf (clip) - stopPosition) * secondsPerBeat <= blockSeconds + 1.0e-6);
+    CHECK (std::abs (clip.at ("start").get<double>() - 2.0) * secondsPerBeat <= 0.001);
+
+    // The key released later does not reach the finished clip, and a new recording is not affected by it.
+    const auto deliveredOff = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (0, 0x80, 62, 0)}, true);
+    waitDelivered (rig, deliveredOff, 1);
+    CHECK (notesOf (rig, clip) == notes);
+}
+
+TEST_CASE ("T-074 AC3 a MIDI take is undoable and redoable as one step", "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = armedMidiTrack (rig);
+    const auto historyBefore = call (rig.dispatcher, "edit.getHistory");
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 0.5);
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig,
+            {midiEvent (0, 0x90, 60, 100), midiEvent (4800, 0x80, 60, 0), midiEvent (9600, 0x90, 61, 100),
+             midiEvent (14400, 0x80, 61, 0)},
+            true);
+    waitDelivered (rig, delivered, 4);
+    waitForBeat (rig, currentBeat (rig) + 1.0);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto take = rig.clipsOf (track);
+    REQUIRE (take.size() == 1);
+    const auto notes = notesOf (rig, take[0]);
+    CHECK (notes.size() == 2);
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == historyBefore.at ("undoDescription"));
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    REQUIRE (rig.clipsOf (track) == take);
+    CHECK (notesOf (rig, take[0]) == notes);
+}
+
+TEST_CASE ("T-074 AC3 a take of an audio and a MIDI track together is one undo step",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    const auto historyBefore = call (rig.dispatcher, "edit.getHistory");
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    const auto started = call (rig.dispatcher, "transport.record");
+    CHECK (started.at ("recording").at ("trackIds") == json::array ({audio, midi}));
+    waitForBeat (rig, 0.5);
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (0, 0x90, 60, 100), midiEvent (4800, 0x80, 60, 0)}, true);
+    waitDelivered (rig, delivered, 2);
+    waitForBeat (rig, currentBeat (rig) + 1.0);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto audioClips = rig.clipsOf (audio);
+    const auto midiClips = rig.clipsOf (midi);
+    REQUIRE (audioClips.size() == 1);
+    REQUIRE (midiClips.size() == 1);
+    CHECK (audioClips[0].at ("kind") == "audio");
+    CHECK (midiClips[0].at ("kind") == "midi");
+    CHECK (std::abs (audioClips[0].at ("start").get<double>() - midiClips[0].at ("start").get<double>()) < 1.0e-6);
+    CHECK (notesOf (rig, midiClips[0]).size() == 1);
+
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (audio).empty());
+    CHECK (rig.clipsOf (midi).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == historyBefore.at ("undoDescription"));
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (audio) == audioClips);
+    CHECK (rig.clipsOf (midi) == midiClips);
+}
+
+TEST_CASE ("T-074 AC4 the recording progress carries the notes recorded so far per MIDI track",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    auto& recorder = rig.dispatcher.context().project()->recorder();
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 4.25);
+    auto progress = recorder.progress();
+    REQUIRE (progress.has_value());
+    REQUIRE (progress->takes.size() == 2);
+    CHECK (progress->takes[0].trackId == audio);
+    CHECK_FALSE (progress->takes[0].notes.has_value()); // audio: no notes
+    CHECK (progress->takes[1].trackId == midi);
+    REQUIRE (progress->takes[1].notes.has_value());
+    CHECK (progress->takes[1].notes->empty());
+
+    // A released note and a held one.
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (0, 0x90, 60, 100), midiEvent (4800, 0x80, 60, 0), midiEvent (9600, 0x90, 67, 33)}, true);
+    waitDelivered (rig, delivered, 3);
+    vibe::test::pumpMessageLoop (100);
+    progress = recorder.progress();
+    REQUIRE (progress.has_value());
+    const auto& take = progress->takes[1];
+    REQUIRE (take.notes.has_value());
+    REQUIRE (take.notes->size() == 2);
+    const auto& released = (*take.notes)[0];
+    const auto& held = (*take.notes)[1];
+    CHECK (released.pitch == 60);
+    CHECK (released.velocity == 100);
+    CHECK_FALSE (released.held);
+    CHECK (std::abs (released.length - 0.2) * secondsPerBeat <= maxTimingErrorSeconds);
+    CHECK (std::abs (held.start - released.start - 0.4) * secondsPerBeat <= maxTimingErrorSeconds);
+    CHECK (held.pitch == 67);
+    CHECK (held.velocity == 33);
+    CHECK (held.held);
+    // A held note grows up to the playhead.
+    CHECK (std::abs (take.start + held.start + held.length - progress->currentBeat) < 1.0e-6);
+    CHECK (released.start >= 0.0);
+    CHECK (take.start + released.start <= progress->currentBeat);
+    // The serialised notification (generated types): notes present only on the MIDI take.
+    const json serialised = *progress;
+    CHECK_FALSE (serialised.at ("takes")[0].contains ("notes"));
+    CHECK (serialised.at ("takes")[1].at ("notes").size() == 2);
+
+    const auto releasedStart = released.start;
+    call (rig.dispatcher, "transport.stop");
+    CHECK_FALSE (recorder.progress().has_value());
+    const auto clips = rig.clipsOf (midi);
+    REQUIRE (clips.size() == 1);
+    const auto notes = notesOf (rig, clips[0]);
+    REQUIRE (notes.size() == 2);
+    // The progress showed what the clip got.
+    CHECK (std::abs (notes[0].at ("start").get<double>() - releasedStart) * secondsPerBeat <= maxTimingErrorSeconds);
+}
+
+TEST_CASE ("T-074 a MIDI take replaces the MIDI clips in its range and undo brings them back",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = armedMidiTrack (rig);
+    const auto existing =
+        call (rig.dispatcher, "clip.createMidi", {{"trackId", track}, {"start", 0.0}, {"length", 16.0}})
+            .at ("clip")
+            .at ("id");
+    call (rig.dispatcher, "notes.add",
+          {{"clipId", existing},
+           {"notes", json::array ({{{"pitch", 40}, {"start", 0.0}, {"length", 1.0}},
+                                   {{"pitch", 41}, {"start", 4.0}, {"length", 1.0}},
+                                   {{"pitch", 42}, {"start", 12.0}, {"length", 1.0}}})}});
+    const auto before = rig.clipsOf (track);
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 2.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 2.5);
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (0, 0x90, 70, 100), midiEvent (4800, 0x80, 70, 0)}, true);
+    waitDelivered (rig, delivered, 2);
+    waitForBeat (rig, 6.0);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto after = rig.clipsOf (track);
+    INFO (json (after).dump());
+    REQUIRE (after.size() == 3); // split: 0..2, the take, the rest (no overdub into the existing clip)
+    const auto takeIt = std::find_if (after.begin(), after.end(), [&] (const json& c)
+                                      { return std::abs (c.at ("start").get<double>() - 2.0) < 0.01; });
+    REQUIRE (takeIt != after.end());
+    const auto takeNotes = notesOf (rig, *takeIt);
+    REQUIRE (takeNotes.size() == 1);
+    CHECK (takeNotes[0].at ("pitch") == 70);
+    for (const auto& clip : after)
+        if (&clip != &*takeIt)
+            CHECK ((endOf (clip) <= 2.0 + 1e-6 || clip.at ("start").get<double>() >= endOf (*takeIt) - 1e-6));
+
+    call (rig.dispatcher, "edit.undo");
+    CHECK (rig.clipsOf (track) == before);
+    CHECK (call (rig.dispatcher, "notes.list", {{"clipId", existing}}).at ("notes").size() == 3);
+}
+
+TEST_CASE ("T-074 a MIDI take without notes becomes an empty clip named like a take; takes survive save and open",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = armedMidiTrack (rig);
+    call (rig.dispatcher, "track.rename", {{"trackId", track}, {"name", "Keys"}});
+    rig.recordFor (0.0, 2.0);
+    auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].at ("kind") == "midi");
+    CHECK (clips[0].at ("name") == "Keys Take 1");
+    CHECK (clips[0].at ("noteCount") == 0);
+    CHECK (clips[0].at ("length").get<double>() >= 2.0 - 0.05);
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+
+    // A second take with a note, then save and open.
+    call (rig.dispatcher, "transport.setPosition", {{"position", 8.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 8.5);
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (0, 0x90, 72, 99), midiEvent (2400, 0x80, 72, 0)}, true);
+    waitDelivered (rig, delivered, 2);
+    waitForBeat (rig, currentBeat (rig) + 0.5);
+    call (rig.dispatcher, "transport.stop");
+    clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 2);
+    CHECK (clips[1].at ("name") == "Keys Take 2");
+    const auto notes = notesOf (rig, clips[1]);
+    REQUIRE (notes.size() == 1);
+
+    const auto folder = rig.files.file ("Midi.vibe");
+    call (rig.dispatcher, "project.save", {{"path", pathOf (folder)}});
+    call (rig.dispatcher, "project.new");
+    call (rig.dispatcher, "project.open", {{"path", pathOf (folder)}});
+    CHECK (rig.clipsOf (track) == clips);
+    CHECK (notesOf (rig, clips[1]) == notes);
+}
+
+TEST_CASE ("T-074 a MIDI take keeps only notes with a length that start inside the clip", "[recording][midi]")
+{
+    const auto note = [] (std::int64_t pitch, double start, double length)
+    {
+        vibe::schema::NoteInput input;
+        input.pitch = pitch;
+        input.start = start;
+        input.length = length;
+        input.velocity = 100;
+        return input;
+    };
+    // Note-ons Tracktion stamped after the take end (start at or beyond the clip length) and zero-length notes go.
+    const auto kept = vibe::model::notesInsideTake (
+        {note (60, 0.0, 1.0), note (61, 3.5, 2.0), note (62, 4.0, 0.5), note (63, 4.25, 0.5), note (64, 1.0, 0.0)},
+        4.0);
+    std::vector<std::int64_t> pitches;
+    for (const auto& input : kept)
+        pitches.push_back (input.pitch);
+    CHECK (pitches == std::vector<std::int64_t> ({60, 61}));
+    // A note may extend beyond the clip end (as for any MIDI clip; Tracktion already ends held notes there).
+    REQUIRE (kept.size() == 2);
+    CHECK (std::abs (kept[1].length - 2.0) < 1e-12);
 }

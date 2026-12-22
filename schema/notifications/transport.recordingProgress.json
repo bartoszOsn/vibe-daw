@@ -13,7 +13,7 @@
         "type": "number"
       },
       "takes": {
-        "description": "One entry per recorded track (recording.trackIds order): the range recorded so far.",
+        "description": "One entry per recorded track (recording.trackIds order): the range recorded so far and, for MIDI tracks, the notes recorded so far.",
         "type": "array",
         "items": { "$ref": "../types/RecordingTake.json" }
       }

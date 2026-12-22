@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T-073 integration test: recording progress over RPC against `vibe-engine --headless --test-devices`.
+"""T-073/T-074 integration test: recording progress over RPC against `vibe-engine --headless --test-devices`.
 
 AC4: during a 2 s recording, transport.recordingProgress notifications arrive at >= 10 Hz with a monotonically
 increasing currentBeat, transport.get recording.active is true, and both stop within 500 ms after transport.stop
@@ -10,6 +10,9 @@ final autosave copy holds it: after a restart recovery.list offers the work and 
 (for a saved project and for a never-saved one). SIGTERM: POSIX only (Windows has no SIGTERM for console processes).
 Re-review R2: the same with stdin closed (--exit-on-stdin-eof, how the MCP server ends the engine it spawned), which
 is the clean shutdown path on every platform, Windows included.
+
+T-074 AC4: a note injected on the test MIDI input appears in a transport.recordingProgress notification within 200 ms
+while recording.
 
 Usage: test_recording.py <path-to-vibe-engine> [unittest args]
 """
@@ -142,6 +145,87 @@ class RecordingProgressTests(unittest.TestCase):
         self.assertTrue(last_progress is None or last_progress < 0.5, f"{PROGRESS} {last_progress} s after stop")
         self.assertFalse(self.result("transport.get")["recording"]["active"])
         self.assertTrue(take_seen, "project.changed after transport.stop carries the new clip")
+        self.assertEqual(self.result("edit.getHistory")["undoDescription"], "transport.record")
+
+
+class MidiRecordingProgressTests(unittest.TestCase):
+    """T-074 AC4: a note injected on the test MIDI input appears in a transport.recordingProgress notification within
+    200 ms while recording (and its release too); the finished clip holds it (notes.list)."""
+
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="vibe-t074-")
+        self.addCleanup(self._dir.cleanup)
+        home = Path(self._dir.name) / "home"
+        home.mkdir()
+        self.engine = Engine(["--test-devices"], home=str(home))
+        self.addCleanup(self.engine.stop)
+        self.client: WebSocketClient = self.engine.connect()
+        self.addCleanup(self.client.close)
+        settle_devices(self.client)
+
+    def result(self, method: str, params: dict | None = None) -> dict:
+        response = self.client.call(method, params if params is not None else {})
+        self.assertIn("result", response, f"{method} {params} -> {response}")
+        return response["result"]
+
+    def wait_for_progress(self, observer: WebSocketClient, track: str, condition, timeout: float) -> dict | None:
+        """The first progress notification whose MIDI take of `track` satisfies `condition` within `timeout`."""
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                message = observer.recv_json(timeout=remaining)
+            except TimeoutError:
+                return None
+            if message.get("method") != PROGRESS:
+                continue
+            take = next(t for t in message["params"]["takes"] if t["trackId"] == track)
+            if condition(take):
+                return take
+        return None
+
+    def test_midi_ac4_an_injected_note_appears_in_recording_progress_within_200_ms(self) -> None:
+        self.result("project.new", {"tempoBpm": 120})
+        midi_id = self.result("test.getDevices")["testMidiInput"]["id"]
+        track = self.result("track.create", {"kind": "midi"})["track"]["id"]
+        self.result("track.setInput", {"trackId": track, "midiInput": midi_id})
+        self.result("track.setArmed", {"trackId": track, "armed": True})
+        observer = registered(self.engine.connect())
+        self.addCleanup(observer.close)
+
+        started = self.result("transport.record")["recording"]
+        self.assertEqual(started["trackIds"], [track])
+        first = self.wait_for_progress(observer, track, lambda take: True, 5.0)
+        self.assertIsNotNone(first, "no progress notification")
+        self.assertEqual(first["notes"], [])
+
+        # Note-on due at the current block start: it is in the engine's input right away.
+        injected_at = time.monotonic()
+        self.result(
+            "test.injectMidi", {"events": [{"sampleTime": 0, "bytes": [0x90, 64, 77]}], "relative": True}
+        )
+        take = self.wait_for_progress(observer, track, lambda t: any(n["pitch"] == 64 for n in t["notes"]), 1.0)
+        latency = time.monotonic() - injected_at
+        self.assertIsNotNone(take, "the note never appeared in transport.recordingProgress")
+        print(f"T-074 AC4 RPC: the injected note appeared in {PROGRESS} after {latency * 1000:.0f} ms")
+        self.assertLessEqual(latency, 0.2)
+        note = take["notes"][0]
+        self.assertEqual(set(note), {"pitch", "start", "length", "velocity", "held"})
+        self.assertEqual((note["pitch"], note["velocity"], note["held"]), (64, 77, True))
+        self.assertGreaterEqual(note["start"], 0)
+
+        # It grows while held; the release ends it.
+        self.result("test.injectMidi", {"events": [{"sampleTime": 4800, "bytes": [0x80, 64, 0]}], "relative": True})
+        released = self.wait_for_progress(observer, track, lambda t: t["notes"] and not t["notes"][0]["held"], 2.0)
+        self.assertIsNotNone(released, "the note-off never appeared in transport.recordingProgress")
+        self.assertGreater(released["notes"][0]["length"], note["length"])
+
+        self.result("transport.stop")
+        clips = next(t for t in self.result("project.get")["tracks"] if t["id"] == track)["clips"]
+        self.assertEqual(len(clips), 1)
+        notes = self.result("notes.list", {"clipId": clips[0]["id"]})["notes"]
+        self.assertEqual([(n["pitch"], n["velocity"]) for n in notes], [(64, 77)])
+        self.assertAlmostEqual(notes[0]["start"], released["notes"][0]["start"], delta=0.004)  # 2 ms at 120 BPM
+        self.assertAlmostEqual(notes[0]["length"], released["notes"][0]["length"], delta=0.004)
         self.assertEqual(self.result("edit.getHistory")["undoDescription"], "transport.record")
 
 

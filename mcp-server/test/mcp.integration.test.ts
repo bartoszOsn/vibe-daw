@@ -18,6 +18,7 @@ import {
   SPECTROGRAM_IMAGE_NOTE,
   spectrogramImageInputSchema,
 } from "../src/analysisTools.js";
+import { EngineClient } from "../src/engineClient.js";
 import { toolNameForCommand } from "../src/tools.js";
 import { readWav } from "./wav.js";
 import {
@@ -49,6 +50,30 @@ async function call(session: McpSession, name: string, args: Record<string, unkn
   const parsed: unknown = JSON.parse(textOf(result));
   expect(result.structuredContent).toEqual(parsed);
   return parsed;
+}
+
+type TestMidiInput = { id: string; name: string; enabled: boolean };
+
+/**
+ * Waits until Tracktion's asynchronous device-list rebuilds have settled and returns the test MIDI input. A rebuild
+ * (the start-up MIDI rescan that adds the test MIDI input, or the wave device rebuild after a device change) ends a
+ * recording in progress (ADR for T-073), so recording tests start only once the test MIDI input is listed and the
+ * MIDI input and audio device lists read the same three times in a row.
+ */
+async function settledTestMidiInput(session: McpSession): Promise<TestMidiInput> {
+  const deadline = Date.now() + 10_000;
+  let previous = "";
+  let sameReads = 0;
+  for (;;) {
+    const { inputs } = (await call(session, "list_midi_inputs")) as { inputs: TestMidiInput[] };
+    const snapshot = JSON.stringify([inputs, await call(session, "get_audio_devices")]);
+    const input = inputs.find((i) => i.name === "Vibe Test MIDI In");
+    sameReads = input && snapshot === previous ? sameReads + 1 : 0;
+    previous = snapshot;
+    if (input && sameReads >= 2) return input;
+    if (Date.now() > deadline) throw new Error(`the device lists did not settle: ${snapshot}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** Commands marked `mcp: true`, read directly from the schema files. */
@@ -918,9 +943,9 @@ describe("T-070 audio and MIDI device tools", () => {
     await call(mcp(), "new_project");
     await call(mcp(), "set_audio_device", { type: "Vibe Test" });
     const { track } = (await call(mcp(), "create_track", { kind: "audio" })) as { track: ClipTrack };
-    // Tracktion rebuilds its device lists asynchronously after start-up and device changes, which would discard a
+    // Tracktion rebuilds its device lists asynchronously after start-up and device changes, which would end a
     // recording in progress: let them settle first.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await settledTestMidiInput(mcp());
 
     // Nothing armed: a not_supported tool error that records nothing.
     const refused = (await mcp().client.callTool({ name: "record_transport", arguments: {} })) as CallToolResult;
@@ -949,6 +974,70 @@ describe("T-070 audio and MIDI device tools", () => {
     expect(clips[0]).toMatchObject({ kind: "audio", start: 0 });
     expect(clips[0]?.audioFile).toMatch(/^audio\/[0-9a-f]{64}\.wav$/);
     expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "transport.record" });
+  });
+
+  it("T-074 record_transport records the notes played on an armed MIDI track into one new MIDI clip", async () => {
+    type RecordedNote = { pitch: number; start: number; length: number; velocity: number; held: boolean };
+    type Progress = { takes: { trackId: string; notes?: RecordedNote[] }[] };
+    type ClipTrack = { id: string; clips: { id: string; kind: string; noteCount?: number }[] };
+    await call(mcp(), "new_project");
+    await call(mcp(), "set_audio_device", { type: "Vibe Test" });
+    const { track } = (await call(mcp(), "create_track", { kind: "midi" })) as { track: ClipTrack };
+    const input = await settledTestMidiInput(mcp()); // device-list rebuilds would end the take (T-073)
+    await call(mcp(), "set_input_track", { trackId: track.id, midiInput: input.id });
+    await call(mcp(), "set_armed_track", { trackId: track.id, armed: true });
+
+    // The test MIDI input is played over the engine's own RPC (test.injectMidi is not an MCP tool).
+    if (!engine) throw new Error("engine not started");
+    const engineClient = new EngineClient({ url: engine.url });
+    try {
+      let notesSoFar: RecordedNote[] = [];
+      engineClient.onNotification((method, params) => {
+        if (method !== "transport.recordingProgress") return;
+        notesSoFar = (params as Progress).takes.find((t) => t.trackId === track.id)?.notes ?? notesSoFar;
+      });
+      await engineClient.call("project.get", {}); // connected and registered for notifications
+
+      const started = (await call(mcp(), "record_transport")) as { recording: { trackIds: string[] } };
+      expect(started.recording.trackIds).toEqual([track.id]);
+      // Play only once the take runs (Tracktion starts recording on the engine's next message-loop turn).
+      const running = Date.now() + 10_000;
+      let currentBeat = 0;
+      while (currentBeat < 0.5 && Date.now() < running) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        currentBeat =
+          ((await call(mcp(), "get_transport")) as { recording: { currentBeat?: number } }).recording.currentBeat ?? 0;
+      }
+      expect(currentBeat).toBeGreaterThanOrEqual(0.5);
+      await engineClient.request("test.injectMidi", {
+        events: [
+          { sampleTime: 0, bytes: [0x90, 60, 90] },
+          { sampleTime: 4800, bytes: [0x80, 60, 0] },
+        ],
+        relative: true,
+      });
+      const deadline = Date.now() + 10_000;
+      while (!(notesSoFar.length === 1 && notesSoFar[0]?.held === false) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(notesSoFar).toEqual([expect.objectContaining({ pitch: 60, velocity: 90, held: false })]);
+    } finally {
+      engineClient.close();
+    }
+
+    await call(mcp(), "stop_transport");
+    const { tracks } = (await call(mcp(), "get_project")) as { tracks: ClipTrack[] };
+    const clips = tracks.find((t) => t.id === track.id)?.clips ?? [];
+    expect(clips).toHaveLength(1);
+    expect(clips[0]).toMatchObject({ kind: "midi", noteCount: 1 });
+    const { notes } = (await call(mcp(), "list_notes", { clipId: clips[0]?.id })) as {
+      notes: { pitch: number; velocity: number; length: number }[];
+    };
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ pitch: 60, velocity: 90 });
+    expect(notes[0]?.length).toBeCloseTo(0.2, 2); // 4800 samples at 48 kHz = 0.1 s = 0.2 beats at 120 BPM
+    expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "transport.record" });
+    const after = (await call(mcp(), "get_project")) as { tracks: ClipTrack[] };
+    expect(after.tracks.find((t) => t.id === track.id)?.clips).toEqual([]);
   });
 
   it("T-070 list_midi_inputs and set_midi_input_enabled toggle the virtual test MIDI input", async () => {

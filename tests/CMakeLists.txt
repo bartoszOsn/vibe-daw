@@ -273,6 +273,11 @@ add_test(NAME "T-073 recording progress RPC integration (AC4)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
                  $<TARGET_FILE:vibe-engine> -k test_ac4)
 set_tests_properties("T-073 recording progress RPC integration (AC4)" PROPERTIES TIMEOUT 120)
+# T-074: MIDI recording (AC1-AC3 and AC4 engine side in RecordingTests.cpp; AC4 notifications over RPC).
+add_test(NAME "T-074 MIDI recording progress RPC integration (AC4)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
+                 $<TARGET_FILE:vibe-engine> -k test_midi_ac4)
+set_tests_properties("T-074 MIDI recording progress RPC integration (AC4)" PROPERTIES TIMEOUT 120)
 # Review finding 2: SIGTERM during a take keeps it recoverable (recovery.list / recovery.restore). The cases skip
 # themselves on Windows (no SIGTERM for console processes).
 add_test(NAME "T-073 SIGTERM during a recording keeps the take recoverable (RPC integration)"

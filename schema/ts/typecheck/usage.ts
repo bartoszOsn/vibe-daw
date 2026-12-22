@@ -53,6 +53,10 @@ assertType<Equal<CommandResult<"mixer.getMeters">, MixerMeters>>();
 export function takeEnd(params: NotificationParams<"transport.recordingProgress">): number {
   return params.takes.reduce((end, take) => Math.max(end, take.end), params.startBeat);
 }
+// T-074: MIDI takes also carry the notes recorded so far (absent for audio takes).
+export function heldNotes(params: NotificationParams<"transport.recordingProgress">): number {
+  return params.takes.reduce((count, take) => count + (take.notes?.filter((note) => note.held).length ?? 0), 0);
+}
 export function onNotification(method: NotificationName, params: NotificationParams<"project.changed">): number {
   const tracks = params.project?.tracks.length ?? 0;
   return notificationRegistry[method].name.length + params.version + tracks + params.cause.length;

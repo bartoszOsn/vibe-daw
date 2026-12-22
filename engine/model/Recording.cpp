@@ -10,6 +10,7 @@
 #include "vibe/model/Transport.h"
 
 #include <algorithm>
+#include <tuple>
 
 namespace vibe::model
 {
@@ -28,6 +29,38 @@ void prepareWaveInput (tracktion::WaveInputDevice& device, const juce::File& aud
         device.setMergeMode (overlay);
     device.setRecordTriggerDb (-50.0f); // Tracktion: -50 dB or less records from the first sample
     device.setFilenameMask (audioFolder.getChildFile (recordingFilePrefix).getFullPathName());
+}
+
+/** Makes Tracktion record `device` the way Recording.h describes (T-074): every take a new clip (no merging into an
+    existing clip, no take lanes; the Recorder replaces the clips), no quantisation, notes rather than note expression
+    (MPE devices excepted: Tracktion always records those as expression), and the one-block timing correction
+    (midiRecordingAdjustment). Engine-wide device settings in Tracktion, set before every recording. */
+void prepareMidiInput (tracktion::MidiInputDevice& device, tracktion::TimeDuration adjustment)
+{
+    if (const auto ms = adjustment.inSeconds() * 1000.0; device.getManualAdjustmentMs() != ms)
+        device.setManualAdjustmentMs (ms);
+    device.recordingEnabled = true;
+    device.mergeRecordings = false;
+    device.replaceExistingClips = false;
+    if (!device.isMPEDevice())
+        device.recordToNoteAutomation = false;
+    if (device.quantisation.isEnabled())
+        device.quantisation.setType (tracktion::QuantisationType::getAvailableQuantiseTypes (false)[0]); // "none"
+}
+
+/** How much later than Tracktion stamps them recorded MIDI messages belong on the timeline: one audio block.
+    Tracktion maps a message's stream time to the timeline with the play head's reference sample range, which runs one
+    block ahead of the device manager's stream time (EditPlaybackContext::updateReferenceSampleRange starts each block
+    at the end of the range set by resyncToGlobalStreamTime), so a note played while the output of timeline time T is
+    heard would be recorded one block before T (measured with the test devices: exactly one block at 256 and 512
+    samples; T-074 AC1). Tracktion adds the MIDI input's manual adjustment to every recorded message before it cuts
+    the take to its range. */
+tracktion::TimeDuration midiRecordingAdjustment (tracktion::Engine& engine)
+{
+    auto& devices = engine.getDeviceManager();
+    return devices.getSampleRate() > 0.0
+               ? tracktion::TimeDuration::fromSamples (devices.getBlockSize(), devices.getSampleRate())
+               : tracktion::TimeDuration();
 }
 
 double beatsAt (tracktion::Edit& edit, tracktion::TimePosition time)
@@ -58,6 +91,7 @@ Recorder::Recorder (Project& owner)
 
 Recorder::~Recorder()
 {
+    stopTimer();
     cancelPendingUpdate();
     auto& transport = project.edit().getTransport();
     transport.removeListener (this);
@@ -107,11 +141,13 @@ std::optional<RecordStartFailure> Recorder::start()
         return RecordStartFailure{RecordRefusal::notStarted, "No audio device is open to record from"};
 
     recorded.clear();
+    stopTime.reset();
     startTime = playheadTime (edit);
     takes.clear();
     for (auto* track : arrangementTracks (edit))
-        if (isTrackArmed (*track) && findInputDevice (*track) != nullptr)
-            takes.emplace_back (track->itemID, startTime);
+        if (isTrackArmed (*track))
+            if (auto* device = findInputDevice (*track))
+                takes.push_back ({track->itemID, startTime, device->isMidi(), nullptr, {}});
     active = true;
     startPending = true;
     triggerAsyncUpdate(); // record() behind Tracktion's pending input updates (see the header)
@@ -147,9 +183,24 @@ void Recorder::handleAsyncUpdate()
 
     // The take start: the punch-in time of Tracktion's recording contexts.
     if (!takes.empty())
-        startTime = takes.front().second;
+        startTime = takes.front().start;
     for (auto& take : takes)
-        take.second = startTime;
+        take.start = startTime;
+    // The notes so far get the correction Tracktion applies to the take (MidiInputDeviceInstanceBase::applyRecording).
+    liveNoteAdjustment = midiRecordingAdjustment (edit.engine) -
+                         tracktion::TimeDuration::fromSamples (context->getLatencySamples(),
+                                                               edit.engine.getDeviceManager().getSampleRate());
+    startTimerHz (50);
+}
+
+void Recorder::timerCallback()
+{
+    if (!isActive())
+    {
+        stopTimer();
+        return;
+    }
+    drainMidiNotes();
 }
 
 void Recorder::prepareInputs()
@@ -160,8 +211,13 @@ void Recorder::prepareInputs()
         juce::Logger::writeToLog ("Vibe DAW: cannot create the audio folder " + audioFolder.getFullPathName());
     for (auto* track : arrangementTracks (edit))
         if (isTrackArmed (*track))
-            if (auto* wave = dynamic_cast<tracktion::WaveInputDevice*> (findInputDevice (*track)))
+        {
+            auto* device = findInputDevice (*track);
+            if (auto* wave = dynamic_cast<tracktion::WaveInputDevice*> (device))
                 prepareWaveInput (*wave, audioFolder);
+            else if (auto* midi = dynamic_cast<tracktion::MidiInputDevice*> (device))
+                prepareMidiInput (*midi, midiRecordingAdjustment (edit.engine));
+        }
 }
 
 void Recorder::recordingAboutToStart (tracktion::InputDeviceInstance& instance, tracktion::EditItemID targetID)
@@ -169,14 +225,16 @@ void Recorder::recordingAboutToStart (tracktion::InputDeviceInstance& instance, 
     // At record() and for tracks punched in later (armed during the take). Kept in project.get track order.
     const auto punchIn = instance.getPunchInTime (targetID);
     for (const auto& take : takes)
-        if (take.first == targetID)
+        if (take.trackId == targetID)
             return;
-    takes.emplace_back (targetID, punchIn);
-    std::vector<std::pair<tracktion::EditItemID, tracktion::TimePosition>> ordered;
+    const bool midi = instance.owner.isMidi();
+    // Tracktion has stored the MIDI recording context before it calls this, so its live-note FIFO exists.
+    takes.push_back ({targetID, punchIn, midi, midi ? instance.getRecordingNotes (targetID) : nullptr, {}});
+    std::vector<Take> ordered;
     for (auto* track : arrangementTracks (project.edit()))
-        for (const auto& take : takes)
-            if (take.first == track->itemID)
-                ordered.push_back (take);
+        for (auto& take : takes)
+            if (take.trackId == track->itemID)
+                ordered.push_back (std::move (take));
     takes = std::move (ordered);
 }
 
@@ -205,6 +263,7 @@ void Recorder::finishTake()
         return;
     }
 
+    stopTimer();
     {
         const juce::ScopedValueSetter<bool> stopping (finishing, true);
         // Tracktion stops the recording synchronously: recordingFinished() per track, then recordingStopped().
@@ -223,15 +282,18 @@ void Recorder::recordingFinished (tracktion::InputDeviceInstance&, tracktion::Ed
             recorded.push_back ({targetID, clip});
 }
 
-void Recorder::recordingStopped (tracktion::SyncPoint, bool)
+void Recorder::recordingStopped (tracktion::SyncPoint syncPoint, bool discardRecordings)
 {
-    if (finishing)
-        return; // finishTake() continues
     // Tracktion calls this twice when it stops on its own (clearPlayingFlags() -> performStopRecording(), then
     // performStop()); the second call, and any call without a take of ours, changes nothing.
     if (!active)
         return;
+    // Where Tracktion ended the recorded ranges (TransportControl::performStop/performStopRecording).
+    stopTime = discardRecordings ? std::nullopt : std::optional (syncPoint.unloopedTime);
+    if (finishing)
+        return; // finishTake() continues
     // Tracktion ended the recording on its own (see the class comment).
+    stopTimer();
     active = false;
     adoptRecordedClips();
     const bool ownStep = std::exchange (ownTransaction, false);
@@ -248,10 +310,142 @@ void Recorder::adoptRecordedClips()
 {
     auto clips = std::move (recorded);
     recorded.clear();
+    std::vector<tracktion::EditItemID> midiClipTracks;
     for (auto& entry : clips)
-        if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (entry.clip.get());
-            wave != nullptr && wave->getParent())
+    {
+        if (entry.clip == nullptr || !entry.clip->getParent())
+            continue;
+        if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (entry.clip.get()))
             adoptAudioClip (*wave);
+        else if (auto* midi = dynamic_cast<tracktion::MidiClip*> (entry.clip.get()))
+        {
+            midiClipTracks.push_back (entry.trackId);
+            adoptMidiClip (*midi);
+        }
+    }
+    addEmptyMidiTakes (midiClipTracks);
+}
+
+void Recorder::adoptMidiClip (tracktion::MidiClip& clip)
+{
+    const tracktion::Clip::Ptr keepAlive (&clip);
+    auto* track = trackOf (clip);
+    if (track == nullptr)
+        return;
+    const auto range = clip.getPosition().time;
+
+    // Only the notes, in beats from the clip start (Tracktion's clip starts at the take start, offset 0).
+    std::vector<schema::NoteInput> notes;
+    for (const auto* note : clip.getSequence().getNotes())
+    {
+        schema::NoteInput input;
+        input.pitch = note->getNoteNumber();
+        input.start = std::max (0.0, roundBeats (note->getStartBeat().inBeats()));
+        input.length = roundBeats (note->getLengthBeats().inBeats());
+        input.velocity = std::clamp (note->getVelocity(), 1, 127);
+        notes.push_back (input);
+    }
+    const auto lengthBeats = beatsAt (project.edit(), range.getEnd()) - beatsAt (project.edit(), range.getStart());
+    notes = notesInsideTake (std::move (notes), lengthBeats);
+
+    clip.removeFromParent();
+    track->deleteRegion (range, nullptr); // the take replaces what was there (as audio takes do)
+    const auto vibeClip = tracktion::insertMIDIClip (*track, takeName (*track), range);
+    if (vibeClip == nullptr)
+    {
+        juce::Logger::writeToLog ("Vibe DAW: Tracktion did not insert the clip of a recorded MIDI take");
+        return;
+    }
+    addNotes (*vibeClip, notes);
+}
+
+std::vector<schema::NoteInput> notesInsideTake (std::vector<schema::NoteInput> notes, double clipLengthBeats)
+{
+    std::erase_if (notes, [clipLengthBeats] (const schema::NoteInput& note)
+                   { return note.length <= 0.0 || note.start >= clipLengthBeats; });
+    return notes;
+}
+
+void Recorder::addEmptyMidiTakes (const std::vector<tracktion::EditItemID>& tracksWithClips)
+{
+    if (!stopTime)
+        return; // discarded
+    auto& edit = project.edit();
+    for (const auto& take : takes)
+    {
+        if (!take.midi ||
+            std::find (tracksWithClips.begin(), tracksWithClips.end(), take.trackId) != tracksWithClips.end())
+            continue;
+        auto* track = tracktion::findAudioTrackForID (edit, take.trackId);
+        if (track == nullptr || beatsAt (edit, *stopTime) - beatsAt (edit, take.start) <= minClipLengthBeats)
+            continue;
+        const tracktion::TimeRange range (take.start, *stopTime);
+        track->deleteRegion (range, nullptr);
+        if (tracktion::insertMIDIClip (*track, takeName (*track), range) == nullptr)
+            juce::Logger::writeToLog ("Vibe DAW: Tracktion did not insert the clip of a recorded MIDI take");
+    }
+}
+
+void Recorder::drainMidiNotes()
+{
+    for (auto& take : takes)
+    {
+        if (take.fifo == nullptr)
+            continue;
+        juce::MidiMessage message;
+        while (take.fifo->pop (message))
+        {
+            const auto time = tracktion::TimePosition::fromSeconds (message.getTimeStamp()) + liveNoteAdjustment;
+            if (message.isNoteOn())
+            {
+                take.held.push_back (take.notes.size());
+                take.notes.push_back ({message.getChannel(), message.getNoteNumber(), message.getVelocity(), time, {}});
+            }
+            else if (message.isNoteOff())
+            {
+                // The earliest held note of this key ends (juce::MidiMessageSequence::updateMatchedPairs pairs so).
+                // Only the held notes are searched, so a note-off costs O(keys down), not O(notes in the take).
+                const auto held = std::find_if (take.held.begin(), take.held.end(),
+                                                [&] (std::size_t index)
+                                                {
+                                                    const auto& note = take.notes[index];
+                                                    return note.channel == message.getChannel() &&
+                                                           note.pitch == message.getNoteNumber();
+                                                });
+                if (held != take.held.end())
+                {
+                    auto& note = take.notes[*held];
+                    note.end = std::max (time, note.start);
+                    take.held.erase (held);
+                }
+            }
+        }
+    }
+}
+
+std::vector<schema::RecordedNote> Recorder::notesSoFar (const Take& take, tracktion::TimePosition now) const
+{
+    auto& edit = project.edit();
+    const auto takeStart = edit.tempoSequence.toBeats (take.start).inBeats();
+    std::vector<schema::RecordedNote> result;
+    for (const auto& note : take.notes)
+    {
+        const auto end = note.end.value_or (std::max (now, note.start));
+        if (end <= take.start)
+            continue; // ended before the take started (count-in): Tracktion does not keep it either
+        const auto start = std::max (note.start, take.start);
+        const auto startBeats = edit.tempoSequence.toBeats (start).inBeats();
+        schema::RecordedNote out;
+        out.pitch = note.pitch;
+        out.start = std::max (0.0, roundBeats (startBeats - takeStart));
+        out.length = std::max (0.0, roundBeats (edit.tempoSequence.toBeats (end).inBeats() - startBeats));
+        out.velocity = std::clamp (note.velocity, 1, 127);
+        out.held = !note.end.has_value();
+        result.push_back (out);
+    }
+    std::stable_sort (result.begin(), result.end(), [] (const schema::RecordedNote& a, const schema::RecordedNote& b)
+                      { return std::tie (a.start, a.pitch) < std::tie (b.start, b.pitch); });
+    return result;
 }
 
 void Recorder::adoptAudioClip (tracktion::WaveAudioClip& clip)
@@ -293,7 +487,7 @@ bool Recorder::isRecordingTrack (const std::string& trackId) const
     if (!isActive())
         return false;
     return std::any_of (takes.begin(), takes.end(),
-                        [&] (const auto& take) { return take.first.toString().toStdString() == trackId; });
+                        [&] (const auto& take) { return take.trackId.toString().toStdString() == trackId; });
 }
 
 schema::RecordingState Recorder::state() const
@@ -305,21 +499,29 @@ schema::RecordingState Recorder::state() const
     state.startBeat = startBeat();
     state.currentBeat = currentBeat();
     for (const auto& take : takes)
-        state.trackIds.push_back (take.first.toString().toStdString());
+        state.trackIds.push_back (take.trackId.toString().toStdString());
     return state;
 }
 
-std::optional<schema::TransportRecordingProgressParams> Recorder::progress() const
+std::optional<schema::TransportRecordingProgressParams> Recorder::progress()
 {
     if (!isActive())
         return std::nullopt;
+    drainMidiNotes();
     schema::TransportRecordingProgressParams params;
+    const auto now = playheadTime (project.edit()); // one reading: a held note ends exactly at currentBeat
     params.startBeat = startBeat();
-    params.currentBeat = currentBeat();
-    for (const auto& [id, start] : takes)
+    params.currentBeat = beatsAt (project.edit(), now);
+    for (const auto& take : takes)
     {
-        const auto takeStart = beatsAt (project.edit(), start);
-        params.takes.push_back ({id.toString().toStdString(), takeStart, std::max (takeStart, params.currentBeat)});
+        const auto takeStart = beatsAt (project.edit(), take.start);
+        schema::RecordingTake out;
+        out.trackId = take.trackId.toString().toStdString();
+        out.start = takeStart;
+        out.end = std::max (takeStart, params.currentBeat);
+        if (take.midi)
+            out.notes = notesSoFar (take, now);
+        params.takes.push_back (std::move (out));
     }
     return params;
 }

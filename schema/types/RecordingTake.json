@@ -12,8 +12,13 @@
       "type": "number"
     },
     "end": {
-      "description": "End of the audio recorded so far in beats (the current playhead position, never before start).",
+      "description": "End of what was recorded so far in beats (the current playhead position, never before start).",
       "type": "number"
+    },
+    "notes": {
+      "description": "MIDI tracks only (absent for audio tracks): the notes recorded so far on the track, ordered by start, then pitch (empty until the first note). The finished clip has these notes (with note ids, see notes.list).",
+      "type": "array",
+      "items": { "$ref": "../types/RecordedNote.json" }
     }
   },
   "required": ["trackId", "start", "end"],
