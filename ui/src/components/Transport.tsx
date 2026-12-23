@@ -1,9 +1,10 @@
-// Transport bar (T-032): tempo and time signature fields, play/stop (also Space), loop toggle and the
+// Transport bar (T-032): tempo and time signature fields, play/pause (also Space), stop, loop toggle and the
 // playhead position in bars.beats.sixteenths. Tempo, time signature and loop come from the project
 // snapshot, play state and position from the transport store (transport.get polling); every change is an
 // engine command, so the fields show what the engine reports once the command is done.
 // T-075 adds the record button (F9, as in Ableton Live; transport.record, refusals shown in the status bar),
 // the metronome toggle and the count-in selector (transport.setMetronome), read from the transport store.
+// T-189: Play turns into Pause while the engine plays; where Pause and Stop leave the playhead is the engine's rule.
 import type { CommandParams, Project, TimeSignature, TransportState } from "@vibe-daw/schema";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
@@ -20,10 +21,12 @@ import {
 import { type TransportStore, useTransportValue } from "../transport/transportStore";
 import type { VersionsState } from "../versions/useVersions";
 import { abButtonText } from "../versions/versionModel";
+import "./Transport.css";
 
 /** Transport commands the bar sends; each returns the new TransportState. */
 type TransportCommand =
   | "transport.play"
+  | "transport.pause"
   | "transport.stop"
   | "transport.setTempo"
   | "transport.setTimeSignature"
@@ -226,18 +229,18 @@ export function Transport({
   );
 
   const togglePlay = useCallback((): void => {
-    if (store.getSnapshot()?.playing === true) void run("transport.stop", {}, "stop playback");
+    if (store.getSnapshot()?.playing === true) void run("transport.pause", {}, "pause playback");
     else void run("transport.play", {}, "start playback");
   }, [run, store]);
 
   // Record (button and F9): starts a recording on the armed tracks; while recording it finishes the take
-  // (transport.stop), since the engine has no "stop recording but keep playing" command. A refusal
-  // (nothing armed, loop on) is explained in the status bar.
+  // and stops (transport.pause: the playhead stays at the end of the take), since the engine has no "stop
+  // recording but keep playing" command. A refusal (nothing armed, loop on) is explained in the status bar.
   const recordBusy = useRef(false);
   const toggleRecord = useCallback((): void => {
     if (recordBusy.current) return;
     if (store.getSnapshot()?.recording.active === true) {
-      void run("transport.stop", {}, "stop recording");
+      void run("transport.pause", {}, "stop recording");
       return;
     }
     recordBusy.current = true;
@@ -382,21 +385,21 @@ export function Transport({
       <button
         type="button"
         className="transport-button transport-play"
-        aria-label="Play"
-        aria-pressed={playing}
-        title="Play (Space)"
+        aria-label={playing ? "Pause" : "Play"}
+        title={playing ? "Pause: the playhead stays here (Space)" : "Play (Space)"}
+        data-playing={playing}
         disabled={!enabled}
-        onClick={() => void run("transport.play", {}, "start playback")}
+        onClick={togglePlay}
       >
         <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M4 2.5v11l9-5.5z" />
+          {playing ? <path d="M3.5 3h3v10h-3zM9.5 3h3v10h-3z" /> : <path d="M4 2.5v11l9-5.5z" />}
         </svg>
       </button>
       <button
         type="button"
         className="transport-button"
         aria-label="Stop"
-        title="Stop (Space)"
+        title="Stop and return to where playback started; when not playing, go to the song start"
         disabled={!enabled}
         onClick={() => void run("transport.stop", {}, "stop playback")}
       >

@@ -6,6 +6,7 @@
 // PlaybackController (review findings, docs/reports/T-016.md): `playing` is the real play-head state, an offline
 // render stops playback for good (ScopedSuspend / freed playback context), and restarts are capped.
 
+#include "support/AudioFixtures.h"
 #include "support/GoldenCompare.h"
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
@@ -20,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -469,11 +471,11 @@ TEST_CASE ("T-016 transport commands need an open project", "[commands][transpor
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    for (const auto* method : {"transport.get", "transport.play", "transport.stop"})
+    for (const auto* method : {"transport.get", "transport.play", "transport.pause", "transport.stop"})
         callExpectingError (dispatcher, method, json::object(), ErrorCode::noProject);
 }
 
-TEST_CASE ("T-016 AC1 on the real-time null device the position advances while playing and not after stop",
+TEST_CASE ("T-016 AC1 on the real-time null device the position advances while playing and not after pause",
            "[commands][transport][realtime]")
 {
     RealtimeTestEngine testEngine;
@@ -503,7 +505,7 @@ TEST_CASE ("T-016 AC1 on the real-time null device the position advances while p
         CHECK (state.at ("position").get<double>() ==
                Catch::Approx (2.0 * state.at ("positionSeconds").get<double>()).margin (1.0e-6));
 
-        const auto stopped = call (dispatcher, "transport.stop");
+        const auto stopped = call (dispatcher, "transport.pause");
         CHECK (stopped.at ("playing") == false);
         const auto stoppedAt = stopped.at ("position").get<double>();
         CHECK (stoppedAt >= state.at ("position").get<double>());
@@ -512,7 +514,7 @@ TEST_CASE ("T-016 AC1 on the real-time null device the position advances while p
         CHECK (later.at ("playing") == false);
         CHECK (later.at ("position") == stopped.at ("position"));
 
-        // Play resumes from where it stopped.
+        // Play resumes from where it was paused.
         call (dispatcher, "transport.play");
         pumpFor (0.3);
         CHECK (call (dispatcher, "transport.get").at ("position").get<double>() > stoppedAt);
@@ -520,12 +522,13 @@ TEST_CASE ("T-016 AC1 on the real-time null device the position advances while p
     }
 }
 
+// T-189: the playhead stays where playback stopped with transport.pause (before T-189: transport.stop).
 // Regression (CI flake, ci-fix7): transport.get read 3.605333 beats 0.5 s after transport.stop had returned
 // 3.594667, one 256-sample block at 48 kHz later. The play head was frozen by TransportControl::stop() one block
 // after the position PlaybackController had read before stopping; when Tracktion's stored position already
 // equalled that earlier read, setPosition() changed nothing and Tracktion's transport timer later copied the play
 // head's (one block later) position into the transport position.
-TEST_CASE ("T-016 AC1 after transport.stop the position stays exactly where transport.stop reported it",
+TEST_CASE ("T-016 AC1 after transport.pause the position stays exactly where transport.pause reported it",
            "[commands][transport][realtime]")
 {
     RealtimeTestEngine testEngine;
@@ -539,7 +542,7 @@ TEST_CASE ("T-016 AC1 after transport.stop the position stays exactly where tran
             INFO ("iteration " << i);
             REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
             pumpFor (0.05 + 0.0137 * i); // stop at varying phases of the audio block and Tracktion's timer
-            const auto stopped = call (dispatcher, "transport.stop");
+            const auto stopped = call (dispatcher, "transport.pause");
             REQUIRE (stopped.at ("playing") == false);
 
             // Longer than Tracktion's 200 ms hold-off after setPosition() plus a few of its timer ticks.
@@ -555,10 +558,10 @@ TEST_CASE ("T-016 AC1 after transport.stop the position stays exactly where tran
     }
 }
 
-TEST_CASE ("T-016 AC1 after transport.stop the play head and the transport position agree (short audio blocks)",
+TEST_CASE ("T-016 AC1 after transport.pause the play head and the transport position agree (short audio blocks)",
            "[commands][transport][realtime]")
 {
-    // 32-sample blocks (0.67 ms) make it likely that the audio thread starts a block while transport.stop runs.
+    // 32-sample blocks (0.67 ms) make it likely that the audio thread starts a block while transport.pause runs.
     RealtimeTestEngine testEngine (32);
     REQUIRE (testEngine.engineHost().audioDeviceError().empty());
     {
@@ -573,7 +576,7 @@ TEST_CASE ("T-016 AC1 after transport.stop the play head and the transport posit
         {
             REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
             pumpFor (0.02 + 0.0011 * i);
-            const auto stopped = call (dispatcher, "transport.stop");
+            const auto stopped = call (dispatcher, "transport.pause");
             REQUIRE (stopped.at ("playing") == false);
 
             // Right after stop: the stopped play head, Tracktion's stored position and the reported position are
@@ -773,4 +776,218 @@ TEST_CASE ("T-016 tempo, time signature and loop survive save and open", "[comma
     const auto range = dispatcher.context().requireProject().edit().getTransport().getLoopRange();
     CHECK (range.getStart().inSeconds() == Catch::Approx (2.5 * 60.0 / 432.25));
     CHECK (range.getEnd().inSeconds() == Catch::Approx (8.5 * 60.0 / 432.25));
+}
+
+// T-189: transport.pause keeps the playhead, transport.stop returns to where playback started, then to the song start.
+namespace
+{
+/** The loudest output sample since the last reset(). */
+class PeakTap final : public vibe::audio::OutputTap
+{
+public:
+    void outputBlock (std::int64_t, const float* const* channels, int numChannels, int numSamples) noexcept override
+    {
+        float loudest = peak.load (std::memory_order_relaxed);
+        for (int channel = 0; channel < numChannels; ++channel)
+            for (int i = 0; i < numSamples; ++i)
+                loudest = std::max (loudest, std::abs (channels[channel][i]));
+        peak.store (loudest, std::memory_order_relaxed);
+        blocks.fetch_add (1, std::memory_order_release);
+    }
+
+    void reset() noexcept { peak.store (0.0f, std::memory_order_relaxed); }
+    [[nodiscard]] float level() const noexcept { return peak.load (std::memory_order_relaxed); }
+    [[nodiscard]] int blockCount() const noexcept { return blocks.load (std::memory_order_acquire); }
+
+private:
+    std::atomic<float> peak{0.0f};
+    std::atomic<int> blocks{0};
+};
+
+double positionOf (const json& state)
+{
+    return state.at ("position").get<double>();
+}
+
+/** Pumps until the playhead is at or after `beat`. */
+void playUntil (CommandDispatcher& dispatcher, double beat)
+{
+    const auto end = Clock::now() + std::chrono::seconds (10);
+    while (positionOf (call (dispatcher, "transport.get")) < beat && Clock::now() < end)
+        pumpMessageLoop (5);
+    REQUIRE (positionOf (call (dispatcher, "transport.get")) >= beat);
+}
+
+/** The transport is stopped at `beat` and stays there (longer than Tracktion's 200 ms hold-off, see ADR-048). */
+void checkStaysAt (CommandDispatcher& dispatcher, double beat)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto state = call (dispatcher, "transport.get");
+        CHECK (state.at ("playing") == false);
+        CHECK (positionOf (state) == Catch::Approx (beat).margin (1.0e-6));
+        pumpFor (0.35);
+    }
+}
+} // namespace
+
+TEST_CASE ("T-189 AC1 Play, Pause, Play, Stop from beat 8: Pause keeps the playhead, Stop returns to the second Play, "
+           "a further Stop goes to 0",
+           "[commands][transport][realtime]")
+{
+    RealtimeTestEngine testEngine;
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    CommandDispatcher dispatcher (testEngine.engineHost().engine());
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    pumpFor (0.2);
+    const auto before = projectJson (dispatcher);
+    const auto history = call (dispatcher, "edit.getHistory");
+
+    call (dispatcher, "transport.setPosition", {{"position", 8.0}});
+    REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+    playUntil (dispatcher, 8.5);
+    const auto paused = call (dispatcher, "transport.pause");
+    CHECK (paused.at ("playing") == false);
+    const auto pausedAt = positionOf (paused);
+    CHECK (pausedAt >= 8.5);
+    checkStaysAt (dispatcher, pausedAt);
+    CHECK (call (dispatcher, "transport.pause").at ("position") ==
+           paused.at ("position")); // pausing while paused changes nothing
+
+    REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
+    playUntil (dispatcher, pausedAt + 0.5);
+    CHECK (call (dispatcher, "transport.play").at ("playing") == true); // while playing: not a new start
+    const auto stopped = call (dispatcher, "transport.stop");
+    CHECK (stopped.at ("playing") == false);
+    CHECK (positionOf (stopped) == Catch::Approx (pausedAt).margin (1.0e-6));
+    checkStaysAt (dispatcher, pausedAt);
+
+    CHECK (call (dispatcher, "transport.stop").at ("position") == 0.0);
+    checkStaysAt (dispatcher, 0.0);
+
+    // Stop after a pause goes straight to the song start.
+    call (dispatcher, "transport.setPosition", {{"position", 8.0}});
+    call (dispatcher, "transport.play");
+    playUntil (dispatcher, 8.2);
+    call (dispatcher, "transport.pause");
+    CHECK (call (dispatcher, "transport.stop").at ("position") == 0.0);
+
+    // None of this is project state: same project (incl. dirty), same undo history.
+    CHECK (projectJson (dispatcher) == before);
+    CHECK (call (dispatcher, "edit.getHistory") == history);
+}
+
+TEST_CASE ("T-189 AC4 Stop returns to the start of playback with the loop on and after setPosition during playback",
+           "[commands][transport][realtime]")
+{
+    RealtimeTestEngine testEngine;
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    CommandDispatcher dispatcher (testEngine.engineHost().engine());
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    pumpFor (0.2);
+
+    SECTION ("loop on, started inside it: also after the playhead wrapped")
+    {
+        call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 4.0}, {"length", 1.0}});
+        call (dispatcher, "transport.setPosition", {{"position", 4.5}});
+        call (dispatcher, "transport.play");
+        bool wrapped = false;
+        const auto end = Clock::now() + std::chrono::seconds (5);
+        while (!wrapped && Clock::now() < end)
+        {
+            pumpMessageLoop (5);
+            wrapped = positionOf (call (dispatcher, "transport.get")) < 4.4;
+        }
+        REQUIRE (wrapped);
+        CHECK (positionOf (call (dispatcher, "transport.stop")) == Catch::Approx (4.5).margin (1.0e-6));
+        checkStaysAt (dispatcher, 4.5);
+        CHECK (call (dispatcher, "transport.stop").at ("position") == 0.0); // outside the loop, not clamped into it
+        checkStaysAt (dispatcher, 0.0);
+    }
+
+    SECTION ("loop on, started outside it: playback started at the loop start")
+    {
+        call (dispatcher, "transport.setLoop", {{"enabled", true}, {"start", 4.0}, {"length", 4.0}});
+        call (dispatcher, "transport.setPosition", {{"position", 12.0}});
+        call (dispatcher, "transport.play");
+        pumpFor (0.3);
+        CHECK (positionOf (call (dispatcher, "transport.stop")) == Catch::Approx (4.0).margin (1.0e-6));
+        checkStaysAt (dispatcher, 4.0);
+    }
+
+    SECTION ("transport.setPosition during playback does not change the start; Pause stays after the jump")
+    {
+        call (dispatcher, "transport.setPosition", {{"position", 2.0}});
+        call (dispatcher, "transport.play");
+        pumpFor (0.2);
+        call (dispatcher, "transport.setPosition", {{"position", 20.0}});
+        playUntil (dispatcher, 20.2);
+        CHECK (positionOf (call (dispatcher, "transport.stop")) == Catch::Approx (2.0).margin (1.0e-6));
+        checkStaysAt (dispatcher, 2.0);
+
+        call (dispatcher, "transport.play");
+        pumpFor (0.2);
+        call (dispatcher, "transport.setPosition", {{"position", 20.0}});
+        playUntil (dispatcher, 20.2);
+        const auto paused = positionOf (call (dispatcher, "transport.pause"));
+        CHECK (paused >= 20.2);
+        checkStaysAt (dispatcher, paused);
+    }
+
+    SECTION ("a tempo change during playback keeps the start at its beat")
+    {
+        call (dispatcher, "transport.setPosition", {{"position", 8.0}});
+        call (dispatcher, "transport.play");
+        pumpFor (0.2);
+        call (dispatcher, "transport.setTempo", {{"tempoBpm", 90.0}});
+        CHECK (positionOf (call (dispatcher, "transport.stop")) == Catch::Approx (8.0).margin (1.0e-6));
+    }
+}
+
+TEST_CASE ("T-189 Stop is silent: nothing sounds from the position the playhead returns to",
+           "[commands][transport][realtime]")
+{
+    RealtimeTestEngine testEngine;
+    REQUIRE (testEngine.engineHost().audioDeviceError().empty());
+    const vibe::test::TempDir dir;
+    CommandDispatcher dispatcher (testEngine.engineHost().engine());
+    call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
+    const auto file = dir.file ("sine.wav");
+    REQUIRE (vibe::test::writeSineWav (file, 4.0)); // beats 0 to 8
+    const auto track = call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id");
+    call (dispatcher, "clip.importAudio",
+          {{"trackId", track}, {"filePath", file.getFullPathName().toStdString()}, {"start", 0.0}});
+    pumpFor (0.3);
+
+    auto* device = vibe::audio::asNullRealtimeDevice (
+        testEngine.engineHost().engine().getDeviceManager().deviceManager.getCurrentAudioDevice());
+    REQUIRE (device != nullptr);
+    PeakTap tap;
+    struct ScopedTap
+    {
+        vibe::audio::NullRealtimeAudioIODevice& device;
+        ~ScopedTap() { device.setOutputTap (nullptr); }
+    } const detach{*device};
+    device->setOutputTap (&tap);
+
+    for (int i = 0; i < 8; ++i)
+    {
+        INFO ("iteration " << i);
+        // Start in the clip, stop after its end: the output is silent before Stop, the start position is not.
+        call (dispatcher, "transport.setPosition", {{"position", 7.0}});
+        tap.reset();
+        call (dispatcher, "transport.play");
+        playUntil (dispatcher, 8.3);
+        CHECK (tap.level() > 0.1f);
+        tap.reset();
+        pumpFor (0.03 + 0.0013 * i); // varying phases of the audio block
+        CHECK (tap.level() < 1.0e-4f);
+        const auto blocks = tap.blockCount();
+        CHECK (positionOf (call (dispatcher, "transport.stop")) == Catch::Approx (7.0).margin (1.0e-6));
+        pumpFor (0.1);
+        CHECK (call (dispatcher, "transport.stop").at ("position") == 0.0);
+        pumpFor (0.1);
+        CHECK (tap.blockCount() > blocks + 10);
+        CHECK (tap.level() < 1.0e-4f);
+    }
 }

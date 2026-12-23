@@ -68,7 +68,7 @@ class TransportTests(unittest.TestCase):
         print(f"T-016 AC1 RPC measurement: wall {elapsed:.4f} s, position advanced {advanced:.4f} s")
         self.assertAlmostEqual(advanced, elapsed, delta=TOLERANCE * elapsed)
 
-    def test_ac1_position_advances_while_playing_and_not_after_stop(self) -> None:
+    def test_ac1_position_advances_while_playing_and_not_after_pause(self) -> None:
         self.result("transport.setTempo", {"tempoBpm": 120})
         state = self.result("transport.play")
         self.assertTrue(state["playing"])
@@ -83,7 +83,7 @@ class TransportTests(unittest.TestCase):
         # 120 BPM = 2 beats per second.
         self.assertAlmostEqual(end[0]["position"], 2 * end[0]["positionSeconds"], delta=1e-6)
 
-        stopped = self.result("transport.stop")
+        stopped = self.result("transport.pause")
         self.assertFalse(stopped["playing"])
         self.assertGreaterEqual(stopped["position"], end[0]["position"])
         time.sleep(0.5)
@@ -134,10 +134,11 @@ class TransportTests(unittest.TestCase):
         observer = registered(self.engine.connect())
         self.addCleanup(observer.close)
         self.result("transport.play")
+        self.result("transport.pause")
         self.result("transport.stop")
         # mixer.meters notifications (T-050) may arrive while playing; only project.changed matters here.
-        causes = [self.next_project_changed(observer)["params"]["cause"] for _ in range(2)]
-        self.assertEqual(causes, ["transport.play", "transport.stop"])
+        causes = [self.next_project_changed(observer)["params"]["cause"] for _ in range(3)]
+        self.assertEqual(causes, ["transport.play", "transport.pause", "transport.stop"])
         self.assertEqual(self.result("edit.undo"), {"applied": False})
 
     def test_set_metronome_broadcasts_project_changed_and_is_not_undoable(self) -> None:

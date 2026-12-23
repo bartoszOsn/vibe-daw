@@ -186,6 +186,8 @@ test.describe("with the test devices", () => {
 
     await page.keyboard.press("F9"); // while recording: finishes the take
     await expect(record).toHaveAttribute("aria-pressed", "false");
+    // T-189: Record ends the take like Pause, so the playhead stays at its end.
+    expect((await agent.call("transport.get", {})).position).toBeGreaterThan(0.25);
     const lane = page.getByTestId(`lane-${track.id}`);
     await expect(lane.getByTestId("recording-clip")).toHaveCount(0);
     await expect(lane.locator("[data-clip-kind='midi']")).toHaveCount(1);

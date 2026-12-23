@@ -142,10 +142,7 @@ test("T-095 AC2 Space on a focused track context menu item activates it and does
   await expect.poll(() => trackNames(agent)).toEqual(["Bass", "MIDI 1"]);
   await page.waitForTimeout(300);
   expect((await agent.call("transport.get", {})).playing).toBe(false);
-  await expect(transportGroup(page).getByRole("button", { name: "Play" })).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  await expect(transportGroup(page).getByRole("button", { name: "Play" })).toBeVisible();
 
   // Outside a menu Space still toggles playback.
   await page.keyboard.press("Space");

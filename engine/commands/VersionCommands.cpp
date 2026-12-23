@@ -131,6 +131,7 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
                               : model::playheadTime (oldEdit);
     const auto beats = oldEdit.tempoSequence.toBeats (position).inBeats();
     const auto metronome = model::metronomeOf (oldEdit);
+    const auto startBeats = old.playback().startBeats(); // T-189: playback goes on, so transport.stop returns there
     const auto stoppedAt = Clock::now();
     if (playing)
         old.playback().stop();
@@ -146,7 +147,7 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
     {
         model::setPlayheadBeats (edit, beats);
         if (playing)
-            project.playback().playFrom (edit.getTransport().getPosition());
+            project.playback().playFrom (edit.getTransport().getPosition(), startBeats);
         return;
     }
 
@@ -158,7 +159,7 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
         edit, edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, beats))),
         elapsedSince (stoppedAt));
     // playFrom: a resume point in the last 0.1 s of the loop must not jump to the loop start.
-    project.playback().playFrom (resumeAt);
+    project.playback().playFrom (resumeAt, startBeats);
     context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::playStarted);
 }
 

@@ -302,6 +302,7 @@ std::optional<RecordStartFailure> Recorder::start()
         if (isTrackArmed (*track))
             if (auto* device = findInputDevice (*track))
                 takes.push_back ({track->itemID, startTime, device->isMidi(), nullptr, {}});
+    project.playback().rememberStart(); // T-189: transport.stop returns to the take start, not the count-in
     active = true;
     startPending = true;
     triggerAsyncUpdate(); // record() behind Tracktion's pending input updates (see the header)

@@ -365,10 +365,7 @@ test("T-034 review Space on a focused File or Edit menu-bar button opens its men
   await page.keyboard.press("Space");
   await expect.poll(async () => (await agent.call("transport.get", {})).playing).toBe(true);
   // Space toggles from the state the UI shows, so wait for it before stopping.
-  await expect(page.getByRole("button", { name: "Play", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await page.keyboard.press("Space");
   await expect.poll(async () => (await agent.call("transport.get", {})).playing).toBe(false);
 });
