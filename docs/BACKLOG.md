@@ -1291,3 +1291,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [x] AC1: The recording tests (T-073|T-074|T-110|T-112) pass 10 times in a row on Windows CI in two separate runs (CI evidence, ADR-017)
   - [x] AC2: Root cause documented in the report
+
+### T-117: ASIO driver support on Windows
+- Status: in_progress
+- Depends: T-070, T-076
+- Attempts: 0/3
+- Milestone: M4
+- Description: PM feedback on the M4 build (2026-12-23): his Focusrite interface offers "ASIO Focusrite" in Ableton, but Vibe DAW's Preferences > Driver lists only "Windows Audio" types, so live guitar/MIDI monitoring has high latency. Steinberg now dual-licenses the ASIO SDK under GPLv3 (press release 2025-10-15), compatible with Vibe DAW's GPLv3. Build the Windows desktop app with `JUCE_ASIO=1`: fetch the official ASIO SDK at configure time from Steinberg (pinned version and SHA-256, not committed, only on Windows), add its include paths, ship its GPLv3 license text in `licenses/` and document it in `docs/THIRD_PARTY.md` (amend ADR-039's `JUCE_ASIO=0`). The "ASIO" device type then appears in `audio.getDevices`, Preferences and MCP with each installed ASIO driver; selecting it, sample rate and buffer size, stored choice and restore work as for other types (ASIO uses one device for input and output). Headless/tests never register system types (unchanged). Linux/macOS builds unaffected.
+- Acceptance:
+  - [ ] AC1: The Windows CI build compiles with `JUCE_ASIO=1` against the pinned SDK, and the desktop app's `--smoke-test` reports "ASIO" among the registered device types (CI evidence, ADR-017)
+  - [ ] AC2: SDK version and SHA-256 are pinned; a hash mismatch fails configure; license text is shipped in the Windows artifact's `licenses/` and listed in `docs/THIRD_PARTY.md`
+  - [ ] AC3: Device-type handling for single-device types (input and output on the same ASIO driver, no separate input list) is covered by a unit test with a fake device type, and Preferences shows only one device selector for such types (Playwright)
+  - [ ] AC4: Linux and macOS builds and all existing tests stay green
