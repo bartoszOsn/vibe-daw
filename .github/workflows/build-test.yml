@@ -28,7 +28,7 @@ env:
 
 jobs:
   build:
-    name: Build
+    name: ${{ inputs.os == 'macos' && 'Build and test' || 'Build' }}
     outputs:
       python-version: ${{ steps.python.outputs.python-version }}
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
@@ -265,6 +265,7 @@ jobs:
       # Everything the test jobs need: executables, plugin bundles, the desktop app and the CTest files, but no object
       # files, static libraries or debug databases. zstd in a pipe, because macOS tar treats a compress program differently.
       - name: Pack the build tree
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           tar -cf - \
@@ -272,6 +273,7 @@ jobs:
             "build/$PRESET" | zstd -T0 -3 -q -o build-tree.tar.zst
           ls -lh build-tree.tar.zst
       - name: Upload the build tree
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v7
         with:
           name: build-tree-${{ inputs.os }}
@@ -279,14 +281,51 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+      # macOS runs its tests here, on the machine that built them: GitHub has few macOS runners and cancels a job that
+      # waits 15 minutes for one, so every further macOS job is another chance to fail.
+      #
+      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
+      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
+      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
+      # app far less timer leeway; turn timer coalescing off for the test run.
+      - name: Disable timer coalescing on the macOS runner (T-103)
+        if: runner.os == 'macOS'
+        run: sudo sysctl -w kern.timer.coalescing_enabled=0
+
+      - name: Test (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ctest --preset "$PRESET" --output-on-failure --parallel 4
+
+      # T-110 / T-112 / T-116 AC1: the recording tests pass 10 times in a row on Windows (late MIDI device-list rebuild,
+      # takes one block early) and macOS (skipped audio blocks under load). Each test is repeated until it fails.
+      - name: Repeat the recording tests 10 times (T-110, T-112, T-116 AC1)
+        if: ${{ !cancelled() && inputs.repeat && runner.os == 'macOS' }}
+        shell: bash
+        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
+
+      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
+      # test binary or a vibe-engine started by the RPC tests.
+      - name: Print macOS crash reports (on failure)
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
+            echo "::group::$report"
+            head -c 40000 "$report"
+            echo
+            echo "::endgroup::"
+          done
+
   test:
-    name: Test ${{ matrix.shard }}/${{ inputs.os == 'macos' && 1 || 2 }}
+    name: Test ${{ matrix.shard }}/2
     needs: build
+    if: inputs.os != 'macos' # macOS: in the build job
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs everything on one machine: GitHub has few macOS runners and cancels a job that waits 15 minutes.
-        shard: ${{ fromJSON(inputs.os == 'macos' && '[1]' || '[1, 2]') }}
+        shard: [1, 2]
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
     timeout-minutes: 30
     steps:
@@ -325,46 +364,17 @@ jobs:
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
           fail-on-cache-miss: true
 
-      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
-      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
-      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
-      # app far less timer leeway; turn timer coalescing off for the test run.
-      - name: Disable timer coalescing on the macOS runner (T-103)
-        if: runner.os == 'macOS'
-        run: sudo sysctl -w kern.timer.coalescing_enabled=0
-
       # Each shard runs every second test (ctest -I start,,stride); together they run the whole suite. Tests run in
       # parallel (T-018): each test process keeps its temp and settings files in its own folder
       # (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
       - name: Test
         shell: bash
-        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -I ${{ matrix.shard }},,${{ inputs.os == 'macos' && 1 || 2 }}
-
-      # T-110 / T-112 / T-116 AC1: the recording tests pass 10 times in a row on Windows (late MIDI device-list rebuild,
-      # takes one block early) and macOS (skipped audio blocks under load). Each test is repeated until it fails.
-      - name: Repeat the recording tests 10 times (T-110, T-112, T-116 AC1)
-        if: ${{ !cancelled() && inputs.repeat && runner.os == 'macOS' }}
-        shell: bash
-        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
-
-      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
-      # test binary or a vibe-engine started by the RPC tests.
-      - name: Print macOS crash reports (on failure)
-        if: failure() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
-            echo "::group::$report"
-            head -c 40000 "$report"
-            echo
-            echo "::endgroup::"
-          done
+        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -I ${{ matrix.shard }},,2
 
   repeat:
     name: Repeat timing-sensitive tests
     needs: build
-    if: inputs.repeat && inputs.os == 'windows' # macOS: in the test job
+    if: inputs.repeat && inputs.os == 'windows' # macOS: in the build job
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
     timeout-minutes: 30
     steps:
@@ -397,14 +407,6 @@ jobs:
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
           fail-on-cache-miss: true
 
-      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
-      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
-      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
-      # app far less timer leeway; turn timer coalescing off for the test run.
-      - name: Disable timer coalescing on the macOS runner (T-103)
-        if: runner.os == 'macOS'
-        run: sudo sysctl -w kern.timer.coalescing_enabled=0
-
       # T-109 AC1: the spectrogram timing test (2 s bound) must pass 10 times in a row on MSVC Debug.
       - name: Spectrogram timing repeat (T-109 AC1)
         if: runner.os == 'Windows'
@@ -417,20 +419,6 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
-
-      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
-      # test binary or a vibe-engine started by the RPC tests.
-      - name: Print macOS crash reports (on failure)
-        if: failure() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
-            echo "::group::$report"
-            head -c 40000 "$report"
-            echo
-            echo "::endgroup::"
-          done
 
   desktop-app:
     name: Desktop app
