@@ -72,6 +72,17 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
         return limits;
     }
 
+    /** T-106: headless engines (tests, `--headless`; no system audio device) start no real-time threads. Tracktion's
+        graph worker threads (one per further CPU, SCHED_RR 99 on Linux) and a real-time audio thread spin-wait on
+        state the message thread writes (seqlocks, spin locks such as CRASH_TRACER's); a message thread preempted
+        by one of them in such a section cannot run again on that CPU until the kernel throttles real-time threads
+        (~950 ms on Linux), which froze A/B toggles and playback on loaded machines. With one CPU the audio thread
+        (the null device's, normal priority) processes the whole graph itself; offline renders do too. */
+    int getNumberOfCPUsToUseForAudio() override
+    {
+        return systemAudioDevices ? tracktion::EngineBehaviour::getNumberOfCPUsToUseForAudio() : 1;
+    }
+
     /** The master output meter of this engine (T-050); see masterOutputMeter(). */
     const std::shared_ptr<audio::LevelMeter> masterMeter = std::make_shared<audio::LevelMeter>();
     /** The audio device selection of this engine (T-070), owned by the EngineHost; see audioDeviceSettings(). */

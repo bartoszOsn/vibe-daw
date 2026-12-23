@@ -73,7 +73,7 @@ struct RealtimeDeviceOptions
 /**
     An output-only audio device without hardware (T-090).
 
-    open() starts its own high-priority thread (a real-time thread where the OS allows it) that produces
+    open() starts its own thread (highest normal priority, never real-time scheduling: T-098, T-106) that produces
     one block of `bufferSize` samples per buffer period, paced by std::chrono::steady_clock, and calls the
     attached juce::AudioIODeviceCallback with it. The output is discarded. So transport, meters and
     recording advance at real-time rate on machines without an audio device (CI, tests, `--headless`).
@@ -149,9 +149,9 @@ public:
     [[nodiscard]] std::uint64_t getOverrunCount() const noexcept;
     /** Times the pacing fell too far behind and restarted its timeline, since the last open(). Thread-safe. */
     [[nodiscard]] std::uint64_t getResyncCount() const noexcept;
-    /** True if the audio thread got real-time scheduling (not possible in some containers). Always false on
-        Windows, where the thread runs at the highest normal priority so that the process priority class is not
-        raised to REALTIME (T-098). */
+    /** True if the audio thread got real-time scheduling. Always false: the thread runs at the highest normal
+        priority, so that the process priority class is not raised to REALTIME on Windows (T-098) and the thread
+        cannot starve the message thread on Tracktion's CRASH_TRACER spin lock on Linux/macOS (T-106). */
     [[nodiscard]] bool hasRealtimePriority() const noexcept;
 
 private:

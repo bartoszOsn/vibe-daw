@@ -3,6 +3,7 @@
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "vibe/audio/NullAudioDevice.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Transport.h"
 
@@ -19,6 +20,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if JUCE_LINUX
+#include <sys/resource.h>
+#endif
 
 using nlohmann::json;
 using vibe::commands::CommandDispatcher;
@@ -82,6 +87,163 @@ std::pair<json, Clock::time_point> timedTransport (CommandDispatcher& dispatcher
     const auto finished = Clock::now();
     return {std::move (transport), started + (finished - started) / 2};
 }
+
+/** T-106: logs the phases of every version switch of a dispatcher (CommandContext::versionSwitchPhaseHookForTests):
+    when each happened, the message thread's CPU time and context switches (Linux: voluntary = it waited, involuntary
+    = it was preempted), the null device's blocks, overruns and resyncs (the audio thread fell > 50 ms behind and
+    dropped that time), and the open project's play head. print() writes one line per phase, so a slow or
+    discontinuous toggle shows where the time went. */
+class SwitchPhaseLog
+{
+public:
+    using Phase = vibe::commands::CommandContext::VersionSwitchPhase;
+
+    SwitchPhaseLog (CommandDispatcher& dispatcherToWatch, vibe::test::TestEngine& testEngineToUse)
+        : dispatcher (dispatcherToWatch)
+        , testEngine (testEngineToUse)
+    {
+        dispatcher.context().versionSwitchPhaseHookForTests = [this] (Phase phase) { record (phase); };
+    }
+
+    ~SwitchPhaseLog() { dispatcher.context().versionSwitchPhaseHookForTests = nullptr; }
+
+    SwitchPhaseLog (const SwitchPhaseLog&) = delete;
+    SwitchPhaseLog& operator= (const SwitchPhaseLog&) = delete;
+
+    void clear() { entries.clear(); }
+
+    /** When `phase` of the last switch happened, if it did. */
+    [[nodiscard]] std::optional<Clock::time_point> timeOf (Phase phase) const
+    {
+        for (const auto& entry : entries)
+            if (entry.phase == phase)
+                return entry.at;
+        return std::nullopt;
+    }
+
+    /** Play head position (seconds) of the open project at `phase`, if logged. */
+    [[nodiscard]] std::optional<double> positionAt (Phase phase) const
+    {
+        for (const auto& entry : entries)
+            if (entry.phase == phase)
+                return entry.playheadSeconds;
+        return std::nullopt;
+    }
+
+    /** Like print(), plus when the new version's play head effectively started: a reading `afterSeconds` at
+        `afterAt` (normal speed, no wrap in between) means it started at the resume point
+        `afterAt - (afterSeconds - resumeAt)`; "start latency" is that minus playStarted (the end of playFrom). */
+    void print (const std::string& label, double afterSeconds, Clock::time_point afterAt) const
+    {
+        print (label);
+        const auto played = timeOf (Phase::playStarted);
+        if (!played)
+            return;
+        const auto resumeAt = entries.back().transportSeconds;
+        const auto sincePlay = std::chrono::duration<double> (afterAt - *played).count();
+        std::cout << "T-106 resume (" << label << "): resume point " << resumeAt << " s, start latency "
+                  << (sincePlay - (afterSeconds - resumeAt)) * 1000.0 << " ms" << std::endl;
+    }
+
+    void print (const std::string& label) const
+    {
+        if (entries.empty())
+            return;
+        const auto& first = entries.front();
+        std::cout << "T-106 phases (" << label << "):";
+        for (const auto& entry : entries)
+            std::cout << " | " << nameOf (entry.phase) << " +"
+                      << std::chrono::duration<double, std::milli> (entry.at - first.at).count() << " ms cpu +"
+                      << (entry.cpuSeconds - first.cpuSeconds) * 1000.0 << " ms vcsw +"
+                      << (entry.voluntarySwitches - first.voluntarySwitches) << " ivcsw +"
+                      << (entry.involuntarySwitches - first.involuntarySwitches) << " blocks +"
+                      << (entry.blocks - first.blocks) << " overruns +" << (entry.overruns - first.overruns)
+                      << " resyncs +" << (entry.resyncs - first.resyncs) << " playhead " << entry.playheadSeconds
+                      << " s";
+        std::cout << std::endl;
+    }
+
+    /** The null device's resync count now (0 without one). */
+    [[nodiscard]] std::uint64_t resyncs() const
+    {
+        const auto* device = nullDevice();
+        return device != nullptr ? device->getResyncCount() : 0;
+    }
+
+private:
+    struct Entry
+    {
+        Phase phase;
+        Clock::time_point at;
+        double cpuSeconds = 0.0;
+        long voluntarySwitches = 0;
+        long involuntarySwitches = 0;
+        std::uint64_t blocks = 0, overruns = 0, resyncs = 0;
+        double playheadSeconds = 0.0;
+        double transportSeconds = 0.0; // the stored position: at playStarted the resume point playFrom was given
+    };
+
+    static const char* nameOf (Phase phase)
+    {
+        switch (phase)
+        {
+        case Phase::requested:
+            return "requested";
+        case Phase::loaded:
+            return "loaded";
+        case Phase::changesKept:
+            return "changesKept";
+        case Phase::oldStopped:
+            return "oldStopped";
+        case Phase::replaced:
+            return "replaced";
+        case Phase::contextAllocated:
+            return "contextAllocated";
+        case Phase::playStarted:
+            return "playStarted";
+        }
+        return "?";
+    }
+
+    [[nodiscard]] vibe::audio::NullRealtimeAudioIODevice* nullDevice() const
+    {
+        return vibe::audio::asNullRealtimeDevice (
+            testEngine.engine().getDeviceManager().deviceManager.getCurrentAudioDevice());
+    }
+
+    void record (Phase phase)
+    {
+        Entry entry{phase, Clock::now()};
+#if JUCE_LINUX
+        rusage usage{};
+        if (getrusage (RUSAGE_THREAD, &usage) == 0)
+        {
+            entry.cpuSeconds = static_cast<double> (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) +
+                               static_cast<double> (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) * 1.0e-6;
+            entry.voluntarySwitches = usage.ru_nvcsw;
+            entry.involuntarySwitches = usage.ru_nivcsw;
+        }
+#endif
+        if (const auto* device = nullDevice())
+        {
+            entry.blocks = device->getCallbackCount();
+            entry.overruns = device->getOverrunCount();
+            entry.resyncs = device->getResyncCount();
+        }
+        if (auto* project = dispatcher.context().project())
+        {
+            entry.playheadSeconds = vibe::model::playheadTime (project->edit()).inSeconds();
+            entry.transportSeconds = project->edit().getTransport().getPosition().inSeconds();
+        }
+        if (phase == Phase::requested)
+            entries.clear();
+        entries.push_back (entry);
+    }
+
+    CommandDispatcher& dispatcher;
+    vibe::test::TestEngine& testEngine;
+    std::vector<Entry> entries;
+};
 
 std::string firstTrackId (CommandDispatcher& dispatcher)
 {
@@ -158,6 +320,7 @@ TEST_CASE ("T-080 AC1 toggling during headless playback swaps project.get to the
     vibe::test::TempDir dir;
     {
         CommandDispatcher dispatcher (testEngine.engine());
+        SwitchPhaseLog phases (dispatcher, testEngine);
         projectWithTwoVersions (dispatcher, dir);
         const auto v2State = state (dispatcher);
         call (dispatcher, "version.switch", {{"id", "v1"}});
@@ -192,6 +355,8 @@ TEST_CASE ("T-080 AC1 toggling during headless playback swaps project.get to the
                       << " ms, position before " << before.at ("positionSeconds").get<double>() << " s, "
                       << elapsed * 1000.0 << " ms later " << after.at ("positionSeconds").get<double>()
                       << " s, discontinuity " << discontinuity * 1000.0 << " ms" << std::endl;
+            phases.print (std::string ("T-080 AC1 toggle to ") + slot, after.at ("positionSeconds").get<double>(),
+                          afterAt);
             CHECK (std::abs (discontinuity) <= 0.05);
 
             const auto& transport = toggled.at ("transport");
@@ -244,6 +409,7 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
     vibe::test::TempDir dir;
     {
         CommandDispatcher dispatcher (testEngine.engine());
+        SwitchPhaseLog phases (dispatcher, testEngine);
         sixteenTrackProject (dispatcher, dir);
         // The project is on v2 (B is active), so the first toggle goes to A.
         REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
@@ -256,6 +422,7 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
             const auto started = Clock::now();
             const auto toggled = call (dispatcher, "version.toggleAB");
             millis.push_back (secondsSince (started) * 1000.0);
+            phases.print ("T-080 AC2 toggle " + std::to_string (i + 1) + ", " + std::to_string (millis.back()) + " ms");
             CHECK (toggled.at ("transport").at ("playing") == true);
             CHECK (toggled.at ("project").at ("tempoBpm") == (i % 2 == 0 ? 120.0 : 124.0));
             CHECK (toggled.at ("project").at ("tracks").size() == 16);
@@ -628,9 +795,10 @@ double discontinuityOf (double actual, double expected, LoopSeconds loop)
 /** Toggles A/B three times during playback with every version load slowed down by `delay` and checks that the
     play head of the other version is where uninterrupted playback would be (within the T-080 AC1 bound, 50 ms).
     `loop` is the project's loop in seconds, if on. */
-void checkTogglesKeepThePlayheadRunning (CommandDispatcher& dispatcher, std::chrono::milliseconds delay,
-                                         LoopSeconds loop)
+void checkTogglesKeepThePlayheadRunning (CommandDispatcher& dispatcher, vibe::test::TestEngine& testEngine,
+                                         std::chrono::milliseconds delay, LoopSeconds loop)
 {
+    SwitchPhaseLog phases (dispatcher, testEngine);
     REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
     pumpFor (0.4);
     for (int i = 0; i < 3; ++i)
@@ -653,6 +821,7 @@ void checkTogglesKeepThePlayheadRunning (CommandDispatcher& dispatcher, std::chr
                   << before.at ("positionSeconds").get<double>() << " s, " << elapsed * 1000.0 << " ms later "
                   << after.at ("positionSeconds").get<double>() << " s (expected " << expected << " s), discontinuity "
                   << discontinuity * 1000.0 << " ms" << std::endl;
+        phases.print ("T-104 AC1", after.at ("positionSeconds").get<double>(), afterAt);
         CHECK (std::abs (discontinuity) <= 0.05);
         pumpFor (0.2);
     }
@@ -676,7 +845,7 @@ TEST_CASE ("T-104 AC1 with a version load slowed down to 250 ms a toggle during 
         projectWithTwoVersions (dispatcher, dir); // 120 BPM, on v2
         REQUIRE (call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}}).at ("ab").at ("active") == "b");
         slowVersionLoads (dispatcher, testEngine, how, delay);
-        checkTogglesKeepThePlayheadRunning (dispatcher, delay, std::nullopt);
+        checkTogglesKeepThePlayheadRunning (dispatcher, testEngine, delay, std::nullopt);
     }
 }
 
@@ -705,7 +874,7 @@ TEST_CASE ("T-104 AC1 with a slowed version load the continued position wraps at
         call (dispatcher, "transport.setPosition", {{"position", 1.0}});
 
         slowVersionLoads (dispatcher, testEngine, how, delay);
-        checkTogglesKeepThePlayheadRunning (dispatcher, delay, std::pair{0.5, 1.0});
+        checkTogglesKeepThePlayheadRunning (dispatcher, testEngine, delay, std::pair{0.5, 1.0});
     }
 }
 
@@ -733,7 +902,7 @@ TEST_CASE ("T-104 with the metronome on and a count-in set, slowed toggles in a 
 
         slowVersionLoads (dispatcher, testEngine, SlowLoad::audioStalls, delay);
         // A count-in would start playback 2 bars before the resume point, far outside the 50 ms bound.
-        checkTogglesKeepThePlayheadRunning (dispatcher, delay, std::pair{0.5, 1.0});
+        checkTogglesKeepThePlayheadRunning (dispatcher, testEngine, delay, std::pair{0.5, 1.0});
 
         CHECK (call (dispatcher, "transport.get").at ("metronome") == metronome);
         auto& edit = dispatcher.context().requireProject().edit();
@@ -868,6 +1037,7 @@ TEST_CASE ("T-104 review 1: a toggle that resumes 50 to 100 ms before the loop e
     vibe::test::TempDir dir;
     {
         CommandDispatcher dispatcher (testEngine.engine());
+        SwitchPhaseLog phases (dispatcher, testEngine);
         // Both versions loop beats 1 to 3 (0.5 s to 1.5 s at 120 BPM).
         call (dispatcher, "project.new", {{"tempoBpm", 120.0}});
         call (dispatcher, "track.create", {{"kind", "midi"}, {"name", "Lead"}});
@@ -917,6 +1087,7 @@ TEST_CASE ("T-104 review 1: a toggle that resumes 50 to 100 ms before the loop e
             std::cout << "T-104 review 1 measurement: resumed between " << resumedEarliest << " s and " << resumedLatest
                       << " s, later " << after.at ("positionSeconds").get<double>() << " s (expected " << expected
                       << " s), discontinuity " << discontinuity * 1000.0 << " ms" << std::endl;
+            phases.print ("T-104 review 1", after.at ("positionSeconds").get<double>(), afterAt);
             CHECK (std::abs (discontinuity) <= 0.05);
             pumpFor (0.2);
         }
@@ -950,6 +1121,7 @@ TEST_CASE ("T-104 review 3: slowed toggles between versions with different tempo
     vibe::test::TempDir dir;
     {
         CommandDispatcher dispatcher (testEngine.engine());
+        SwitchPhaseLog phases (dispatcher, testEngine);
         const auto loopBeats = [] (const VersionPlayback& version)
         {
             return version.loop ? json{{"enabled", true},
@@ -1004,6 +1176,8 @@ TEST_CASE ("T-104 review 3: slowed toggles between versions with different tempo
                       << " s, left at " << leftAt << " s, later " << after.at ("positionSeconds").get<double>()
                       << " s (expected " << expected << " s), discontinuity " << discontinuity * 1000.0 << " ms"
                       << std::endl;
+            phases.print (std::string ("T-104 review 3, ") + testCase.name, after.at ("positionSeconds").get<double>(),
+                          afterAt);
             CHECK (std::abs (discontinuity) <= 0.05);
             pumpFor (0.2);
         }

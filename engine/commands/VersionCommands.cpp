@@ -134,8 +134,10 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
     const auto stoppedAt = Clock::now();
     if (playing)
         old.playback().stop();
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::oldStopped);
 
     context.setProject (std::move (next));
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::replaced);
 
     auto& project = context.requireProject();
     auto& edit = project.edit();
@@ -151,11 +153,13 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
     // Allocate the playback context first (the slow part of starting playback), then add all the time since the
     // old project stopped.
     edit.getTransport().ensureContextAllocated();
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::contextAllocated);
     const auto resumeAt = model::continuedPlayheadTime (
         edit, edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, beats))),
         elapsedSince (stoppedAt));
     // playFrom: a resume point in the last 0.1 s of the loop must not jump to the loop start.
     project.playback().playFrom (resumeAt);
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::playStarted);
 }
 
 /**
@@ -171,12 +175,14 @@ std::optional<schema::ProjectVersion> switchTo (CommandContext& context, model::
     // The old version keeps playing while the new one loads; replaceKeepingTransport resumes the new one where
     // playback would be had it never stopped (T-104).
     const auto anchor = anchorPlayhead (context, project);
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::requested);
     auto loaded = versioning::loadVersion (context.engine(), project, id);
     if (const auto* problem = std::get_if<versioning::VersionFailure> (&loaded))
         fail (*problem);
     auto switched = std::move (std::get<std::unique_ptr<model::Project>> (loaded));
     if (context.versionLoadedHookForTests)
         context.versionLoadedHookForTests();
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::loaded);
 
     std::optional<schema::ProjectVersion> autoVersion;
     if (project.savePoint().hasUnversionedChanges() || context.gestures().size() > 0)
@@ -189,6 +195,7 @@ std::optional<schema::ProjectVersion> switchTo (CommandContext& context, model::
         if (switched->versionLinks().projectFile != id)
             switched->savePoint().markUnsaved();
     }
+    context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::changesKept);
 
     auto ab = newPair ? std::move (newPair) : project.versionLinks().ab;
     if (ab)

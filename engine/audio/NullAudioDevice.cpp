@@ -177,21 +177,19 @@ juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& inputChann
 
     audioThread = std::make_unique<AudioThread> (*this);
 
-#if JUCE_WINDOWS
     // T-098: on Windows, Thread::startRealtimeThread also calls Process::setPriority (RealtimePriority), which moves
     // the whole process into REALTIME_PRIORITY_CLASS for good. Every test process (and `--headless`) would then
-    // starve the low-priority threads of other processes. The output is discarded, so the highest normal thread
-    // priority (THREAD_PRIORITY_HIGHEST, process class unchanged) is enough. System devices are not affected.
+    // starve the low-priority threads of other processes.
+    // T-106: on Linux (and macOS) a real-time thread starves the message thread through Tracktion's CRASH_TRACER: it
+    // guards one global array with a juce::SpinLock that both threads take (the audio thread in every
+    // DeviceManager callback). A message thread preempted by the audio thread while holding it cannot run again on
+    // that CPU, because the spinning real-time thread's sched_yield() does not yield to normal threads, until the
+    // kernel throttles real-time threads (~950 ms on Linux). On a loaded machine that froze version loads, A/B
+    // toggles and the play head for ~1 s.
+    // The output is discarded, so the highest normal thread priority is enough everywhere; the spinning audio thread
+    // then yields the CPU to the lock holder. System devices are not affected.
     realtimePriority = false;
-#else
-    const auto realtimeOptions =
-        juce::Thread::RealtimeOptions{}.withPriority (8).withApproximateAudioProcessingTime (bufferSize, sampleRate);
-
-    // Real-time scheduling needs privileges that containers often lack; fall back to the highest normal
-    // priority (pacing is by absolute deadlines, so only jitter grows).
-    realtimePriority = audioThread->startRealtimeThread (realtimeOptions);
-#endif
-    if (!realtimePriority && !audioThread->startThread (juce::Thread::Priority::highest))
+    if (!audioThread->startThread (juce::Thread::Priority::highest))
     {
         audioThread.reset();
         lastError = "Cannot start the null audio device thread";

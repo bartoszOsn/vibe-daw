@@ -95,6 +95,29 @@ public:
         was loaded and before the open project is replaced, so tests can make a version load slow. */
     std::function<void()> versionLoadedHookForTests;
 
+    /** T-106: the phases of a version switch (version.switch / version.setAB / version.toggleAB), in this order. */
+    enum class VersionSwitchPhase
+    {
+        requested,        ///< the command started; the play head was anchored
+        loaded,           ///< the target version is loaded (after versionLoadedHookForTests)
+        changesKept,      ///< unversioned changes were saved as an automatic version (if any)
+        oldStopped,       ///< the resume position is computed and the old Edit is stopped
+        replaced,         ///< the old project is destroyed and the new one is open
+        contextAllocated, ///< the new Edit's playback context and graph exist (only when resuming playback)
+        playStarted,      ///< PlaybackController::playFrom returned (only when resuming playback)
+    };
+
+    /** T-106, tests and diagnostics only: called at each VersionSwitchPhase (message thread), so tests can log when
+        each phase of a slow switch happened. */
+    std::function<void (VersionSwitchPhase)> versionSwitchPhaseHookForTests;
+
+    /** Calls versionSwitchPhaseHookForTests, if set. */
+    void noteVersionSwitchPhase (VersionSwitchPhase phase) const
+    {
+        if (versionSwitchPhaseHookForTests)
+            versionSwitchPhaseHookForTests (phase);
+    }
+
 private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
