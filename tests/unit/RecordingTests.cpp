@@ -36,6 +36,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -271,6 +272,18 @@ struct RecordingRig
         return *device;
     }
 
+    /** T-112: the device's and Tracktion's view of the audio thread, for failure messages. */
+    std::string deviceReport()
+    {
+        auto& devices = host.engine().getDeviceManager();
+        std::ostringstream text;
+        text << "device: " << device().getCallbackCount() << " callbacks, " << device().getOverrunCount()
+             << " overruns, " << device().getResyncCount() << " resyncs; JUCE load "
+             << devices.deviceManager.getCpuUsage() << ", xruns " << devices.deviceManager.getXRunCount()
+             << "; Tracktion CPU usage " << devices.getCpuUsage();
+        return text.str();
+    }
+
     juce::ScopedJuceInitialiser_GUI juceInit;
     vibe::test::TempDir settings;
     vibe::test::TempDir files;
@@ -360,6 +373,95 @@ std::int64_t findSourceStart (const juce::AudioBuffer<float>& recorded, const ju
     return best - windowStart;
 }
 
+/** T-112: a description of what a take holds, for failure messages (computed only when a check fails): length, peak
+    and RMS per channel, the correlation with each source channel from its best start (which input it holds), and
+    where its content jumps against the source (segments of 0.1 s whose source offset differs from the segment
+    before: dropped or repeated input, silence). */
+std::string describeTake (const juce::AudioBuffer<float>& take, const juce::AudioBuffer<float>& source)
+{
+    std::ostringstream text;
+    const auto count = take.getNumSamples();
+    text << "take: " << take.getNumChannels() << " ch, " << count << " samples (" << count / sampleRate << " s)";
+    for (int ch = 0; ch < take.getNumChannels(); ++ch)
+    {
+        const auto peak = take.getMagnitude (ch, 0, count);
+        const auto rms = take.getRMSLevel (ch, 0, count);
+        text << "; ch" << ch << " peak " << juce::Decibels::gainToDecibels (peak, -200.0f) << " dBFS rms "
+             << juce::Decibels::gainToDecibels (rms, -200.0f) << " dBFS";
+    }
+    constexpr int window = 256;
+    constexpr int segment = 4800;
+    if (count <= 3000 + window)
+        return text.str();
+
+    for (int ch = 0; ch < source.getNumChannels(); ++ch)
+    {
+        const auto start = findSourceStart (take, source, ch, 3000, window);
+        text << "; vs source ch" << ch << ": start " << start << " corr "
+             << align (take, source, ch, start, 2).correlation;
+    }
+
+    // Source offset of each segment of channel 0 (vs source channel 0); a full search only where the previous
+    // offset no longer fits, at most maxSearches times.
+    const auto length = source.getNumSamples();
+    const auto* rec = take.getReadPointer (0);
+    const auto* src = source.getReadPointer (0);
+    const auto fits = [&] (int from, std::int64_t offset)
+    {
+        double dot = 0.0, recEnergy = 0.0, srcEnergy = 0.0;
+        for (int k = from; k < from + window; ++k)
+        {
+            auto index = (k + offset) % length;
+            if (index < 0)
+                index += length;
+            dot += static_cast<double> (rec[k]) * src[index];
+            recEnergy += static_cast<double> (rec[k]) * rec[k];
+            srcEnergy += static_cast<double> (src[index]) * src[index];
+        }
+        return recEnergy > 0.0 && srcEnergy > 0.0 && dot / std::sqrt (recEnergy * srcEnergy) > 0.9;
+    };
+    constexpr int maxSearches = 12;
+    int searches = 0;
+    std::optional<std::int64_t> offset;
+    text << "; segments (0.1 s) where the source offset changes:";
+    bool any = false;
+    for (int from = 0; from + window <= count && searches < maxSearches; from += segment)
+    {
+        if (take.getMagnitude (0, from, window) < 1.0e-6f)
+        {
+            if (offset.has_value() || from == 0)
+                text << " [" << from << ": silence]";
+            offset.reset();
+            any = true;
+            continue;
+        }
+        if (offset.has_value() && fits (from, *offset))
+            continue;
+        ++searches;
+        const auto found = findSourceStart (take, source, 0, from, window);
+        text << " [" << from << ": offset " << found;
+        if (offset.has_value())
+            text << " (" << (found - *offset >= 0 ? "+" : "") << found - *offset << ")";
+        text << (fits (from, found) ? "" : " no match") << "]";
+        offset = found;
+        any = true;
+    }
+    if (!any)
+        text << " none";
+    return text.str();
+}
+
+/** T-112: checks that `take` (channel 0) is one contiguous stretch of `source` channel `sourceChannel` (correlation
+    >= 0.99 from its best start, lags within +-2 samples) and describes the take and the device if not. */
+void checkContiguousTake (const juce::AudioBuffer<float>& take, const juce::AudioBuffer<float>& source,
+                          int sourceChannel, const std::string& deviceReport)
+{
+    const auto match = align (take, source, sourceChannel, findSourceStart (take, source, sourceChannel), 2);
+    const auto details = match.correlation < 0.99 ? describeTake (take, source) + "\n" + deviceReport : std::string();
+    INFO ("lag " << match.lag << " corr " << match.correlation << "\n" << details);
+    CHECK (match.correlation >= 0.99);
+}
+
 /** Device stream sample at which the output of the marker's timeline time was written: the impulse in the capture. */
 std::int64_t markerStreamSample (const OutputCapture& capture)
 {
@@ -404,7 +506,9 @@ void checkRecordingAlignment (RecordingRig& rig, const std::function<void()>& be
     const auto marker = markerStreamSample (capture);
     const auto expectedStart = marker + std::llround ((clipStart - markerBeat) * secondsPerBeat * sampleRate);
     const auto result = align (recorded, rig.source, 0, expectedStart);
-    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation);
+    const auto details =
+        result.correlation < 0.99 ? describeTake (recorded, rig.source) + "\n" + rig.deviceReport() : std::string();
+    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation << "\n" << details);
     CHECK (result.correlation >= 0.99);
     CHECK (std::abs (result.lag) <= static_cast<int> (0.001 * sampleRate)); // start error of the audio <= 1 ms
 }
@@ -879,10 +983,93 @@ TEST_CASE ("T-073 ADR-104 a take survives the graph rebuilds caused by another t
     REQUIRE (punched.size() == 1);
     CHECK (punched[0].at ("start").get<double>() >= 1.5);
     // No gap or jump: the whole take is one contiguous stretch of the source.
-    const auto audio = readAll (rig.audioFileOf (clips[0]));
-    const auto match = align (audio, rig.source, 0, findSourceStart (audio, rig.source, 0), 2);
-    INFO ("lag " << match.lag << " corr " << match.correlation);
-    CHECK (match.correlation >= 0.99);
+    checkContiguousTake (readAll (rig.audioFileOf (clips[0])), rig.source, 0, rig.deviceReport());
+}
+
+namespace
+{
+/** T-112: an extra audio callback that, in the next block after stall(), busy-waits for the given time. It runs after
+    Tracktion's callback inside juce::AudioDeviceManager's CPU load measurement, so the block looks like one the OS
+    preempted for that long (a loaded CI machine; headless audio threads are not real-time, ADR-113). Test only: the
+    audio thread waits here on purpose. */
+class BlockStaller final : public juce::AudioIODeviceCallback
+{
+public:
+    void stall (double milliseconds) noexcept { pendingMs.store (milliseconds); }
+    [[nodiscard]] int stalls() const noexcept { return done.load(); }
+
+    void audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outputChannelData,
+                                           int numOutputChannels, int numSamples,
+                                           const juce::AudioIODeviceCallbackContext&) override
+    {
+        // JUCE adds the scratch output of every callback after the first into the device output: write silence.
+        for (int channel = 0; channel < numOutputChannels; ++channel)
+            if (outputChannelData != nullptr && outputChannelData[channel] != nullptr)
+                juce::FloatVectorOperations::clear (outputChannelData[channel], numSamples);
+
+        const auto milliseconds = pendingMs.exchange (0.0);
+        if (milliseconds <= 0.0)
+            return;
+        const auto until = juce::Time::getMillisecondCounterHiRes() + milliseconds;
+        while (juce::Time::getMillisecondCounterHiRes() < until)
+        {
+        }
+        done.fetch_add (1);
+    }
+
+    void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
+    void audioDeviceStopped() override {}
+
+private:
+    std::atomic<double> pendingMs{0.0};
+    std::atomic<int> done{0};
+};
+
+struct ScopedAudioCallback
+{
+    ScopedAudioCallback (juce::AudioDeviceManager& m, juce::AudioIODeviceCallback& c)
+        : manager (m)
+        , callback (c)
+    {
+        manager.addAudioCallback (&callback);
+    }
+    ~ScopedAudioCallback() { manager.removeAudioCallback (&callback); }
+    ScopedAudioCallback (const ScopedAudioCallback&) = delete;
+    ScopedAudioCallback& operator= (const ScopedAudioCallback&) = delete;
+
+    juce::AudioDeviceManager& manager;
+    juce::AudioIODeviceCallback& callback;
+};
+} // namespace
+
+TEST_CASE ("T-112 a take stays one contiguous stretch of the input when audio blocks overrun (CPU load spikes)",
+           "[recording][realtime][testdevices]")
+{
+    // Tracktion skips whole blocks (no input recorded, its stream time stands still) while JUCE's measured CPU load
+    // is above its mute limit (DeviceManager::setCpuLimitBeforeMuting, 0.98); one block taking several periods
+    // puts the load there for several blocks. Headless engines must record every block (EngineHost, T-112).
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    BlockStaller staller;
+    const ScopedAudioCallback registered (rig.host.engine().getDeviceManager().deviceManager, staller);
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    call (rig.dispatcher, "transport.record");
+    int stalls = 0;
+    for (const double beat : {0.5, 1.0, 1.5})
+    {
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= beat; }));
+        staller.stall (40.0); // 7.5 periods of 256 samples at 48 kHz
+        ++stalls;
+        REQUIRE (waitFor ([&] { return staller.stalls() == stalls; }));
+    }
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 2.5; }));
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].at ("length").get<double>() >= 2.4);
+    checkContiguousTake (readAll (rig.audioFileOf (clips[0])), rig.source, 0, rig.deviceReport());
 }
 
 TEST_CASE ("T-110 a track armed during the take on another input records with Vibe's settings into the project",

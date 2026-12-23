@@ -245,6 +245,17 @@ EngineHost::EngineHost (EngineHostOptions options)
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
         std::move (uiBehaviour), std::move (behaviour));
 
+    // T-112: Tracktion skips whole audio blocks while JUCE's measured CPU load of the audio callback is above its
+    // mute limit (0.98): no output, no input given to the inputs (recordings lose that block, so a take jumps in its
+    // input), and its stream time stands still. The load is a filtered proportion of the block period (JUCE
+    // AudioProcessLoadMeasurer, 0.2 per block), so one block the OS preempts for a few periods keeps it above the
+    // limit for several blocks. Headless audio threads are not real-time (ADR-113) and get preempted on loaded
+    // machines (most likely why a macOS CI take of the T-073 rebuild test did not match its input). Their output is
+    // discarded, so there is nothing to protect: never mute. The load is clamped to [0, 1], so a limit above 1 is
+    // never reached. The desktop app with system devices keeps Tracktion's protection.
+    if (headless)
+        trackEngine->getDeviceManager().setCpuLimitBeforeMuting (2.0);
+
     // T-050 master meter: Tracktion appends this stage to each output device's mix (after the master plugins,
     // master volume and master fades) in live playback graphs; offline renders do not use it. The hook is a
     // process-wide static, so with several EngineHosts alive the newest one's meter sees every engine's output.

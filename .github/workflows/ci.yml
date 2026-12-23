@@ -214,6 +214,13 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4 -R "T-062" --repeat until-fail:10
 
+      # T-112 AC1: the recording tests (T-073 audio, T-074 MIDI, T-110) pass 10 times in a row on macOS, where a take
+      # of the T-073 graph-rebuild test did not match its input (Tracktion skipped audio blocks under load). Each test
+      # is repeated until it fails, at most 10 times. Runs only if Build succeeded, even if Test failed.
+      - name: Repeat the recording tests 10 times on macOS (T-112 AC1)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' }}
+        run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112" --repeat until-fail:10
+
       # T-105 AC3: the "Try it once in Claude Code" PowerShell command, run by Windows PowerShell 5.1 and
       # PowerShell 7 with a stub claude.cmd on PATH (the test fails on Windows if either shell is missing).
       # After the Test step, so a failure here does not skip the C++ build and ctest. `pnpm --filter ui test` (a
