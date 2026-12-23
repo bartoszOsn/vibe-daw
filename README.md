@@ -3,13 +3,13 @@
 An Ableton-style desktop DAW designed to be operated by AI agents through MCP, including "ears"
 (audio analysis), while remaining fully usable without AI. Licensed under GPLv3.
 
-Status: pre-alpha, milestone M0 (foundation). See `docs/PROGRESS.md`.
+Status: pre-alpha, MVP complete. See `docs/PROGRESS.md`.
 
 ## Documents
 
 - [Product requirements](docs/PRD.md) (Polish)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Backlog](docs/BACKLOG.md) · [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md)
+- [Backlog](docs/BACKLOG.md) · [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md) (newer: `docs/decisions/`)
 - [Agent and contributor rules](CLAUDE.md)
 
 ## Building (Linux)
