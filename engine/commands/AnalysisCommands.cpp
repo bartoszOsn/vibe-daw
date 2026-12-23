@@ -84,9 +84,14 @@ Target targetFromParams (tracktion::Edit& edit, const schema::AnalysisAnalyzePar
     for (std::size_t i = 0; i < params.trackIds->size(); ++i)
     {
         const auto& id = (*params.trackIds)[i];
-        if (model::findTrack (edit, id) == nullptr)
-            throw invalidParam ("params.trackIds[" + std::to_string (i) + "]",
-                                "no track has the id \"" + id + "\" (see project.get)");
+        const auto path = "params.trackIds[" + std::to_string (i) + "]";
+        const auto* track = model::findTrack (edit, id);
+        if (track == nullptr)
+            throw invalidParam (path, "no track has the id \"" + id + "\" (see project.get)");
+        if (model::isGroup (*track))
+            throw invalidParam (path, "track \"" + id +
+                                          "\" is a group; analysing a group is not supported yet (list the tracks in "
+                                          "it, or solo it and analyse the master)");
         if (seen.insert (id).second)
             ids.push_back (id);
     }
@@ -386,7 +391,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
                     const auto path = "params.parameters[" + std::to_string (i) + "]";
                     device_support::requireParameter (*plugin, parameter.parameterId, path + ".parameterId");
                     device_support::setParameter (*plugin, parameter.parameterId, parameter.value_,
-                                                  parameter.normalized, path);
+                                                  parameter.normalized, parameter.text, path);
                 }
             }
             // The tree of the temporary Edit holds the hosted plugin's state as it is now (as a save flush would).

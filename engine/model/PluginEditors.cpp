@@ -29,7 +29,7 @@ juce::String editorWindowTitle (tracktion::Plugin& plugin)
     const auto device = toSchemaDevice (plugin);
     const auto deviceName = device ? juce::String::fromUTF8 (device->name.c_str()) : plugin.getName();
     juce::String trackName ("Master");
-    if (auto* track = dynamic_cast<tracktion::AudioTrack*> (plugin.getOwnerTrack()))
+    if (const auto* track = plugin.getOwnerTrack())
         trackName = track->getName();
     return trackName + " - " + deviceName;
 }

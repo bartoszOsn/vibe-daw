@@ -73,16 +73,16 @@ juce::MemoryBlock busesLayoutProperty (const juce::AudioProcessor::BusesLayout& 
 
 // T-046: readable ids of the EQ's parameters (Tracktion's EqualiserPlugin ids), in Tracktion's order.
 constexpr std::array<BuiltinParameterId, 12> eqParameterIds{{
-    {"lowShelfFreq", "Low-pass freq", "Hz"},
+    {"lowShelfFreq", "Low-pass freq", "Hz", schema::ParameterType::frequency},
     {"lowShelfGain", "Low-pass gain", "dB"},
     {"lowShelfQ", "Low-pass Q", ""},
-    {"mid1Freq", "Mid freq 1", "Hz"},
+    {"mid1Freq", "Mid freq 1", "Hz", schema::ParameterType::frequency},
     {"mid1Gain", "Mid gain 1", "dB"},
     {"mid1Q", "Mid Q 1", ""},
-    {"mid2Freq", "Mid freq 2", "Hz"},
+    {"mid2Freq", "Mid freq 2", "Hz", schema::ParameterType::frequency},
     {"mid2Gain", "Mid gain 2", "dB"},
     {"mid2Q", "Mid Q 2", ""},
-    {"highShelfFreq", "High-pass freq", "Hz"},
+    {"highShelfFreq", "High-pass freq", "Hz", schema::ParameterType::frequency},
     {"highShelfGain", "High-pass gain", "dB"},
     {"highShelfQ", "High-pass Q", ""},
 }};
@@ -159,7 +159,7 @@ std::vector<tracktion::Plugin*> devicePlugins (tracktion::PluginList& plugins)
     return result;
 }
 
-std::vector<tracktion::Plugin*> devicePlugins (tracktion::AudioTrack& track)
+std::vector<tracktion::Plugin*> devicePlugins (tracktion::Track& track)
 {
     return devicePlugins (track.pluginList);
 }
@@ -173,7 +173,7 @@ std::vector<schema::Device> deviceList (tracktion::PluginList& plugins)
     return result;
 }
 
-std::vector<schema::Device> deviceList (tracktion::AudioTrack& track)
+std::vector<schema::Device> deviceList (tracktion::Track& track)
 {
     return deviceList (track.pluginList);
 }
@@ -187,7 +187,7 @@ bool isInstrumentDevice (tracktion::Plugin& plugin)
     return false;
 }
 
-tracktion::Plugin* findInstrument (tracktion::AudioTrack& track)
+tracktion::Plugin* findInstrument (tracktion::Track& track)
 {
     for (auto* plugin : devicePlugins (track))
         if (isInstrumentDevice (*plugin))
@@ -200,7 +200,7 @@ std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_vie
     const auto wanted = juce::String::fromUTF8 (deviceId.data(), static_cast<int> (deviceId.size()));
     if (wanted.isEmpty())
         return std::nullopt;
-    const auto search = [&wanted] (tracktion::PluginList& plugins, tracktion::AudioTrack* track,
+    const auto search = [&wanted] (tracktion::PluginList& plugins, tracktion::Track* track,
                                    std::string trackId) -> std::optional<DeviceLocation>
     {
         const auto devices = devicePlugins (plugins);
@@ -210,7 +210,7 @@ std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_vie
         return std::nullopt;
     };
 
-    for (auto* track : arrangementTracks (edit))
+    for (auto* track : displayTracks (edit))
         if (auto found = search (track->pluginList, track, track->itemID.toString().toStdString()))
             return found;
     return search (edit.getMasterPluginList(), nullptr, std::string (masterId));
@@ -338,7 +338,7 @@ void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr&
         plugin->flushPluginStateToValueTree();
 }
 
-void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
+void insertDevice (tracktion::Track& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
 {
     insertDevice (track.pluginList, plugin, deviceIndex);
 }
@@ -374,7 +374,7 @@ void moveDevice (tracktion::PluginList& plugins, tracktion::Plugin& plugin, int 
                       &plugins.getEdit().getUndoManager());
 }
 
-void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int deviceIndex)
+void moveDevice (tracktion::Track& track, tracktion::Plugin& plugin, int deviceIndex)
 {
     moveDevice (track.pluginList, plugin, deviceIndex);
 }

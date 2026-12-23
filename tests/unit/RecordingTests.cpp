@@ -10,6 +10,7 @@
 // T-108: partial recordings left by a crash (WAV repair; the crash itself is tested over RPC).
 // T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
 // T-107 x T-073: the same with an open value (fader) gesture.
+// T-122 x T-073/T-074: grouping and ungrouping the recorded tracks during a take.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -24,7 +25,9 @@
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +41,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1008,6 +1012,95 @@ TEST_CASE ("T-073 with a count-in the take starts at the record position after t
     CHECK (clips[0].at ("length").get<double>() >= 1.9);
 }
 
+TEST_CASE (
+    "T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start",
+    "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setMetronome", {{"countInBars", 1}});
+    const auto position = [&] { return rig.transport().at ("position").get<double>(); };
+
+    // An earlier playback from another beat: its start must not be used.
+    call (rig.dispatcher, "transport.setPosition", {{"position", 1.0}});
+    call (rig.dispatcher, "transport.play");
+    vibe::test::pumpMessageLoop (100);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto* const command = GENERATE ("transport.stop", "transport.pause");
+    INFO (command);
+    const bool stop = std::string_view (command) == "transport.stop";
+    call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+
+    SECTION ("during the take")
+    {
+        call (rig.dispatcher, "transport.record");
+        double reached = 0.0;
+        REQUIRE (waitFor (
+            [&]
+            {
+                reached = rig.transport().at ("recording").at ("currentBeat").get<double>();
+                return reached >= 6.0;
+            }));
+        const auto ended = call (rig.dispatcher, command);
+        CHECK (ended.at ("playing") == false);
+        CHECK (ended.at ("recording").at ("active") == false);
+
+        const auto clips = rig.clipsOf (track);
+        REQUIRE (clips.size() == 1);
+        const auto clipStart = clips[0].at ("start").get<double>();
+        const auto clipEnd = clipStart + clips[0].at ("length").get<double>();
+        INFO ("clip " << clipStart << " to " << clipEnd << ", reached " << reached);
+        CHECK (std::abs (clipStart - 4.0) * secondsPerBeat <= 0.001);
+        // The whole take (less the input latency of a block or two, ADR-105).
+        CHECK ((reached - clipEnd) * secondsPerBeat <= 0.02);
+
+        const auto endedAt = ended.at ("position").get<double>();
+        if (stop)
+            CHECK (endedAt == Catch::Approx (4.0).margin (1.0e-6));
+        else
+            CHECK (std::abs (endedAt - clipEnd) * secondsPerBeat <= 0.02);
+        vibe::test::pumpMessageLoop (400);
+        CHECK (position() == Catch::Approx (endedAt).margin (1.0e-6));
+        CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+        CHECK (call (rig.dispatcher, "transport.stop").at ("position") == 0.0);
+        CHECK (rig.clipsOf (track) == clips);
+    }
+
+    SECTION ("before Tracktion started the take")
+    {
+        call (rig.dispatcher, "transport.record");
+        CHECK (call (rig.dispatcher, command).at ("position").get<double>() == Catch::Approx (4.0).margin (1.0e-6));
+        CHECK (rig.clipsOf (track).empty());
+    }
+
+    SECTION ("during the count-in")
+    {
+        call (rig.dispatcher, "transport.record");
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() < 3.0; }));
+        const auto endedAt = call (rig.dispatcher, command).at ("position").get<double>();
+        if (stop)
+            CHECK (endedAt == Catch::Approx (4.0).margin (1.0e-6));
+        else
+            CHECK (endedAt < 3.5);
+    }
+}
+
+TEST_CASE ("T-189 a recording started while playing does not change where Stop returns to",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setPosition", {{"position", 2.0}});
+    call (rig.dispatcher, "transport.play");
+    REQUIRE (waitFor ([&] { return rig.transport().at ("position").get<double>() >= 3.0; }));
+    call (rig.dispatcher, "transport.record");
+    REQUIRE (waitFor ([&] { return rig.transport().at ("position").get<double>() >= 5.0; }));
+    CHECK (call (rig.dispatcher, "transport.stop").at ("position").get<double>() ==
+           Catch::Approx (2.0).margin (1.0e-6));
+    CHECK (rig.clipsOf (track).size() == 1);
+}
+
 TEST_CASE ("T-073 a take replaces existing clips in its range and undo brings them back",
            "[recording][realtime][testdevices]")
 {
@@ -1303,7 +1396,7 @@ TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording]
     CommandDispatcher dispatcher (testEngine.engine());
     for (const auto* name :
          {"audio.setDevice", "edit.redo", "edit.undo", "export.audio", "midi.setInputEnabled", "plugins.scan",
-          "project.new", "project.open", "project.render", "recovery.restore", "transport.setLoop",
+          "project.new", "project.open", "project.render", "recovery.restore", "transport.pause", "transport.setLoop",
           "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
           "version.setAB", "version.switch", "version.toggleAB"})
         CHECK (dispatcher.hasHandler (name));
@@ -1930,7 +2023,7 @@ TEST_CASE ("T-074 AC2 a note still held at the stop ends at the stop position",
             true);
     waitDelivered (rig, delivered, 3);
     waitForBeat (rig, currentBeat (rig) + 2.0);
-    const auto stopped = call (rig.dispatcher, "transport.stop");
+    const auto stopped = call (rig.dispatcher, "transport.pause"); // T-189: keeps the stop position
     const auto stopPosition = stopped.at ("position").get<double>();
 
     const auto clips = rig.clipsOf (track);
@@ -1944,7 +2037,7 @@ TEST_CASE ("T-074 AC2 a note still held at the stop ends at the stop position",
     CHECK (notes[1].at ("pitch") == 62);
     CHECK (notes[1].at ("velocity") == 111);
     // The held note ends exactly where the take (the clip) ends: where the transport stopped recording, as for audio
-    // takes. That is the end of the last audio block played; transport.stop reports the frozen play head, which is
+    // takes. That is the end of the last audio block played; transport.pause reports the frozen play head, which is
     // the start of that block (PlaybackController::stop), so the take ends at most one block (256 samples) after it.
     const auto heldEnd =
         clip.at ("start").get<double>() + notes[1].at ("start").get<double>() + notes[1].at ("length").get<double>();
@@ -2075,6 +2168,94 @@ TEST_CASE ("T-125 AC3 live notes during a recording are not in the take and leav
     REQUIRE (notes.size() == 1);
     CHECK (notes[0].at ("pitch") == 50);
     CHECK (rig.clipsOf (other).empty());
+}
+
+TEST_CASE ("T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take",
+           "[recording][midi][tracks][groups][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    const auto recorded = json::array ({audio, midi});
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("trackIds") == recorded);
+    waitForBeat (rig, 0.5);
+
+    // A note held through all changes below, and one short note every half beat.
+    constexpr double beatSamples = secondsPerBeat * sampleRate;
+    constexpr double heldBeats = 5.0;
+    const auto at = [] (double beat) { return static_cast<std::int64_t> (std::llround (beat * beatSamples)); };
+    std::vector<vibe::audio::TestMidiEvent> events{midiEvent (0, 0x90, 40, 100)};
+    constexpr int shortNotes = 9;
+    for (int i = 0; i < shortNotes; ++i)
+    {
+        events.push_back (midiEvent (at (0.5 + 0.5 * i), 0x90, 60 + i, 90));
+        events.push_back (midiEvent (at (0.75 + 0.5 * i), 0x80, 60 + i, 0));
+    }
+    events.push_back (midiEvent (at (heldBeats), 0x80, 40, 0));
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, events, true);
+    const auto firstBeat = currentBeat (rig);
+
+    std::string group;
+    const auto groupTracks = [&] {
+        group =
+            call (rig.dispatcher, "track.group", {{"trackIds", recorded}}).at ("group").at ("id").get<std::string>();
+    };
+    const auto ungroup = [&] { call (rig.dispatcher, "track.ungroup", {{"trackId", group}}); };
+    // The take also ends well inside a group: the last change groups the tracks again.
+    const std::vector<std::function<void()>> changes{groupTracks, ungroup, groupTracks};
+    double beat = firstBeat + 1.1;
+    for (const auto& change : changes)
+    {
+        waitForBeat (rig, beat);
+        change();
+        const auto recording = rig.transport().at ("recording");
+        CHECK (recording.at ("active") == true);
+        CHECK (recording.at ("trackIds") == recorded);
+        beat += 1.2;
+    }
+    CHECK (rig.host.testDevices()->midiInput().deliveredCount() < delivered + events.size()); // still being played
+    waitDelivered (rig, delivered, events.size());
+    waitForBeat (rig, firstBeat + heldBeats + 1.0);
+    const auto stopPosition = call (rig.dispatcher, "transport.stop").at ("position").get<double>();
+
+    const auto audioClips = rig.clipsOf (audio);
+    const auto midiClips = rig.clipsOf (midi);
+    REQUIRE (audioClips.size() == 1);
+    REQUIRE (midiClips.size() == 1);
+    for (const auto& clip : {audioClips[0], midiClips[0]})
+    {
+        INFO ("clip " << clip.dump() << " stop " << stopPosition);
+        CHECK (std::abs (clip.at ("start").get<double>()) * secondsPerBeat <= 0.001);
+        CHECK (endOf (clip) >= stopPosition - 0.05);
+    }
+
+    // Audio: no gap or jump. MIDI: every note, with the timing it was played with.
+    checkContiguousTake (readAll (rig.audioFileOf (audioClips[0])), rig.source, 0, rig.deviceReport());
+    const auto notes = notesOf (rig, midiClips[0]);
+    INFO ("notes " << json (notes).dump());
+    REQUIRE (notes.size() == 1 + shortNotes);
+    CHECK (notes[0].at ("pitch") == 40);
+    CHECK (std::abs (notes[0].at ("length").get<double>() - heldBeats) * secondsPerBeat <= maxTimingErrorSeconds);
+    for (int i = 0; i < shortNotes; ++i)
+    {
+        const auto& note = notes[static_cast<std::size_t> (i + 1)];
+        const auto sinceFirst = note.at ("start").get<double>() - notes[0].at ("start").get<double>();
+        CHECK (note.at ("pitch") == 60 + i);
+        CHECK (std::abs (sinceFirst - (0.5 + 0.5 * i)) * secondsPerBeat <= maxTimingErrorSeconds);
+        CHECK (std::abs (note.at ("length").get<double>() - 0.25) * secondsPerBeat <= maxTimingErrorSeconds);
+    }
+
+    // The take is one undo step of its own, after those of the grouping; the takes come back into the group.
+    const auto finished = rig.project().at ("tracks");
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (audio).empty());
+    CHECK (rig.clipsOf (midi).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "track.group");
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    CHECK (rig.project().at ("tracks") == finished);
 }
 
 TEST_CASE ("T-074 AC4 the recording progress carries the notes recorded so far per MIDI track",

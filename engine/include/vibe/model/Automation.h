@@ -54,7 +54,7 @@ struct AutomationTargetRef
     std::string id; ///< target id, e.g. "volume"
     schema::AutomationTargetKind kind = schema::AutomationTargetKind::volume;
     std::string name;
-    tracktion::AudioTrack* track = nullptr; ///< the channel's track; nullptr for the master
+    tracktion::Track* track = nullptr; ///< the channel's track; nullptr for the master
     /** The parameter whose curve holds the automation; nullptr for a track's volume/pan while the track has no fader
         yet (no automation then; ensureAutomationParameter() creates it). */
     tracktion::AutomatableParameter* parameter = nullptr;
@@ -70,11 +70,11 @@ struct AutomationTargetRef
 
 /** All targets of a channel (track == nullptr: the master) in listing order: volume, pan, sends, device parameters
     (chain order, parameter order). */
-[[nodiscard]] std::vector<AutomationTargetRef> automationTargets (tracktion::Edit& edit, tracktion::AudioTrack* track);
+[[nodiscard]] std::vector<AutomationTargetRef> automationTargets (tracktion::Edit& edit, tracktion::Track* track);
 
 /** The channel's target with this id, or nullopt. */
-[[nodiscard]] std::optional<AutomationTargetRef>
-findAutomationTarget (tracktion::Edit& edit, tracktion::AudioTrack* track, std::string_view targetId);
+[[nodiscard]] std::optional<AutomationTargetRef> findAutomationTarget (tracktion::Edit& edit, tracktion::Track* track,
+                                                                       std::string_view targetId);
 
 /** The target's parameter, creating the track's fader first if the target is a track's volume or pan and the track
     has none (recorded in the UndoManager). Throws std::runtime_error if Tracktion cannot create it. */
@@ -84,8 +84,7 @@ tracktion::AutomatableParameter& ensureAutomationParameter (tracktion::Edit& edi
 [[nodiscard]] schema::AutomationLane automationLane (tracktion::Edit& edit, const AutomationTargetRef& target);
 
 /** The channel's automated targets (at least one point) as reported in project.get. */
-[[nodiscard]] std::vector<schema::AutomationSummary> automationSummary (tracktion::Edit& edit,
-                                                                        tracktion::AudioTrack* track);
+[[nodiscard]] std::vector<schema::AutomationSummary> automationSummary (tracktion::Edit& edit, tracktion::Track* track);
 
 /** True unless the target's automation is switched off (a target without points is enabled). */
 [[nodiscard]] bool isAutomationEnabled (const AutomationTargetRef& target);

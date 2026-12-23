@@ -22,8 +22,8 @@ class CommandDispatcher;
 [[nodiscard]] bool commandEndsRecording (std::string_view command, const nlohmann::json& params,
                                          const model::Recorder& recorder);
 
-/** Registers the handlers of the transport.* commands (transport.get, transport.play, transport.stop,
-    transport.setPosition, transport.setTempo, transport.setTimeSignature, transport.setLoop). See
+/** Registers the handlers of the transport.* commands (transport.get, transport.play, transport.pause,
+    transport.stop, transport.setPosition, transport.setTempo, transport.setTimeSignature, transport.setLoop). See
     schema/commands/transport.*.json for their semantics. */
 void registerTransportCommands (CommandDispatcher& dispatcher);
 } // namespace vibe::commands

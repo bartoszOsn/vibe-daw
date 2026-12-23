@@ -77,6 +77,10 @@ void Project::settlePendingChanges()
     // moved or resized; do it now so the moves belong to this command.
     sortClipsLikeTracktion (*trackEdit, &trackEdit->getUndoManager());
 
+    // Tracktion re-evaluates which tracks mute and solo silence from an AsyncUpdater after tracks are added, removed
+    // or grouped (T-122); do it now, so playback and renders follow the command at once. Records nothing.
+    trackEdit->updateMuteSoloStatuses();
+
     // Edit's own pending timer work (playback-graph restart); not recorded in the UndoManager, but keeps
     // the Edit consistent before the next command reads it.
     trackEdit->dispatchPendingUpdatesSynchronously();
@@ -190,7 +194,7 @@ schema::Project Project::snapshot() const
 
     result.loop = loopOf (editRef);
 
-    // Arrangement order. MIDI and audio tracks are both tracktion::AudioTrack; the kind is a track property.
+    // Display order, groups included (Tracks.h).
     result.tracks = trackList (editRef);
     result.master = toSchemaMaster (editRef);
 

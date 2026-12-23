@@ -172,12 +172,14 @@
     "<device:1>": [
       {
         "defaultNormalized": 0.909091,
+        "defaultValue": 0,
         "id": "level",
         "maxValue": 6,
         "minValue": -60,
         "name": "Level",
         "normalized": 0.818182,
         "text": "-6.0 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": -6
       }
@@ -185,133 +187,157 @@
     "<device:2>": [
       {
         "defaultNormalized": 0.003003,
+        "defaultValue": 80,
         "id": "lowShelfFreq",
         "maxValue": 20000,
         "minValue": 20,
         "name": "Low-shelf freq",
         "normalized": 0.003003,
         "text": "80 Hz",
+        "type": "frequency",
         "unit": "Hz",
         "value": 80
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 0,
         "id": "lowShelfGain",
         "maxValue": 20,
         "minValue": -20,
         "name": "Low-shelf gain",
         "normalized": 0.5,
         "text": "+0.00 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": 0
       },
       {
         "defaultNormalized": 0.155668,
+        "defaultValue": 0.707107,
         "id": "lowShelfQ",
         "maxValue": 4,
         "minValue": 0.1,
         "name": "Low-shelf Q",
         "normalized": 0.155668,
         "text": "0.707",
+        "type": "continuous",
         "unit": "",
         "value": 0.707107
       },
       {
         "defaultNormalized": 0.149149,
+        "defaultValue": 3000,
         "id": "mid1Freq",
         "maxValue": 20000,
         "minValue": 20,
         "name": "Mid freq 1",
         "normalized": 0.0590591,
         "text": "1200 Hz",
+        "type": "frequency",
         "unit": "Hz",
         "value": 1200
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 0,
         "id": "mid1Gain",
         "maxValue": 20,
         "minValue": -20,
         "name": "Mid gain 1",
         "normalized": 0.6,
         "text": "+4.00 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": 4
       },
       {
         "defaultNormalized": 0.102564,
+        "defaultValue": 0.5,
         "id": "mid1Q",
         "maxValue": 4,
         "minValue": 0.1,
         "name": "Mid Q 1",
         "normalized": 0.102564,
         "text": "0.500",
+        "type": "continuous",
         "unit": "",
         "value": 0.5
       },
       {
         "defaultNormalized": 0.249249,
+        "defaultValue": 5000,
         "id": "mid2Freq",
         "maxValue": 20000,
         "minValue": 20,
         "name": "Mid freq 2",
         "normalized": 0.249249,
         "text": "5000 Hz",
+        "type": "frequency",
         "unit": "Hz",
         "value": 5000
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 0,
         "id": "mid2Gain",
         "maxValue": 20,
         "minValue": -20,
         "name": "Mid gain 2",
         "normalized": 0.5,
         "text": "+0.00 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": 0
       },
       {
         "defaultNormalized": 0.102564,
+        "defaultValue": 0.5,
         "id": "mid2Q",
         "maxValue": 4,
         "minValue": 0.1,
         "name": "Mid Q 2",
         "normalized": 0.102564,
         "text": "0.500",
+        "type": "continuous",
         "unit": "",
         "value": 0.5
       },
       {
         "defaultNormalized": 0.84985,
+        "defaultValue": 17000,
         "id": "highShelfFreq",
         "maxValue": 20000,
         "minValue": 20,
         "name": "High-shelf freq",
         "normalized": 0.84985,
         "text": "17000 Hz",
+        "type": "frequency",
         "unit": "Hz",
         "value": 17000
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 0,
         "id": "highShelfGain",
         "maxValue": 20,
         "minValue": -20,
         "name": "High-shelf gain",
         "normalized": 0.35,
         "text": "-6.00 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": -6
       },
       {
         "defaultNormalized": 0.155668,
+        "defaultValue": 0.707107,
         "id": "highShelfQ",
         "maxValue": 4,
         "minValue": 0.1,
         "name": "High-shelf Q",
         "normalized": 0.155668,
         "text": "0.707",
+        "type": "continuous",
         "unit": "",
         "value": 0.707107
       }
@@ -320,56 +346,66 @@
     "<device:4>": [
       {
         "defaultNormalized": 0.666667,
+        "defaultValue": -20,
         "id": "threshold",
         "maxValue": 0,
         "minValue": -60,
         "name": "Threshold",
         "normalized": 0.6,
         "text": "-24.0 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": -24
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 4,
         "id": "ratio",
         "maxValue": 20,
         "minValue": 1,
         "name": "Ratio",
         "normalized": 0.5,
         "text": "4.00",
+        "type": "continuous",
         "unit": "",
         "value": 4
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 10,
         "id": "attack",
         "maxValue": 100,
         "minValue": 0.1,
         "name": "Attack",
         "normalized": 0.404933,
         "text": "5.00 ms",
+        "type": "continuous",
         "unit": "ms",
         "value": 5
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 100,
         "id": "release",
         "maxValue": 1000,
         "minValue": 10,
         "name": "Release",
         "normalized": 0.529861,
         "text": "120.0 ms",
+        "type": "continuous",
         "unit": "ms",
         "value": 120
       },
       {
         "defaultNormalized": 0,
+        "defaultValue": 0,
         "id": "makeup",
         "maxValue": 24,
         "minValue": 0,
         "name": "Makeup",
         "normalized": 0.125,
         "text": "3.0 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": 3
       }
@@ -377,34 +413,40 @@
     "<device:5>": [
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 0.5,
         "id": "3165055",
         "maxValue": 1,
         "minValue": 0,
         "name": "Gain",
         "normalized": 0.125,
         "text": "0.1250000",
+        "type": "continuous",
         "unit": "",
         "value": 0.125
       },
       {
+        "choices": ["Default", "Quiet"],
         "defaultNormalized": 0,
         "id": "1886548852",
         "name": "Program",
         "normalized": 1,
         "steps": 2,
         "text": "Quiet",
+        "type": "choice",
         "unit": ""
       }
     ],
     "<device:6>": [
       {
         "defaultNormalized": 0.833333,
+        "defaultValue": 0,
         "id": "894136413",
         "maxValue": 12,
         "minValue": -60,
         "name": "Gain",
         "normalized": 0.875,
         "text": "3.0 dB",
+        "type": "continuous",
         "unit": "dB",
         "value": 3
       }
@@ -412,45 +454,53 @@
     "<device:7>": [
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 50,
         "id": "size",
         "maxValue": 100,
         "minValue": 0,
         "name": "Size",
         "normalized": 0.7,
         "text": "70 %",
+        "type": "continuous",
         "unit": "%",
         "value": 70
       },
       {
         "defaultNormalized": 0.5,
+        "defaultValue": 50,
         "id": "damping",
         "maxValue": 100,
         "minValue": 0,
         "name": "Damping",
         "normalized": 0.4,
         "text": "40 %",
+        "type": "continuous",
         "unit": "%",
         "value": 40
       },
       {
         "defaultNormalized": 1,
+        "defaultValue": 100,
         "id": "width",
         "maxValue": 100,
         "minValue": 0,
         "name": "Width",
         "normalized": 1,
         "text": "100 %",
+        "type": "continuous",
         "unit": "%",
         "value": 100
       },
       {
         "defaultNormalized": 0.25,
+        "defaultValue": 25,
         "id": "mix",
         "maxValue": 100,
         "minValue": 0,
         "name": "Mix",
         "normalized": 1,
         "text": "100 %",
+        "type": "continuous",
         "unit": "%",
         "value": 100
       }

@@ -84,6 +84,9 @@ interface DeviceParameter {
   minValue?: number;
   maxValue?: number;
   defaultNormalized?: number;
+  type?: string;
+  choices?: string[];
+  defaultValue?: number;
 }
 interface DevicePreset {
   id: string;
@@ -243,7 +246,7 @@ function normalizeSnapshot(snapshot: Snapshot, projectDir: string): unknown {
   }
   const roundParameter = (parameter: DeviceParameter): DeviceParameter => {
     const rounded = { ...parameter, normalized: round6(parameter.normalized) };
-    for (const key of ["value", "minValue", "maxValue", "defaultNormalized"] as const) {
+    for (const key of ["value", "minValue", "maxValue", "defaultNormalized", "defaultValue"] as const) {
       const value = parameter[key];
       if (value !== undefined) rounded[key] = round6(value);
     }

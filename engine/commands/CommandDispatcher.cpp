@@ -511,11 +511,13 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
 void CommandDispatcher::finishRecordingBefore (const CommandSpec& spec, const nlohmann::json& params)
 {
     // T-073: the take becomes one undo step of its own, before the command's transaction (like a closed gesture).
+    commandContext.setRecordingFinishedForCommand (false);
     auto* const project = commandContext.project();
     if (project == nullptr || !project->recorder().isActive() ||
         !commandEndsRecording (spec.name, params, project->recorder()))
         return;
     finishRecording();
+    commandContext.setRecordingFinishedForCommand (true);
 }
 
 bool CommandDispatcher::finishRecording()

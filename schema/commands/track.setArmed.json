@@ -1,6 +1,6 @@
 {
   "name": "track.setArmed",
-  "description": "Arm or disarm a track for recording and return the track. transport.record records every armed track from its input; with monitor \"auto\" an armed track also plays its input. Several tracks can be armed at once. Arming needs an input (track.setInput). The arm state is not saved with the project and is not undoable (edit.undo does not change it, except that a track whose input an undo or redo removes is disarmed, and it adds no undo step); it does not mark the project as changed. Fails with track_not_found for an unknown trackId, and with invalid_params for \"master\", a return track, or arming a track without an input.",
+  "description": "Arm or disarm a track for recording and return the track. transport.record records every armed track from its input; with monitor \"auto\" an armed track also plays its input. Several tracks can be armed at once. Arming needs an input (track.setInput). The arm state is not saved with the project and is not undoable (edit.undo does not change it, except that a track whose input an undo or redo removes is disarmed, and it adds no undo step); it does not mark the project as changed. Fails with track_not_found for an unknown trackId, and with invalid_params for \"master\", a return track or a group, or arming a track without an input.",
   "undoable": false,
   "mutates": true,
   "mcp": true,

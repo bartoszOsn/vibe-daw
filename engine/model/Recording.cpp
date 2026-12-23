@@ -217,7 +217,7 @@ std::optional<std::string> insertRecoveredTake (Project& project, std::string_vi
                                                 tracktion::TimePosition start, const juce::File& file)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    auto* track = findTrack (project.edit(), trackId);
+    auto* track = findAudioTrack (project.edit(), trackId);
     if (track == nullptr)
         return "the recorded track is not in the recovered project";
     if (!file.existsAsFile())
@@ -302,6 +302,7 @@ std::optional<RecordStartFailure> Recorder::start()
         if (isTrackArmed (*track))
             if (auto* device = findInputDevice (*track))
                 takes.push_back ({track->itemID, startTime, device->isMidi(), nullptr, {}});
+    project.playback().rememberStart(); // T-189: transport.stop returns to the take start, not the count-in
     active = true;
     startPending = true;
     triggerAsyncUpdate(); // record() behind Tracktion's pending input updates (see the header)
