@@ -30,9 +30,17 @@ if(VIBE_USE_CCACHE)
   find_program(VIBE_CCACHE_PROGRAM ccache)
   if(VIBE_CCACHE_PROGRAM)
     message(STATUS "Using ccache: ${VIBE_CCACHE_PROGRAM}")
+    set(VIBE_COMPILER_LAUNCHER "${VIBE_CCACHE_PROGRAM}")
+    if(NOT CMAKE_HOST_WIN32)
+      # Share cached objects between checkouts (git worktrees of parallel tasks): paths below the checkout are hashed
+      # relative to the build directory, and the build directory itself is not hashed. Without this every new worktree
+      # compiles everything from scratch. An object may then name another worktree in its debug info (gdb only).
+      set(VIBE_COMPILER_LAUNCHER
+          "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}" CCACHE_NOHASHDIR=1 "${VIBE_CCACHE_PROGRAM}")
+    endif()
     foreach(lang C CXX OBJC OBJCXX)
       if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER)
-        set(CMAKE_${lang}_COMPILER_LAUNCHER "${VIBE_CCACHE_PROGRAM}")
+        set(CMAKE_${lang}_COMPILER_LAUNCHER "${VIBE_COMPILER_LAUNCHER}")
       endif()
     endforeach()
   endif()
