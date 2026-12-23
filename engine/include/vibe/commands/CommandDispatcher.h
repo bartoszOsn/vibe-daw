@@ -241,7 +241,8 @@ public:
         closed), or every gesture without a call since `now` - `idle`. Each one records its single undo step (from
         the value before the gesture to its current value) in a transaction of its own named after the command that
         opened it, as if it had been ended. Returns the commands of the gestures that recorded an undo step (one
-        project.changed each). Call between commands only (not from inside a running command).
+        project.changed each); T-107: if only other open gestures that were split recorded a step, the command of
+        the first of them. Call between commands only (not from inside a running command).
     */
     std::vector<std::string> closeGesturesOf (GestureOwner owner);
 
@@ -279,12 +280,12 @@ private:
 
     bool addHandler (CommandSpec spec, Handler handler);
     std::vector<std::string> closeGestures (std::vector<OpenGesture> gestures);
-    /** T-102: before an ordinary undo step: records the step so far of every open gesture that interleaved undo steps
-        split (OpenGesture::restart) as one undo step of its own. `ends` (the gesture the command ends) is split only
+    /** T-102 / T-107: before an ordinary undo step: records the step so far of every open gesture (OpenGesture) as
+        one undo step of its own. `ends` (the gesture the command ends) is split only
         together with other gestures. */
     void splitGestures (const std::optional<std::pair<GestureOwner, std::string>>& ends);
-    /** Records the steps of `gestures` (in this order) as one undo step; split gestures (OpenGesture::restart)
-        restart at their next call. Returns the gestures that recorded anything (none if recording failed). */
+    /** Records the steps of `gestures` (in this order) as one undo step; split gestures (OpenGesture) restart
+        at their next call. Returns the gestures that recorded anything (none if recording failed). */
     std::vector<const OpenGesture*> recordGestureSteps (const std::vector<OpenGesture*>& gestures);
     CommandResult run (const Entry& entry, const nlohmann::json& params);
     CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);

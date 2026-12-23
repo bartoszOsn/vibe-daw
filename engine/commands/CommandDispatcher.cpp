@@ -438,8 +438,8 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     std::erase_if (gestures, [] (const OpenGesture& gesture)
                    { return !gesture.recordUndoStep || gesture.restartPending; }); // nothing to record
 
-    // T-102: gestures that stay open and are split by interleaved steps are split now, in one step with the closed
-    // ones (CommandDispatcher::splitGestures).
+    // T-102 / T-107: gestures that stay open are split now, in one step with the closed ones
+    // (CommandDispatcher::splitGestures).
     auto split = commandContext.gestures().splittable();
     if (!split.empty())
     {
@@ -448,9 +448,13 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
             all.push_back (&gesture);
         std::stable_sort (all.begin(), all.end(),
                           [] (const OpenGesture* a, const OpenGesture* b) { return a->startSerial < b->startSerial; });
-        for (const auto* gesture : recordGestureSteps (all))
+        const auto done = recordGestureSteps (all);
+        for (const auto* gesture : done)
             if (std::find (split.begin(), split.end(), gesture) == split.end())
                 recorded.push_back (gesture->method);
+        // T-107: only split gestures recorded something: the new step still needs its project.changed.
+        if (recorded.empty() && !done.empty())
+            recorded.push_back (done.front()->method);
         fingerprintAfterLastCommand = undoFingerprint();
         return recorded;
     }
@@ -547,13 +551,12 @@ std::vector<const OpenGesture*> CommandDispatcher::recordGestureSteps (const std
     }
     if (undoManager.getNumActionsInCurrentTransaction() > 0)
         project->savePoint().stepAdded();
-    // Split gestures (still open) restart at their next call (OpenGesture::restart).
+    // Split gestures (still open) restart at their next call (OpenGesture); closed ones are discarded anyway.
     for (auto* gesture : gestures)
-        if (gesture->restart)
-        {
-            gesture->recordUndoStep = {};
-            gesture->restartPending = true;
-        }
+    {
+        gesture->recordUndoStep = {};
+        gesture->restartPending = true;
+    }
     return recorded;
 }
 
@@ -605,14 +608,14 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
     model::Project* const project = commandContext.project();
     juce::UndoManager* const undoManager = project != nullptr ? &project->undoManager() : nullptr;
 
-    // T-102: an undo step recorded while an automation gesture is open would refer to the gesture's live state; the
-    // gesture's step so far comes first, as a step of its own (OpenGesture::restart). A gesture's live calls record
-    // nothing and split nothing. edit.undo and edit.redo split too (re-review R1): undoing or redoing an earlier step
-    // under the gesture's live points would replay that step's index-based changes on a lane they do not describe.
-    // So edit.undo first records the gesture's change so far and undoes exactly that (the gesture restarts from the
-    // restored lane at its next call), and edit.redo finds the redo history dropped by that new step. The split runs
-    // before the handler, so an undoable command that then fails or changes nothing still splits (re-review R2): the
-    // gesture becomes one undo step more, and undo stays exact.
+    // T-102 / T-107: an undo step recorded while a gesture is open would refer to the gesture's live state (an
+    // automation curve's points, a fader's live value); the gesture's step so far comes first, as a step of its own
+    // (OpenGesture). A gesture's live calls record nothing and split nothing. edit.undo and edit.redo split too
+    // (re-review R1): undoing or redoing an earlier step under the gesture's live points would replay that step's
+    // index-based changes on a lane they do not describe. So edit.undo first records the gesture's change so far and
+    // undoes exactly that (the gesture restarts from the restored lane at its next call), and edit.redo finds the redo
+    // history dropped by that new step. The split runs before the handler, so an undoable command that then fails or
+    // changes nothing still splits (re-review R2): the gesture becomes one undo step more, and undo stays exact.
     const bool splitsGestures =
         spec.undoable || spec.name == schema::commands::EditUndo::name || spec.name == schema::commands::EditRedo::name;
     if (splitsGestures && project != nullptr && commandContext.gestures().size() > 0)

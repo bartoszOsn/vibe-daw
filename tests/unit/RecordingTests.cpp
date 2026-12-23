@@ -8,6 +8,7 @@
 // Also: count-in, overwrite of existing clips, refusals, commands that finish the take first, and (ADR-104) a take
 // surviving the graph rebuild caused by another track's input/arm/monitor change.
 // T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
+// T-107 x T-073: the same with an open value (fader) gesture.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -1296,6 +1297,72 @@ TEST_CASE ("T-102 T-073 edit.undo during a recording with an open breakpoint ges
     CHECK (rig.clipsOf (track).size() == 1);
     CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "automation.setPoints");
     CHECK (beatsOf (volumePoints (rig, track)) == std::vector<double> ({0, 3, 8}));
+    CHECK (rig.clipsOf (track).size() == 1);
+}
+
+TEST_CASE ("T-107 T-073 edit.undo during a recording with an open value gesture finishes the take, splits the "
+           "gesture and undoes the gesture's change so far",
+           "[recording][realtime][testdevices][gestures][undo]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "mixer.setVolume", {{"trackId", track}, {"volumeDb", -3.0}});
+    vibe::test::pumpMessageLoop (5);
+    recordAtLeast (rig, 1.0);
+
+    auto& gestures = rig.dispatcher.context().gestures();
+    const auto volume = [&]
+    {
+        const auto snapshot = rig.project(); // keep the result alive while iterating
+        for (const auto& t : snapshot.at ("tracks"))
+            if (t.at ("id") == track)
+                return t.at ("volumeDb").get<double>();
+        FAIL ("no track " << track);
+        return 0.0;
+    };
+    const auto gestureCall = [&] (const std::string& phase, double volumeDb)
+    {
+        call (rig.dispatcher, "mixer.setVolume",
+              {{"trackId", track}, {"volumeDb", volumeDb}, {"gesture", {{"id", "fader"}, {"phase", phase}}}});
+        vibe::test::pumpMessageLoop (5);
+    };
+    gestureCall ("begin", -6.0);
+    gestureCall ("update", -9.0);
+    CHECK (std::abs (volume() - (-9.0)) < 1e-6);
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+
+    // Order: the take becomes its own step, then the gesture's change so far, then edit.undo undoes the latter.
+    const auto undone = call (rig.dispatcher, "edit.undo");
+    vibe::test::pumpMessageLoop (5);
+    CHECK (undone.at ("applied") == true);
+    CHECK (undone.value ("description", std::string()) == "mixer.setVolume");
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    REQUIRE (rig.clipsOf (track).size() == 1); // the take survives the undo
+    CHECK (std::abs (volume() - (-3.0)) < 1e-6);
+    CHECK (gestures.size() == 1);
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+
+    // The gesture goes on from the restored value and ends as one more step.
+    gestureCall ("end", -12.0);
+    CHECK (gestures.size() == 0);
+    CHECK (std::abs (volume() - (-12.0)) < 1e-6);
+
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "mixer.setVolume");
+    CHECK (std::abs (volume() - (-3.0)) < 1e-6);
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).empty());
+    CHECK (std::abs (volume() - (-3.0)) < 1e-6);
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "mixer.setVolume");
+    CHECK (std::abs (volume() - (0.0)) < 1e-6);
+
+    // Redo all the way brings back every state.
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "mixer.setVolume");
+    CHECK (std::abs (volume() - (-3.0)) < 1e-6);
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (track).size() == 1);
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "mixer.setVolume");
+    CHECK (std::abs (volume() - (-12.0)) < 1e-6);
     CHECK (rig.clipsOf (track).size() == 1);
 }
 

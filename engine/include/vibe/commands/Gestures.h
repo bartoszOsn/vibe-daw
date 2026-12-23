@@ -47,16 +47,17 @@ struct OpenGesture
     /** Records the gesture's undo step (from the value before its first call to the current value). */
     model::GestureUndoRecorder recordUndoStep;
     std::chrono::steady_clock::time_point lastCall;
-    /**
-        T-102: set for gestures whose undo step must not span an ordinary undo step recorded while they are open
-        (automation curves: an interleaved step's actions refer to the curve's state at that moment). Before such a
-        step (CommandDispatcher: every undoable command other than a gesture's own live call, and every gesture the
-        engine closes) every such gesture is split: its step so far is recorded, all of them together as one undo
-        step of their own, and `restartPending` is set; the gesture's next call then makes a new recorder with
-        `restart` (start = the state after the interleaved command) before it applies its value. A gesture's own
-        "end" splits it only if other gestures are split with it. Without interleaving a gesture stays one step.
+    /*
+        T-102 / T-107: a gesture's undo step must not span an ordinary undo step recorded while it is open (an
+        automation curve: the interleaved step's actions refer to the curve's state at that moment; a stored value:
+        undoing the interleaved step must give back the value it was recorded from, and undoing the gesture the value
+        from before the interleaved step). Before such a step (CommandDispatcher: every undoable command other than a
+        gesture's own live call, edit.undo/edit.redo, and every gesture the engine closes) every open gesture is
+        split: its step so far is recorded, all of them together as one undo step of their own, and `restartPending`
+        is set; the gesture's next call then notes a new start (the state after the interleaved command) before it
+        applies its value (gesture_support::applyChange). A gesture's own "end" splits it only if other gestures are
+        split with it. Without interleaving a gesture stays one step.
     */
-    std::function<model::GestureUndoRecorder()> restart;
     /** True after a split until the gesture's next call (nothing to record meanwhile; recordUndoStep is empty). */
     bool restartPending = false;
     /** Order of the gestures' start states (GestureRegistry::nextStartSerial): steps recorded together are recorded
@@ -96,8 +97,8 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept { return gestures.size(); }
 
-    /** The open gestures that interleaved undo steps split (OpenGesture::restart) and that have something to record,
-        oldest start first. */
+    /** The open gestures that have something to record (split by interleaved undo steps, see OpenGesture), oldest
+        start first. */
     [[nodiscard]] std::vector<OpenGesture*> splittable();
 
     /** A new OpenGesture::startSerial (increasing). */

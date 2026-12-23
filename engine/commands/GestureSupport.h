@@ -24,13 +24,13 @@ namespace gesture_support
     `create` (optional) runs when a gesture opens, before `startRecorder`: it creates what the value needs if it is
     missing (e.g. the master's pan fader) as an ordinary undo step of this call and returns true if it did; that
     step then covers the whole gesture as long as it stays the newest one (see openAfterCreation).
-    `restart` (optional, T-102): makes the gesture split by interleaved undo steps (OpenGesture::restart); it must
-    return a new recorder from the target's current state and own everything it captures (it outlives this call).
+    T-102 / T-107: an ordinary undo step recorded while the gesture is open splits it (OpenGesture); its next call
+    then runs `create` and `startRecorder` again, from the state the interleaved step left, before it applies its
+    value.
 */
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
-                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {},
-                  std::function<model::GestureUndoRecorder()> restart = {});
+                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {});
 
 /** Checks the id of a gesture that a creating command (send.add) starts: invalid_params if it is empty, too long or
     already open, limit_exceeded if too many gestures are open. Call before creating anything. */
@@ -42,7 +42,9 @@ void checkNewGesture (CommandContext& context, const schema::Gesture& gesture);
     step. When the gesture ends, `recorder` (made now, from the created value) records the value change as one more
     step, unless the creation is still the newest undo step: then that step alone covers the gesture (its undo
     removes the created object, its redo brings it back with the final value, which the object's state holds).
-    Phase "end" opens nothing (the command was an ordinary change).
+    Phase "end" opens nothing (the command was an ordinary change). Split like any gesture (T-107): its next
+    send.setLevel call notes a new start; a split while the creation is still the newest step records nothing (the
+    creation's undo removes the send with the level it has then, its redo brings that level back).
 */
 void openAfterCreation (CommandContext& context, const schema::Gesture& gesture, std::string_view method,
                         const std::string& target, model::GestureUndoRecorder recorder);

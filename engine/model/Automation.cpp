@@ -659,21 +659,6 @@ GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string c
     };
 }
 
-GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string channelId, const std::string& targetId)
-{
-    tracktion::AudioTrack* track = nullptr;
-    if (!isMasterId (channelId))
-    {
-        track = findTrack (edit, channelId);
-        if (track == nullptr)
-            return [] {};
-    }
-    const auto target = findAutomationTarget (edit, track, targetId);
-    if (!target || target->parameter == nullptr)
-        return [] {};
-    return automationUndoRecorder (edit, std::move (channelId), *target);
-}
-
 bool removeAutomationPoints (tracktion::Edit& edit, const AutomationTargetRef& target, std::optional<double> startBeat,
                              std::optional<double> endBeat)
 {

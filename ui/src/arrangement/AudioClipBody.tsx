@@ -13,7 +13,14 @@
 // usePendingValue with the mixer's SnapshotClock), so the handle does not jump back in between. The project
 // itself only changes through project.changed.
 import type { Clip, Gesture } from "@vibe-daw/schema";
-import { type PointerEvent as ReactPointerEvent, useContext, useMemo, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { LiveGesture } from "../engine/liveGesture";
 import { useMixerContext, usePendingValue } from "../mixer/useMixer";
 import type { ClipPeaks } from "./useClipPeaks";
@@ -174,6 +181,16 @@ export function AudioClipBody({
   const drag = useRef<HandleDrag | null>(null);
   // The handle being dragged, for the gain read-out (state: refs are not read during render).
   const [activeHandle, setActiveHandle] = useState<Handle | null>(null);
+  // Unmounted while the button is down (e.g. an agent deleted the clip): the started gesture ends now with the
+  // last value (one undo step, as AutomationRow does) instead of staying open until the engine's idle timeout.
+  useEffect(
+    () => () => {
+      const current = drag.current;
+      drag.current = null;
+      current?.gesture.cancel(current.last);
+    },
+    [],
+  );
 
   const valuesFor = (current: HandleDrag, event: ReactPointerEvent): Values => {
     const { start } = current;

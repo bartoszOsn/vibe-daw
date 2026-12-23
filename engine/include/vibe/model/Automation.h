@@ -122,11 +122,6 @@ bool replaceAutomationPoints (tracktion::Edit& edit, const AutomationTargetRef& 
 [[nodiscard]] GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string channelId,
                                                           const AutomationTargetRef& target);
 
-/** The same for target `targetId` of channel `channelId`, looked up now (a gesture that restarts after an
-    interleaved undo step, T-102). A target that no longer exists gives a recorder that records nothing. */
-[[nodiscard]] GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string channelId,
-                                                          const std::string& targetId);
-
 /** Removes the target's points from `startBeat` to `endBeat` (inclusive; nullopt = unbounded). Returns false if there
     were none. */
 bool removeAutomationPoints (tracktion::Edit& edit, const AutomationTargetRef& target, std::optional<double> startBeat,

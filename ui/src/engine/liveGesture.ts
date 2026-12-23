@@ -5,6 +5,8 @@
 // the value before the gesture. Updates are rate-limited (at most one every LIVE_UPDATE_INTERVAL_MS, and
 // never more than one in flight); the latest value always wins, values in between are dropped.
 import type { Gesture } from "@vibe-daw/schema";
+import { isEditableTarget } from "../keyboard/isEditableTarget";
+import { commandForKey } from "../keyboard/projectShortcuts";
 
 /** Minimum time between two live updates of one gesture (about 30 per second). */
 export const LIVE_UPDATE_INTERVAL_MS = 33;
@@ -16,6 +18,54 @@ const gesturePrefix = Math.random().toString(36).slice(2, 10);
 export function newGestureId(): string {
   gestureCount += 1;
   return `ui-${gesturePrefix}-${String(gestureCount)}`;
+}
+
+/** The engine closes a gesture after this long without a call (commands::gestureIdleTimeout). */
+export const GESTURE_IDLE_TIMEOUT_MS = 30_000;
+
+/** The gestures that have sent a call and are not finished yet. */
+const openGestures = new Set<{ readonly open: boolean }>();
+
+/**
+ * True while any live gesture is open in the engine: begun, not finished or cancelled, and not idle for
+ * GESTURE_IDLE_TIMEOUT_MS (the engine has closed it then; this also keeps a gesture that is never finished, e.g.
+ * of a control unmounted mid-drag, from blocking the shortcuts for good).
+ */
+export function liveGestureOpen(): boolean {
+  for (const gesture of openGestures) {
+    if (gesture.open) return true;
+    openGestures.delete(gesture);
+  }
+  return false;
+}
+
+/**
+ * True for an undo/redo shortcut that must do nothing because a live gesture is open (T-107, as for a breakpoint
+ * drag in T-102): the drag's undo step is not finished yet. The engine would split the gesture and undo the drag
+ * so far, which the next pointer move would redo at once (an undo that seems to do nothing). After the release,
+ * Ctrl+Z undoes the whole drag. Keys aimed at a text field are left alone (its own text undo; the app's
+ * shortcuts ignore them anyway).
+ */
+export function swallowsShortcut(event: KeyboardEvent): boolean {
+  if (isEditableTarget(event.target) || !liveGestureOpen()) return false;
+  const command = commandForKey(event);
+  return command === "undo" || command === "redo";
+}
+
+let shortcutGuardInstalled = false;
+
+/** Captured on the window, so it runs before the app's shortcut handler (useProjectCommands), which skips keys
+    whose default is prevented. Installed with the first gesture call. */
+function installShortcutGuard(): void {
+  if (shortcutGuardInstalled || typeof window === "undefined") return;
+  shortcutGuardInstalled = true;
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (swallowsShortcut(event)) event.preventDefault();
+    },
+    true,
+  );
 }
 
 /** Sends one call of a gesture; the promise settles when the engine answered. */
@@ -56,6 +106,11 @@ export class LiveGesture<T, R> {
     return this.started;
   }
 
+  /** True while the engine has this gesture open (see liveGestureOpen). */
+  get open(): boolean {
+    return this.started && !this.finished && this.clock.now() - this.lastSentAt < GESTURE_IDLE_TIMEOUT_MS;
+  }
+
   /** Sends `value` live: now if allowed, otherwise as soon as the rate limit and the previous call allow. */
   update(value: T): void {
     if (this.finished) return;
@@ -74,7 +129,10 @@ export class LiveGesture<T, R> {
     return begun ? { id: this.id, phase: "end" } : undefined;
   }
 
-  /** Ends the gesture at `startValue` (pointer cancelled): nothing is recorded. Sends nothing if not begun. */
+  /**
+   * Ends the gesture at `startValue` (pointer cancelled: nothing is recorded), or at the last value when the
+   * control goes away mid-drag (one undo step, as on release). Sends nothing if not begun.
+   */
   cancel(startValue: T): void {
     const end = this.finish();
     if (end !== undefined) void this.send(startValue, end).catch(() => undefined);
@@ -82,6 +140,7 @@ export class LiveGesture<T, R> {
 
   private stop(): void {
     this.finished = true;
+    openGestures.delete(this);
     this.queued = null;
     if (this.timer !== null) {
       this.clock.clearTimeout(this.timer);
@@ -103,6 +162,8 @@ export class LiveGesture<T, R> {
     this.queued = null;
     const phase = this.started ? "update" : "begin";
     this.started = true;
+    openGestures.add(this);
+    installShortcutGuard();
     this.inFlight = true;
     this.lastSentAt = this.clock.now();
     // Failures of live calls are not reported: the "end" call carries the same value and reports its error.

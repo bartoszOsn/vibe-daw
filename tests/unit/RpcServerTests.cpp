@@ -310,6 +310,49 @@ TEST_CASE ("T-101 AC3 a gesture left open by a client that disconnects is closed
     CHECK (project.value()["tracks"][0]["volumeDb"] == 0.0);
 }
 
+TEST_CASE ("T-107 a disconnect whose closed gesture records nothing but splits another open gesture broadcasts "
+           "project.changed",
+           "[rpc][server][gestures]")
+{
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client observer (server.port());
+    auto dragger = std::make_unique<Client> (server.port());
+    REQUIRE (pumpUntil ([&] { return observer.open.load() && dragger->open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (*dragger);
+    const auto steps = undoSteps (dispatcher);
+
+    // The dragger's volume gesture ends where it started (records nothing when closed); the observer's pan gesture
+    // has changed the pan and stays open.
+    const auto gestureCall =
+        [&trackId] (Client& client, int id, const char* method, const char* key, double value, const char* phase)
+    {
+        client.send (
+            json{{"jsonrpc", "2.0"},
+                 {"id", id},
+                 {"method", method},
+                 {"params", {{"trackId", trackId}, {key, value}, {"gesture", {{"id", "g"}, {"phase", phase}}}}}});
+    };
+    gestureCall (*dragger, 10, "mixer.setVolume", "volumeDb", -6.0, "begin");
+    gestureCall (*dragger, 11, "mixer.setVolume", "volumeDb", 0.0, "update");
+    REQUIRE (pumpUntil ([&] { return changesWithCause (observer, "mixer.setVolume") == 2; }));
+    gestureCall (observer, 12, "mixer.setPan", "pan", 0.5, "begin");
+    REQUIRE (pumpUntil (
+        [&]
+        { return dispatcher.context().gestures().size() == 2 && changesWithCause (observer, "mixer.setPan") == 1; }));
+    CHECK (undoSteps (dispatcher) == steps);
+
+    // The disconnect splits the observer's gesture (a new undo step, ADR-106): clients hear about it.
+    dragger.reset();
+    REQUIRE (pumpUntil ([&] { return dispatcher.context().gestures().size() == 1; }));
+    REQUIRE (pumpUntil ([&] { return changesWithCause (observer, "mixer.setPan") == 2; }));
+    CHECK (undoSteps (dispatcher) == steps + 1);
+}
+
 TEST_CASE ("T-101 AC3 an idle gesture is closed by the server's timer with one undo step", "[rpc][server][gestures]")
 {
     vibe::test::TestEngine testEngine;

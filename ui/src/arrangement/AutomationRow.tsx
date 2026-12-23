@@ -22,7 +22,7 @@ import type { AutomationLane, AutomationPoint, AutomationTarget, Gesture, Track 
 import { type PointerEvent as ReactPointerEvent, useContext, useEffect, useRef, useState } from "react";
 import { useMixerContext, usePendingValue } from "../mixer/useMixer";
 import { LiveGesture } from "../engine/liveGesture";
-import { commandForKey } from "../menu/useProjectCommands";
+import { commandForKey } from "../keyboard/projectShortcuts";
 import {
   addPoint,
   type AutomationEdit,
@@ -137,7 +137,9 @@ function AutomationEnvelope({
   // finished yet. The engine would split the gesture and undo the drag so far, which the next pointer move would
   // redo at once (an audible flicker and an undo that seems to do nothing). After the release, Ctrl+Z undoes the
   // drag. Captured on the window, so it runs before the app's shortcut handler (useProjectCommands), which skips
-  // keys whose default is prevented.
+  // keys whose default is prevented. Kept next to LiveGesture's global guard (T-107), which starts only with the
+  // first gesture call: this one also covers a press that has not sent anything yet, whose base points an undo
+  // would make stale.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (drag.current === null) return;

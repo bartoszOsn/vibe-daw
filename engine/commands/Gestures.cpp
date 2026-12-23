@@ -87,7 +87,7 @@ std::vector<OpenGesture*> GestureRegistry::splittable()
 {
     std::vector<OpenGesture*> result;
     for (auto& [key, gesture] : gestures)
-        if (gesture.restart && !gesture.restartPending && gesture.recordUndoStep)
+        if (!gesture.restartPending && gesture.recordUndoStep)
             result.push_back (&gesture);
     std::sort (result.begin(), result.end(),
                [] (const OpenGesture* a, const OpenGesture* b) { return a->startSerial < b->startSerial; });
@@ -163,8 +163,7 @@ void openAfterCreation (CommandContext& context, const schema::Gesture& gesture,
 
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
-                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create,
-                  std::function<model::GestureUndoRecorder()> restart)
+                  const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create)
 {
     if (!gesture)
     {
@@ -196,11 +195,21 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
                                   "); use a new id for each gesture",
                               nlohmann::json{{"path", "params.gesture.id"}});
 
-    // T-102: the gesture was split by an interleaved undo step (OpenGesture::restart); the rest of it starts from
-    // the state that step left.
+    // The start value is noted before anything changes (after a creation, from the created value).
+    const auto noteStart = [&]() -> model::GestureUndoRecorder
+    {
+        const bool created = create && create();
+        auto recorder = startRecorder();
+        if (created)
+            return unlessCreationIsNewest (context, std::move (recorder));
+        return recorder;
+    };
+
+    // T-102 / T-107: the gesture was split by an interleaved undo step (OpenGesture); the rest of it starts from the
+    // state that step left (like a new gesture: e.g. an undone master pan fader is created again).
     if (open != nullptr && open->restartPending)
     {
-        open->recordUndoStep = open->restart();
+        open->recordUndoStep = noteStart();
         open->restartPending = false;
         open->startSerial = registry.nextStartSerial();
     }
@@ -227,14 +236,9 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
     if (open == nullptr)
     {
         checkRoom (registry, owner);
-        // The start value is noted before anything changes (after a creation, from the created value).
-        const bool created = create && create();
-        auto recorder = startRecorder();
-        if (created)
-            recorder = unlessCreationIsNewest (context, std::move (recorder));
+        auto recorder = noteStart();
         apply (model::ChangeMode::live);
         open = &registry.open (OpenGesture{owner, id, std::string (method), target, std::move (recorder), {}});
-        open->restart = std::move (restart);
         open->startSerial = registry.nextStartSerial();
     }
     else

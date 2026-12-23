@@ -146,11 +146,7 @@ void registerAutomationCommands (CommandDispatcher& dispatcher)
                         return false;
                     model::ensureAutomationParameter (edit, target);
                     return true;
-                },
-                // Split by interleaved undo steps (an agent's edit or a tempo change during the drag): their actions
-                // refer to the curve's state at that moment (CommandDispatcher::splitGestures).
-                [&edit, channel, targetId = target.id]
-                { return model::automationUndoRecorder (edit, channel, targetId); });
+                });
             return schema::AutomationSetPointsResult{model::automationLane (edit, target)};
         });
 

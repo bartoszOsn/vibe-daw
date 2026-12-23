@@ -4,6 +4,8 @@
 //      gesture abandoned without "end" (client disconnect, idle timeout) is closed and leaves at most one undo step.
 // Also: every call applies its value at once (before "end"), errors, edit.batch refusal, ids per caller, gestures on
 // automated targets (T-077), the gesture send.add starts, undo/redo/save while a gesture is open.
+// T-107: AC1 a gesture interleaved with an ordinary edit, edit.undo or edit.redo undoes and redoes through exact
+//        states (the T-102 split rule); AC2 without interleaving each gesture is still one undo step.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 using vibe::commands::CommandDispatcher;
@@ -478,7 +481,9 @@ TEST_CASE ("T-101 a gesture started by send.add leaves one undo step for the cre
         CHECK (f.undoSteps() == steps + 3);
         CHECK (f.undoDescription() == "send.setLevel");
         call (f.dispatcher, "edit.undo");
-        CHECK (near (level.read(), -30)); // the level the send was created with
+        // T-107: the clip.setGain step split the gesture (the creation, still the newest step then, covers the drag
+        // up to -20), so the drag's own step starts at the level the send had when clip.setGain ran (was: -30).
+        CHECK (near (level.read(), -20));
         call (f.dispatcher, "edit.undo");
         call (f.dispatcher, "edit.undo");
         CHECK (sends() == json::array());
@@ -496,35 +501,42 @@ TEST_CASE ("T-101 undo, redo and save while a gesture is open", "[commands][gest
     const auto volume = f.trackVolume (f.midi);
     const auto gain = f.clipGain();
 
-    SECTION ("undo of another step while a gesture is open: the gesture still ends as one step")
+    // T-107 (the T-102 split rule): edit.undo and edit.redo first record the gesture's change so far as a step of
+    // its own. Was: edit.undo undid the step before the gesture and edit.redo redid it under the live value.
+    SECTION ("undo of another step while a gesture is open: it undoes the gesture so far first")
     {
         call (f.dispatcher, "mixer.setVolume", volume.params (-3));
         const auto steps = f.undoSteps();
         f.gestureCall (gain, -4, "g", "begin");
         call (f.dispatcher, "edit.undo");
-        CHECK (near (volume.read(), 0));
-        CHECK (near (gain.read(), -4)); // the live value stays
+        CHECK (near (volume.read(), -3)); // the step before the gesture stays
+        CHECK (near (gain.read(), 0));    // the gesture so far is undone
         f.gestureCall (gain, -6, "g", "end");
-        CHECK (f.undoSteps() == steps); // one undone, one added
+        CHECK (f.undoSteps() == steps + 1); // the rest of the gesture, from the restored gain
         CHECK (f.undoDescription() == "clip.setGain");
         CHECK (call (f.dispatcher, "edit.getHistory").value ("canRedo", true) == false);
         call (f.dispatcher, "edit.undo");
         CHECK (near (gain.read(), 0));
+        CHECK (near (volume.read(), -3));
+        call (f.dispatcher, "edit.undo");
         CHECK (near (volume.read(), 0));
     }
-    SECTION ("redo while a gesture is open: the redone step and the gesture are separate steps")
+    SECTION ("redo while a gesture is open: the gesture's step so far drops the redo history")
     {
         call (f.dispatcher, "mixer.setVolume", volume.params (-3));
         call (f.dispatcher, "edit.undo");
         const auto steps = f.undoSteps();
         f.gestureCall (gain, -4, "g", "begin");
-        call (f.dispatcher, "edit.redo");
-        CHECK (near (volume.read(), -3));
+        CHECK (call (f.dispatcher, "edit.redo").at ("applied") == false);
+        CHECK (near (volume.read(), 0));
+        CHECK (near (gain.read(), -4));
         f.gestureCall (gain, -6, "g", "end");
-        CHECK (f.undoSteps() == steps + 2);
+        CHECK (f.undoSteps() == steps + 2); // the gesture up to the redo, then the rest of it
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (gain.read(), -4));
         call (f.dispatcher, "edit.undo");
         CHECK (near (gain.read(), 0));
-        CHECK (near (volume.read(), -3));
+        CHECK (near (volume.read(), 0));
     }
     SECTION ("the first live write makes the project dirty; a save while a gesture is open keeps it dirty")
     {
@@ -601,17 +613,24 @@ TEST_CASE ("T-101 AC3 a gesture abandoned without end is closed and leaves at mo
 
     SECTION ("client disconnect")
     {
-        // Closing client 7's gestures records one step each (start -> current value) and leaves client 8's open.
+        // Closing client 7's gestures records their steps (start -> current value) and leaves client 8's open.
+        // T-107: that step splits client 8's open gesture, so all three changes so far are one step (was: one step
+        // per closed gesture, client 8's change still live).
         const auto closed = f.dispatcher.closeGesturesOf (7);
         CHECK (closed.size() == 2);
-        CHECK (f.undoSteps() == steps + 2);
+        CHECK (f.undoSteps() == steps + 1);
         CHECK (context.gestures().size() == 1);
         CHECK (near (volume.read(), -7));
         call (f.dispatcher, "edit.undo");
-        call (f.dispatcher, "edit.undo");
         CHECK (near (volume.read(), 0));
         CHECK (near (gain.read(), 0));
+        CHECK (near (f.trackPan (f.midi).read(), 0));
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (volume.read(), -7));
+        CHECK (near (gain.read(), 6));
+        CHECK (near (f.trackPan (f.midi).read(), 0.5));
         CHECK (f.dispatcher.closeGesturesOf (7).empty()); // nothing left to close
+        CHECK (f.dispatcher.closeGesturesOf (8).empty()); // split, no call since: nothing more to record
     }
 
     SECTION ("idle timeout")
@@ -631,7 +650,17 @@ TEST_CASE ("T-101 AC3 a gesture abandoned without end is closed and leaves at mo
         f.gestureCall (volume, 0, "drag", "update");
         f.gestureCall (gain, 0, "other", "update");
         context.setCaller (0);
-        CHECK (f.dispatcher.closeGesturesOf (7).empty());
+        // T-107 review #1: the closed gestures record nothing, but the split of client 8's gesture is a new step, so
+        // its command is returned (RpcServer::broadcastClosedGestures sends project.changed for it).
+        CHECK (f.dispatcher.closeGesturesOf (7) == std::vector<std::string>{"mixer.setPan"});
+        // T-107: closing gestures splits the other open ones before anything is recorded (like a no-op undoable
+        // command, ADR-106), so client 8's change so far is a step of its own (was: no step at all). The closed
+        // gestures add nothing.
+        CHECK (f.undoSteps() == steps + 1);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (f.trackPan (f.midi).read(), 0));
+        CHECK (near (volume.read(), 0));
+        CHECK (near (gain.read(), 0));
         CHECK (f.undoSteps() == steps);
     }
 
@@ -682,4 +711,290 @@ TEST_CASE ("T-101 gesture params are checked", "[commands][gestures]")
         REQUIRE_FALSE (result.ok());
         CHECK (f.dispatcher.context().gestures().size() == 1); // only "g"
     }
+}
+
+// T-107: the T-102 split rule for T-101 value gestures. An ordinary undo step recorded while a gesture is open (here
+// an ordinary write of the same value, edit.undo or edit.redo) first records the gesture's change so far as a step
+// of its own; the gesture goes on from the state the interleaved command left. So undo-all and redo-all go through
+// exactly the states the value had.
+namespace
+{
+/** Undoes from the current state (states.back()) back to states.front(), then redoes to states.back(), checking the
+    value after each step. */
+void checkValueHistory (Fixture& f, const Control& control, const std::vector<double>& states)
+{
+    REQUIRE_FALSE (states.empty());
+    for (auto i = states.size() - 1; i > 0; --i)
+    {
+        INFO (control.method << ": undo to state " << i - 1);
+        CHECK (near (control.read(), states[i]));
+        call (f.dispatcher, "edit.undo");
+        pumpMessageLoop (5);
+    }
+    CHECK (near (control.read(), states.front()));
+    for (std::size_t i = 1; i < states.size(); ++i)
+    {
+        INFO (control.method << ": redo to state " << i);
+        call (f.dispatcher, "edit.redo");
+        pumpMessageLoop (5);
+        CHECK (near (control.read(), states[i]));
+    }
+    CHECK (call (f.dispatcher, "edit.getHistory").at ("canRedo") == false);
+}
+
+/** AC1 for one control: begin at v1, an ordinary write of the same value (x), then update and end at `end`. */
+void checkInterleavedEdit (Fixture& f, const Control& control, double v1, double x, double end)
+{
+    const auto start = control.read();
+    const auto steps = f.undoSteps();
+    INFO (control.method << " from " << start);
+
+    CHECK (near (f.gestureCall (control, v1, "drag", "begin"), v1));
+    call (f.dispatcher, control.method, control.params (x));
+    pumpMessageLoop (5);
+    CHECK (near (control.read(), x));
+    CHECK (f.undoSteps() == steps + 2); // the gesture so far, then the edit
+    CHECK (f.dispatcher.context().gestures().size() == 1);
+
+    // The gesture goes on from the edited value.
+    CHECK (near (f.gestureCall (control, (x + end) / 2, "drag", "update"), (x + end) / 2));
+    CHECK (near (f.gestureCall (control, end, "drag", "end"), end));
+    CHECK (f.undoSteps() == steps + 3);
+    CHECK (f.dispatcher.context().gestures().size() == 0);
+    CHECK (f.undoDescription() == control.method);
+    checkValueHistory (f, control, {start, v1, x, end});
+}
+
+/** AC1 with edit.undo and edit.redo during the gesture: `earlier` is an ordinary step of the same value before it. */
+void checkInterleavedUndoRedo (Fixture& f, const Control& control, double earlier, double v1, double end)
+{
+    const auto start = control.read();
+    INFO (control.method << " from " << start);
+    call (f.dispatcher, control.method, control.params (earlier));
+    pumpMessageLoop (5);
+    const auto steps = f.undoSteps();
+
+    CHECK (near (f.gestureCall (control, v1, "drag", "begin"), v1));
+    // edit.undo undoes the gesture so far (a step of its own), not the earlier step.
+    CHECK (call (f.dispatcher, "edit.undo").at ("applied") == true);
+    pumpMessageLoop (5);
+    CHECK (near (control.read(), earlier));
+    CHECK (f.undoSteps() == steps);
+    // Nothing live since: edit.redo brings the gesture's change so far back.
+    CHECK (call (f.dispatcher, "edit.redo").at ("applied") == true);
+    pumpMessageLoop (5);
+    CHECK (near (control.read(), v1));
+    CHECK (f.undoSteps() == steps + 1);
+
+    // A live change, then edit.redo: the gesture's step so far drops the redo history (nothing to redo).
+    call (f.dispatcher, "edit.undo");
+    pumpMessageLoop (5);
+    CHECK (near (f.gestureCall (control, end, "drag", "update"), end));
+    CHECK (call (f.dispatcher, "edit.redo").at ("applied") == false);
+    CHECK (near (control.read(), end));
+    CHECK (f.undoSteps() == steps + 1);
+
+    CHECK (near (f.gestureCall (control, end, "drag", "end"), end));
+    CHECK (f.undoSteps() == steps + 1); // ended where the split left it: no step more
+    CHECK (f.dispatcher.context().gestures().size() == 0);
+    checkValueHistory (f, control, {start, earlier, end});
+}
+} // namespace
+
+TEST_CASE ("T-107 AC1 each T-101 gesture interleaved with an ordinary edit of the same value undoes and redoes "
+           "through exact states",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    SECTION ("track volume")
+    {
+        checkInterleavedEdit (f, f.trackVolume (f.midi), -3, -12.5, -6);
+    }
+    SECTION ("track pan")
+    {
+        checkInterleavedEdit (f, f.trackPan (f.midi), -0.25, 0.5, 0.75);
+    }
+    SECTION ("return track volume")
+    {
+        checkInterleavedEdit (f, f.trackVolume (f.returnTrack), -1, -20, -9);
+    }
+    SECTION ("master volume")
+    {
+        checkInterleavedEdit (f, f.trackVolume ("master"), -2, -4, -8);
+    }
+    SECTION ("master pan")
+    {
+        call (f.dispatcher, "mixer.setPan", {{"trackId", "master"}, {"pan", 0.1}}); // adds the master pan fader
+        checkInterleavedEdit (f, f.trackPan ("master"), -0.5, -0.6, 0.4);
+    }
+    SECTION ("send level")
+    {
+        checkInterleavedEdit (f, f.sendLevel(), -10, -3, 0);
+    }
+    SECTION ("clip gain")
+    {
+        checkInterleavedEdit (f, f.clipGain(), -1, -2.5, 3);
+    }
+    SECTION ("clip fade-in and fade-out")
+    {
+        checkInterleavedEdit (f, f.fade ("fadeIn"), 0.5, 1.5, 1);
+        checkInterleavedEdit (f, f.fade ("fadeOut"), 0.25, 2, 0.75);
+    }
+    SECTION ("built-in device parameters (synth level, compressor makeup, EQ gain)")
+    {
+        checkInterleavedEdit (f, f.deviceParameter (f.synth, "level", "value"), -6, -12, -3);
+        checkInterleavedEdit (f, f.deviceParameter (f.synth, "level", "normalized"), 0.25, 0.5, 0.75);
+        const auto compressor = f.addEffect ("compressor");
+        checkInterleavedEdit (f, f.deviceParameter (compressor, "makeup", "value"), 3, 9, 6);
+        const auto eq = f.addEffect ("eq");
+        checkInterleavedEdit (f, f.deviceParameter (eq, "mid1Gain", "value"), 3, -6, 4.5);
+    }
+    SECTION ("an automated target (its command value)")
+    {
+        const auto target = "device:" + f.synth + ":level";
+        const auto lane = f.automate (f.midi, target, 0.2, 1);
+        checkInterleavedEdit (f, f.deviceParameter (f.synth, "level", "value"), -6, -12, -3);
+        CHECK (f.lane (f.midi, target) == lane);
+    }
+    SECTION ("master pan before the master has its pan fader: the creation covers the gesture so far")
+    {
+        const auto control = f.trackPan ("master");
+        const auto steps = f.undoSteps();
+        CHECK (near (f.gestureCall (control, -0.5, "m", "begin"), -0.5));
+        CHECK (f.undoSteps() == steps + 1); // the fader is added
+        call (f.dispatcher, "mixer.setPan", control.params (0.2));
+        CHECK (f.undoSteps() == steps + 2); // the split adds nothing while the creation is the newest step
+        CHECK (near (f.gestureCall (control, 0.4, "m", "end"), 0.4));
+        CHECK (f.undoSteps() == steps + 3);
+        checkValueHistory (f, control, {0, -0.5, 0.2, 0.4});
+    }
+}
+
+TEST_CASE ("T-107 AC1 edit.undo and edit.redo during each T-101 gesture keep every undo and redo state exact",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    SECTION ("track volume")
+    {
+        checkInterleavedUndoRedo (f, f.trackVolume (f.midi), -3, -12.5, -6);
+    }
+    SECTION ("track pan")
+    {
+        checkInterleavedUndoRedo (f, f.trackPan (f.midi), -0.25, 0.5, 0.75);
+    }
+    SECTION ("master volume")
+    {
+        checkInterleavedUndoRedo (f, f.trackVolume ("master"), -2, -4, -8);
+    }
+    SECTION ("send level")
+    {
+        checkInterleavedUndoRedo (f, f.sendLevel(), -10, -3, 0);
+    }
+    SECTION ("clip gain")
+    {
+        checkInterleavedUndoRedo (f, f.clipGain(), -1, -2.5, 3);
+    }
+    SECTION ("clip fades")
+    {
+        checkInterleavedUndoRedo (f, f.fade ("fadeIn"), 0.5, 1.5, 1);
+    }
+    SECTION ("built-in device parameter")
+    {
+        checkInterleavedUndoRedo (f, f.deviceParameter (f.synth, "level", "value"), -6, -12, -3);
+    }
+}
+
+TEST_CASE (
+    "T-107 AC1 a VST3 parameter gesture interleaved with an ordinary edit undoes and redoes through exact states",
+    "[commands][gestures][undo][vst3]")
+{
+    Fixture f (true);
+    const auto control = f.deviceParameter (f.gain, f.gainParameter, "normalized");
+    SECTION ("ordinary edit")
+    {
+        checkInterleavedEdit (f, control, 0.25, 0.5, 0.75);
+    }
+    SECTION ("edit.undo and edit.redo")
+    {
+        checkInterleavedUndoRedo (f, control, 0.25, 0.5, 0.75);
+    }
+}
+
+// Reconciled with the send.add gesture (T-101 review finding 6): while the creation is the newest step it covers the
+// gesture so far (its undo removes the send with the level it has then, its redo brings that level back), so a split
+// then records nothing; the gesture goes on with a start from the state after the interleaved step.
+TEST_CASE ("T-107 AC1 a gesture started by send.add and interleaved with an ordinary edit keeps every state exact",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    const auto sends = [&f] { return f.track (f.audio).at ("sends"); };
+    const auto level = Control{"send.setLevel", [&f] (double v)
+                               { return json{{"trackId", f.audio}, {"returnTrackId", f.returnTrack}, {"levelDb", v}}; },
+                               [&sends] { return sends().at (0).at ("levelDb").get<double>(); }};
+    const auto steps = f.undoSteps();
+    call (f.dispatcher, "send.add",
+          {{"trackId", f.audio},
+           {"returnTrackId", f.returnTrack},
+           {"levelDb", -30},
+           {"gesture", gesture ("knob", "begin")}});
+    CHECK (near (f.gestureCall (level, -20, "knob", "update"), -20));
+
+    SECTION ("an ordinary send.setLevel")
+    {
+        call (f.dispatcher, "send.setLevel", level.params (-10));
+        CHECK (f.undoSteps() == steps + 2); // the creation, then the edit
+        CHECK (near (f.gestureCall (level, -6, "knob", "end"), -6));
+        CHECK (f.undoSteps() == steps + 3);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (level.read(), -10));
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (level.read(), -20));
+        call (f.dispatcher, "edit.undo");
+        CHECK (sends() == json::array());
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (level.read(), -20));
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (level.read(), -10));
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (level.read(), -6));
+    }
+    SECTION ("edit.undo and edit.redo")
+    {
+        call (f.dispatcher, "edit.undo"); // the creation, with the drag so far
+        CHECK (sends() == json::array());
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (level.read(), -20));
+        CHECK (f.undoSteps() == steps + 1);
+        CHECK (near (f.gestureCall (level, -6, "knob", "end"), -6));
+        CHECK (f.undoSteps() == steps + 2);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (level.read(), -20));
+        call (f.dispatcher, "edit.undo");
+        CHECK (sends() == json::array());
+        call (f.dispatcher, "edit.redo");
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (level.read(), -6));
+    }
+}
+
+TEST_CASE ("T-107 AC2 without interleaving each T-101 gesture is still exactly one undo step",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    // Reads and the live calls of the gesture itself split nothing.
+    checkCompletedGesture (f, f.trackVolume (f.midi), -3, -12.5, -6);
+    checkCompletedGesture (f, f.trackPan (f.midi), -0.25, 0.5, 0.75);
+    checkCompletedGesture (f, f.trackVolume ("master"), -2, -4, -8);
+    checkCompletedGesture (f, f.sendLevel(), -10, -3, 0);
+    checkCompletedGesture (f, f.clipGain(), -1, -2.5, 3);
+    checkCompletedGesture (f, f.fade ("fadeIn"), 0.5, 1.5, 1);
+    checkCompletedGesture (f, f.fade ("fadeOut"), 0.25, 2, 0.75);
+    checkCompletedGesture (f, f.deviceParameter (f.synth, "level", "value"), -6, -12, -3);
+    const auto steps = f.undoSteps();
+    const auto volume = f.trackVolume (f.midi);
+    f.gestureCall (volume, -9, "read", "begin");
+    call (f.dispatcher, "edit.getHistory");
+    call (f.dispatcher, "project.get");
+    f.gestureCall (volume, -10, "read", "end");
+    CHECK (f.undoSteps() == steps + 1);
 }

@@ -1192,14 +1192,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: `ctest -R "T-080|T-104" --repeat until-fail:50` passes on Linux, also under 2-core load (command output)
 
 ### T-107: Exact undo for T-101 value gestures interleaved with ordinary edits
-- Status: in_progress
+- Status: done
 - Depends: T-102
 - Attempts: 0/3
 - Milestone: M4
 - Description: Found in T-102: T-101 stored-value gestures (fader, pan, send, device parameter, clip gain/fades; `storedValuesUndoRecorder`) don't split when an ordinary undoable command changes the same value mid-gesture, so undo-all stops at the live value instead of the pre-gesture value. Apply the T-102 split rule (ADR-087 extension) to these gestures too, reconciling it with the send.add-created gesture semantics (T-101 test "a gesture started by send.add … another step came after the creation").
 - Acceptance:
-  - [ ] AC1: For each T-101 gesture kind, a gesture interleaved with an ordinary edit of the same value undoes and redoes through exact states (Catch2)
-  - [ ] AC2: Without interleaving each gesture is still exactly one undo step; existing T-101 tests pass unchanged or with a documented reason (Catch2)
+  - [x] AC1: For each T-101 gesture kind, a gesture interleaved with an ordinary edit of the same value undoes and redoes through exact states (Catch2)
+  - [x] AC2: Without interleaving each gesture is still exactly one undo step; existing T-101 tests pass unchanged or with a documented reason (Catch2)
 
 ### T-108: Keep partial recordings after a crash
 - Status: in_progress

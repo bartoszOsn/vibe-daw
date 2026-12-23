@@ -144,6 +144,17 @@ export function useValueDrag({
   live?: GestureSender<number, unknown> | undefined;
 }) {
   const drag = useRef<DragState | null>(null);
+  // Unmounted while the button is down (e.g. the mixer hidden with Ctrl+Alt+M, or an agent deleted the track):
+  // the started gesture ends now with the last value (one undo step, as AutomationRow does), so it does not stay
+  // open, and swallow the undo shortcuts, until the engine closes it after its idle timeout.
+  useEffect(
+    () => () => {
+      const state = drag.current;
+      drag.current = null;
+      state?.gesture?.cancel(state.value);
+    },
+    [],
+  );
   return {
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
       stopHeaderGesture(event);

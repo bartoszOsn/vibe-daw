@@ -237,3 +237,68 @@ test("T-101 AC2 dragging the clip gain and fade-in handles changes the clip befo
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// T-107: as during a breakpoint drag (T-102), Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y with the button down on a fader do
+// nothing (the drag's step is not finished); an agent's edit.undo undoes the drag so far, the drag goes on.
+test("T-107 undo during a fader drag leaves the volume and the history exact", async ({ page, agent }) => {
+  const { trackId } = await playingSynth(agent);
+  await openUi(page);
+  const slider = page.getByRole("slider", { name: "Synth volume" });
+  const box = await slider.boundingBox();
+  if (box === null) throw new Error("slider not visible");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 0.4 * box.width, y, { steps: 12 });
+  await expect.poll(async () => (await trackState(agent, trackId)).volumeDb).toBeLessThan(-10);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+y");
+  expect(await undoDescription(agent)).toBe("transport.setLoop");
+  expect((await trackState(agent, trackId)).volumeDb).toBeLessThan(-10);
+
+  // An agent's edit.undo undoes the drag so far (the loop stays set); the next move drags on.
+  const undone = await agent.call("edit.undo", {});
+  expect(undone.applied).toBe(true);
+  expect((await trackState(agent, trackId)).volumeDb).toBe(0);
+  expect(await undoDescription(agent)).toBe("transport.setLoop");
+  await page.mouse.move(x - 0.6 * box.width, y, { steps: 6 });
+  await expect.poll(async () => (await trackState(agent, trackId)).volumeDb).toBeLessThan(-20);
+  await page.mouse.up();
+  await expect.poll(() => undoDescription(agent)).toBe("mixer.setVolume");
+
+  // Ctrl+Z after the release undoes the rest of the drag, back to 0 dB.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => undoDescription(agent)).toBe("transport.setLoop");
+  expect((await trackState(agent, trackId)).volumeDb).toBe(0);
+  await expect(slider).toHaveAttribute("aria-valuetext", "0.0 dB");
+});
+
+// T-107 review: a fader unmounted mid-drag (here the mixer hidden with Ctrl+Alt+M) ends its gesture at once with
+// the last value (one undo step), so Ctrl+Z is not swallowed afterwards until the engine's idle timeout.
+test("T-107 a fader unmounted mid-drag ends its gesture; Ctrl+Z then undoes the drag", async ({
+  page,
+  agent,
+}) => {
+  const { trackId } = await playingSynth(agent);
+  await openUi(page);
+  await page.keyboard.press("Control+Alt+m");
+  const slider = page.getByTestId(`mixer-volume-${trackId}`);
+  await expect(slider).toBeVisible();
+  const width = (await slider.boundingBox())?.width ?? 0;
+  await pressAndMove(page, slider, -0.4 * width, 0);
+  await expect.poll(async () => (await trackState(agent, trackId)).volumeDb).toBeLessThan(-10);
+  expect(await undoDescription(agent)).toBe("transport.setLoop");
+
+  await page.keyboard.press("Control+Alt+m");
+  await expect(slider).toHaveCount(0);
+  await expect.poll(() => undoDescription(agent)).toBe("mixer.setVolume");
+  expect((await trackState(agent, trackId)).volumeDb).toBeLessThan(-10);
+  await page.mouse.up();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => undoDescription(agent)).toBe("transport.setLoop");
+  expect((await trackState(agent, trackId)).volumeDb).toBe(0);
+});
