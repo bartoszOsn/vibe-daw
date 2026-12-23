@@ -1,5 +1,6 @@
 #include "RenderCommands.h"
 
+#include "vibe/analysis/AnalysisRender.h"
 #include "vibe/analysis/AudioExport.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/commands/CommandDispatcher.h"
@@ -277,6 +278,13 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             const auto title = checkedTagText (params.title, "params.title");
             const auto artist = checkedTagText (params.artist, "params.artist");
 
+            if (params.trackIds && params.trackIds->empty())
+                throw invalidParam ("params.trackIds", "must list at least one track id (omit it for the full mix)");
+            for (std::size_t i = 0; params.trackIds && i < params.trackIds->size(); ++i)
+                if (model::findTrack (edit, (*params.trackIds)[i]) == nullptr)
+                    throw invalidParam ("params.trackIds[" + std::to_string (i) + "]",
+                                        "no track has the id \"" + (*params.trackIds)[i] + "\" (see project.get)");
+
             const RangeParams rangeParams{params.range, params.start, params.end};
             auto range = renderRange (edit, rangeParams, sampleRate);
 
@@ -312,7 +320,18 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             RenderOptions options;
             options.sampleRate = static_cast<double> (sampleRate);
             options.bitDepth = 32;
-            const auto rendered = renderToWav (project, range, render.getFile(), options);
+            const auto rendered = [&]
+            {
+                if (!params.trackIds)
+                    return renderToWav (project, range, render.getFile(), options);
+                // T-123: the tracks and groups as analysis.analyze renders them. The transport stops as for the mix.
+                const model::PlaybackController::ScopedSuspend suspend (project.playback());
+                const auto tracks = analysis::createTracksEdit (project, *params.trackIds);
+                if (tracks == nullptr)
+                    throw CommandFailure (ErrorCode::internalError, "Cannot create the render copy of the project");
+                options.useMasterPlugins = false;
+                return renderToWav (*tracks, range, render.getFile(), options);
+            }();
             if (!rendered.ok)
                 throw ioFailure ("Rendering the export to " + destination.getFullPathName().toStdString() +
                                      " failed: " + rendered.error,

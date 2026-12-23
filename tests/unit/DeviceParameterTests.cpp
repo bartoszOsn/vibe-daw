@@ -535,6 +535,38 @@ TEST_CASE ("T-041 AC3 setParameter is undoable; an out-of-range value returns in
         CHECK (f.get (gain, gainId).at ("value") == -6.0);
     }
 
+    SECTION ("a group and its tracks: analysis plays the plugins as they are now, and undoing the deletion of the "
+             "group restores them (T-123)")
+    {
+        const auto group = call (d, "track.group", {{"trackIds", {f.midi}}}).at ("group").at ("id");
+        const auto groupGain = call (d, "device.addEffect", {{"trackId", group}, {"pluginId", f.testGain}})
+                                   .at ("device")
+                                   .at ("id")
+                                   .get<std::string>();
+        const auto clip = call (d, "clip.createMidi", {{"trackId", f.midi}, {"start", 0}, {"length", 2}});
+        call (d, "notes.add",
+              {{"clipId", clip.at ("clip").at ("id")}, {"notes", {{{"pitch", 60}, {"start", 0}, {"length", 2}}}}});
+        const auto peak = [&]
+        {
+            return call (d, "analysis.analyze", {{"target", "tracks"}, {"trackIds", {group}}, {"start", 0}, {"end", 1}})
+                .at ("levels")
+                .at ("samplePeakDb")
+                .get<double>();
+        };
+        const auto flat = peak();
+        REQUIRE (flat > -60.0);
+        f.set (gain, gainId, "value", -6.0);
+        f.set (groupGain, gainId, "value", -12.0);
+        CHECK (std::abs (peak() - (flat - 18.0)) < 0.1);
+
+        call (d, "track.delete", {{"trackId", group}});
+        pumpMessageLoop();
+        undo (d, "track.delete");
+        CHECK (f.get (gain, gainId).at ("value") == -6.0);
+        CHECK (f.get (groupGain, gainId).at ("value") == -12.0);
+        CHECK (std::abs (peak() - (flat - 18.0)) < 0.1);
+    }
+
     SECTION ("undo of device.remove restores the plugin with the value set before")
     {
         f.set (gain, gainId, "value", -6.0);

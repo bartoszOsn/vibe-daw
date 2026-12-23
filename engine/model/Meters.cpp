@@ -29,7 +29,7 @@ schema::Meter toSchemaMeter (const audio::LevelReading& reading)
 schema::MixerMeters readMeters (tracktion::Edit& edit, const audio::LevelMeter* master)
 {
     schema::MixerMeters meters;
-    for (auto* track : arrangementTracks (edit))
+    for (auto* track : displayTracks (edit))
     {
         const auto* fader = findFader (*track);
         const auto meter = toSchemaMeter (fader != nullptr ? fader->meter().read() : audio::LevelReading{});

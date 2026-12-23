@@ -46,9 +46,15 @@ function errorResult(payload: Record<string, unknown>): CallToolResult {
 /**
  * Removes properties whose value is null. LLM clients sometimes send null for optional arguments; the
  * engine treats an optional null as absent too (ADR-013), this just keeps the forwarded request clean.
+ * A null is kept where the schema says that it means something (track.move parentId: no group, T-123).
  */
-function withoutNulls(args: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(args).filter(([, value]) => value !== null));
+function withoutNulls(tool: ToolDefinition, args: Record<string, unknown>): Record<string, unknown> {
+  const properties = (tool.inputSchema["properties"] ?? {}) as Record<string, { type?: unknown } | undefined>;
+  const isNullable = (key: string): boolean => {
+    const type = properties[key]?.type;
+    return Array.isArray(type) && type.includes("null");
+  };
+  return Object.fromEntries(Object.entries(args).filter(([key, value]) => value !== null || isNullable(key)));
 }
 
 export async function callTool(
@@ -57,7 +63,7 @@ export async function callTool(
   args: Record<string, unknown> | undefined,
 ): Promise<CallToolResult> {
   let result: unknown;
-  const params = withoutNulls(args ?? {});
+  const params = withoutNulls(tool, args ?? {});
   try {
     result = await engine.request(
       tool.command,

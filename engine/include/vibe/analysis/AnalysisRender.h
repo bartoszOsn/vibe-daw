@@ -5,6 +5,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,12 +19,15 @@ namespace vibe::analysis
 /**
     What an analysis render ("ears", T-059) renders.
 
-    - tracks: the given arrangement tracks (one or more ids from project.get), summed. Each track contributes its
+    - tracks: the given tracks and groups (one or more ids from project.get), summed. Each track contributes its
       clips, its devices and its fader (volume and pan, ADR-057); its sends, the return tracks, the other tracks and
       the master chain (master devices, master volume and pan) are left out. Mute and solo states in the project
       are ignored, including the rendered tracks' own mute: the result is what the tracks themselves sound like,
       whatever is soloed or muted for listening. A return track can be listed; without its senders it has no
-      input, so it renders silence.
+      input, so it renders silence. A group (T-123) contributes its processed sum: its tracks through its devices and
+      fader, without the groups around it. A muted track in it stays silent, as it is not in the sum; its solo states
+      are ignored. A track listed together with its group is in the group's sum already and not added again. A track
+      listed without its group is rendered as it goes into the group.
     - master: the full mix as playback would produce it: every track with its sends, the returns, the master
       chain, and the project's mute and solo states (a soloed track silences the others, as in playback).
 */
@@ -95,6 +99,12 @@ struct AnalysisRenderResult
 
     [[nodiscard]] bool ok() const noexcept { return error == AnalysisRenderError::none; }
 };
+
+/** T-123: the temporary copy of the project's Edit that a `tracks` render uses, reduced to the tracks and groups with
+    these ids (unknown ids are ignored). For export.audio; render it without the master chain. Returns nullptr if
+    Tracktion cannot create it. */
+[[nodiscard]] std::unique_ptr<tracktion::Edit> createTracksEdit (model::Project& project,
+                                                                 const std::vector<std::string>& trackIds);
 
 /**
     Renders the beat range [startBeat, endBeat) of `target` offline into memory (T-059; consumed by analysis.analyze,

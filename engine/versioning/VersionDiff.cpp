@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -219,15 +220,23 @@ public:
         removedTracks();
 
         const auto& toTracks = to.state.project.tracks;
-        std::vector<std::string> commonFrom;
-        std::vector<std::string> commonTo;
+        // T-123: order is compared among the tracks that are in the same group (or in none) in both states, so moving a
+        // group is one change (its tracks come along) and a regrouped track is not also reported as moved.
+        std::map<std::string, std::pair<std::vector<std::string>, std::vector<std::string>>> siblings;
+        const auto staysInGroup = [] (const schema::Track& track, const StateIndex& other)
+        {
+            const auto* found = other.track (track.id);
+            return found != nullptr && found->parentId == track.parentId;
+        };
         for (const auto& track : from.state.project.tracks)
-            if (to.track (track.id) != nullptr)
-                commonFrom.push_back (track.id);
+            if (staysInGroup (track, to))
+                siblings[track.parentId.value_or ("")].first.push_back (track.id);
         for (const auto& track : toTracks)
-            if (from.track (track.id) != nullptr)
-                commonTo.push_back (track.id);
-        const auto moved = movedIds (commonFrom, commonTo);
+            if (staysInGroup (track, from))
+                siblings[track.parentId.value_or ("")].second.push_back (track.id);
+        std::set<std::string> moved;
+        for (const auto& [group, ids] : siblings)
+            moved.merge (movedIds (ids.first, ids.second));
 
         for (std::size_t index = 0; index < toTracks.size(); ++index)
             trackChanges (toTracks[index], index, moved);
@@ -331,6 +340,12 @@ private:
         return "";
     }
 
+    /** `group "Drums"`. */
+    static std::string groupLabel (const StateIndex& state, const std::string& groupId)
+    {
+        return "group " + quoted (state.trackName (groupId));
+    }
+
     void removedTracks()
     {
         for (const auto& track : from.state.project.tracks)
@@ -341,6 +356,7 @@ private:
             const auto had = contents (track, to);
             add (change (Kind::trackRemoved, &channel,
                          "Track " + quoted (track.name) + " (" + kindName (track.kind) + ") removed" +
+                             (track.parentId ? " from " + groupLabel (from, *track.parentId) : "") +
                              (had.empty() ? "" : " (it had " + had + ")")));
         }
     }
@@ -354,6 +370,7 @@ private:
             const auto has = contents (track, from);
             add (change (Kind::trackAdded, &channel,
                          "Track " + quoted (track.name) + " (" + kindName (track.kind) + ") added" +
+                             (track.parentId ? " to " + groupLabel (to, *track.parentId) : "") +
                              (has.empty() ? "" : " with " + has)));
             clipChanges (track, nullptr, channel);
             return;
@@ -365,6 +382,19 @@ private:
                                 "Track " + quoted (old->name) + " renamed to " + quoted (track.name));
             item.fromText = old->name;
             item.toText = track.name;
+            add (std::move (item));
+        }
+        if (old->parentId != track.parentId)
+        {
+            const auto where = !track.parentId  ? "out of " + groupLabel (from, *old->parentId)
+                               : !old->parentId ? "into " + groupLabel (to, *track.parentId)
+                                                : "from " + groupLabel (from, *old->parentId) + " to " +
+                                                      groupLabel (to, *track.parentId);
+            auto item = change (Kind::trackRegrouped, &channel, channel.capitalLabel() + " moved " + where);
+            item.from = static_cast<double> (from.trackIndex.at (track.id));
+            item.to = static_cast<double> (index);
+            item.fromText = old->parentId;
+            item.toText = track.parentId;
             add (std::move (item));
         }
         if (moved.count (track.id) > 0)
@@ -897,6 +927,7 @@ std::string summaryOf (const std::vector<schema::VersionChange>& changes)
         {"trackRemoved", "track removed", "tracks removed"},
         {"trackRenamed", "track renamed", "tracks renamed"},
         {"trackMoved", "track moved", "tracks moved"},
+        {"trackRegrouped", "track regrouped", "tracks regrouped"},
         {"mixer:volumeDb", "volume change", "volume changes"},
         {"mixer:pan", "pan change", "pan changes"},
         {"mixer:muted", "mute change", "mute changes"},

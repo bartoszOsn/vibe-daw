@@ -136,7 +136,11 @@ export function useTrackEditing({
         const { client: engine, tracks: list, canEdit: editable } = latest.current;
         if (!editable) return;
         const index = list.findIndex((track) => track.id === trackId);
-        const neighbour = list[index + 1] ?? list[index - 1];
+        // A group goes with everything in it (T-123), which directly follows it in the list.
+        const deleted = new Set([trackId]);
+        for (const track of list)
+          if (track.parentId !== undefined && deleted.has(track.parentId)) deleted.add(track.id);
+        const neighbour = list[index + deleted.size] ?? list[index - 1];
         run("Could not delete track", engine.call("track.delete", { trackId }), () => {
           if (neighbour === undefined) return;
           setSelected(neighbour.id);

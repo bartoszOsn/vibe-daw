@@ -40,6 +40,19 @@ double roundTo (float value, double scale)
 {
     return std::round (static_cast<double> (value) * scale) / scale + 0.0; // + 0.0: no -0
 }
+
+/** Before a track or group is removed. ADR-063: a hosted plugin's tree may hold older state than the plugin (state
+    chunks are written only on flushes); storing the current state outside undo first makes undo bring the plugins
+    back as they are now. Edit::deleteTrack() closes the editor windows of a folder's tracks, but not a folder's own. */
+void prepareToRemovePlugins (tracktion::Track& track)
+{
+    for (auto* plugin : track.pluginList)
+    {
+        storePluginStateOutsideUndo (*plugin);
+        if (auto* external = dynamic_cast<tracktion::ExternalPlugin*> (plugin))
+            external->hideWindowForShutdown();
+    }
+}
 } // namespace
 
 const juce::Identifier& trackKindProperty()
@@ -139,8 +152,7 @@ schema::Track toSchemaTrack (const tracktion::Track& track)
         result.monitor = schema::TrackMonitor::auto_;
         result.armed = false;
     }
-    if (audioTrack != nullptr)
-        result.sends = sendList (*audioTrack);
+    result.sends = sendList (mutableTrack);
     result.automation = automationSummary (mutableTrack.edit, &mutableTrack);
     return result;
 }
@@ -244,56 +256,87 @@ tracktion::AudioTrack::Ptr insertTrack (tracktion::Edit& edit, schema::TrackKind
     return audioTrack;
 }
 
-std::optional<std::string> trackMoveProblem (tracktion::Edit& edit, tracktion::Track& track, int index)
+juce::Array<tracktion::Track*> trackWithContents (tracktion::Track& track)
 {
-    auto others = displayTracks (edit);
-    if (others.indexOf (&track) == index)
-        return std::nullopt;
-    if (isGroup (track))
-        return "a group cannot be moved yet";
-
-    // The track stays in its group (or in none) in front of a sibling or behind everything in the group. Any other
-    // place is in another group, which may be one nested in the track's own group.
-    others.removeFirstMatchingValue (&track);
-    const auto* group = parentGroup (track);
-    const auto* below = others[index];
-    const auto* above = others[index - 1];
-    const auto isInGroup = [group] (const tracktion::Track* other)
-    { return other != nullptr && (group == nullptr || other->isAChildOf (*group)); };
-    const bool beforeSibling = below != nullptr && parentGroup (*below) == group;
-    const bool atEnd = !isInGroup (below) && (group == nullptr || above == group || isInGroup (above));
-    if (beforeSibling || atEnd)
-        return std::nullopt;
-    return isInGroup (below) ? "a track cannot be moved into a group yet (track.group makes a new group)"
-                             : "a track cannot be moved out of its group yet (track.ungroup dissolves the group)";
+    juce::Array<tracktion::Track*> result{&track};
+    for (auto* other : displayTracks (track.edit))
+        if (other->isAChildOf (track))
+            result.add (other);
+    return result;
 }
 
-void moveTrack (tracktion::Edit& edit, tracktion::Track& track, int index)
+std::optional<std::string> trackMoveProblem (tracktion::Edit& edit, tracktion::Track& track,
+                                             tracktion::FolderTrack* group, int index)
 {
     auto others = displayTracks (edit);
-    jassert (index >= 0 && index < others.size());
-    if (others.indexOf (&track) == index)
-        return;
-    if (const auto problem = trackMoveProblem (edit, track, index))
-        throw std::runtime_error ("Cannot move the track: " + *problem);
+    others.removeValuesIn (trackWithContents (track));
+    jassert (index >= 0 && index <= others.size());
 
-    // In front of the sibling at `index`, else behind the last sibling.
-    auto parent = track.state.getParent();
-    others.removeFirstMatchingValue (&track);
-    const auto current = parent.indexOf (track.state);
-    int target = 0; // the track's index in `parent` after the move
-    if (const auto* below = others[index]; below != nullptr && below->state.getParent() == parent)
-    {
-        const auto next = parent.indexOf (below->state);
-        target = current < next ? next - 1 : next;
-    }
+    // The places in the group are behind the group itself up to behind the last track in it (in no group: all).
+    const auto first = group != nullptr ? others.indexOf (group) + 1 : 0;
+    auto last = first;
+    while (last < others.size() && (group == nullptr || others[last]->isAChildOf (*group)))
+        ++last;
+    const auto place =
+        group != nullptr ? "directly in group \"" + group->getName().toStdString() + "\"" : std::string ("in no group");
+    if (index < first || index > last)
+        return "must be from " + std::to_string (first) + " to " + std::to_string (last) + " to be " + place +
+               " (got " + std::to_string (index) + ")";
+
+    // Of these, the ones in front of a track of a nested group are in that group.
+    if (const auto* below = others[index]; index < last && parentGroup (*below) != group)
+        return "position " + std::to_string (index) + " is inside group \"" +
+               parentGroup (*below)->getName().toStdString() + "\", which is no place " + place;
+    return std::nullopt;
+}
+
+void moveTrack (tracktion::Edit& edit, tracktion::Track& track, tracktion::FolderTrack* group, int index)
+{
+    if (parentGroup (track) == group && displayTracks (edit).indexOf (&track) == index)
+        return;
+    jassert (group == nullptr || (group != &track && !group->isAChildOf (track)));
+    if (const auto problem = trackMoveProblem (edit, track, group, index))
+        throw std::runtime_error ("Cannot move the track: index " + *problem);
+
+    auto others = displayTracks (edit);
+    others.removeValuesIn (trackWithContents (track));
+
+    // In front of the sibling at `index`, else behind the last sibling (if none: at the end of the group's state).
+    auto oldParent = track.state.getParent();
+    auto newParent = group != nullptr ? group->state : edit.state;
+    auto target = newParent.getNumChildren();
+    if (const auto* below = others[index]; below != nullptr && below->state.getParent() == newParent)
+        target = newParent.indexOf (below->state);
     else
-    {
         for (const auto* other : others)
-            if (other->state.getParent() == parent)
-                target = parent.indexOf (other->state);
+            if (other->state.getParent() == newParent)
+                target = newParent.indexOf (other->state) + 1;
+
+    auto* undoManager = &edit.getUndoManager();
+    const auto current = oldParent.indexOf (track.state);
+    if (oldParent == newParent)
+    {
+        oldParent.moveChild (current, current < target ? target - 1 : target, undoManager);
+        return;
     }
-    parent.moveChild (current, target, &edit.getUndoManager());
+    const tracktion::Track::Ptr keepAlive = &track; // see groupTracks()
+    const auto state = track.state;
+    oldParent.removeChild (current, undoManager);
+    newParent.addChild (state, target, undoManager);
+}
+
+void deleteTrack (tracktion::Edit& edit, tracktion::Track& track)
+{
+    const tracktion::Track::Ptr keepAlive = &track;
+    for (auto* deleted : trackWithContents (track))
+    {
+        prepareToRemovePlugins (*deleted);
+        // T-048: a deleted return track takes the sends to it along (in the same undo step).
+        if (auto* audioTrack = dynamic_cast<tracktion::AudioTrack*> (deleted))
+            if (const auto bus = returnBusNumber (*audioTrack); bus >= 0)
+                removeSendsTo (edit, bus);
+    }
+    edit.deleteTrack (&track);
 }
 
 tracktion::FolderTrack::Ptr groupTracks (tracktion::Edit& edit, const std::vector<tracktion::Track*>& tracks,
@@ -335,14 +378,7 @@ void ungroupTracks (tracktion::Edit& edit, tracktion::FolderTrack& group)
     for (auto* track : group.getAllSubTracks (false))
         members.emplace_back (track);
 
-    for (auto* plugin : group.pluginList)
-    {
-        // As track.delete (ADR-063): undoing brings the group's plugins back as they are now. Edit::deleteTrack()
-        // closes the editor windows of a folder's tracks, but not the folder's own.
-        storePluginStateOutsideUndo (*plugin);
-        if (auto* external = dynamic_cast<tracktion::ExternalPlugin*> (plugin))
-            external->hideWindowForShutdown();
-    }
+    prepareToRemovePlugins (group);
 
     auto* undoManager = &edit.getUndoManager();
     auto parent = group.state.getParent();
