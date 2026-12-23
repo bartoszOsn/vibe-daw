@@ -1,0 +1,5 @@
+/* T-189: the play/pause button is highlighted while the engine plays (it shows Pause then). */
+.transport-play[data-playing="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
