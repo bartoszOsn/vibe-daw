@@ -1202,7 +1202,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Without interleaving each gesture is still exactly one undo step; existing T-101 tests pass unchanged or with a documented reason (Catch2)
 
 ### T-108: Keep partial recordings after a crash
-- Status: todo
+- Status: in_progress
 - Depends: T-073
 - Attempts: 0/3
 - Milestone: M4
@@ -1232,7 +1232,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A device-list rebuild during a recording either keeps recording or ends the take with a `project.changed` notification that says why (integration test on Linux)
 
 ### T-111: Remove the CRASH_TRACER lock inversion in the desktop app
-- Status: in_progress
+- Status: needs_decision
 - Depends: T-106
 - Attempts: 0/3
 - Milestone: M4
