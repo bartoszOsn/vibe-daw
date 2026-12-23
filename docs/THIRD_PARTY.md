@@ -73,3 +73,45 @@ release is a PM decision for the release process.
 **Updating LAME.** Change `VIBE_LAME_VERSION`, `VIBE_LAME_URL` and `VIBE_LAME_SHA256` together, verify the hash
 against the one SourceForge publishes, re-check the export list filter in `third_party/lame/CMakeLists.txt` (the
 build fails on Windows/macOS if an exported function is missing) and update the table above.
+
+## Steinberg ASIO SDK (ASIO driver support, Windows only) — dual licence, GPLv3 option
+
+| | |
+|---|---|
+| Used for | JUCE's ASIO audio device type in the Windows build (`JUCE_ASIO=1`, T-117): the "ASIO" driver type in `audio.getDevices`, Preferences and MCP, with each installed ASIO driver (low-latency monitoring) |
+| Licence | Dual: proprietary Steinberg ASIO License **or** GNU GPL v3 (`ASIOSDK/LICENSE.txt` in the zip). Vibe DAW uses the **GPLv3** option. |
+| Version | 2.3.5 (`ASIO-SDK_2.3.5_2026-12-10.zip`) |
+| Source URL | https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip |
+| SHA-256 | `ef5c3d2d6ce0ee83adfd90dad9fc1c77a7e0e82e46218312ff610919503d8da6` |
+| Vendored in | `third_party/asiosdk/` (`common/asio.h`, `common/asiosys.h`, `common/iasiodrv.h`, `LICENSE.txt`; README) |
+| Build | Windows only: `engine/CMakeLists.txt` sets `JUCE_ASIO=1` and adds `third_party/asiosdk/include` (a Vibe wrapper of `iasiodrv.h`); Linux/macOS keep `JUCE_ASIO=0` and never see the headers |
+
+**Why vendored (not downloaded).** Under the GPLv3 option the SDK may be redistributed, so CI needs no Steinberg
+download. Only the three headers JUCE's `juce_ASIO_windows.cpp` needs (it includes `iasiodrv.h`, which includes
+`asiosys.h` and `asio.h`) and the SDK licence are copied; they are unmodified, byte for byte (CRLF kept,
+`.gitattributes` `-text`). Check: `python3 -I scripts/check-asio-sdk.py <path to the zip>` verifies the zip's
+SHA-256 and that each vendored file equals its zip member (exit 0). The zip was downloaded once from the URL above
+(T-117) and is not committed.
+
+**Wrapper.** SDK 2.3.5 changed `ASIOInt32` from `long` to `int32_t`; JUCE 8.0.6 still uses `long` for it (pointer
+arguments and callback signatures), which MSVC rejects. `third_party/asiosdk/include/iasiodrv.h` includes the
+unmodified SDK headers with `ASIOInt32` declared as `long` again (same size and ABI on Windows, LLP64). Neither JUCE
+nor the SDK files are patched.
+
+**Licence text travels with the binary.** The Windows desktop app gets, in `licenses/` next to `Vibe DAW.exe`
+(`app/CMakeLists.txt`, also in the `VibeDAW-windows-debug` CI artifact, checked by the "Check MCP server bundle in the
+desktop app artifact" step):
+- `ASIO-SDK-LICENSE.txt` — the SDK's `LICENSE.txt` (dual-licence terms),
+- `ASIO-SDK-GPL-3.0.txt` — the GPLv3 text (the option we use; the same text as Vibe DAW's `LICENSE.txt`),
+- `ASIO-SDK-SOURCE.txt` — version, URL, SHA-256, the files used, the GPLv3 choice and the trademark note
+  (`third_party/asiosdk/ASIO-SDK-SOURCE.txt`).
+The headless `vibe-engine.exe` also contains the ASIO code on Windows but is not distributed on its own (it never
+registers system device types).
+
+**Trademark.** "ASIO" is a trademark of Steinberg Media Technologies GmbH. Under GPLv3 using the name or logo is
+optional; Vibe DAW uses the name only descriptively (the driver type name JUCE reports, shown in the audio settings)
+and does not use the ASIO logo (the SDK's logo artwork is not vendored). If the name or logo is ever used in
+marketing, the Steinberg ASIO Usage Guidelines in the SDK apply.
+
+**Updating the SDK.** See `third_party/asiosdk/README.md` (update the version, URL and SHA-256 in the README,
+`ASIO-SDK-SOURCE.txt`, `scripts/check-asio-sdk.py` and this section; check whether the wrapper is still needed).

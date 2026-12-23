@@ -104,3 +104,23 @@ else()
   endif()
   vibe_copy_lame_runtime(VibeDAW "$<TARGET_FILE_DIR:VibeDAW>" WITH_LIBRARY)
 endif()
+
+# T-117: the Windows build includes JUCE's ASIO device type, compiled against the Steinberg ASIO SDK headers in
+# third_party/asiosdk (GPLv3 option of the dual-licensed SDK). Its licence, the GPLv3 text and a notice naming the
+# SDK version, URL, hash and files go into licenses/ next to the app (docs/THIRD_PARTY.md).
+if(WIN32)
+  set(_vibe_asio_sdk_dir "${PROJECT_SOURCE_DIR}/third_party/asiosdk")
+  add_custom_command(
+    TARGET VibeDAW
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:VibeDAW>/licenses"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_vibe_asio_sdk_dir}/LICENSE.txt"
+            "$<TARGET_FILE_DIR:VibeDAW>/licenses/ASIO-SDK-LICENSE.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/LICENSE"
+            "$<TARGET_FILE_DIR:VibeDAW>/licenses/ASIO-SDK-GPL-3.0.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_vibe_asio_sdk_dir}/ASIO-SDK-SOURCE.txt"
+            "$<TARGET_FILE_DIR:VibeDAW>/licenses/ASIO-SDK-SOURCE.txt"
+    COMMENT "Copying the ASIO SDK licence files to the app"
+    VERBATIM)
+  unset(_vibe_asio_sdk_dir)
+endif()

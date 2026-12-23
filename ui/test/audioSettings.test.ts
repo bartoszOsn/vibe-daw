@@ -6,8 +6,10 @@ import {
   formatSampleRate,
   inputChoices,
   isPreferencesShortcut,
+  isSingleDeviceType,
   latencyText,
   setDeviceParams,
+  singleDeviceHasInputs,
   withCurrent,
 } from "../src/preferences/audioSettings";
 
@@ -90,5 +92,55 @@ describe("T-076 audio settings", () => {
     expect(isPreferencesShortcut({ ...key, ctrlKey: false, metaKey: true })).toBe(true);
     expect(isPreferencesShortcut({ ...key, shiftKey: true })).toBe(false);
     expect(isPreferencesShortcut({ ...key, ctrlKey: false })).toBe(false);
+  });
+});
+
+describe("T-117 single-device types (ASIO)", () => {
+  const asio: AudioDevices = {
+    ...devices,
+    types: [
+      ...devices.types,
+      {
+        name: "ASIO",
+        outputDevices: ["Focusrite USB ASIO", "ASIO4ALL v2"],
+        inputDevices: ["Focusrite USB ASIO", "ASIO4ALL v2"],
+        separateInputsAndOutputs: false,
+      },
+    ],
+    current: {
+      ...setup,
+      type: "ASIO",
+      outputDevice: "Focusrite USB ASIO",
+      inputDevice: "Focusrite USB ASIO",
+    },
+  };
+
+  it("T-117 AC3 a type without separate inputs gets one device selector", () => {
+    expect(isSingleDeviceType(asio)).toBe(true);
+    expect(isSingleDeviceType(devices)).toBe(true); // Vibe Test
+    const alsa = { ...devices, current: { ...setup, type: "ALSA", outputDevice: "A", inputDevice: "" } };
+    expect(isSingleDeviceType(alsa)).toBe(false);
+    const closed: AudioDevices = { types: devices.types, sampleRates: [], bufferSizes: [] };
+    expect(isSingleDeviceType(closed)).toBe(false);
+  });
+
+  it("T-117 AC3 changing the single device keeps its inputs on or off", () => {
+    expect(setDeviceParams({ field: "device", value: "ASIO4ALL v2", withInputs: true })).toEqual({
+      outputDevice: "ASIO4ALL v2",
+      inputDevice: "ASIO4ALL v2",
+    });
+    expect(setDeviceParams({ field: "device", value: "ASIO4ALL v2", withInputs: false })).toEqual({
+      outputDevice: "ASIO4ALL v2",
+      inputDevice: "",
+    });
+  });
+
+  it("T-117 AC3 the inputs switch is offered only if the device has inputs", () => {
+    expect(singleDeviceHasInputs(asio)).toBe(true);
+    const nullDevice = {
+      ...devices,
+      current: { ...setup, type: "Vibe Null", outputDevice: "Vibe Null", inputDevice: "" },
+    };
+    expect(singleDeviceHasInputs(nullDevice)).toBe(false);
   });
 });

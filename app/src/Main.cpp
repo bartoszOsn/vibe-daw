@@ -474,6 +474,21 @@ private:
             return;
         }
         log ("smoke test: " + juce::String (check.message));
+
+        // T-117 AC1: the registered device types as audio.getDevices (and so the UI and MCP) reports them; Windows CI
+        // checks that "ASIO" is among them.
+        const auto devices = smokeCommand ("audio.getDevices");
+        if (!devices)
+            return;
+        try
+        {
+            log ("smoke test: " + juce::String (describeAudioDeviceTypes (devices->get<schema::AudioDevices>())));
+        }
+        catch (const std::exception& e)
+        {
+            fail ("smoke test: audio.getDevices returned no valid AudioDevices: " + juce::String (e.what()));
+            return;
+        }
         log ("smoke test passed");
         finish (0);
     }

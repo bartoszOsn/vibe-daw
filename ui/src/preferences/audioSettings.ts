@@ -7,6 +7,8 @@ export type AudioSettingChange =
   | { field: "type"; value: string }
   | { field: "outputDevice"; value: string }
   | { field: "inputDevice"; value: string }
+  /** The one device of a type without separate inputs (e.g. ASIO); `withInputs` keeps its inputs on or off. */
+  | { field: "device"; value: string; withInputs: boolean }
   | { field: "sampleRate"; value: number }
   | { field: "bufferSize"; value: number };
 
@@ -19,6 +21,8 @@ export function setDeviceParams(change: AudioSettingChange): AudioSetDeviceParam
       return { outputDevice: change.value };
     case "inputDevice":
       return { inputDevice: change.value };
+    case "device":
+      return { outputDevice: change.value, inputDevice: change.withInputs ? change.value : "" };
     case "sampleRate":
       return { sampleRate: change.value };
     case "bufferSize":
@@ -30,6 +34,20 @@ export function setDeviceParams(change: AudioSettingChange): AudioSetDeviceParam
 export function currentType(devices: AudioDevices): AudioDeviceType | undefined {
   const name = devices.current?.type;
   return name === undefined ? undefined : devices.types.find((type) => type.name === name);
+}
+
+/** True if the open type has one device for input and output (separateInputsAndOutputs false, e.g. ASIO or Vibe
+    Test): the dialog then shows one device selector and an inputs switch instead of output and input selectors. */
+export function isSingleDeviceType(devices: AudioDevices): boolean {
+  const type = currentType(devices);
+  return type !== undefined && !type.separateInputsAndOutputs;
+}
+
+/** For a single-device type: whether the open device has inputs that can be switched on. */
+export function singleDeviceHasInputs(devices: AudioDevices): boolean {
+  const type = currentType(devices);
+  const output = devices.current?.outputDevice;
+  return type !== undefined && output !== undefined && type.inputDevices.includes(output);
 }
 
 /** Input device choices of the open type: "" (no input) first, then the type's input devices. A type whose devices

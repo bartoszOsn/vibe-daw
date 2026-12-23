@@ -16,8 +16,10 @@ import {
   formatSampleRate,
   inputChoices,
   isPreferencesShortcut,
+  isSingleDeviceType,
   latencyText,
   setDeviceParams,
+  singleDeviceHasInputs,
   withCurrent,
 } from "./audioSettings";
 
@@ -40,6 +42,8 @@ function AudioSection({
   const current = devices.current;
   const type = currentType(devices);
   const outputs = type?.outputDevices ?? [];
+  // ASIO (Windows) and the Vibe devices have one device for input and output (T-117).
+  const single = isSingleDeviceType(devices);
   const latency = current === undefined ? null : latencyText(current);
   return (
     <fieldset className="export-group" disabled={disabled}>
@@ -59,37 +63,64 @@ function AudioSection({
             ))}
           </select>
         </label>
-        <label className="dialog-field">
-          <span>Output device</span>
-          <select
-            value={current?.outputDevice ?? ""}
-            disabled={current === undefined}
-            onChange={(event) => onChange({ field: "outputDevice", value: event.target.value })}
-          >
-            {current !== undefined && !outputs.includes(current.outputDevice) ? (
-              <option value={current.outputDevice}>{current.outputDevice}</option>
-            ) : null}
-            {outputs.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="dialog-field">
-          <span>Input device</span>
-          <select
-            value={current?.inputDevice ?? ""}
-            disabled={current === undefined}
-            onChange={(event) => onChange({ field: "inputDevice", value: event.target.value })}
-          >
-            {inputChoices(devices).map((name) => (
-              <option key={name} value={name}>
-                {name === "" ? "No input" : name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {single && current !== undefined ? (
+          <label className="dialog-field">
+            <span>Audio device</span>
+            <select
+              value={current.outputDevice}
+              onChange={(event) =>
+                onChange({
+                  field: "device",
+                  value: event.target.value,
+                  withInputs: current.inputDevice !== "",
+                })
+              }
+            >
+              {!outputs.includes(current.outputDevice) ? (
+                <option value={current.outputDevice}>{current.outputDevice}</option>
+              ) : null}
+              {outputs.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <>
+            <label className="dialog-field">
+              <span>Output device</span>
+              <select
+                value={current?.outputDevice ?? ""}
+                disabled={current === undefined}
+                onChange={(event) => onChange({ field: "outputDevice", value: event.target.value })}
+              >
+                {current !== undefined && !outputs.includes(current.outputDevice) ? (
+                  <option value={current.outputDevice}>{current.outputDevice}</option>
+                ) : null}
+                {outputs.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="dialog-field">
+              <span>Input device</span>
+              <select
+                value={current?.inputDevice ?? ""}
+                disabled={current === undefined}
+                onChange={(event) => onChange({ field: "inputDevice", value: event.target.value })}
+              >
+                {inputChoices(devices).map((name) => (
+                  <option key={name} value={name}>
+                    {name === "" ? "No input" : name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
         <label className="dialog-field">
           <span>Sample rate</span>
           <select
@@ -119,6 +150,22 @@ function AudioSection({
           </select>
         </label>
       </div>
+      {single && current !== undefined ? (
+        <label className="export-check" title="This driver uses one device for input and output">
+          <input
+            type="checkbox"
+            checked={current.inputDevice !== ""}
+            disabled={!singleDeviceHasInputs(devices)}
+            onChange={(event) =>
+              onChange({
+                field: "inputDevice",
+                value: event.target.checked ? current.outputDevice : "",
+              })
+            }
+          />
+          Use the device&apos;s inputs
+        </label>
+      ) : null}
       {current === undefined || latency === null ? (
         <p className="dialog-hint">No audio device is open.</p>
       ) : (
