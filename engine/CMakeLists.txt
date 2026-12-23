@@ -40,7 +40,7 @@ target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandS
                                        commands/ClipEditCommands.cpp)
 
 # T-017: built-in synth and device commands.
-target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp model/DeviceParameters.cpp model/DevicePresets.cpp
+target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp model/DeviceParameters.cpp model/ParameterText.cpp model/DevicePresets.cpp
                                       commands/DeviceCommands.cpp)
 
 # T-046: built-in audio effects (EQ, compressor, reverb, delay, chorus, filter).

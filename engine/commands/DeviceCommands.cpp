@@ -239,7 +239,7 @@ void registerSetParameter (CommandDispatcher& dispatcher)
                 [&] (model::ChangeMode mode)
                 {
                     device_support::setParameter (
-                        plugin, params.parameterId, params.value_, params.normalized, "params",
+                        plugin, params.parameterId, params.value_, params.normalized, params.text, "params",
                         [&] { return context.takeParameterGestureStart (params.deviceId, params.parameterId); }, mode);
                 });
             return schema::DeviceSetParameterResult{requireParameter (plugin, params.parameterId)};
