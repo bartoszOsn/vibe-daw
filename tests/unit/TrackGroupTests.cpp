@@ -326,6 +326,9 @@ TEST_CASE ("T-122 AC2 soloing a group or a track inside it plays what Ableton Li
     f.run ("track.setMute", {{"trackId", group}, {"muted", true}}); // and so does its mute
     CHECK (peakOf (f.render()) < 1.0e-6f);
     f.run ("track.setMute", {{"trackId", group}, {"muted", false}});
+    solo (group, true); // group and track both soloed: the whole group (decision T-122-2)
+    CHECK (maxDifference (f.render(), aAndB) < 1.0e-6f);
+    solo (group, false);
 
     // Nested: solo inside the inner group, or of the outer group.
     const auto outer = f.group ({group, c}, "Outer");
@@ -530,6 +533,99 @@ TEST_CASE ("T-122 nested groups, order and moves inside a group", "[tracks][grou
     CHECK (peakOf (f.render()) < 1.0e-6f);
     f.run ("track.ungroup", {{"trackId", emptied}});
     CHECK (f.run ("track.list").at ("tracks").size() == before.at ("tracks").size());
+}
+
+TEST_CASE ("T-122 track.move puts a track exactly at the index or refuses, for every track and index of nested groups",
+           "[tracks][groups]")
+{
+    Fixture f;
+    const auto a = f.createTrack ("midi", "A");
+    const auto x = f.createTrack ("audio", "x");
+    const auto h1 = f.createTrack ("midi", "h1");
+    const auto h2 = f.createTrack ("audio", "h2");
+    const auto y = f.createTrack ("midi", "y");
+    f.createTrack ("audio", "Z");
+    const auto inner = f.group ({h1, h2}, "H");
+    f.group ({x, inner, y}, "G");
+    REQUIRE (f.outline() == Outline{"A", "G", "G/x", "G/H", "H/h1", "H/h2", "G/y", "Z"});
+
+    SECTION ("the nested group in the middle of its group")
+    {
+        // Review finding 1: between the tracks of H, relative to the whole list.
+        for (const int index : {4, 3})
+            checkRefused (f.dispatcher, "track.move", {{"trackId", x}, {"index", index}}, "params.index");
+        for (const int index : {4, 5})
+            checkRefused (f.dispatcher, "track.move", {{"trackId", y}, {"index", index}}, "params.index");
+    }
+    SECTION ("the nested group at the end of its group")
+    {
+        f.run ("track.move", {{"trackId", y}, {"index", 2}});
+        REQUIRE (f.outline() == Outline{"A", "G", "G/y", "G/x", "G/H", "H/h1", "H/h2", "Z"});
+    }
+    SECTION ("the nested group at the start of its group, which ends the project")
+    {
+        f.run ("track.move", {{"trackId", x}, {"index", 6}});
+        f.run ("track.move", {{"trackId", a}, {"index", 0}});
+        f.run ("track.delete", {{"trackId", f.run ("track.list").at ("tracks").back().at ("id")}});
+        REQUIRE (f.outline() == Outline{"A", "G", "G/H", "H/h1", "H/h2", "G/y", "G/x"});
+    }
+
+    const auto before = f.run ("project.get");
+    const auto tracks = before.at ("tracks").get<std::vector<json>>();
+    const auto parentOf = [] (const json& track) { return track.value ("parentId", std::string()); };
+    const auto count = static_cast<int> (tracks.size());
+    int moved = 0;
+    int refused = 0;
+    for (int from = 0; from < count; ++from)
+    {
+        const auto& track = tracks[static_cast<std::size_t> (from)];
+        const auto parent = parentOf (track);
+        const bool isGroup = track.at ("kind") == "group";
+        auto others = tracks;
+        others.erase (others.begin() + from);
+
+        // Where the track can go: in front of each track with the same parent, or behind all that is in the parent.
+        std::vector<int> allowed{from};
+        std::vector<std::string> inParent{parent};
+        int end = 0;
+        for (int i = 0; i < count - 1; ++i)
+        {
+            const auto& other = others[static_cast<std::size_t> (i)];
+            if (parentOf (other) == parent && !isGroup)
+                allowed.push_back (i);
+            if (other.at ("id") == parent)
+                end = i + 1;
+            if (std::find (inParent.begin(), inParent.end(), parentOf (other)) != inParent.end())
+            {
+                inParent.push_back (other.at ("id").get<std::string>());
+                end = i + 1;
+            }
+        }
+        if (!isGroup)
+            allowed.push_back (end);
+
+        for (int index = 0; index < count; ++index)
+        {
+            const json params{{"trackId", track.at ("id")}, {"index", index}};
+            INFO (track.at ("name") << " from " << from << " to " << index);
+            if (std::find (allowed.begin(), allowed.end(), index) == allowed.end())
+            {
+                checkRefused (f.dispatcher, "track.move", params, isGroup ? "params.trackId" : "params.index");
+                ++refused;
+                continue;
+            }
+            auto expected = others; // the same tracks with the same parents, only this one at `index`
+            expected.insert (expected.begin() + index, track);
+            CHECK (f.run ("track.move", params).at ("tracks") == json (expected));
+            CHECK (f.run ("track.list").at ("tracks") == json (expected));
+            if (index != from)
+                f.run ("edit.undo");
+            REQUIRE (f.run ("project.get") == before);
+            ++moved;
+        }
+    }
+    CHECK (moved > count); // more than the moves to where the track already is
+    CHECK (refused > count);
 }
 
 TEST_CASE ("T-122 track.group and track.ungroup validate their params", "[tracks][groups][commands]")

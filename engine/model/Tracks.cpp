@@ -252,18 +252,20 @@ std::optional<std::string> trackMoveProblem (tracktion::Edit& edit, tracktion::T
     if (isGroup (track))
         return "a group cannot be moved yet";
 
-    // The track stays in its group (or in none) if one of the tracks it ends up between allows that.
+    // The track stays in its group (or in none) in front of a sibling or behind everything in the group. Any other
+    // place is in another group, which may be one nested in the track's own group.
     others.removeFirstMatchingValue (&track);
     const auto* group = parentGroup (track);
     const auto* below = others[index];
     const auto* above = others[index - 1];
-    const bool beforeSibling = below != nullptr ? parentGroup (*below) == group : group == nullptr;
-    const bool endOfGroup =
-        group != nullptr && above != nullptr && (above == group || above->isAChildOf (*group)) && !beforeSibling;
-    if (beforeSibling || endOfGroup)
+    const auto isInGroup = [group] (const tracktion::Track* other)
+    { return other != nullptr && (group == nullptr || other->isAChildOf (*group)); };
+    const bool beforeSibling = below != nullptr && parentGroup (*below) == group;
+    const bool atEnd = !isInGroup (below) && (group == nullptr || above == group || isInGroup (above));
+    if (beforeSibling || atEnd)
         return std::nullopt;
-    return group != nullptr ? "a track cannot be moved out of its group yet (track.ungroup dissolves the group)"
-                            : "a track cannot be moved into a group yet (track.group makes a new group)";
+    return isInGroup (below) ? "a track cannot be moved into a group yet (track.group makes a new group)"
+                             : "a track cannot be moved out of its group yet (track.ungroup dissolves the group)";
 }
 
 void moveTrack (tracktion::Edit& edit, tracktion::Track& track, int index)
