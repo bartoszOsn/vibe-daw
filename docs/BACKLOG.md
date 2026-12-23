@@ -15,6 +15,8 @@ with `python3 scripts/backlog.py` (`claim`, `set`, `attempt`); validate with `py
 
 MVP milestones: **M0** foundation · **M1** arrangement · **M2** sound (VST3, built-ins, mixer) · **M3** ears · **M4** recording, automation, versioning, export.
 
+**P2**: phase 2 (PRD section 9), conventions in `docs/decisions/phase-2-plan.md`.
+
 Conventions for M1–M4 tasks (ADR-021): positions and lengths are in beats (quarter notes, `number`, 0 = song start); every
 command lives in `schema/commands/` with handler, undo test (if undoable) and RPC exposure; MCP tools follow
 from `mcp: true`; UI tasks only call existing commands and are verified with Playwright against a headless engine.
