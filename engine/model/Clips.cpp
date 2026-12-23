@@ -2,6 +2,7 @@
 
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/ClipEdits.h"
+#include "vibe/model/ClipLoops.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -197,6 +198,7 @@ schema::Clip toSchemaClip (tracktion::MidiClip& clip)
     result.notesHash = notesHash (notes);
     result.color = clipColourString (clip);
     result.muted = clip.isMuted();
+    result.loop = toSchemaLoop (clip);
     return result;
 }
 

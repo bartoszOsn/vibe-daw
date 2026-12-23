@@ -79,10 +79,23 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     project.timeSignature = {4, 4};
     project.loop = {true, 8.0, 4.0};
     const schema::Clip clip{
-        "c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}, {}, {}, {}, {}};
-    const schema::Clip take{
-        "c2",      "t2",  schema::ClipKind::audio, "Take", 0.0, 2.0, {},  {},
-        "#FF0000", false, "audio/ab.wav",          -6.0,   1.0, 0.5, 0.25};                // T-022: gain, fades, offset
+        "c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}, {}, {}, {}, {}, {}};
+    const schema::Clip take{"c2",
+                            "t2",
+                            schema::ClipKind::audio,
+                            "Take",
+                            0.0,
+                            2.0,
+                            {},
+                            {},
+                            "#FF0000",
+                            false,
+                            "audio/ab.wav",
+                            -6.0,
+                            1.0,
+                            0.5,
+                            0.25,
+                            schema::ClipLoop{0.0, 1.5, 0.25}}; // T-022: gain, fades, offset; T-119: loop
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true}; // T-040: bypassed
     const schema::Send send{"t3", -6.5, true};                                             // T-048
     const schema::AutomationSummary automation{"volume", false, 2, "0123456789abcdef"};    // T-077

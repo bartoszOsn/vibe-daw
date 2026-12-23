@@ -140,6 +140,8 @@ target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 # T-028: edit.batch
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
+# T-119: clip looping
+target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)

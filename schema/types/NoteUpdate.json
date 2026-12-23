@@ -14,7 +14,7 @@
       "maximum": 127
     },
     "start": {
-      "description": "New start in beats (quarter notes) relative to the clip start; must be less than the clip length.",
+      "description": "New start in beats (quarter notes) relative to the clip start; must be less than the clip length (in a looped clip: less than loop.start + loop.length).",
       "type": "number",
       "minimum": 0
     },

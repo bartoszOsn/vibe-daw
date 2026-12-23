@@ -115,6 +115,15 @@ void requireWithinSource (tracktion::Clip& clip, double offsetBeats, double leng
                                       " beats > file length " + std::to_string (sourceBeats) + " beats)");
 }
 
+void requireNotLooped (tracktion::Clip& clip, const std::string& command)
+{
+    if (clip.isLooping())
+        throw invalidParam ("params.clipId", "clip \"" + clip.itemID.toString().toStdString() + "\" is looped; " +
+                                                 command +
+                                                 " does not support looped clips yet (switch the loop off "
+                                                 "first: clip.setLoop with enabled = false)");
+}
+
 void requirePositive (double value, const std::string& path)
 {
     if (!(value > 0.0))
