@@ -11,7 +11,7 @@ audio::TrackFaderPlugin* findFader (tracktion::PluginList& plugins)
     return plugins.findFirstPluginOfType<audio::TrackFaderPlugin>();
 }
 
-audio::TrackFaderPlugin* findFader (tracktion::AudioTrack& track)
+audio::TrackFaderPlugin* findFader (tracktion::Track& track)
 {
     return findFader (track.pluginList);
 }
@@ -32,31 +32,31 @@ audio::TrackFaderPlugin& ensureFader (tracktion::PluginList& plugins)
     return *fader;
 }
 
-audio::TrackFaderPlugin& ensureFader (tracktion::AudioTrack& track)
+audio::TrackFaderPlugin& ensureFader (tracktion::Track& track)
 {
     return ensureFader (track.pluginList);
 }
 
-float trackVolumeDb (tracktion::AudioTrack& track)
+float trackVolumeDb (tracktion::Track& track)
 {
     const auto* fader = findFader (track);
     return fader != nullptr ? fader->getVolumeDb() : 0.0f;
 }
 
-float trackPan (tracktion::AudioTrack& track)
+float trackPan (tracktion::Track& track)
 {
     const auto* fader = findFader (track);
     return fader != nullptr ? fader->getPan() : 0.0f;
 }
 
-void setTrackVolumeDb (tracktion::AudioTrack& track, float volumeDb, ChangeMode mode)
+void setTrackVolumeDb (tracktion::Track& track, float volumeDb, ChangeMode mode)
 {
     if (findFader (track) == nullptr && juce::exactlyEqual (volumeDb, 0.0f))
         return; // no fader = 0 dB already
     ensureFader (track).setVolumeDb (volumeDb, undoManagerFor (track.edit, mode));
 }
 
-void setTrackPan (tracktion::AudioTrack& track, float pan, ChangeMode mode)
+void setTrackPan (tracktion::Track& track, float pan, ChangeMode mode)
 {
     if (findFader (track) == nullptr && juce::exactlyEqual (pan, 0.0f))
         return; // no fader = centre already
@@ -73,24 +73,24 @@ StoredValue faderPanValue (audio::TrackFaderPlugin& fader)
     return StoredValue{fader.state, audio::TrackFaderPlugin::panProperty()};
 }
 
-bool isTrackMuted (const tracktion::AudioTrack& track)
+bool isTrackMuted (const tracktion::Track& track)
 {
     return track.isMuted (false);
 }
 
-bool isTrackSoloed (const tracktion::AudioTrack& track)
+bool isTrackSoloed (const tracktion::Track& track)
 {
     return track.isSolo (false);
 }
 
-void setTrackMuted (tracktion::AudioTrack& track, bool muted)
+void setTrackMuted (tracktion::Track& track, bool muted)
 {
-    // Tracktion's AudioTrack::setMute() writes without undo; Edit updates audibility on the property change.
+    // Tracktion's setMute() writes without undo; Edit updates audibility on the property change.
     if (isTrackMuted (track) != muted)
         track.state.setProperty (tracktion::IDs::mute, muted, &track.edit.getUndoManager());
 }
 
-void setTrackSoloed (tracktion::AudioTrack& track, bool soloed)
+void setTrackSoloed (tracktion::Track& track, bool soloed)
 {
     if (isTrackSoloed (track) != soloed)
         track.state.setProperty (tracktion::IDs::solo, soloed, &track.edit.getUndoManager());

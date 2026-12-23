@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace vibe::commands
 {
@@ -27,7 +28,7 @@ CommandFailure invalidParam (const std::string& path, const std::string& reason)
     return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
 }
 
-tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& trackId)
+tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
 {
     if (auto* track = model::findTrack (edit, trackId))
         return *track;
@@ -43,10 +44,10 @@ void rejectMaster (const std::string& trackId, const std::string& reason)
         throw invalidParam ("params.trackId", reason);
 }
 
-juce::String requireValidName (const std::string& name, const std::string& path)
+juce::String requireValidName (const std::string& name, schema::TrackKind kind, const std::string& path)
 {
     auto juceName = toJuceString (name);
-    if (const auto problem = model::trackNameProblem (juceName))
+    if (const auto problem = model::trackNameProblem (juceName, kind))
         throw invalidParam (path, *problem);
     return juceName;
 }
@@ -60,14 +61,52 @@ int requireIndex (std::int64_t index, int maxIndex, const std::string& path)
     return static_cast<int> (index);
 }
 
-/** T-071: the arrangement track for track.setInput/setMonitor/setArmed: not the master, not a return track. */
+/** The project has room for one more track (or group): limit_exceeded otherwise. */
+void requireRoomForTrack (tracktion::Edit& edit)
+{
+    if (const auto limit = model::maxArrangementTracks (edit); model::displayTracks (edit).size() >= limit)
+        throw CommandFailure (ErrorCode::limitExceeded,
+                              "The project already has the maximum number of tracks (" + std::to_string (limit) + ")",
+                              nlohmann::json{{"what", "tracks"}, {"limit", limit}});
+}
+
+/** T-122: the tracks for track.group: at least one, no return tracks, all directly in the same group or in none. */
+std::vector<tracktion::Track*> requireGroupMembers (tracktion::Edit& edit, const std::vector<std::string>& trackIds)
+{
+    if (trackIds.empty())
+        throw invalidParam ("params.trackIds", "must list at least one track id");
+
+    std::vector<tracktion::Track*> members;
+    for (std::size_t i = 0; i < trackIds.size(); ++i)
+    {
+        const auto path = "params.trackIds[" + std::to_string (i) + "]";
+        if (model::isMasterId (trackIds[i]))
+            throw invalidParam (path, "the master cannot be in a group");
+        auto& track = requireTrack (edit, trackIds[i]);
+        if (model::trackKind (track) == schema::TrackKind::return_)
+            throw invalidParam (path,
+                                "track \"" + trackIds[i] + "\" is a return track; return tracks cannot be grouped");
+        if (!members.empty() && model::parentGroup (track) != model::parentGroup (*members.front()))
+            throw invalidParam (path, "track \"" + trackIds[i] + "\" is not in the same group as track \"" +
+                                          trackIds.front() +
+                                          "\"; the tracks must all have the same parentId (or all have none)");
+        if (std::find (members.begin(), members.end(), &track) == members.end())
+            members.push_back (&track);
+    }
+    return members;
+}
+
+/** T-071: the arrangement track for track.setInput/setMonitor/setArmed: not the master, a return track or a group. */
 tracktion::AudioTrack& requireInputTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& what)
 {
     rejectMaster (trackId, "the master has no " + what);
-    auto& track = requireTrack (edit, trackId);
-    if (model::trackKind (track) == schema::TrackKind::return_)
+    auto& found = requireTrack (edit, trackId);
+    auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
+    if (track == nullptr)
+        throw invalidParam ("params.trackId", "a group has no " + what);
+    if (model::trackKind (*track) == schema::TrackKind::return_)
         throw invalidParam ("params.trackId", "a return track has no " + what);
-    return track;
+    return *track;
 }
 
 /** Validates the track.setInput params against the track kind and the devices there are now. */
@@ -117,17 +156,16 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::TrackCreateParams& params)
         {
             auto& edit = context.requireProject().edit();
-            const auto trackCount = model::arrangementTracks (edit).size();
+            const auto trackCount = model::displayTracks (edit).size();
+            requireRoomForTrack (edit);
+            if (params.kind == schema::TrackKind::group)
+                throw invalidParam ("params.kind", "a group is made of existing tracks; use track.group");
 
-            if (const auto limit = model::maxArrangementTracks (edit); trackCount >= limit)
-                throw CommandFailure (ErrorCode::limitExceeded,
-                                      "The project already has the maximum number of tracks (" +
-                                          std::to_string (limit) + ")",
-                                      nlohmann::json{{"what", "tracks"}, {"limit", limit}});
-
-            const auto name = params.name ? requireValidName (*params.name, "params.name")
+            const auto name = params.name ? requireValidName (*params.name, params.kind, "params.name")
                                           : model::defaultTrackName (edit, params.kind);
             const auto index = params.index ? requireIndex (*params.index, trackCount, "params.index") : trackCount;
+            if (params.kind == schema::TrackKind::return_ && model::groupAt (edit, index) != nullptr)
+                throw invalidParam ("params.index", "is inside a group; return tracks cannot be in a group");
 
             const auto track = model::insertTrack (edit, params.kind, name, index);
             return schema::TrackCreateResult{model::toSchemaTrack (*track)};
@@ -138,7 +176,13 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             rejectMaster (params.trackId, "the master cannot be deleted");
-            const tracktion::AudioTrack::Ptr track = &requireTrack (edit, params.trackId); // alive until done
+            auto& found = requireTrack (edit, params.trackId);
+            const tracktion::AudioTrack::Ptr track = dynamic_cast<tracktion::AudioTrack*> (&found); // alive until done
+            if (track == nullptr)
+                throw invalidParam ("params.trackId",
+                                    "track \"" + params.trackId +
+                                        "\" is a group; deleting a group is not supported yet "
+                                        "(track.ungroup keeps its tracks, which can then be deleted)");
             // ADR-063: a hosted plugin's tree may hold older state than the plugin (state chunks are written only
             // on flushes). Store the current state outside undo first, so undoing the deletion brings the plugins
             // back as they are now.
@@ -155,9 +199,9 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::TrackRenameParams& params)
         {
             rejectMaster (params.trackId, "the master cannot be renamed");
-            const auto name = requireValidName (params.name, "params.name");
             auto& edit = context.requireProject().edit();
             auto& track = requireTrack (edit, params.trackId);
+            const auto name = requireValidName (params.name, model::trackKind (track), "params.name");
             track.setName (name);
             return schema::TrackRenameResult{model::toSchemaTrack (track)};
         });
@@ -172,9 +216,36 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
             auto& edit = context.requireProject().edit();
             rejectMaster (params.trackId, "the master cannot be moved (it is not in the track list)");
             auto& track = requireTrack (edit, params.trackId);
-            const auto trackCount = model::arrangementTracks (edit).size();
-            model::moveTrack (edit, track, requireIndex (params.index, trackCount - 1, "params.index"));
+            const auto index = requireIndex (params.index, model::displayTracks (edit).size() - 1, "params.index");
+            if (const auto problem = model::trackMoveProblem (edit, track, index))
+                throw invalidParam (model::isGroup (track) ? "params.trackId" : "params.index", *problem);
+            model::moveTrack (edit, track, index);
             return schema::TrackMoveResult{model::trackList (edit)};
+        });
+
+    // T-122: groups (Tracks.h).
+    dispatcher.registerHandler<sc::TrackGroup> (
+        [] (CommandContext& context, const schema::TrackGroupParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            const auto members = requireGroupMembers (edit, params.trackIds);
+            requireRoomForTrack (edit);
+            const auto name = params.name ? requireValidName (*params.name, schema::TrackKind::group, "params.name")
+                                          : model::defaultTrackName (edit, schema::TrackKind::group);
+            const auto group = model::groupTracks (edit, members, name);
+            return schema::TrackGroupResult{model::toSchemaTrack (*group), model::trackList (edit)};
+        });
+
+    dispatcher.registerHandler<sc::TrackUngroup> (
+        [] (CommandContext& context, const schema::TrackUngroupParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            rejectMaster (params.trackId, "the master is not a group");
+            auto* group = dynamic_cast<tracktion::FolderTrack*> (&requireTrack (edit, params.trackId));
+            if (group == nullptr)
+                throw invalidParam ("params.trackId", "track \"" + params.trackId + "\" is not a group");
+            model::ungroupTracks (edit, *group);
+            return schema::TrackUngroupResult{model::trackList (edit)};
         });
 
     // T-071: track inputs, monitoring and arm (TrackInputs.h).

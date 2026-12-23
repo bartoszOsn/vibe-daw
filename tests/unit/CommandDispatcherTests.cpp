@@ -180,6 +180,17 @@ std::vector<UndoCase> undoCases()
         {"track.move",
          {{"trackId", "$track0"}, {"index", 1}},
          {{"track.create", {{"kind", "midi"}}}, {"track.create", {{"kind", "audio"}}}}},
+        // T-122: groups ($track0 is the group after track.group).
+        {"track.group",
+         {{"trackIds", {"$track0", "$track2"}}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"track.create", {{"kind", "audio"}}},
+          {"track.create", {{"kind", "audio"}}}}},
+        {"track.ungroup",
+         {{"trackId", "$track0"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"track.create", {{"kind", "audio"}}},
+          {"track.group", {{"trackIds", {"$track0", "$track1"}}}}}},
         // T-015: clips and notes.
         {"clip.createMidi",
          {{"trackId", "$track0"}, {"start", 4}, {"length", 4}},

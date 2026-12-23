@@ -351,7 +351,7 @@ TEST_CASE ("T-071 an input that disappears with a device change is kept and come
     const auto assignedTo = [&] (const std::string& trackId)
     {
         auto& edit = dispatcher.context().project()->edit();
-        auto* track = vibe::model::findTrack (edit, trackId);
+        auto* track = vibe::model::findAudioTrack (edit, trackId);
         return track != nullptr && !edit.getEditInputDevices().getDevicesForTargetTrack (*track).isEmpty();
     };
     CHECK (waitFor ([&] { return assignedTo (audio); }));
@@ -428,7 +428,7 @@ namespace
 /** True if the track's ValueTree still holds the runtime arm property (TrackInputSync removes it without input). */
 bool hasArmProperty (CommandDispatcher& dispatcher, const std::string& trackId)
 {
-    auto* track = vibe::model::findTrack (dispatcher.context().project()->edit(), trackId);
+    auto* track = vibe::model::findAudioTrack (dispatcher.context().project()->edit(), trackId);
     REQUIRE (track != nullptr);
     return track->state.hasProperty ("vibeArmed");
 }

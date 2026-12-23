@@ -18,7 +18,7 @@ namespace
 {
 namespace sc = vibe::schema::commands;
 
-tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& trackId)
+tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
 {
     if (auto* track = model::findTrack (edit, trackId))
         return *track;
@@ -28,8 +28,7 @@ tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& t
 }
 
 /** A track (not the master) for track.setMute / track.setSolo; the master has neither (invalid_params). */
-tracktion::AudioTrack& requireNonMasterTrack (tracktion::Edit& edit, const std::string& trackId,
-                                              const std::string& what)
+tracktion::Track& requireNonMasterTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& what)
 {
     if (model::isMasterId (trackId))
         throw CommandFailure (ErrorCode::invalidParams, "params.trackId: the master has no " + what,
@@ -37,7 +36,7 @@ tracktion::AudioTrack& requireNonMasterTrack (tracktion::Edit& edit, const std::
     return requireTrack (edit, trackId);
 }
 /** T-101: adds the fader of a track that has none (projects from before T-047); true if it did. */
-bool createFader (tracktion::AudioTrack& track)
+bool createFader (tracktion::Track& track)
 {
     if (model::findFader (track) != nullptr)
         return false;

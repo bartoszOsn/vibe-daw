@@ -145,7 +145,7 @@ void addSineClipTrack (CommandDispatcher& dispatcher, const vibe::test::TempDir&
     auto& edit = dispatcher.context().requireProject().edit();
     const auto trackId =
         call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
-    auto* track = vibe::model::findTrack (edit, trackId);
+    auto* track = vibe::model::findAudioTrack (edit, trackId);
     REQUIRE (track != nullptr);
     const tracktion::ClipPosition position{{tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (4.0)}};
     REQUIRE (track->insertWaveClip ("sine", file, position, false) != nullptr);

@@ -12,7 +12,12 @@ import type { TrackEditActions } from "./useTrackEditing";
 /** Maximum track name length accepted by track.rename. */
 const MAX_NAME_LENGTH = 64;
 
-const kindLabel: Record<Track["kind"], string> = { midi: "MIDI", audio: "Audio", return: "Return" };
+const kindLabel: Record<Track["kind"], string> = {
+  midi: "MIDI",
+  audio: "Audio",
+  return: "Return",
+  group: "Group",
+};
 
 /** Pointer handlers for drag-to-reorder, provided by TrackList. */
 export interface TrackDragHandlers {
@@ -36,6 +41,9 @@ function KindIcon({ kind }: { kind: Track["kind"] }) {
             strokeLinejoin="round"
             strokeLinecap="round"
           />
+        ) : kind === "group" ? (
+          // Folder (T-122: a group holds other tracks)
+          <path d="M1.5 3.5h4.5l1.5 2h7v7.5h-13z" fill="none" stroke="currentColor" strokeLinejoin="round" />
         ) : kind === "midi" ? (
           // Piano keys
           <>

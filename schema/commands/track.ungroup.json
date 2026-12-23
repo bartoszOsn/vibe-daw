@@ -1,0 +1,36 @@
+{
+  "name": "track.ungroup",
+  "description": "Dissolve a group (track.group): its tracks take its place, in the same order, and the group is removed together with its own effects, volume, pan, mute, solo and automation (they no longer apply to the tracks, so the sound changes unless the group was neutral). The tracks keep their ids, clips, devices, sends, automation and mixer settings; if the group was in another group, they are now in that one. Undoable (one step; the group comes back with the same id and effects). Fails with track_not_found for an unknown trackId, and with invalid_params if the track is not a group.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the group (a track of kind \"group\", from project.get or track.list).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "trackId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "tracks": {
+        "description": "All tracks in their new order, index 0 = top.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/Track.json"
+        }
+      }
+    },
+    "required": [
+      "tracks"
+    ],
+    "additionalProperties": false
+  }
+}

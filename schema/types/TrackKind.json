@@ -1,6 +1,6 @@
 {
   "title": "TrackKind",
-  "description": "Track type: \"midi\" tracks hold MIDI clips played by an instrument, \"audio\" tracks hold audio clips, \"return\" tracks hold no clips and play the sum of the sends (send.add) of other tracks through their own device chain (effects), volume and pan.",
+  "description": "Track type: \"midi\" tracks hold MIDI clips played by an instrument, \"audio\" tracks hold audio clips, \"return\" tracks hold no clips and play the sum of the sends (send.add) of other tracks through their own device chain (effects), volume and pan, \"group\" tracks hold other tracks (track.group) and play the sum of them through their own device chain (effects), volume and pan.",
   "type": "string",
-  "enum": ["audio", "midi", "return"]
+  "enum": ["audio", "midi", "return", "group"]
 }

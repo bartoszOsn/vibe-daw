@@ -13,15 +13,19 @@
     },
     "kind": {
       "$ref": "TrackKind.json",
-      "description": "Track type (\"midi\", \"audio\" or \"return\"); fixed when the track is created."
+      "description": "Track type (\"midi\", \"audio\", \"return\" or \"group\"); fixed when the track is created."
+    },
+    "parentId": {
+      "description": "Id of the group this track is directly in (a track of kind \"group\", see track.group); absent for a track that is in no group. The tracks of a group directly follow it in the track list; a group can be in another group. A return track is never in a group.",
+      "type": "string"
     },
     "clips": {
-      "description": "Clips on this track, ordered by start (ties by id). Clips on one track never overlap. Notes are not included; read them with notes.list {clipId}. Always empty for a return track.",
+      "description": "Clips on this track, ordered by start (ties by id). Clips on one track never overlap. Notes are not included; read them with notes.list {clipId}. Always empty for a return track and a group.",
       "type": "array",
       "items": { "$ref": "Clip.json" }
     },
     "devices": {
-      "description": "The track's device chain in signal-flow order: the instrument first (MIDI tracks), then the effects; the position in this array is the device index used by device.addEffect and device.move. The track's pre-fader sends, its fader (volumeDb, pan) and its post-fader sends are not listed and always come after the chain. A return track's chain processes the sum of the sends it receives. Empty for a new track.",
+      "description": "The track's device chain in signal-flow order: the instrument first (MIDI tracks), then the effects; the position in this array is the device index used by device.addEffect and device.move. The track's pre-fader sends, its fader (volumeDb, pan) and its post-fader sends are not listed and always come after the chain. A return track's chain processes the sum of the sends it receives, a group's chain the sum of its tracks. Empty for a new track.",
       "type": "array",
       "items": { "$ref": "Device.json" }
     },
@@ -34,27 +38,27 @@
       "type": "number"
     },
     "muted": {
-      "description": "True if the track is muted: it does not play or render. Change it with track.setMute.",
+      "description": "True if the track is muted: it does not play or render. A muted group silences all its tracks and their sends (their own muted stays as it is). Change it with track.setMute.",
       "type": "boolean"
     },
     "soloed": {
-      "description": "True if the track is soloed. While any track is soloed, only soloed tracks and return tracks play and render (return tracks are never silenced by another track's solo, but they only receive sends from tracks that play). Change it with track.setSolo.",
+      "description": "True if the track is soloed. While any track is soloed, only soloed tracks and return tracks play and render (return tracks are never silenced by another track's solo, but they only receive sends from tracks that play). A soloed group plays with all its tracks; a soloed track in a group plays through the group, without the other tracks of the group. Change it with track.setSolo.",
       "type": "boolean"
     },
     "input": {
       "$ref": "TrackInput.json",
-      "description": "The track's input (track.setInput); absent when the track has no input (\"No input\", the default) and always absent for a return track."
+      "description": "The track's input (track.setInput); absent when the track has no input (\"No input\", the default) and always absent for a return track and a group."
     },
     "monitor": {
       "$ref": "TrackMonitor.json",
-      "description": "Input monitoring (track.setMonitor): \"auto\" (default), \"in\" or \"off\". Always \"auto\" for a return track."
+      "description": "Input monitoring (track.setMonitor): \"auto\" (default), \"in\" or \"off\". Always \"auto\" for a return track and a group."
     },
     "armed": {
       "description": "True if the track is armed for recording (track.setArmed). Not saved with the project and not undoable: every opened project and every version switched to starts with all tracks unarmed.",
       "type": "boolean"
     },
     "sends": {
-      "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send).",
+      "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send) and for a group.",
       "type": "array",
       "items": { "$ref": "Send.json" }
     },

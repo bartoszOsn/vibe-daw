@@ -325,6 +325,8 @@ private:
             return "audio";
         case schema::TrackKind::return_:
             return "return";
+        case schema::TrackKind::group:
+            return "group";
         }
         return "";
     }

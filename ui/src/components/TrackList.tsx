@@ -172,7 +172,9 @@ const Lane = memo(function Lane({
           pixelsPerBeat={pixelsPerBeat}
         />
       ))}
-      {track.kind === "return" ? null : <RecordingClip trackId={track.id} pixelsPerBeat={pixelsPerBeat} />}
+      {track.kind === "return" || track.kind === "group" ? null : (
+        <RecordingClip trackId={track.id} pixelsPerBeat={pixelsPerBeat} />
+      )}
     </div>
   );
 });

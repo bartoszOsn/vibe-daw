@@ -75,10 +75,10 @@ function midiLabel(id: string, inputs: readonly MidiInput[]): string {
  * The choices for a track's input selector: "No input", then for an audio track every stereo pair (1/2,
  * 3/4, ...) followed by every mono channel, for a MIDI track "All MIDI inputs" and every enabled MIDI
  * input. The track's current input is always in the list (marked unavailable if the device lacks it),
- * so the selector can show it. Return tracks have no input.
+ * so the selector can show it. Return tracks and groups have no input.
  */
 export function inputOptions(track: Track, devices: InputDevices | null): InputOption[] {
-  if (track.kind === "return") return [];
+  if (track.kind === "return" || track.kind === "group") return [];
   const options: InputOption[] = [
     { value: NO_INPUT_VALUE, label: "No input", fullLabel: "No input", choice: {}, available: true },
   ];

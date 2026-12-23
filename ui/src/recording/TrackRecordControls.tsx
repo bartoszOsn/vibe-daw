@@ -1,6 +1,6 @@
 // Track header recording controls (T-075), as in Ableton Live's track I/O: the arm button next to mute and
 // solo, and the input and monitor selectors in the mixer row. Audio and MIDI tracks only (return tracks
-// have no input). Values come from the Track snapshot; changes are track.* commands (useTrackRecording).
+// and groups have no input). Values come from the Track snapshot; changes are track.* commands (useTrackRecording).
 import type { Track, TrackMonitor } from "@vibe-daw/schema";
 import { memo, useMemo } from "react";
 import { inputKey, inputOptions } from "./inputOptions";
@@ -18,7 +18,7 @@ const MONITOR_TITLES: Record<TrackMonitor, string> = {
 
 export const TrackArmButton = memo(function TrackArmButton({ track }: { track: Track }) {
   const recording = useTrackRecordingContext();
-  if (track.kind === "return") return null;
+  if (track.kind === "return" || track.kind === "group") return null;
   const hasInput = track.input !== undefined;
   const title = !hasInput
     ? "Arm for recording (choose an input first)"
@@ -50,7 +50,7 @@ export const TrackIoControls = memo(function TrackIoControls({ track }: { track:
   const recording = useTrackRecordingContext();
   const devices = recording?.devices ?? null;
   const options = useMemo(() => inputOptions(track, devices), [track, devices]);
-  if (track.kind === "return") return null;
+  if (track.kind === "return" || track.kind === "group") return null;
   const disabled = recording === null || !recording.canEdit;
   const current = inputKey(track.input);
   const currentOption = options.find((option) => option.value === current);

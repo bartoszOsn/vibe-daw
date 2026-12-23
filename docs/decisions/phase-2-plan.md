@@ -21,7 +21,7 @@
 |---|---|---|
 | Clips, warp | T-119 to T-121, T-132 to T-135, T-158, T-178 | team A |
 | Tracks, groups, sidechain, racks | T-122 to T-124, T-136 to T-143, T-159, T-160, T-177, T-183, T-184 | team A |
-| Recording and stability | T-111, T-115, T-118, T-185 | team A |
+| Recording, transport and stability | T-111, T-115, T-118, T-185, T-189, T-190 | team A |
 | Device parameters, panels, synth, drum synth, sampler | T-126 to T-128, T-144 to T-147, T-161 to T-169 | team B |
 | Piano roll, live notes | T-125, T-156, T-170, T-172 to T-176 | team B |
 | Samples, ears | T-148 to T-151, T-171 | team B |
