@@ -1,0 +1,51 @@
+{
+  "name": "track.group",
+  "description": "Put one or more tracks into a new group and return the group. A group is a track of kind \"group\" that plays the sum of its tracks through its own effects (device.addEffect), volume, pan (mixer.setVolume, mixer.setPan), mute, solo and automation, then into the master: use it to treat several tracks as one, e.g. all drums (\"drum bus\"). The group takes the place of the topmost listed track; the tracks follow it in their current order (they need not be next to each other) with parentId = the group's id, and keep their ids, clips, devices, sends, automation and mixer settings. Sends of the tracks go straight to the return tracks, not through the group. MIDI and audio tracks and other groups (a nested group) can be grouped; return tracks cannot. The new group has no effects and is at 0 dB, so grouping does not change the sound. Dissolve it with track.ungroup. Undoable (one step). Fails with track_not_found for an unknown id; with invalid_params for an empty list, \"master\", a return track, tracks that are not all in the same group (or all in none), or an invalid name; with limit_exceeded if the project already has the maximum number of tracks.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackIds": {
+        "description": "Ids of the tracks to group (from project.get or track.list), at least one, in any order; duplicates are ignored. All must have the same parentId (or all have none).",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "name": {
+        "description": "Display name of the group, 1 to 64 characters, not blank, stored exactly as given. Names of the form \"Track <number>\", \"Folder <number>\" and \"Submix <number>\" are reserved and rejected. Default: \"Group <n>\", where <n> is the smallest positive number whose name is not used by another track.",
+        "type": "string",
+        "examples": [
+          "Drums"
+        ]
+      }
+    },
+    "required": [
+      "trackIds"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "group": {
+        "$ref": "../types/Track.json",
+        "description": "The new group (its id is the trackId for other commands)."
+      },
+      "tracks": {
+        "description": "All tracks in their new order, index 0 = top; the group is directly followed by its tracks.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/Track.json"
+        }
+      }
+    },
+    "required": [
+      "group",
+      "tracks"
+    ],
+    "additionalProperties": false
+  }
+}

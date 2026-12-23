@@ -37,13 +37,42 @@ void collectPluginNodes (const juce::ValueTree& tree, std::map<juce::String, juc
     }
 }
 
+/** T-122: replaces the groups in a copied Edit state by the tracks in them, in display order. */
+void dissolveGroups (juce::ValueTree& state)
+{
+    for (int i = 0; i < state.getNumChildren();)
+    {
+        auto group = state.getChild (i);
+        if (!group.hasType (tracktion::IDs::FOLDERTRACK))
+        {
+            ++i;
+            continue;
+        }
+        state.removeChild (i, nullptr);
+        auto position = i; // stays at the group's first track, which may be a group itself
+        for (int c = 0; c < group.getNumChildren();)
+        {
+            const auto child = group.getChild (c);
+            if (!child.hasType (tracktion::IDs::TRACK) && !child.hasType (tracktion::IDs::FOLDERTRACK))
+            {
+                ++c;
+                continue;
+            }
+            group.removeChild (c, nullptr);
+            state.addChild (child, position++, nullptr);
+        }
+    }
+}
+
 /**
     Reduces a copied Edit state to the given tracks (EditItemIDs): every other arrangement track (incl. returns) is
     removed, the kept tracks lose their sends and their mute/solo flags, and the master plugins are dropped (the
-    render leaves out the master chain anyway; this avoids instantiating them).
+    render leaves out the master chain anyway; this avoids instantiating them). A kept track of a group is rendered
+    as it goes into the group (T-122).
 */
 void keepOnlyTracks (juce::ValueTree& state, const std::set<juce::String>& keep)
 {
+    dissolveGroups (state);
     for (int i = state.getNumChildren(); --i >= 0;)
     {
         auto child = state.getChild (i);
@@ -117,6 +146,8 @@ AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisT
             auto* track = model::findTrack (edit, id);
             if (track == nullptr)
                 return failure (AnalysisRenderError::invalidTarget, "Unknown track id: " + id);
+            if (model::isGroup (*track))
+                return failure (AnalysisRenderError::invalidTarget, "Rendering a group is not supported yet: " + id);
             keep.insert (track->itemID.toString());
         }
     }

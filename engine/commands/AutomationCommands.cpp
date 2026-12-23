@@ -25,7 +25,7 @@ CommandFailure invalidParam (const std::string& path, const std::string& reason)
 }
 
 /** The channel's track, or nullptr for the master ("master"). */
-tracktion::AudioTrack* requireChannel (tracktion::Edit& edit, const std::string& trackId)
+tracktion::Track* requireChannel (tracktion::Edit& edit, const std::string& trackId)
 {
     if (model::isMasterId (trackId))
         return nullptr;

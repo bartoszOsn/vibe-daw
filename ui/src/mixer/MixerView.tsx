@@ -1,7 +1,7 @@
 // Mixer view (T-056), shown in the bottom panel like the mixer in Ableton Live 12's Arrangement View: one
 // channel strip per track (MIDI and audio tracks in arrangement order, then the return tracks), then the
 // master strip. A track strip has a send knob per return track (labelled A, B, ... like Ableton), pan,
-// a level meter, volume, mute and solo; return strips have no sends (returns cannot send); the master
+// a level meter, volume, mute and solo; return strips and groups have no sends; the master
 // strip has pan, meter and volume. "Add return track" creates a return (track.create {kind: "return"}).
 // "Devices" opens a channel's device chain in the detail view. Everything shown comes from the project
 // snapshot, so an agent's changes appear live; the controls are the track header's (TrackMixer), one
@@ -59,7 +59,8 @@ const TrackStrip = memo(function TrackStrip({
   mixer: Mixer | null;
   onShowDevices: (channelId: string) => void;
 }) {
-  const isReturn = track.kind === "return";
+  // Returns cannot send; sends from groups come with T-123.
+  const canSend = track.kind !== "return" && track.kind !== "group";
   return (
     <div
       className="mixer-strip"
@@ -73,9 +74,7 @@ const TrackStrip = memo(function TrackStrip({
       </div>
       <div className="mixer-strip-sends">
         {returns.map((returnTrack, index) =>
-          isReturn ? (
-            <div key={returnTrack.id} className="mixer-send mixer-send-empty" aria-hidden="true" />
-          ) : (
+          canSend ? (
             <SendKnob
               key={returnTrack.id}
               track={track}
@@ -83,6 +82,8 @@ const TrackStrip = memo(function TrackStrip({
               label={returnLabel(index)}
               mixer={mixer}
             />
+          ) : (
+            <div key={returnTrack.id} className="mixer-send mixer-send-empty" aria-hidden="true" />
           ),
         )}
       </div>

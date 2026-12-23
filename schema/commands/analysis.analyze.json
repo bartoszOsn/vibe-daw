@@ -12,7 +12,7 @@
         "$ref": "../types/AnalysisTargetKind.json"
       },
       "trackIds": {
-        "description": "Ids of the tracks to analyse (from project.get), required with target \"tracks\" and not allowed otherwise; at least one. Duplicates are ignored. A return track alone renders silence (its senders are not included).",
+        "description": "Ids of the tracks to analyse (from project.get), required with target \"tracks\" and not allowed otherwise; at least one. Duplicates are ignored. A return track alone renders silence (its senders are not included). A track in a group is rendered without the group's effects and volume; a group itself is not supported yet (invalid_params).",
         "type": "array",
         "items": {
           "type": "string"

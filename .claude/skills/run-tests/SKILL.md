@@ -21,6 +21,8 @@ differs.
 | Backlog + hooks | `python3 scripts/backlog.py validate && scripts/hooks/selftest.sh` |
 
 ## Rules
+- "All C++ tests" means `ctest --preset linux-debug`: running `bin/vibe-tests` alone misses `vibe-schema-tests`, the codegen
+  and the process-level tests.
 - Full suite before a task is verified; targeted tests while iterating. CI runs the full suite on Linux and Windows for
   every pushed task branch.
 - Another developer or tester may be using the same 4 cores. If a timing test fails, check the load (`uptime`) and re-run it

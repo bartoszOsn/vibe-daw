@@ -13,6 +13,8 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("mixerChannel.list")).toBe("list_mixer_channels");
     expect(toolNameForCommand("analysis.list")).toBe("list_analysis");
     expect(toolNameForCommand("project.render")).toBe("render_project"); // T-089
+    expect(toolNameForCommand("track.group")).toBe("group_track"); // T-122
+    expect(toolNameForCommand("track.ungroup")).toBe("ungroup_track");
     expect(toolNameForCommand("export.audio")).toBe("export_audio"); // T-083 (override)
     expect(toolNameForCommand("recovery.list")).toBe("list_recoveries"); // T-086 (override)
     expect(toolNameForCommand("audio.getDevices")).toBe("get_audio_devices"); // T-070 (override)

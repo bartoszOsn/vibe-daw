@@ -10,6 +10,7 @@
 // T-108: partial recordings left by a crash (WAV repair; the crash itself is tested over RPC).
 // T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
 // T-107 x T-073: the same with an open value (fader) gesture.
+// T-122 x T-073/T-074: grouping and ungrouping the recorded tracks during a take.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -2026,6 +2027,94 @@ TEST_CASE ("T-074 AC3 a take of an audio and a MIDI track together is one undo s
     CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
     CHECK (rig.clipsOf (audio) == audioClips);
     CHECK (rig.clipsOf (midi) == midiClips);
+}
+
+TEST_CASE ("T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take",
+           "[recording][midi][tracks][groups][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    const auto recorded = json::array ({audio, midi});
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("trackIds") == recorded);
+    waitForBeat (rig, 0.5);
+
+    // A note held through all changes below, and one short note every half beat.
+    constexpr double beatSamples = secondsPerBeat * sampleRate;
+    constexpr double heldBeats = 5.0;
+    const auto at = [] (double beat) { return static_cast<std::int64_t> (std::llround (beat * beatSamples)); };
+    std::vector<vibe::audio::TestMidiEvent> events{midiEvent (0, 0x90, 40, 100)};
+    constexpr int shortNotes = 9;
+    for (int i = 0; i < shortNotes; ++i)
+    {
+        events.push_back (midiEvent (at (0.5 + 0.5 * i), 0x90, 60 + i, 90));
+        events.push_back (midiEvent (at (0.75 + 0.5 * i), 0x80, 60 + i, 0));
+    }
+    events.push_back (midiEvent (at (heldBeats), 0x80, 40, 0));
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, events, true);
+    const auto firstBeat = currentBeat (rig);
+
+    std::string group;
+    const auto groupTracks = [&] {
+        group =
+            call (rig.dispatcher, "track.group", {{"trackIds", recorded}}).at ("group").at ("id").get<std::string>();
+    };
+    const auto ungroup = [&] { call (rig.dispatcher, "track.ungroup", {{"trackId", group}}); };
+    // The take also ends well inside a group: the last change groups the tracks again.
+    const std::vector<std::function<void()>> changes{groupTracks, ungroup, groupTracks};
+    double beat = firstBeat + 1.1;
+    for (const auto& change : changes)
+    {
+        waitForBeat (rig, beat);
+        change();
+        const auto recording = rig.transport().at ("recording");
+        CHECK (recording.at ("active") == true);
+        CHECK (recording.at ("trackIds") == recorded);
+        beat += 1.2;
+    }
+    CHECK (rig.host.testDevices()->midiInput().deliveredCount() < delivered + events.size()); // still being played
+    waitDelivered (rig, delivered, events.size());
+    waitForBeat (rig, firstBeat + heldBeats + 1.0);
+    const auto stopPosition = call (rig.dispatcher, "transport.stop").at ("position").get<double>();
+
+    const auto audioClips = rig.clipsOf (audio);
+    const auto midiClips = rig.clipsOf (midi);
+    REQUIRE (audioClips.size() == 1);
+    REQUIRE (midiClips.size() == 1);
+    for (const auto& clip : {audioClips[0], midiClips[0]})
+    {
+        INFO ("clip " << clip.dump() << " stop " << stopPosition);
+        CHECK (std::abs (clip.at ("start").get<double>()) * secondsPerBeat <= 0.001);
+        CHECK (endOf (clip) >= stopPosition - 0.05);
+    }
+
+    // Audio: no gap or jump. MIDI: every note, with the timing it was played with.
+    checkContiguousTake (readAll (rig.audioFileOf (audioClips[0])), rig.source, 0, rig.deviceReport());
+    const auto notes = notesOf (rig, midiClips[0]);
+    INFO ("notes " << json (notes).dump());
+    REQUIRE (notes.size() == 1 + shortNotes);
+    CHECK (notes[0].at ("pitch") == 40);
+    CHECK (std::abs (notes[0].at ("length").get<double>() - heldBeats) * secondsPerBeat <= maxTimingErrorSeconds);
+    for (int i = 0; i < shortNotes; ++i)
+    {
+        const auto& note = notes[static_cast<std::size_t> (i + 1)];
+        const auto sinceFirst = note.at ("start").get<double>() - notes[0].at ("start").get<double>();
+        CHECK (note.at ("pitch") == 60 + i);
+        CHECK (std::abs (sinceFirst - (0.5 + 0.5 * i)) * secondsPerBeat <= maxTimingErrorSeconds);
+        CHECK (std::abs (note.at ("length").get<double>() - 0.25) * secondsPerBeat <= maxTimingErrorSeconds);
+    }
+
+    // The take is one undo step of its own, after those of the grouping; the takes come back into the group.
+    const auto finished = rig.project().at ("tracks");
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (rig.clipsOf (audio).empty());
+    CHECK (rig.clipsOf (midi).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "track.group");
+    CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
+    CHECK (rig.project().at ("tracks") == finished);
 }
 
 TEST_CASE ("T-074 AC4 the recording progress carries the notes recorded so far per MIDI track",

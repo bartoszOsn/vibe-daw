@@ -312,6 +312,8 @@ void stripRuntimeInputState (juce::XmlElement& editXml)
             editXml.removeChildElement (child, true);
         else if (child->hasTagName (tracktion::IDs::TRACK.toString()))
             child->removeAttribute (armedProperty.toString());
+        else if (child->hasTagName (tracktion::IDs::FOLDERTRACK.toString()))
+            stripRuntimeInputState (*child); // T-122: the tracks of a group
         child = next;
     }
 }
@@ -350,15 +352,16 @@ void TrackInputSync::valueTreePropertyChanged (juce::ValueTree& tree, const juce
         triggerAsyncUpdate();
 }
 
-void TrackInputSync::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
+// T-122: grouped tracks are children of their group; a group brings its tracks along.
+void TrackInputSync::valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child)
 {
-    if (parent == state && child.hasType (tracktion::IDs::TRACK))
+    if (tracktion::TrackList::isMovableTrack (child))
         triggerAsyncUpdate();
 }
 
-void TrackInputSync::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
+void TrackInputSync::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int)
 {
-    if (parent == state && child.hasType (tracktion::IDs::TRACK))
+    if (tracktion::TrackList::isMovableTrack (child))
         triggerAsyncUpdate();
 }
 
