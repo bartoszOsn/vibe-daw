@@ -7,7 +7,7 @@ Keep "Current state" short (≤ 25 lines); what a team does day to day goes to i
 <!-- current-state:start -->
 - Phase 1 (MVP, M0-M4) is complete; history in `docs/progress/phase-1.md`.
 - Phase 2 (PRD section 9) is running since 2026-12-23 (PM's go-ahead). It is done in one go: no interim builds for the PM, one build and one checklist at the end (team A prepares the handoff).
-- Backlog: T-111, T-115 and T-118 to T-188, milestone P2. Plan, conventions and suggested team split: `docs/decisions/phase-2-plan.md`.
+- Backlog: T-111, T-115 and T-118 to T-190, milestone P2. Plan, conventions and suggested team split: `docs/decisions/phase-2-plan.md`.
 - Phases 3 and 4 are not ordered yet. The PM's consent to merge to `main` covered only the MVP.
 - What each team is doing now: `docs/progress/team-a.md` and `docs/progress/team-b.md`. Read your own team's file first.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.
@@ -32,6 +32,7 @@ Open questions that need Bartek's decision. Orchestrator asks them in Polish; re
 | Q12 | 2026-12-20 | T-052: w aplikacji na Windows sprawdź, że przeciągnięcie instrumentu/efektu z lewego panelu przeglądarki na ścieżkę lub łańcuch urządzeń go dodaje (nie da się tego przetestować na Linuksie). Nie blokuje `done`. | T-052 | |
 | Q13 | 2026-12-20 | T-044 AC3: w aplikacji na Windows otwórz okno edytora wtyczki VST3 (przez agenta: `device.openEditor`), poruszaj gałką, sprawdź że Ctrl+Z ją cofa, a okno zamyka się po usunięciu urządzenia, nowym projekcie i wyjściu z aplikacji. Przycisk w UI przyjdzie z T-054. Nie blokuje `done`. | T-044 | |
 | Q14 | 2026-12-21 | (Nie pilne, przed pierwszym publicznym wydaniem.) Eksport MP3 używa biblioteki LAME na licencji LGPL. Przy publicznym wydaniu licencja wymaga udostępnienia jej kodu źródłowego. Dziś wskazujemy oficjalne archiwum na SourceForge (z sumą SHA-256). Czy przy wydaniach mamy też dołączać to archiwum obok instalatora? | T-092, docs/THIRD_PARTY.md | open (asked at release time) |
+| Q15 | 2026-12-23 | PRD, propozycja nowego punktu 9.18 „Sterowanie odtwarzaniem” (według wiadomości Bartka z 23.12): Play zmienia się podczas grania w Pauzę, która zatrzymuje w bieżącym miejscu. Stop podczas grania wraca do miejsca, z którego zaczęto grać, a Stop bez grania przechodzi na początek utworu. Przyciski play, stop i record klawiatur MIDI (KeyLab Essential 88 i inne modele używające popularnych standardów) działają jak przyciski w UI. Do sekcji 5 („później”) dochodzi: przypisywanie dowolnych przycisków i pokręteł MIDI do funkcji i parametrów. | T-189, T-190 | Zakres zlecony przez Bartka 2026-12-23; czeka tylko wpis w PRD (plik zmienia PM) |
 
 ## Blocked tasks
 | Task | Date | Reason | Attempts | What would unblock it |
