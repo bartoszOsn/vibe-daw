@@ -1263,14 +1263,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC3: The patch configures and builds on Windows, macOS and Linux CI
 
 ### T-114: Shared e2e engine died mid-run on Linux CI
-- Status: in_progress
+- Status: done
 - Depends: T-106, T-110
 - Attempts: 0/3
 - Milestone: M4
 - Description: CI run 51223164031 (develop ca126a9, push, Linux): ctest 660/660 passed, but in Playwright the shared engine stopped answering after test 70 (`deviceParameters.spec.ts:94` keys/wheel/double-click) and 116 later tests failed with "Disconnected" / fixture timeouts; the next develop runs passed. The engine's stderr is not in the CI log, so the cause (crash, assertion, hang, deadlock) is unknown. Make the e2e global setup capture the engine's stderr/exit code/signal into the Playwright output and CI artifacts, then find and fix the cause (reproduce by repeating the e2e suite, e.g. under load; suspects: T-106 single audio CPU, T-110 bounded waits / callback lock, T-107 gesture paths).
 - Acceptance:
-  - [ ] AC1: When the shared e2e engine exits or stops responding, the Playwright output names it and shows the engine's last stderr lines and exit code/signal (Playwright test with a deliberately killed engine)
-  - [ ] AC2: Root cause documented; the full e2e suite passes 10 times in a row on Linux (command output in the report)
+  - [x] AC1: When the shared e2e engine exits or stops responding, the Playwright output names it and shows the engine's last stderr lines and exit code/signal (Playwright test with a deliberately killed engine)
+  - [x] AC2: Root cause documented; the full e2e suite passes 10 times in a row on Linux (command output in the report)
 
 ### T-115: Don't drop recorded input when the desktop app's audio device overloads
 - Status: todo

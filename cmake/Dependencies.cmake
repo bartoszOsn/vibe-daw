@@ -115,6 +115,89 @@ if(MSVC)
   unset(_vibe_juce_config_flags)
 endif()
 
+# Local patches of dependency sources (T-113, T-114): replaces the only occurrence of <old> in the variable <text_var>
+# (read from <file_name>); the configure step fails if <old> is not found exactly once.
+function(vibe_replace_exactly_once file_name text_var old new)
+  string(LENGTH "${${text_var}}" _len)
+  string(REPLACE "${old}" "" _without "${${text_var}}")
+  string(LENGTH "${_without}" _len_without)
+  string(LENGTH "${old}" _len_old)
+  math(EXPR _matches "(${_len} - ${_len_without}) / ${_len_old}")
+  if(NOT _matches EQUAL 1)
+    message(FATAL_ERROR "Expected exactly one '${old}' in ${file_name} (found ${_matches}); "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "${old}" "${new}" _patched "${${text_var}}")
+  set(${text_var} "${_patched}" PARENT_SCOPE)
+endfunction()
+
+# Writes <content> to <path> only if it differs, so configuring again does not rebuild the file.
+function(vibe_write_if_different path content)
+  file(WRITE "${path}.tmp" "${content}")
+  file(COPY_FILE "${path}.tmp" "${path}" ONLY_IF_DIFFERENT)
+  file(REMOVE "${path}.tmp")
+endfunction()
+
+# Local patch (T-114), Linux only, applied to copies in the build tree (the cached sources stay pristine): JUCE's
+# Linux event loop (juce_events/native/juce_Messaging_linux.cpp, InternalRunLoop::dispatchPendingEvents) collects the
+# callbacks of every ready file descriptor, then calls them one after another, also a callback that an earlier one in
+# the same batch has unregistered. The VST3 host's RunLoop (juce_VST3PluginFormat.cpp) registers one callback per
+# descriptor of a JUCE-based plugin (its message pipe), capturing a shared RunLoop::Impl; when the message-queue
+# callback destroys the last VST3 instance (project.new, device delete) while the plugin's descriptor is also ready,
+# the next callback runs on the freed Impl: heap corruption, SIGSEGV/SIGABRT or a hang in the e2e tests' shared
+# engine. Patched: a callback runs only while it is still registered. The configure step fails if the patched text
+# no longer matches exactly (update this patch with JUCE).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_events" _vibe_je_module_dir)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_events" _vibe_je_patched_dir)
+
+  file(READ "${_vibe_je_module_dir}/native/juce_Messaging_linux.cpp" _vibe_je_messaging)
+  # Single-line match: a checkout with CRLF line endings (Windows) patches the same way.
+  vibe_replace_exactly_once(
+    juce_Messaging_linux.cpp _vibe_je_messaging "(*fn)();"
+    "if ([&] { const ScopedLock stillRegisteredLock (lock); return std::any_of (callbacks.begin(), callbacks.end(), [&fn] (const auto& entry) { return entry.second == fn; }); }()) (*fn)(); // Vibe DAW patch (T-114), see cmake/Dependencies.cmake"
+  )
+  # Marker for tests (tests/unit/LinuxEventLoopTests.cpp): the patched event loop is the one compiled in.
+  string(APPEND _vibe_je_messaging
+         "\n// Vibe DAW patch (T-114)\nextern \"C\" int vibeJuceLinuxEventLoopPatched() { return 1; }\n")
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_Messaging_linux.cpp" "${_vibe_je_messaging}")
+
+  # The module's unity file, copied: it includes the patched file (same folder) and every other file at its
+  # original absolute path (@VIBE_JE_DIR@ is a placeholder, replaced literally afterwards).
+  file(READ "${_vibe_je_module_dir}/juce_events.cpp" _vibe_je_unity)
+  string(REGEX REPLACE "#include \"([^\"]+)\"" "#include \"@VIBE_JE_DIR@/\\1\"" _vibe_je_unity "${_vibe_je_unity}")
+  string(REPLACE "#include \"@VIBE_JE_DIR@/native/juce_Messaging_linux.cpp\"" "#include \"juce_Messaging_linux.cpp\""
+                 _vibe_je_patched_unity "${_vibe_je_unity}")
+  if(_vibe_je_patched_unity STREQUAL _vibe_je_unity)
+    message(FATAL_ERROR "JUCE: juce_events.cpp no longer includes native/juce_Messaging_linux.cpp; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "@VIBE_JE_DIR@" "${_vibe_je_module_dir}" _vibe_je_patched_unity "${_vibe_je_patched_unity}")
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_events.cpp" "${_vibe_je_patched_unity}")
+
+  get_target_property(_vibe_je_sources juce_events INTERFACE_SOURCES)
+  set(_vibe_je_found FALSE)
+  set(_vibe_je_new_sources)
+  foreach(_vibe_je_source IN LISTS _vibe_je_sources)
+    file(TO_CMAKE_PATH "${_vibe_je_source}" _vibe_je_normalised)
+    if(_vibe_je_normalised STREQUAL "${_vibe_je_module_dir}/juce_events.cpp")
+      list(APPEND _vibe_je_new_sources "${_vibe_je_patched_dir}/juce_events.cpp")
+      set(_vibe_je_found TRUE)
+    else()
+      list(APPEND _vibe_je_new_sources "${_vibe_je_source}")
+    endif()
+  endforeach()
+  if(NOT _vibe_je_found)
+    message(FATAL_ERROR "JUCE: juce_events.cpp not found in the juce_events module's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  set_property(TARGET juce_events PROPERTY INTERFACE_SOURCES ${_vibe_je_new_sources})
+  foreach(_vibe_je_var module_dir patched_dir messaging unity patched_unity sources
+                       found new_sources source normalised)
+    unset(_vibe_je_${_vibe_je_var})
+  endforeach()
+endif()
+
 vibe_fetch_git_commit(tracktion_engine https://github.com/Tracktion/tracktion_engine.git
                       ${VIBE_TRACKTION_COMMIT} tracktion_engine_SOURCE_DIR)
 
@@ -136,27 +219,6 @@ add_subdirectory("${tracktion_engine_SOURCE_DIR}/modules" "${CMAKE_BINARY_DIR}/_
 # tracktion_CrashTracer.cpp is #included by the module's unity file tracktion_engine_utils.cpp, so both are copied:
 # the copied unity file includes the patched tracer (same folder) and every other file at its original absolute path.
 # The configure step fails if the patched text no longer matches exactly (update this patch with Tracktion).
-function(vibe_replace_exactly_once file_name text_var old new)
-  string(LENGTH "${${text_var}}" _len)
-  string(REPLACE "${old}" "" _without "${${text_var}}")
-  string(LENGTH "${_without}" _len_without)
-  string(LENGTH "${old}" _len_old)
-  math(EXPR _matches "(${_len} - ${_len_without}) / ${_len_old}")
-  if(NOT _matches EQUAL 1)
-    message(FATAL_ERROR "tracktion_engine: expected exactly one '${old}' in ${file_name} (found ${_matches}); "
-                        "update the local patch in cmake/Dependencies.cmake")
-  endif()
-  string(REPLACE "${old}" "${new}" _patched "${${text_var}}")
-  set(${text_var} "${_patched}" PARENT_SCOPE)
-endfunction()
-
-# Writes <content> to <path> only if it differs, so configuring again does not rebuild the file.
-function(vibe_write_if_different path content)
-  file(WRITE "${path}.tmp" "${content}")
-  file(COPY_FILE "${path}.tmp" "${path}" ONLY_IF_DIFFERENT)
-  file(REMOVE "${path}.tmp")
-endfunction()
-
 # Forward slashes only (a Windows CPM_SOURCE_CACHE such as C:\Users\... may arrive with backslashes); the path is
 # never part of a regex replacement (placeholder + string(REPLACE) below), so no character in it is an escape.
 file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine" _vibe_te_module_dir)

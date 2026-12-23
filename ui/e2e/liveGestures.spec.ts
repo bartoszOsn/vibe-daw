@@ -252,6 +252,16 @@ test("T-107 undo during a fader drag leaves the volume and the history exact", a
   await page.mouse.down();
   await page.mouse.move(x - 0.4 * box.width, y, { steps: 12 });
   await expect.poll(async () => (await trackState(agent, trackId)).volumeDb).toBeLessThan(-10);
+  // T-114: live updates are rate-limited (LIVE_UPDATE_INTERVAL_MS), so the poll above can see an intermediate value
+  // while the drag's latest value is still on its way; it then landed after the agent's edit.undo below (seen
+  // as -18.25 instead of 0 dB). Wait until the engine's volume has settled on the drag's last value.
+  await expect
+    .poll(async () => {
+      const before = (await trackState(agent, trackId)).volumeDb;
+      await page.waitForTimeout(250);
+      return (await trackState(agent, trackId)).volumeDb === before;
+    })
+    .toBe(true);
 
   await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.press("ControlOrMeta+Shift+z");

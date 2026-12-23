@@ -44,7 +44,6 @@ test("T-086 the UI offers unsaved work of a killed engine and restores it", asyn
   const engines: ChildProcess[] = [];
   try {
     const first = await startEngine(engineBinary(), env);
-    first.engine.removeAllListeners("exit");
     engines.push(first.engine);
     const agent = new EngineClient(`ws://127.0.0.1:${String(first.port)}`, { reconnect: false });
     await agent.connect();
@@ -56,7 +55,6 @@ test("T-086 the UI offers unsaved work of a killed engine and restores it", asyn
     await killed(first.engine);
 
     const second = await startEngine(engineBinary(), env);
-    second.engine.removeAllListeners("exit");
     engines.push(second.engine);
     const url = `ws://127.0.0.1:${String(second.port)}`;
     await page.goto(`${process.env["VIBE_E2E_UI_URL"] ?? ""}/?engine=${encodeURIComponent(url)}`);
@@ -88,7 +86,6 @@ test("T-086 the UI offers unsaved work of a killed engine and restores it", asyn
 /** Starts an engine in `env`, leaves unsaved work in it ("Rescued idea") and kills it. */
 async function leaveRecoverableWork(env: NodeJS.ProcessEnv, engines: ChildProcess[]): Promise<void> {
   const first = await startEngine(engineBinary(), env);
-  first.engine.removeAllListeners("exit");
   engines.push(first.engine);
   const agent = new EngineClient(`ws://127.0.0.1:${String(first.port)}`, { reconnect: false });
   await agent.connect();
@@ -101,7 +98,6 @@ async function leaveRecoverableWork(env: NodeJS.ProcessEnv, engines: ChildProces
 
 async function restartedEngine(env: NodeJS.ProcessEnv, engines: ChildProcess[]): Promise<string> {
   const second = await startEngine(engineBinary(), env);
-  second.engine.removeAllListeners("exit");
   engines.push(second.engine);
   return `ws://127.0.0.1:${String(second.port)}`;
 }

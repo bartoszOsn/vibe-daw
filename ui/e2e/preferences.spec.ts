@@ -30,7 +30,6 @@ test.beforeAll(async () => {
   const started = await startEngine(engineBinary(), isolatedEnv(home, { fakeMcpServer: false }), [
     "--test-devices",
   ]);
-  started.engine.removeAllListeners("exit");
   engine = started.engine;
   url = `ws://127.0.0.1:${String(started.port)}`;
   const client = new EngineClient(url, { reconnect: false });

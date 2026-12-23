@@ -94,7 +94,6 @@ test.describe("with the test devices", () => {
     const started = await startEngine(engineBinary(), isolatedEnv(home, { fakeMcpServer: false }), [
       "--test-devices",
     ]);
-    started.engine.removeAllListeners("exit");
     engine = started.engine;
     engineUrl = `ws://127.0.0.1:${String(started.port)}`;
     const client = new EngineClient(engineUrl, { reconnect: false });

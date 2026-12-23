@@ -89,6 +89,9 @@ test("T-078 AC1 a click on the automation lane adds a breakpoint (automation.get
   expect(point?.value).toBeGreaterThan(-12.5);
   expect(point?.value).toBeLessThan(-11.5);
   await expect(lane.getByTestId("automation-point")).toHaveCount(1);
+  // T-114: the point above can still be the click's preview; the lane ignores presses until the engine's new points
+  // are fetched (no stale gesture base), which made the second click a no-op now and then.
+  await expect(lane).not.toHaveAttribute("data-pending", /.*/);
 
   // A second click adds a second point; the line then joins them.
   const second = await laneSpot(page, lane, 8, faderLevel(0));

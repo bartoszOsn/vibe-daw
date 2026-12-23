@@ -9,9 +9,14 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { preview } from "vite";
+import { EngineMonitor, captureRequestedBacktrace, describeExit } from "./engineMonitor";
 
 const uiDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(uiDir, "..");
+
+/** T-114: stderr, exit and (on a hang) backtraces of the shared engine; inside the Playwright outputDir, which CI
+    uploads. Playwright empties the outputDir before the global setup runs. */
+export const sharedEngineDir = resolve(uiDir, "test-results", "shared-engine");
 
 export function engineBinary(): string {
   const fromEnv = process.env["VIBE_ENGINE_BIN"];
@@ -57,36 +62,49 @@ function fakeMcpServerEntry(home: string): string {
   return entry;
 }
 
-/** Starts `vibe-engine --headless --port 0` plus `extraArgs` (e.g. `--test-devices`, ADR-097, T-075/T-076) and reads its port. */
+/** Starts `vibe-engine --headless --port 0` plus `extraArgs` (e.g. `--test-devices`, ADR-097, T-075/T-076) and reads its port.
+    T-114: the engine's stderr is piped through an EngineMonitor writing to `monitorDir` (default: a fresh folder in
+    the engine's TMPDIR) and echoed to this process's stderr; an early exit names the code/signal and last stderr lines. */
 export function startEngine(
   bin: string,
   env: NodeJS.ProcessEnv,
   extraArgs: readonly string[] = [],
-): Promise<{ engine: ChildProcess; port: number }> {
+  monitorDir?: string,
+): Promise<{ engine: ChildProcess; port: number; monitor: EngineMonitor }> {
   return new Promise((resolvePort, reject) => {
     const engine = spawn(bin, ["--headless", "--port", "0", ...extraArgs], {
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
       env,
     });
+    const monitor = new EngineMonitor(
+      engine,
+      monitorDir ?? mkdtempSync(join(env["TMPDIR"] ?? tmpdir(), "engine-")),
+    );
     const timer = setTimeout(() => {
       engine.kill("SIGKILL");
       reject(new Error("vibe-engine did not print VIBE_RPC_PORT within 60 s"));
     }, 60_000);
+    const onEarlyExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+      clearTimeout(timer);
+      // Let the last stderr lines arrive before reporting them.
+      setTimeout(() => {
+        const tail = monitor.tail().join("\n");
+        reject(new Error(`vibe-engine ${describeExit({ code, signal })} early; last stderr lines:\n${tail}`));
+      }, 100);
+    };
     engine.once("error", (error) => {
       clearTimeout(timer);
       reject(error);
     });
-    engine.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      reject(new Error(`vibe-engine exited early (code ${String(code)}, signal ${String(signal)})`));
-    });
+    engine.once("exit", onEarlyExit);
     if (engine.stdout === null) throw new Error("vibe-engine stdout is not piped");
     const lines = createInterface({ input: engine.stdout });
     lines.on("line", (line) => {
       const match = /^VIBE_RPC_PORT=(\d+)$/.exec(line.trim());
       if (match?.[1] !== undefined) {
         clearTimeout(timer);
-        resolvePort({ engine, port: Number(match[1]) });
+        engine.off("exit", onEarlyExit);
+        resolvePort({ engine, port: Number(match[1]), monitor });
       }
     });
   });
@@ -111,12 +129,11 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let engine: ChildProcess;
   let port: number;
   try {
-    ({ engine, port } = await startEngine(bin, isolatedEnv(home)));
+    ({ engine, port } = await startEngine(bin, isolatedEnv(home), [], sharedEngineDir));
   } catch (error) {
     removeHome();
     throw error;
   }
-  engine.removeAllListeners("exit");
   try {
     const server = await preview({
       root: uiDir,
@@ -128,10 +145,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     if (address === null || typeof address === "string") throw new Error("vite preview has no TCP address");
 
     process.env["VIBE_E2E_ENGINE_URL"] = `ws://127.0.0.1:${port}`;
+    process.env["VIBE_E2E_ENGINE_DIR"] = sharedEngineDir;
     process.env["VIBE_E2E_UI_URL"] = `http://127.0.0.1:${address.port}`;
 
     return async () => {
       await server.close();
+      // T-114: a test found the shared engine hung: take its thread backtraces before stopping it.
+      const backtrace = await captureRequestedBacktrace(sharedEngineDir);
+      if (backtrace !== undefined)
+        console.error(`T-114: thread backtraces of the hung shared engine: ${backtrace}`);
       await stopEngine(engine);
       removeHome();
     };

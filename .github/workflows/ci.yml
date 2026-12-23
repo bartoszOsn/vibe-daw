@@ -394,7 +394,20 @@ jobs:
           VIBE_ENGINE_BIN: build/linux-debug/bin/vibe-engine
         run: |
           pnpm --filter ui exec playwright install --with-deps chromium
+          # T-114: gdb lets the fixtures capture the shared engine's thread backtraces if it stops responding.
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gdb
           pnpm --filter ui test:e2e
+
+      # T-114: on failure keep the Playwright output, incl. ui/test-results/shared-engine (the shared engine's
+      # stderr log, exit code/signal and, if it hung, gdb backtraces).
+      - name: Upload UI end-to-end test results
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-e2e-test-results-${{ matrix.os }}
+          path: ui/test-results
+          if-no-files-found: ignore
+          retention-days: 14
 
       # MCP server: lint + Vitest integration tests against the headless engine built above.
       - name: MCP server tests

@@ -27,6 +27,8 @@ target_sources(vibe-tests PRIVATE unit/PathsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/NullAudioDeviceTests.cpp)
 # T-098: the null device does not raise the process priority class (Windows; skipped elsewhere).
 target_sources(vibe-tests PRIVATE unit/ProcessPriorityTests.cpp)
+# T-114: the patched JUCE Linux event loop (cmake/Dependencies.cmake) skips callbacks unregistered mid-batch.
+target_sources(vibe-tests PRIVATE unit/LinuxEventLoopTests.cpp)
 # T-016: transport commands.
 target_sources(vibe-tests PRIVATE unit/TransportCommandsTests.cpp)
 # T-012: desktop app logic that does not need a WebView (app/core).
