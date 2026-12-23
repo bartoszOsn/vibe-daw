@@ -1232,11 +1232,11 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: A device-list rebuild during a recording either keeps recording or ends the take with a `project.changed` notification that says why (integration test on Linux)
 
 ### T-111: Remove the CRASH_TRACER lock inversion in the desktop app
-- Status: needs_decision
-- Depends: T-106
+- Status: todo
+- Depends: T-106, T-113
 - Attempts: 0/3
-- Milestone: M4
-- Description: Found in T-106: Tracktion's `CRASH_TRACER` pushes onto one global array under a `juce::SpinLock`, taken by the audio thread (DeviceManager callback, ExternalPlugin::applyToBuffer) and many times by the message thread during Edit load/destroy. A real-time thread spinning on it while the message thread is preempted freezes the engine (~1 s on Linux until RT throttling). T-106 avoided it for headless engines only (no RT threads); the desktop app with WASAPI/CoreAudio threads and Tracktion's TIME_CRITICAL/RR graph workers is still exposed, and the array can also allocate on the audio thread past 64 entries. No Tracktion flag disables it. Patch Tracktion locally in the build tree (like the ixwebsocket patch in cmake/Dependencies.cmake) so CrashTracer push/pop are no-ops (Vibe never calls dump/getCrashedPlugins) or lock-free, then measure whether headless engines can use more than one audio CPU again.
+- Milestone: post-MVP
+- Description: Decided 2026-12-23 (coordinator, per orchestrator recommendation; PM can override at the M4 handoff): the CRASH_TRACER part is done in T-113; this task remains post-MVP for Tracktion's other spin waits found while attempting it (RealTimeSpinLock in VolumeAndPanPlugin::getVCAPosDelta/refreshVCATrack (vcaTrackLock), LevelMeasurer, MidiNoteDispatcher, AutomatableEditItem, LockFreeObject, MultipleWriterSeqLock; crill seqlock readers in PlayHead), which still stall the message thread ~950 ms in ~1 of 40 runs of the 1-CPU RT stress test. Likely approach: patch Tracktion's RealTimeSpinLock::lock and seqlock load to back off (sleep) after a bounded spin, in a copied modules tree. Original analysis from T-106: Tracktion's `CRASH_TRACER` pushes onto one global array under a `juce::SpinLock`, taken by the audio thread (DeviceManager callback, ExternalPlugin::applyToBuffer) and many times by the message thread during Edit load/destroy. A real-time thread spinning on it while the message thread is preempted freezes the engine (~1 s on Linux until RT throttling). T-106 avoided it for headless engines only (no RT threads); the desktop app with WASAPI/CoreAudio threads and Tracktion's TIME_CRITICAL/RR graph workers is still exposed, and the array can also allocate on the audio thread past 64 entries. No Tracktion flag disables it. Patch Tracktion locally in the build tree (like the ixwebsocket patch in cmake/Dependencies.cmake) so CrashTracer push/pop are no-ops (Vibe never calls dump/getCrashedPlugins) or lock-free, then measure whether headless engines can use more than one audio CPU again.
 - Acceptance:
   - [ ] AC1: With real-time worker threads enabled (desktop-app configuration on Linux), a test reproducing T-106's message-thread stall shows no gap above 50 ms during Edit load/destroy while playing (unit test)
   - [ ] AC2: No lock or allocation from CrashTracer remains on the audio thread (code check in review + test with the patched header)
@@ -1250,3 +1250,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: The T-073/T-074/T-110 recording tests pass 10 times in a row on the macOS CI job (CI evidence, ADR-017)
   - [ ] AC2: Root cause documented in the report
+
+### T-113: Make Tracktion's CRASH_TRACER record nothing
+- Status: in_progress
+- Depends: T-106
+- Attempts: 0/3
+- Milestone: M4
+- Description: Split from T-111 (implemented on task/T-111 at e39fbf6). Patch Tracktion locally in the build tree (copied CrashTracer source + module unity file, shared CPM cache untouched) so CrashTracer push/pop do nothing: removes the global SpinLock that T-106 found causing ~1 s freezes with real-time threads, and a possible audio-thread allocation past 64 entries. Nothing in Vibe or Tracktion reads the tracer stack.
+- Acceptance:
+  - [ ] AC1: No lock or allocation from CrashTracer remains on the audio thread: with 100+ nested tracers the tracer stack stays empty on every thread (unit test, all platforms)
+  - [ ] AC2: In the 1-CPU real-time stress test (desktop-app configuration on Linux), the unpatched build shows T-106's ~950 ms CrashTracer stall and the patched build shows no stall whose stack involves CrashTracer (test output + gdb evidence in the report)
+  - [ ] AC3: The patch configures and builds on Windows, macOS and Linux CI
