@@ -203,6 +203,8 @@ set_tests_properties("T-069 test devices RPC integration (AC1 AC2)" PROPERTIES T
 
 # T-070: audio and MIDI device settings commands (AC1-AC3 at command level, stored choice, test-device follow-ups).
 target_sources(vibe-tests PRIVATE unit/AudioDeviceCommandsTests.cpp)
+# T-117: single-device types (ASIO-like) through audio.getDevices / audio.setDevice; the smoke test's device types line.
+target_sources(vibe-tests PRIVATE unit/SingleDeviceTypeTests.cpp)
 # T-070 AC1-AC3 through `vibe-engine --headless --test-devices --settings-dir`.
 add_test(NAME "T-070 audio device settings RPC integration (AC1 AC2 AC3)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_audio_devices.py"

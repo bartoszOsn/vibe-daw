@@ -145,6 +145,15 @@ else()
   set(_vibe_web_browser_definitions JUCE_WEB_BROWSER=0)
 endif()
 
+# T-117: JUCE's ASIO device type (Windows only). juce_audio_devices.cpp includes <iasiodrv.h>, found in
+# third_party/asiosdk/include (a Vibe wrapper around the unmodified SDK headers in third_party/asiosdk/common).
+if(WIN32)
+  set(_vibe_juce_asio 1)
+  target_include_directories(vibe_engine_lib PRIVATE "${PROJECT_SOURCE_DIR}/third_party/asiosdk/include")
+else()
+  set(_vibe_juce_asio 0)
+endif()
+
 target_compile_definitions(
   vibe_engine_lib
   PUBLIC JUCE_DISABLE_JUCE_VERSION_PRINTING=1
@@ -158,10 +167,11 @@ target_compile_definitions(
          JUCE_JACK=0
          # System audio device types offered to the desktop app (T-091, AudioDeviceMode::system): WASAPI
          # (shared mode is the default type) on Windows, CoreAudio on macOS (always on), ALSA on Linux.
-         # DirectSound and ASIO are off: WASAPI covers Windows output and ASIO needs the Steinberg SDK.
+         # DirectSound is off: WASAPI covers Windows output. T-117: ASIO on Windows only, built against the
+         # vendored Steinberg ASIO SDK headers (GPLv3 option; third_party/asiosdk, docs/THIRD_PARTY.md).
          JUCE_WASAPI=1
          JUCE_DIRECTSOUND=0
-         JUCE_ASIO=0
+         JUCE_ASIO=${_vibe_juce_asio}
          JUCE_ALSA=1
          # T-092: JUCE's MP3 reader (decoder only; MP3 patents have expired, ADR-021) so MP3 files written through
          # libmp3lame can be decoded and checked. Clip import stays WAV/AIFF/FLAC (model/AudioFiles.cpp).

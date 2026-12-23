@@ -54,9 +54,9 @@ orchestrators: 4 cores carry 2 developers, and the real-time tests fail under mo
 3. Never mark a task `done` unless `docs/reports/T-XXX.md` exists with `Verdict: PASS` and every acceptance criterion marked PASS. `scripts/backlog.py` and the git pre-commit hook refuse otherwise.
 4. Max 2 developer subagents working in parallel per team, 4 in total (two teams). Parallel tasks always run in separate worktrees.
 5. After 3 failed attempts a task becomes `blocked`; record the reason in `docs/PROGRESS.md` and move on to the next independent task.
-6. Never merge a task before CI is green on its branch (`scripts/worktree.sh merge` refuses). `develop` stays green; if it turns red, fixing it comes before new tasks.
-7. Never skip, disable or weaken a test to get green. Never lower an acceptance criterion; if one is wrong, mark the task `needs_decision` and explain.
-8. Do not add a dependency with a license incompatible with GPLv3, or a paid one, without PM approval.
+6. Never skip, disable or weaken a test to get green. Never lower an acceptance criterion; if one is wrong, mark the task `needs_decision` and explain.
+7. Do not add a dependency with a license incompatible with GPLv3, or a paid one, without PM approval.
+8. Never merge a task before CI is green on its branch (`scripts/worktree.sh merge` refuses). `develop` stays green; if it turns red, fixing it comes before new tasks.
 
 ## When to ask the PM (Bartek)
 

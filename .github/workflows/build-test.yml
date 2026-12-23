@@ -397,11 +397,18 @@ jobs:
       # T-091 AC1: the app opens the default audio output (WASAPI shared mode) or, without one (GitHub runners
       # usually have no audio device), falls back to the null device and logs why; after the UI has loaded,
       # transport.get must report that output ("VibeDAW: audio output {...}") and the app exits 0.
-      - name: Desktop app audio output smoke test (T-091 AC1)
+      # T-117 AC1: the app also logs the device types audio.getDevices reports ("VibeDAW: smoke test: audio device
+      # types [...]"); the Windows build (JUCE_ASIO=1, third_party/asiosdk) must register "ASIO", also on a runner
+      # without any ASIO driver (then with 0 devices).
+      - name: Desktop app audio output smoke test (T-091 AC1, T-117 AC1)
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash
-        run: timeout 180 "$VIBE_APP" --smoke-test=audio-output --smoke-test-timeout 60
+        run: |
+          log="$RUNNER_TEMP/smoke-audio-output.log"
+          timeout 180 "$VIBE_APP" --smoke-test=audio-output --smoke-test-timeout 60 | tee "$log"
+          types="$(grep -F 'VibeDAW: smoke test: audio device types ' "$log")" || { echo "::error::no device types logged"; exit 1; }
+          echo "$types" | grep -qE '"name":"ASIO"' || { echo "::error::ASIO is not a registered audio device type"; exit 1; }
 
       # T-035 AC2: after the UI has loaded, window.vibeNative (the desktop bridge injected into WebView2) must
       # exist and answer vibeNative.ping through a native function ("VibeDAW: smoke test: vibeNative.ping
@@ -427,7 +434,7 @@ jobs:
 
       # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
       # Windows: a folder with "Vibe DAW.exe", libmp3lame.dll (LGPL, T-092), the bundled UI (ui/), third-party notices
-      # (licenses/, incl. LAME-*.txt) and the GPLv3 LICENSE. The Debug build links the C runtime statically
+      # (licenses/, incl. LAME-*.txt and ASIO-SDK-*.txt, T-117) and the GPLv3 LICENSE. The Debug build links the C runtime statically
       # (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd; libmp3lame.dll too) and WebView2LoaderStatic.lib, so no VC++ redistributable
       # or other DLL is needed; WebView2 Runtime ships with Windows 10/11. Debug symbols (.pdb) are left out to keep the download small.
       # macOS: the unsigned .app bundle, zipped with ditto first because upload-artifact drops the executable bit.
@@ -465,6 +472,10 @@ jobs:
             # T-092: libmp3lame next to the exe and its licence files in licenses/.
             ls -l "$VIBE_APP_STAGE/libmp3lame.dll" "$VIBE_APP_STAGE/licenses/LAME-COPYING.txt" \
                   "$VIBE_APP_STAGE/licenses/LAME-LICENSE.txt" "$VIBE_APP_STAGE/licenses/LAME-SOURCE.txt"
+            # T-117 AC2: the ASIO SDK licence, the GPLv3 text and the SDK notice in licenses/ (docs/THIRD_PARTY.md).
+            ls -l "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" "$VIBE_APP_STAGE/licenses/ASIO-SDK-GPL-3.0.txt" \
+                  "$VIBE_APP_STAGE/licenses/ASIO-SDK-SOURCE.txt"
+            cmp "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" third_party/asiosdk/LICENSE.txt
           else
             unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
             # T-092: libmp3lame and its licence files inside the bundle.

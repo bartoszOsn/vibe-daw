@@ -134,3 +134,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-23 UTC: T-112 done (ADR-117; macOS CI recording repeat 45x10 green), T-113 done (ADR-118; all-OS CI green). Added T-115 (post-MVP).
 - 2026-12-23 UTC: T-114 done (ADR-119, JUCE Linux event-loop patch; e2e 10x green). Windows one-block-early take still flakes → T-116.
 - 2026-12-23 UTC: T-116 done (ADR-120, record start from stop holds the audio callback lock; Windows CI 2 runs green). M4 complete.
+- 2026-12-23 UTC: T-117 done (ADR-121, ASIO on Windows with vendored GPLv3 ASIO SDK 2.3.5; PM feedback on the M4 build). Phase 2 scope in PRD; PM: do not start it until he says so.

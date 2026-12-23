@@ -17,7 +17,8 @@ enum class SmokeTestKind
     /** --smoke-test (or --smoke-test=ui): the UI loaded the project over the WebSocket bridge. */
     ui,
     /** --smoke-test=audio-output: as `ui`, then transport.get must report the opened audio output: a real device,
-        or the null device (isNull) with a logged fallback reason (T-091). */
+        or the null device (isNull) with a logged fallback reason (T-091). Then logs the device types audio.getDevices
+        reports (T-117: Windows CI checks that "ASIO" is registered). */
     audioOutput,
     /** --smoke-test=bridge: as `ui`, then window.vibeNative (the desktop bridge, T-035) must exist in the WebView
         and answer a ping through a native function. */
