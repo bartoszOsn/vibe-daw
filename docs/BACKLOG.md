@@ -1271,3 +1271,13 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: When the shared e2e engine exits or stops responding, the Playwright output names it and shows the engine's last stderr lines and exit code/signal (Playwright test with a deliberately killed engine)
   - [ ] AC2: Root cause documented; the full e2e suite passes 10 times in a row on Linux (command output in the report)
+
+### T-115: Don't drop recorded input when the desktop app's audio device overloads
+- Status: todo
+- Depends: T-112
+- Attempts: 0/3
+- Milestone: post-MVP
+- Description: Found in T-112: with system devices Tracktion still skips whole blocks while the CPU load is above 0.98, which drops recorded input and freezes the timeline for that block, leaving a gap in the take. Skipping barely protects the listener (an overloaded device glitches anyway). Raise the limit above 1 at least while any input records (restore afterwards), or always; record the choice in an ADR.
+- Acceptance:
+  - [ ] AC1: With a system-mode engine and simulated overload during a take, the take is one contiguous stretch of the input (unit test like T-112's)
+  - [ ] AC2: Outside recording, behaviour follows the ADR (unit test)
