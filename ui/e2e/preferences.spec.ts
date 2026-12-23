@@ -15,6 +15,7 @@ import { engineBinary, isolatedEnv, startEngine, stopEngine } from "./global-set
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const reportDir = resolve(repoRoot, "docs/reports/T-076");
+const reportDirT117 = resolve(repoRoot, "docs/reports/T-117");
 const TEST_MIDI_INPUT = "Vibe Test MIDI In";
 
 test.describe.configure({ mode: "serial" });
@@ -241,4 +242,76 @@ test("T-076 a read-only connection shows the settings disabled and the engine re
     reader.close();
   }
   expect(await bufferSize()).toBe(start);
+});
+
+async function inputDevice(): Promise<string | undefined> {
+  return (await agentClient().call("audio.getDevices", {})).current?.inputDevice;
+}
+
+test("T-117 AC3 a type without separate inputs (ASIO, Vibe Test) shows one device selector", async ({
+  page,
+}) => {
+  // Vibe Test, like ASIO on Windows, is one device for input and output (separateInputsAndOutputs false).
+  const listed = await agentClient().call("audio.getDevices", {});
+  const testType = listed.types.find((type) => type.name === "Vibe Test");
+  const name = testType?.outputDevices[0];
+  if (testType === undefined || name === undefined) throw new Error("the test device type is missing");
+  expect(testType.separateInputsAndOutputs).toBe(false);
+  expect(testType.inputDevices).toEqual([name]);
+  await agentClient().call("audio.setDevice", { type: "Vibe Test", outputDevice: name, inputDevice: name });
+
+  await openUiOn(page, url);
+  const dialog = await openPreferencesFromMenu(page);
+  const device = dialog.getByLabel("Audio device");
+  await expect(device).toHaveValue(name);
+  await expect(device).toBeEnabled();
+  await expect(dialog.getByRole("combobox")).toHaveCount(4); // driver type, device, sample rate, buffer size
+  await expect(dialog.getByLabel("Output device")).toHaveCount(0);
+  await expect(dialog.getByLabel("Input device")).toHaveCount(0);
+  const inputs = dialog.getByRole("checkbox", { name: "Use the device's inputs" });
+  await expect(inputs).toBeChecked();
+
+  mkdirSync(reportDirT117, { recursive: true });
+  await page.screenshot({ path: resolve(reportDirT117, "preferences-single-device.png") });
+
+  // The inputs switch goes through audio.setDevice (inputDevice "" / the device itself); it shows the engine's
+  // state once the engine has answered (a click, not uncheck(): the box changes only then).
+  await inputs.click();
+  await expect.poll(inputDevice).toBe("");
+  await expect(inputs).not.toBeChecked();
+  await expect(inputs).toBeEnabled();
+  await inputs.click();
+  await expect.poll(inputDevice).toBe(name);
+  await expect(inputs).toBeChecked();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+test("T-117 AC3 a type with separate inputs keeps the output and input selectors", async ({ page }) => {
+  // No such type exists without audio hardware: the engine's answers are rewritten so the open type reports
+  // separate input devices (as Windows Audio, CoreAudio and ALSA do).
+  await page.routeWebSocket(url, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message !== "string") {
+        ws.send(message);
+        return;
+      }
+      const parsed = JSON.parse(message) as { result?: { types?: { separateInputsAndOutputs: boolean }[] } };
+      const types = parsed.result?.types;
+      if (!Array.isArray(types)) {
+        ws.send(message);
+        return;
+      }
+      for (const type of types) type.separateInputsAndOutputs = true;
+      ws.send(JSON.stringify(parsed));
+    });
+  });
+
+  await openUiOn(page, url);
+  const dialog = await openPreferencesFromMenu(page);
+  const { current } = await agentClient().call("audio.getDevices", {});
+  await expect(dialog.getByLabel("Output device")).toHaveValue(current?.outputDevice ?? "");
+  await expect(dialog.getByLabel("Input device")).toBeVisible();
+  await expect(dialog.getByLabel("Audio device")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox", { name: "Use the device's inputs" })).toHaveCount(0);
 });

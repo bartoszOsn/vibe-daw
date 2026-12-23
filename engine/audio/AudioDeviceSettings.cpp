@@ -92,11 +92,13 @@ AudioDeviceSettings::capabilities (const AudioDeviceSelection& selection)
         return "audio device type '" + selection.type.toStdString() + "' is not available";
 
     // From the open device if it is the one asked for, otherwise from a probe instance (created, never opened), so
-    // the open device is not instantiated twice.
+    // the open device is not instantiated twice. A type without separate inputs (ASIO, T-117) has one device for
+    // input and output: the open device is the one asked for whatever its input is (switching its inputs on or off).
+    // Many ASIO drivers do not allow a second instance of a running driver, so it must not be probed then.
     const auto now = current();
     auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
     if (now && device != nullptr && now->type == selection.type && now->outputDevice == selection.outputDevice &&
-        now->inputDevice == selection.inputDevice)
+        (now->inputDevice == selection.inputDevice || !type->hasSeparateInputsAndOutputs()))
         return capabilitiesOf (*device);
 
     const std::unique_ptr<juce::AudioIODevice> probe (

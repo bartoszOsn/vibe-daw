@@ -6,7 +6,7 @@ Keep "Current state" short (≤ 25 lines); move history to the session log.
 ## Current state
 <!-- current-state:start -->
 - Updated: 2026-12-21
-- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105, T-071, T-084, T-073, T-102, T-074, T-085, T-075, T-076, T-087, T-109, T-106, T-110, T-107, T-088, T-108, T-112, T-113, T-114, T-116 done). M4 COMPLETE (T-111, T-115 post-MVP). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
+- Phase: M0 done (16/16). M4 started (T-077, T-079, T-083, T-080, T-078, T-081, T-086, T-082, T-069, T-092, T-070, T-072, T-103, T-104, T-105, T-071, T-084, T-073, T-102, T-074, T-085, T-075, T-076, T-087, T-109, T-106, T-110, T-107, T-088, T-108, T-112, T-113, T-114, T-116, T-117 done). M4 COMPLETE (T-111, T-115 post-MVP). M3 COMPLETE (T-059…T-068). M2 started (T-038, T-047, T-050, T-039, T-040, T-055, T-049, T-096, T-041, T-048, T-097, T-056, T-042, T-046, T-045, T-052, T-053, T-057, T-099, T-044, T-100, T-054, T-098, T-058, T-043, T-051 done). M1 done (T-090, T-016, T-017, T-019, T-020, T-089, T-024, T-021, T-026, T-022, T-027, T-023, T-093, T-091, T-029, T-032, T-030, T-028, T-031, T-033, T-094, T-025, T-036, T-095, T-034, T-037, T-035 done). M1 COMPLETE.
 - In progress: none (M4 handoff to PM)
 - Blocked: none
 - Waiting for PM: see "Questions for PM"
@@ -171,3 +171,4 @@ Newest first. One entry per session: date, tasks finished, tasks blocked, notabl
 - 2026-12-23 UTC: T-112 done (ADR-117; macOS CI recording repeat 45x10 green), T-113 done (ADR-118; all-OS CI green). Added T-115 (post-MVP).
 - 2026-12-23 UTC: T-114 done (ADR-119, JUCE Linux event-loop patch; e2e 10x green). Windows one-block-early take still flakes → T-116.
 - 2026-12-23 UTC: T-116 done (ADR-120, record start from stop holds the audio callback lock; Windows CI 2 runs green). M4 complete.
+- 2026-12-23 UTC: T-117 done (ADR-121, ASIO on Windows with vendored GPLv3 ASIO SDK 2.3.5; PM feedback on the M4 build). Phase 2 scope in PRD; PM: do not start it until he says so.
