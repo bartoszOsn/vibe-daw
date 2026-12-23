@@ -12,6 +12,7 @@ namespace
 {
 constexpr int maxTextLength = 1024;
 constexpr int maxChoices = 128;
+constexpr std::size_t maxPluginStringUnits = 127; // Steinberg::Vst::String128 without the terminator
 /** A range that ends below this is a modulation rate, not a frequency one would pick as a pitch. */
 constexpr double minTopFrequencyHz = 200.0;
 
@@ -176,6 +177,12 @@ juce::String plainText (double value)
     return text == "-0" ? juce::String ("0") : text;
 }
 
+bool fitsPluginString (const juce::String& text)
+{
+    using Utf16 = juce::CharPointer_UTF16;
+    return Utf16::getBytesRequiredFor (text.getCharPointer()) / sizeof (Utf16::CharType) <= maxPluginStringUnits;
+}
+
 HostedParameterType hostedParameterType (const juce::AudioProcessorParameter& parameter)
 {
     if (!parameter.isDiscrete())
@@ -195,10 +202,12 @@ HostedParameterType hostedParameterType (const juce::AudioProcessorParameter& pa
 std::optional<float> hostedNormalizedForText (const juce::AudioProcessorParameter& parameter, const juce::String& text)
 {
     const auto wanted = text.trim();
-    if (wanted.isEmpty())
+    if (wanted.isEmpty() || !fitsPluginString (wanted))
         return std::nullopt;
     const auto parsed = [&parameter] (const juce::String& candidate) -> std::optional<float>
     {
+        if (!fitsPluginString (candidate)) // a long number can grow when it is converted to a smaller unit
+            return std::nullopt;
         const auto normalized = parameter.getValueForText (candidate);
         return std::isfinite (normalized) ? std::optional (std::clamp (normalized, 0.0f, 1.0f)) : std::nullopt;
     };

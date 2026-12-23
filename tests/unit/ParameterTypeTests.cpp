@@ -449,6 +449,66 @@ TEST_CASE ("T-126 AC3 a hosted text is accepted only if the plugin shows the res
     CHECK_FALSE (hostedNormalizedForText (p, "-6 dB").has_value());
 }
 
+TEST_CASE ("T-126 AC3 a text longer than a VST3 string never reaches the plugin", "[parameters][types]")
+{
+    using vibe::model::detail::hostedNormalizedForText;
+    // One character outside the basic plane (U+1D11E) is two UTF-16 units.
+    const auto clef = juce::String::charToString (static_cast<juce::juce_wchar> (0x1d11e));
+    const auto letters = [] (int count) { return juce::String::repeatedString ("a", count); };
+
+    juce::String shown;
+    juce::StringArray received;
+    FakeParameter p;
+    p.text = [&shown] (float) { return shown; };
+    p.parse = [&received] (const juce::String& t)
+    {
+        received.add (t);
+        return 0.25f;
+    };
+    const auto accepted = [&] (const juce::String& text)
+    {
+        shown = text; // the plugin would show it as requested, so only the length decides
+        received.clear();
+        return hostedNormalizedForText (p, text).has_value();
+    };
+
+    for (const auto& text : {letters (127), letters (125) + clef}) // 127 units
+    {
+        CHECK (accepted (text));
+        CHECK (received == juce::StringArray (text));
+    }
+    for (const auto& text : {letters (128), letters (126) + clef, letters (100000)}) // 126 + clef: 127 characters
+    {
+        CHECK_FALSE (accepted (text));
+        CHECK (received.isEmpty());
+    }
+
+    // 127 units that fit, but not once the number is written in Hz.
+    shown = "1 Hz";
+    received.clear();
+    CHECK_FALSE (hostedNormalizedForText (p, juce::String::repeatedString ("9", 124) + "kHz").has_value());
+    CHECK_FALSE (received.isEmpty());
+    for (const auto& text : received)
+        CHECK (text.length() <= 127);
+}
+
+TEST_CASE ("T-126 AC3 a too long text for a VST3 parameter fails with invalid_params",
+           "[commands][devices][parameters][types][vst3]")
+{
+    Fixture f;
+    const auto device = f.addVibeTestTypes();
+    const auto cutoff = f.named (device, "Cutoff").at ("id").get<std::string>();
+    const auto time = f.named (device, "Time").at ("id").get<std::string>();
+    const auto padded = [] (std::size_t length, const std::string& end)
+    { return std::string (length - end.size(), '0') + end; };
+
+    CHECK (f.setText (device, cutoff, padded (127, "440 Hz")).at ("text") == "440 Hz");
+    CHECK (f.setText (device, time, padded (127, "750 ms")).at ("value") == 750.0);
+    f.refusedText (device, cutoff, padded (128, "500 Hz"));
+    f.refusedText (device, time, padded (128, "500 ms")); // has a plain value: not accepted that way either
+    f.refusedText (device, cutoff, std::string (126, 'a') + "\xf0\x9d\x84\x9e");
+}
+
 TEST_CASE ("T-126 analysis.audition takes parameter values as text", "[commands][audition][parameters][types]")
 {
     Fixture f;

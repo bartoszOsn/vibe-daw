@@ -246,12 +246,7 @@ function normalizeSnapshot(snapshot: Snapshot, projectDir: string): unknown {
   }
   const roundParameter = (parameter: DeviceParameter): DeviceParameter => {
     const rounded = { ...parameter, normalized: round6(parameter.normalized) };
-    // Descriptive fields added after the fixture was recorded (T-126, covered by ParameterTypeTests.cpp); they do not
-    // depend on what the scenario did. Every other new field still fails the comparison.
-    delete rounded.type;
-    delete rounded.choices;
-    delete rounded.defaultValue;
-    for (const key of ["value", "minValue", "maxValue", "defaultNormalized"] as const) {
+    for (const key of ["value", "minValue", "maxValue", "defaultNormalized", "defaultValue"] as const) {
       const value = parameter[key];
       if (value !== undefined) rounded[key] = round6(value);
     }

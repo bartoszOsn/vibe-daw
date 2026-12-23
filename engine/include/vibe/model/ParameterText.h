@@ -44,10 +44,15 @@ struct HostedParameterType
 */
 [[nodiscard]] HostedParameterType hostedParameterType (const juce::AudioProcessorParameter& parameter);
 
+/** True if `text` fits a VST3 string (String128: 127 UTF-16 units and the terminator). Longer text must not reach a
+    plugin: its parser may copy the text into such a buffer. */
+[[nodiscard]] bool fitsPluginString (const juce::String& text);
+
 /** The normalized value a text means for a hosted parameter without choices, using the plugin's text parser: the
     text itself, or its number written in the units the parser may expect. Accepted only if the plugin displays the
-    result as the requested text or number (within half of its last digit); otherwise nullopt. Unlike
-    hostedNormalizedForPlainValue this also works for a range shown in two units ("50 Hz" .. "15.0 kHz"). */
+    result as the requested text or number (within half of its last digit); otherwise nullopt. Also nullopt for a
+    text that is too long (fitsPluginString). Unlike hostedNormalizedForPlainValue this also works for a range shown
+    in two units ("50 Hz" .. "15.0 kHz"). */
 [[nodiscard]] std::optional<float> hostedNormalizedForText (const juce::AudioProcessorParameter& parameter,
                                                             const juce::String& text);
 } // namespace vibe::model::detail

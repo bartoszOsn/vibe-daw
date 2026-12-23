@@ -441,6 +441,8 @@ std::optional<ParameterTextValue> parameterValueForText (tracktion::Plugin& plug
     auto unit = juce::String::fromUTF8 (parameter.unit.c_str()).trim();
     if (ref->hosted != nullptr)
     {
+        if (!detail::fitsPluginString (wanted))
+            return std::nullopt;
         if (const auto normalized = detail::hostedNormalizedForText (*ref->hosted, wanted))
             return ParameterTextValue{std::nullopt, normalized};
         const auto plain = plainValuesOf (*ref);
