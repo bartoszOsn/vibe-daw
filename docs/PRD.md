@@ -78,6 +78,7 @@ w projekcie można cofnąć.
 
 - **Łączenie (Ctrl+J).** Zaznaczone klipy na jednej ścieżce (MIDI lub audio) stają się jednym klipem, a przerwy między nimi ciszą.
 - **Zapętlanie.** Klip MIDI lub audio można włączyć w tryb pętli. Rozciąganie prawej krawędzi powtarza wtedy zawartość dowolnie długo. Miejsca powtórzeń są widoczne na klipie. Zmiana nut w pętli zmienia wszystkie powtórzenia.
+- **Kopiowanie przeciąganiem.** Przeciągnięcie klipu z wciśniętym Ctrl tworzy kopię zamiast przesuwać oryginał, w obrębie tej samej ścieżki lub na inną. Działa też dla kilku zaznaczonych klipów naraz, także z różnych ścieżek.
 - **Dzielenie (Ctrl+E).** Istnieje w MVP. Musi działać także na klipach zapętlonych.
 
 ### 9.2. Nagrywanie bez luk
