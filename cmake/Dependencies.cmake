@@ -273,6 +273,69 @@ unset(_vibe_te_source_normalised)
 unset(_vibe_te_index)
 unset(_vibe_te_i)
 
+# Local patch (T-125), applied to copies in the build tree like the one above: a hook in front of every audio track's
+# plugins in live playback graphs, vibe::insertLiveNoteNode (engine/src/EngineHost.cpp), where Vibe inserts the node
+# that plays live notes (engine/include/vibe/audio/LiveNoteInput.h).
+# Tracktion's own way to play a note on a track (AudioTrack::injectLiveMidiMessage, LiveMidiInjectingNode) takes a lock
+# and can allocate on the audio thread, and a track without clips does not get that node at all. Tracktion has no
+# extension point at this place of the graph.
+# tracktion_EditNodeBuilder.cpp is #included by the unity file tracktion_engine_playback.cpp, so both are copied. The
+# configure step fails if the patched text no longer matches exactly (update this patch with Tracktion).
+file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine" _vibe_ln_module_dir)
+file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_engine" _vibe_ln_patched_dir)
+
+file(READ "${_vibe_ln_module_dir}/playback/graph/tracktion_EditNodeBuilder.cpp" _vibe_ln_builder)
+# Single-line match: a checkout with CRLF line endings (Windows) patches the same way.
+set(_vibe_ln_call "node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
+vibe_replace_exactly_once(
+  tracktion_EditNodeBuilder.cpp _vibe_ln_builder "${_vibe_ln_call}"
+  "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node)); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_ln_call}"
+)
+string(PREPEND _vibe_ln_builder
+       "// Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n"
+       "namespace vibe { std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack&, "
+       "std::unique_ptr<tracktion::graph::Node>); }\n")
+vibe_write_if_different("${_vibe_ln_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_ln_builder}")
+
+file(READ "${_vibe_ln_module_dir}/tracktion_engine_playback.cpp" _vibe_ln_unity)
+vibe_replace_exactly_once(tracktion_engine_playback.cpp _vibe_ln_unity
+                          "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
+                          "#include \"vibe_patched/tracktion_EditNodeBuilder.cpp\"")
+# Every include that is relative to the module points at its original file; the others are found through include paths.
+string(REGEX MATCHALL "#include \"[^\"]+\"" _vibe_ln_includes "${_vibe_ln_unity}")
+list(REMOVE_DUPLICATES _vibe_ln_includes)
+foreach(_vibe_ln_include IN LISTS _vibe_ln_includes)
+  string(REGEX REPLACE "^#include \"(.+)\"$" "\\1" _vibe_ln_name "${_vibe_ln_include}")
+  if(EXISTS "${_vibe_ln_module_dir}/${_vibe_ln_name}")
+    string(REPLACE "${_vibe_ln_include}" "#include \"${_vibe_ln_module_dir}/${_vibe_ln_name}\"" _vibe_ln_unity
+                   "${_vibe_ln_unity}")
+  endif()
+endforeach()
+string(REPLACE "#include \"vibe_patched/tracktion_EditNodeBuilder.cpp\"" "#include \"tracktion_EditNodeBuilder.cpp\""
+               _vibe_ln_unity "${_vibe_ln_unity}")
+vibe_write_if_different("${_vibe_ln_patched_dir}/tracktion_engine_playback.cpp" "${_vibe_ln_unity}")
+
+get_target_property(_vibe_ln_sources tracktion_engine INTERFACE_SOURCES)
+set(_vibe_ln_found FALSE)
+set(_vibe_ln_new_sources)
+foreach(_vibe_ln_source IN LISTS _vibe_ln_sources)
+  file(TO_CMAKE_PATH "${_vibe_ln_source}" _vibe_ln_normalised)
+  if(_vibe_ln_normalised STREQUAL "${_vibe_ln_module_dir}/tracktion_engine_playback.cpp")
+    list(APPEND _vibe_ln_new_sources "${_vibe_ln_patched_dir}/tracktion_engine_playback.cpp")
+    set(_vibe_ln_found TRUE)
+  else()
+    list(APPEND _vibe_ln_new_sources "${_vibe_ln_source}")
+  endif()
+endforeach()
+if(NOT _vibe_ln_found)
+  message(FATAL_ERROR "tracktion_engine: tracktion_engine_playback.cpp not found in the module's sources; "
+                      "update the local patch in cmake/Dependencies.cmake")
+endif()
+set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_ln_new_sources})
+foreach(_vibe_ln_var module_dir patched_dir builder call unity includes include name sources found new_sources source normalised)
+  unset(_vibe_ln_${_vibe_ln_var})
+endforeach()
+
 # Catch2 v3 (BSL-1.0, GPLv3-compatible) for C++ unit tests. Pinned to tag v3.9.1 = commit below.
 if(VIBE_BUILD_TESTS)
   set(VIBE_CATCH2_COMMIT "644821ce28cb25d7992a4d0375b1d83214392592") # v3.9.1

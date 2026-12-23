@@ -132,6 +132,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , masterVolumeSync (std::make_unique<MasterVolumeSync> (*trackEdit))
     , sendLevelSync (std::make_unique<SendLevelSync> (*trackEdit))
     , inputSync (std::make_unique<TrackInputSync> (*trackEdit, *playbackController))
+    , heldNotes (std::make_unique<LiveNotes> (*trackEdit))
     , takeRecorder (std::make_unique<Recorder> (*this))
 {
     pointEditAt (stagingFolder.path);

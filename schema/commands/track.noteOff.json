@@ -1,0 +1,36 @@
+{
+  "name": "track.noteOff",
+  "description": "Release a key pressed with track.noteOn (or end a track.playNote early). The instrument's release and the effects' tails ring out. Only your own notes end: a key that another client also holds keeps sounding. Releasing a key you do not hold (it reached its time limit, or its track was deleted) is not an error and returns stopped false. Does not change the project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track the note was started on.",
+        "type": "string"
+      },
+      "pitch": {
+        "description": "MIDI note number 0..127 (60 = middle C, C4).",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "examples": [60]
+      }
+    },
+    "required": ["trackId", "pitch"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "stopped": {
+        "description": "true if you held a note on this key, false if there was nothing to stop.",
+        "type": "boolean"
+      }
+    },
+    "required": ["stopped"],
+    "additionalProperties": false
+  }
+}

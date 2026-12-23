@@ -94,6 +94,18 @@ describe("tool name mapping", () => {
     }
   });
 
+  it("T-125 exposes the live note commands as tools that change nothing", () => {
+    for (const [name, command] of [
+      ["note_on_track", "track.noteOn"],
+      ["note_off_track", "track.noteOff"],
+      ["play_note_track", "track.playNote"],
+    ] as const) {
+      const tool = buildTools().find((t) => t.name === name);
+      expect(tool?.command, name).toBe(command);
+      expect(tool?.annotations.readOnlyHint, name).toBe(true);
+    }
+  });
+
   it("exposes the T-063 analysis command as a read-only tool", () => {
     const tool = buildTools().find((t) => t.name === "analyze_audio");
     expect(tool?.command).toBe("analysis.analyze");

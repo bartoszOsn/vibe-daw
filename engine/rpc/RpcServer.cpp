@@ -192,6 +192,7 @@ void RpcServer::processQueue()
 
         if (request->disconnected)
         {
+            dispatcher.releaseLiveNotesOf (request->client); // T-125
             broadcastClosedGestures (dispatcher.closeGesturesOf (request->client));
             if (transport == nullptr)
                 break;

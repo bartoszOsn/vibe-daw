@@ -5,7 +5,9 @@
 #include <ixwebsocket/IXWebSocket.h>
 
 #include "support/TestEngine.h"
+#include "vibe/audio/LevelMeter.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/LiveNotes.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -308,6 +310,57 @@ TEST_CASE ("T-101 AC3 a gesture left open by a client that disconnects is closed
     REQUIRE (undo.ok());
     const auto project = dispatcher.dispatch ("project.get");
     CHECK (project.value()["tracks"][0]["volumeDb"] == 0.0);
+}
+
+TEST_CASE ("T-125 AC2 a note left on by a client that disconnects stops", "[rpc][server][livenotes][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client observer (server.port());
+    auto player = std::make_unique<Client> (server.port());
+    REQUIRE (pumpUntil ([&] { return observer.open.load() && player->open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (*player);
+    REQUIRE (dispatcher.dispatch ("device.addInstrument", {{"trackId", trackId}}).ok());
+
+    // The master output meter works while the transport is stopped too.
+    const auto* meter = vibe::masterOutputMeter (testEngine.engine());
+    REQUIRE (meter != nullptr);
+    auto& notes = dispatcher.context().project()->liveNotes();
+    const auto noteOn = [&trackId] (Client& client, int id, int pitch)
+    {
+        client.send (json{{"jsonrpc", "2.0"},
+                          {"id", id},
+                          {"method", "track.noteOn"},
+                          {"params", {{"trackId", trackId}, {"pitch", pitch}}}});
+    };
+    noteOn (*player, 10, 60);
+    noteOn (*player, 11, 64);
+    REQUIRE (pumpUntil ([&] { return notes.count() == 2; }));
+    REQUIRE (pumpUntil ([&] { return meter->read().peak[0] > 0.02f; }));
+
+    // Another client's note of the same key goes on after the player is gone.
+    noteOn (observer, 12, 60);
+    REQUIRE (pumpUntil ([&] { return notes.count() == 3; }));
+    player.reset();
+    REQUIRE (pumpUntil ([&] { return notes.count() == 1; }));
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (400));
+    CHECK (meter->read().peak[0] > 0.02f);
+
+    observer.send (json{{"jsonrpc", "2.0"},
+                        {"id", 13},
+                        {"method", "track.noteOff"},
+                        {"params", {{"trackId", trackId}, {"pitch", 60}}}});
+    REQUIRE (pumpUntil ([&] { return notes.count() == 0; }));
+    // The synth's release ends and the meter falls (24 dB/s) to silence.
+    CHECK (pumpUntil ([&] { return meter->read().rms[0] < 1.0e-4f; }));
+
+    // Playing notes broadcasts nothing: the observer got the two project.changed of the set-up and its two responses.
+    REQUIRE (pumpUntil ([&] { return observer.messages().size() >= 4; }));
+    CHECK (observer.messages().size() == 4);
 }
 
 TEST_CASE ("T-107 a disconnect whose closed gesture records nothing but splits another open gesture broadcasts "
