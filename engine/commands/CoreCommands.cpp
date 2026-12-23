@@ -69,6 +69,8 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
         project.edit().redo();
         project.savePoint().redone();
     }
+    // T-122: tracks that the undo/redo adds, removes, groups or ungroups follow mute and solo at once.
+    project.edit().updateMuteSoloStatuses();
     // T-077: automation curves changed by the undo/redo play (and render) at once, not after Tracktion's timer.
     model::refreshAutomation (project.edit());
     // T-071: track inputs changed by the undo/redo are assigned at once.

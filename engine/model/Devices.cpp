@@ -159,7 +159,7 @@ std::vector<tracktion::Plugin*> devicePlugins (tracktion::PluginList& plugins)
     return result;
 }
 
-std::vector<tracktion::Plugin*> devicePlugins (tracktion::AudioTrack& track)
+std::vector<tracktion::Plugin*> devicePlugins (tracktion::Track& track)
 {
     return devicePlugins (track.pluginList);
 }
@@ -173,7 +173,7 @@ std::vector<schema::Device> deviceList (tracktion::PluginList& plugins)
     return result;
 }
 
-std::vector<schema::Device> deviceList (tracktion::AudioTrack& track)
+std::vector<schema::Device> deviceList (tracktion::Track& track)
 {
     return deviceList (track.pluginList);
 }
@@ -187,7 +187,7 @@ bool isInstrumentDevice (tracktion::Plugin& plugin)
     return false;
 }
 
-tracktion::Plugin* findInstrument (tracktion::AudioTrack& track)
+tracktion::Plugin* findInstrument (tracktion::Track& track)
 {
     for (auto* plugin : devicePlugins (track))
         if (isInstrumentDevice (*plugin))
@@ -200,7 +200,7 @@ std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_vie
     const auto wanted = juce::String::fromUTF8 (deviceId.data(), static_cast<int> (deviceId.size()));
     if (wanted.isEmpty())
         return std::nullopt;
-    const auto search = [&wanted] (tracktion::PluginList& plugins, tracktion::AudioTrack* track,
+    const auto search = [&wanted] (tracktion::PluginList& plugins, tracktion::Track* track,
                                    std::string trackId) -> std::optional<DeviceLocation>
     {
         const auto devices = devicePlugins (plugins);
@@ -210,7 +210,7 @@ std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_vie
         return std::nullopt;
     };
 
-    for (auto* track : arrangementTracks (edit))
+    for (auto* track : displayTracks (edit))
         if (auto found = search (track->pluginList, track, track->itemID.toString().toStdString()))
             return found;
     return search (edit.getMasterPluginList(), nullptr, std::string (masterId));
@@ -338,7 +338,7 @@ void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr&
         plugin->flushPluginStateToValueTree();
 }
 
-void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
+void insertDevice (tracktion::Track& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex)
 {
     insertDevice (track.pluginList, plugin, deviceIndex);
 }
@@ -374,7 +374,7 @@ void moveDevice (tracktion::PluginList& plugins, tracktion::Plugin& plugin, int 
                       &plugins.getEdit().getUndoManager());
 }
 
-void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int deviceIndex)
+void moveDevice (tracktion::Track& track, tracktion::Plugin& plugin, int deviceIndex)
 {
     moveDevice (track.pluginList, plugin, deviceIndex);
 }

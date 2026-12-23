@@ -1,6 +1,6 @@
 {
   "name": "track.create",
-  "description": "Create a new empty track in the arrangement and return it. kind \"midi\" makes a MIDI track (for MIDI clips and an instrument), \"audio\" an audio track (for audio clips), \"return\" a return track: it holds no clips and plays what other tracks send to it (send.add) through its own effects (device.addEffect), volume, pan, mute and solo, into the master. The new track gets a new unique id; use it as trackId in other track.* commands. Undoable (one edit.undo removes the track again). Fails with limit_exceeded (data.limit = maximum number of tracks) if the project already has the maximum number of tracks.",
+  "description": "Create a new empty track in the arrangement and return it. kind \"midi\" makes a MIDI track (for MIDI clips and an instrument), \"audio\" an audio track (for audio clips), \"return\" a return track: it holds no clips and plays what other tracks send to it (send.add) through its own effects (device.addEffect), volume, pan, mute and solo, into the master. Groups are made of existing tracks with track.group, not here (kind \"group\" fails with invalid_params). The new track gets a new unique id; use it as trackId in other track.* commands. Undoable (one edit.undo removes the track again). Fails with limit_exceeded (data.limit = maximum number of tracks) if the project already has the maximum number of tracks.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -9,7 +9,7 @@
     "properties": {
       "kind": {
         "$ref": "../types/TrackKind.json",
-        "description": "Track type: \"midi\", \"audio\" or \"return\"."
+        "description": "Track type: \"midi\", \"audio\" or \"return\" (not \"group\", see track.group)."
       },
       "name": {
         "description": "Display name, 1 to 64 characters, not blank, stored exactly as given (no trimming). Names of the form \"Track <number>\" are reserved and rejected. Default: \"MIDI <n>\", \"Audio <n>\" or \"Return <n>\" (by kind), where <n> is the smallest positive number whose name is not used by another track (e.g. \"MIDI 1\", then \"MIDI 2\").",
@@ -17,7 +17,7 @@
         "examples": ["Bass", "Drums"]
       },
       "index": {
-        "description": "Position of the new track in the arrangement, 0 = top. Must be between 0 and the current number of tracks (inclusive); the tracks at and below this position move down by one. Default: the end (below all tracks).",
+        "description": "Position of the new track in the arrangement, 0 = top, counting every track of project.get in order (groups and the tracks in them too). Must be between 0 and the current number of tracks (inclusive); the tracks at and below this position move down by one. The new track joins the group (parentId) of the track that is at this position now, if it is in one; a return track cannot (invalid_params). Default: the end (below all tracks).",
         "type": "integer",
         "minimum": 0
       }

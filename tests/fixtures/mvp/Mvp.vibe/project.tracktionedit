@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<EDIT appVersion="0.1.0" projectID="0/356a98e" creationTime="1798052864549"
+      lastSignificantChange="1a2a44d625a" modifiedBy="root">
+  <TRANSPORT vibeLoopStart="0.0" vibeLoopLength="16.0" looping="0" loopPoint1="0.0"
+             loopPoint2="9.896907216494846"/>
+  <PITCHSEQUENCE>
+    <PITCH startBeat="0.0" pitch="60"/>
+  </PITCHSEQUENCE>
+  <TEMPOSEQUENCE>
+    <TEMPO startBeat="0.0" bpm="97.0" curve="1.0"/>
+    <TIMESIG numerator="4" denominator="4" startBeat="0.0"/>
+  </TEMPOSEQUENCE>
+  <VIDEO/>
+  <CLICKTRACK level="0.5011872053146362" active="0" vibeLevelDb="-6.0" vibeCountInBars="0"
+              emphasiseBars="1" onlyRecording="0"/>
+  <MASTERVOLUME>
+    <PLUGIN type="volume" id="1001" enabled="1" volume="0.7046880722045898">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+  </MASTERVOLUME>
+  <RACKS/>
+  <MASTERPLUGINS>
+    <PLUGIN type="vibeCompressor" windowLocked="1" id="1020" enabled="1"
+            vibeThreshold="-20.0" vibeRatio="4.0" vibeAttack="10.0" vibeRelease="100.0"
+            vibeMakeup="0.0">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+  </MASTERPLUGINS>
+  <TRACKCOMPS/>
+  <SCENES/>
+  <ARRANGERTRACK name="Arranger" id="1003"/>
+  <CHORDTRACK name="Chord" id="1005"/>
+  <MARKERTRACK id="1002" name="Marker"/>
+  <TEMPOTRACK name="Global" id="1004">
+    <MODIFIERS/>
+  </TEMPOTRACK>
+  <MASTERTRACK name="Master" id="1006">
+    <MODIFIERS/>
+  </MASTERTRACK>
+  <TRACK name="Lead" vibeKind="midi" id="1007">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Lead" start="0.0" length="2.474226804123711" offset="0.0"
+              id="1021" sync="0" colour="ff55ff00" currentTake="0" speed="1.0"
+              vibeNextNoteId="5">
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="72" b="0.0" l="0.5" v="90" c="0" vibeNoteId="n1"/>
+        <NOTE p="72" b="1.0" l="0.5" v="90" c="0" vibeNoteId="n2"/>
+        <NOTE p="72" b="2.0" l="0.5" v="90" c="0" vibeNoteId="n3"/>
+        <NOTE p="72" b="3.0" l="0.5" v="90" c="0" vibeNoteId="n4"/>
+      </SEQUENCE>
+    </MIDICLIP>
+    <PLUGIN type="vibeSynth" windowLocked="1" id="1016" enabled="1" vibeLevelDb="0.0">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="vibeFader" id="1008" enabled="1" vibeVolumeDb="-4.5" remapOnTempoChange="1">
+      <MODIFIERASSIGNMENTS/>
+      <AUTOMATIONCURVE paramID="volume">
+        <POINT t="0.0" v="0.2725317776203156" c="0.0"/>
+        <POINT t="2.474226804123711" v="0.740818202495575" c="0.0"/>
+      </AUTOMATIONCURVE>
+    </PLUGIN>
+    <PLUGIN type="auxsend" busNum="0" auxSendSliderPos="0.4065696597099304"
+            id="1024" enabled="1" quickParamName="send level">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <OUTPUTDEVICES>
+      <DEVICE name="(default audio output)"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="Drums" vibeKind="audio" id="1009" vibeMonitor="off">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <AUDIOCLIP source="audio/ce1d5623cafc27492434d4f8175de02bf2a48339d3a712c3a50f3349411829ed.wav"
+               name="tone" start="0.6185567010309279" length="0.2" offset="0.0"
+               id="1023" sync="0" elastiqueMode="0" pan="0.0" colour="ff00ff00"
+               proxyAllowed="0" resamplingQuality="lagrange" gain="-3.0">
+      <LOOPINFO rootNote="-1" numBeats="0.3233333333333334" oneShot="0" denominator="4"
+                numerator="4" bpm="0.0" inMarker="0" outMarker="-1"/>
+    </AUDIOCLIP>
+    <PLUGIN type="vibeEq" windowLocked="1" id="1018" enabled="1" loFreq="80.0"
+            loGain="0.0" loQ="0.7071067690849304" midFreq1="3000.0" midGain1="8.0"
+            midQ1="0.5" midFreq2="5000.0" midGain2="0.0" midQ2="0.5" hiFreq="17000.0"
+            hiGain="0.0" hiQ="0.7071067690849304">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="auxsend" busNum="0" auxSendSliderPos="0.5488116145133972"
+            id="1025" enabled="1" quickParamName="send level">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="vibeFader" id="1010" enabled="1" vibePan="-0.25">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <OUTPUTDEVICES>
+      <DEVICE name="(default audio output)"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="Room" vibeKind="return" soloIsolate="1" id="1011">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <PLUGIN type="auxreturn" busNum="0" id="1012" enabled="1"/>
+    <PLUGIN type="vibeReverb" windowLocked="1" id="1019" enabled="1" vibeSize="50.0"
+            vibeDamping="50.0" vibeWidth="100.0" vibeMix="25.0">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="vibeFader" id="1013" enabled="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <OUTPUTDEVICES>
+      <DEVICE name="(default audio output)"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+  <TRACK name="Bass" vibeKind="midi" id="1014" mute="1">
+    <MODIFIERS/>
+    <CLIPSLOTS/>
+    <MIDICLIP name="Bass" start="0.0" length="2.474226804123711" offset="0.0"
+              id="1022" sync="0" colour="ff00ffaa" currentTake="0" speed="1.0"
+              vibeNextNoteId="5">
+      <QUANTISATION/>
+      <GROOVE/>
+      <SEQUENCE ver="1" channelNumber="1">
+        <NOTE p="36" b="0.0" l="0.5" v="90" c="0" vibeNoteId="n1"/>
+        <NOTE p="36" b="1.0" l="0.5" v="90" c="0" vibeNoteId="n2"/>
+        <NOTE p="36" b="2.0" l="0.5" v="90" c="0" vibeNoteId="n3"/>
+        <NOTE p="36" b="3.0" l="0.5" v="90" c="0" vibeNoteId="n4"/>
+      </SEQUENCE>
+    </MIDICLIP>
+    <PLUGIN type="vibeSynth" windowLocked="1" id="1017" enabled="1" vibeLevelDb="0.0">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <PLUGIN type="vibeFader" id="1015" enabled="1">
+      <MODIFIERASSIGNMENTS/>
+    </PLUGIN>
+    <OUTPUTDEVICES>
+      <DEVICE name="(default audio output)"/>
+    </OUTPUTDEVICES>
+  </TRACK>
+</EDIT>

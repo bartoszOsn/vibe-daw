@@ -79,11 +79,11 @@ struct BuiltinDeviceType
 
 /** The devices (reported plugins) of a plugin list (a track's or the master's) in chain order. */
 [[nodiscard]] std::vector<tracktion::Plugin*> devicePlugins (tracktion::PluginList& plugins);
-[[nodiscard]] std::vector<tracktion::Plugin*> devicePlugins (tracktion::AudioTrack& track);
+[[nodiscard]] std::vector<tracktion::Plugin*> devicePlugins (tracktion::Track& track);
 
 /** The reported devices of a plugin list (a track's or the master's) in chain order. */
 [[nodiscard]] std::vector<schema::Device> deviceList (tracktion::PluginList& plugins);
-[[nodiscard]] std::vector<schema::Device> deviceList (tracktion::AudioTrack& track);
+[[nodiscard]] std::vector<schema::Device> deviceList (tracktion::Track& track);
 
 /** True if the plugin is a device that is an instrument (built-in instrument or VST3 instrument). */
 [[nodiscard]] bool isInstrumentDevice (tracktion::Plugin& plugin);
@@ -91,19 +91,19 @@ struct BuiltinDeviceType
 /** The track's instrument (its first device that is an instrument), or nullptr. Only devices count: a synth
     plugin that is not a device (e.g. Tracktion's 4OSC in a foreign Edit) is not found, so device.addInstrument
     adds an instrument in front of it instead of replacing it. */
-[[nodiscard]] tracktion::Plugin* findInstrument (tracktion::AudioTrack& track);
+[[nodiscard]] tracktion::Plugin* findInstrument (tracktion::Track& track);
 
 /** A device found by id: its chain (plugin list), track, plugin and index in the chain. */
 struct DeviceLocation
 {
-    tracktion::AudioTrack* track = nullptr; ///< nullptr for a master device
+    tracktion::Track* track = nullptr; ///< nullptr for a master device
     tracktion::Plugin* plugin = nullptr;
     int index = 0;
     tracktion::PluginList* chain = nullptr; ///< the track's plugin list or the master plugin list
     std::string trackId;                    ///< the track's id, or "master" (masterId) for a master device
 };
 
-/** The device with this id on one of the Edit's arrangement tracks or on the master, or nullopt. */
+/** The device with this id on one of the Edit's tracks (groups included) or on the master, or nullopt. */
 [[nodiscard]] std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_view deviceId);
 
 /** Creates (but does not insert) a built-in device. Throws std::runtime_error if Tracktion cannot create it. */
@@ -136,7 +136,7 @@ void writeCurrentPluginState (tracktion::Plugin& plugin, juce::ValueTree target)
     `deviceIndex` (0..device count; the count = after the last device, before the track's sends and fader,
     Sends.h). Throws std::runtime_error if Tracktion refuses it. */
 void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr& plugin, int deviceIndex);
-void insertDevice (tracktion::AudioTrack& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex);
+void insertDevice (tracktion::Track& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex);
 
 /** Removes the device from its track. Its current state is stored first (storePluginStateOutsideUndo), so undoing
     the removal restores it as it was when it was removed. */
@@ -144,7 +144,7 @@ void removeDevice (tracktion::Plugin& plugin);
 
 /** Moves the device within its chain so that it ends up at `deviceIndex` (0..device count - 1). */
 void moveDevice (tracktion::PluginList& plugins, tracktion::Plugin& plugin, int deviceIndex);
-void moveDevice (tracktion::AudioTrack& track, tracktion::Plugin& plugin, int deviceIndex);
+void moveDevice (tracktion::Track& track, tracktion::Plugin& plugin, int deviceIndex);
 
 /** A bypassed device is a disabled Tracktion plugin (not processed; an effect passes audio through). */
 [[nodiscard]] bool isDeviceBypassed (tracktion::Plugin& plugin);

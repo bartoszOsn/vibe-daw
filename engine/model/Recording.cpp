@@ -217,7 +217,7 @@ std::optional<std::string> insertRecoveredTake (Project& project, std::string_vi
                                                 tracktion::TimePosition start, const juce::File& file)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    auto* track = findTrack (project.edit(), trackId);
+    auto* track = findAudioTrack (project.edit(), trackId);
     if (track == nullptr)
         return "the recorded track is not in the recovered project";
     if (!file.existsAsFile())

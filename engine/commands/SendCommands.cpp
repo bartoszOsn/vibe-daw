@@ -20,7 +20,7 @@ CommandFailure invalidParam (const std::string& path, const std::string& reason)
     return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
 }
 
-tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& trackId)
+tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
 {
     if (auto* track = model::findTrack (edit, trackId))
         return *track;
@@ -39,12 +39,17 @@ tracktion::AudioTrack& requireSendingTrack (tracktion::Edit& edit, const std::st
 {
     if (model::isMasterId (trackId))
         throw invalidParam ("params.trackId", "the master cannot send (only MIDI and audio tracks have sends)");
-    auto& track = requireTrack (edit, trackId);
-    if (model::trackKind (track) == schema::TrackKind::return_)
+    auto& found = requireTrack (edit, trackId);
+    auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
+    if (track == nullptr)
+        throw invalidParam ("params.trackId", "track \"" + trackId +
+                                                  "\" is a group; sends from groups are not supported yet (add the "
+                                                  "send to the tracks in the group)");
+    if (model::trackKind (*track) == schema::TrackKind::return_)
         throw invalidParam ("params.trackId", "track \"" + trackId +
                                                   "\" is a return track; return tracks cannot send (only MIDI and "
                                                   "audio tracks have sends)");
-    return track;
+    return *track;
 }
 
 /** The return track `returnTrackId` (track_not_found if unknown, invalid_params if it is not a return track). */
@@ -53,12 +58,13 @@ tracktion::AudioTrack& requireReturnTrack (tracktion::Edit& edit, const std::str
     if (model::isMasterId (returnTrackId))
         throw invalidParam ("params.returnTrackId",
                             "the master is not a return track (every track plays into the master already)");
-    auto& track = requireTrack (edit, returnTrackId);
-    if (model::returnBusNumber (track) < 0)
+    auto& found = requireTrack (edit, returnTrackId);
+    auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
+    if (track == nullptr || model::returnBusNumber (*track) < 0)
         throw invalidParam ("params.returnTrackId",
-                            "track \"" + returnTrackId + "\" is a " + kindName (model::trackKind (track)) +
+                            "track \"" + returnTrackId + "\" is a " + kindName (model::trackKind (found)) +
                                 " track, not a return track (create one with track.create {kind: \"return\"})");
-    return track;
+    return *track;
 }
 
 /** The existing send from `trackId` to `returnTrackId` (invalid_params if there is none). */

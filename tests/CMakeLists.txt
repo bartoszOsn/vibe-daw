@@ -141,6 +141,10 @@ target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 
+# T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
+target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
+target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
 # T-060: loudness and level statistics (EBU Tech 3341/3342 reference cases).
