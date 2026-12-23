@@ -28,7 +28,7 @@ env:
 
 jobs:
   build:
-    name: Build
+    name: ${{ inputs.os == 'macos' && 'Build and test' || 'Build' }}
     outputs:
       python-version: ${{ steps.python.outputs.python-version }}
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
@@ -169,6 +169,95 @@ jobs:
           echo "$deps" | grep -qi "libmp3lame" || { echo "::error::$exe does not link libmp3lame dynamically"; exit 1; }
           "$exe" --version
 
+      # T-012 AC1: the desktop app and its bundled UI exist after the build.
+      - name: Check desktop app build (T-012 AC1)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          artefacts="build/$PRESET/app/VibeDAW_artefacts/Debug"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            app="$artefacts/Vibe DAW.exe"; ui="$artefacts/ui"; mcp="$artefacts/mcp-server"
+          else
+            app="$artefacts/Vibe DAW.app/Contents/MacOS/Vibe DAW"; ui="$artefacts/Vibe DAW.app/Contents/Resources/ui"
+            mcp="$artefacts/Vibe DAW.app/Contents/Resources/mcp-server"
+          fi
+          ls -l "$app" "$ui/index.html" "$mcp/dist/main.js" "$mcp/dist/THIRD_PARTY_LICENSES.txt"
+          echo "VIBE_APP=$app" >> "$GITHUB_ENV"
+
+      # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
+      # Windows: a folder with "Vibe DAW.exe", libmp3lame.dll (LGPL, T-092), the bundled UI (ui/), third-party notices
+      # (licenses/, incl. LAME-*.txt and ASIO-SDK-*.txt, T-117) and the GPLv3 LICENSE. The Debug build links the C runtime statically
+      # (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd; libmp3lame.dll too) and WebView2LoaderStatic.lib, so no VC++ redistributable
+      # or other DLL is needed; WebView2 Runtime ships with Windows 10/11. Debug symbols (.pdb) are left out to keep the download small.
+      # macOS: the unsigned .app bundle, zipped with ditto first because upload-artifact drops the executable bit.
+      - name: Stage desktop app artifact (T-012 AC3)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          artefacts="build/$PRESET/app/VibeDAW_artefacts/Debug"
+          stage="$RUNNER_TEMP/VibeDAW"
+          rm -rf "$stage" && mkdir -p "$stage"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "$artefacts/Vibe DAW.exe" "$stage/"
+            cp -R "$artefacts/ui" "$stage/ui"
+            cp -R "$artefacts/mcp-server" "$stage/mcp-server"
+            cp -R "$artefacts/licenses" "$stage/licenses"
+            cp "$artefacts/libmp3lame.dll" "$stage/"
+            cp LICENSE "$stage/LICENSE.txt"
+          else
+            ditto -c -k --keepParent "$artefacts/Vibe DAW.app" "$stage/Vibe DAW.app.zip"
+            cp LICENSE "$stage/LICENSE.txt"
+          fi
+          ls -lR "$stage" | head -n 40
+          if [ "$RUNNER_OS" = "Windows" ]; then stage="$(cygpath -m "$stage")"; fi
+          echo "VIBE_APP_STAGE=$stage" >> "$GITHUB_ENV"
+
+      # T-100 AC3: the staged artifact contains the self-contained MCP server at the path app.getMcpInfo looks for
+      # (Windows: mcp-server/dist/main.js next to the exe; macOS: Contents/Resources/mcp-server/dist/main.js inside
+      # the zipped .app), and the staged copy runs with plain node outside the repository (no node_modules).
+      - name: Check MCP server bundle in the desktop app artifact (T-100 AC3)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            entry="$VIBE_APP_STAGE/mcp-server/dist/main.js"
+            find "$VIBE_APP_STAGE" -type f | sort
+            ls -l "$entry" "$VIBE_APP_STAGE/mcp-server/dist/THIRD_PARTY_LICENSES.txt"
+            # T-092: libmp3lame next to the exe and its licence files in licenses/.
+            ls -l "$VIBE_APP_STAGE/libmp3lame.dll" "$VIBE_APP_STAGE/licenses/LAME-COPYING.txt" \
+                  "$VIBE_APP_STAGE/licenses/LAME-LICENSE.txt" "$VIBE_APP_STAGE/licenses/LAME-SOURCE.txt"
+            # T-117 AC2: the ASIO SDK licence, the GPLv3 text and the SDK notice in licenses/ (docs/THIRD_PARTY.md).
+            ls -l "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" "$VIBE_APP_STAGE/licenses/ASIO-SDK-GPL-3.0.txt" \
+                  "$VIBE_APP_STAGE/licenses/ASIO-SDK-SOURCE.txt"
+            cmp "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" third_party/asiosdk/LICENSE.txt
+          else
+            unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
+            # T-092: libmp3lame and its licence files inside the bundle.
+            listing="$(unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip")"
+            for f in Frameworks/libmp3lame.0.dylib Resources/licenses/LAME-COPYING.txt Resources/licenses/LAME-LICENSE.txt \
+                     Resources/licenses/LAME-SOURCE.txt; do
+              echo "$listing" | grep -F "Contents/$f" || { echo "::error::missing Contents/$f in the app bundle"; exit 1; }
+            done
+            check="$RUNNER_TEMP/VibeDAW-check"
+            rm -rf "$check" && mkdir -p "$check"
+            ditto -x -k "$VIBE_APP_STAGE/Vibe DAW.app.zip" "$check"
+            entry="$check/Vibe DAW.app/Contents/Resources/mcp-server/dist/main.js"
+            ls -l "$entry"
+          fi
+          sandbox="$RUNNER_TEMP/mcp-bundle-check"
+          rm -rf "$sandbox" && mkdir -p "$sandbox"
+          cp "$entry" "$sandbox/main.js"
+          (cd "$sandbox" && node main.js --help)
+
+      - name: Upload desktop app artifact (T-012 AC3)
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: VibeDAW-${{ inputs.os }}-debug
+          path: ${{ env.VIBE_APP_STAGE }}
+          if-no-files-found: error
+          retention-days: 14
+
       - name: ccache statistics
         if: always()
         run: ccache --show-stats
@@ -176,6 +265,7 @@ jobs:
       # Everything the test jobs need: executables, plugin bundles, the desktop app and the CTest files, but no object
       # files, static libraries or debug databases. zstd in a pipe, because macOS tar treats a compress program differently.
       - name: Pack the build tree
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           tar -cf - \
@@ -183,6 +273,7 @@ jobs:
             "build/$PRESET" | zstd -T0 -3 -q -o build-tree.tar.zst
           ls -lh build-tree.tar.zst
       - name: Upload the build tree
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v7
         with:
           name: build-tree-${{ inputs.os }}
@@ -190,9 +281,47 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+      # macOS runs its tests here, on the machine that built them: GitHub has few macOS runners and cancels a job that
+      # waits 15 minutes for one, so every further macOS job is another chance to fail.
+      #
+      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
+      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
+      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
+      # app far less timer leeway; turn timer coalescing off for the test run.
+      - name: Disable timer coalescing on the macOS runner (T-103)
+        if: runner.os == 'macOS'
+        run: sudo sysctl -w kern.timer.coalescing_enabled=0
+
+      - name: Test (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ctest --preset "$PRESET" --output-on-failure --parallel 4
+
+      # T-110 / T-112 / T-116 AC1: the recording tests pass 10 times in a row on Windows (late MIDI device-list rebuild,
+      # takes one block early) and macOS (skipped audio blocks under load). Each test is repeated until it fails.
+      - name: Repeat the recording tests 10 times (T-110, T-112, T-116 AC1)
+        if: ${{ !cancelled() && inputs.repeat && runner.os == 'macOS' }}
+        shell: bash
+        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
+
+      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
+      # test binary or a vibe-engine started by the RPC tests.
+      - name: Print macOS crash reports (on failure)
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
+            echo "::group::$report"
+            head -c 40000 "$report"
+            echo
+            echo "::endgroup::"
+          done
+
   test:
     name: Test ${{ matrix.shard }}/2
     needs: build
+    if: inputs.os != 'macos' # macOS: in the build job
     strategy:
       fail-fast: false
       matrix:
@@ -235,14 +364,6 @@ jobs:
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
           fail-on-cache-miss: true
 
-      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
-      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
-      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
-      # app far less timer leeway; turn timer coalescing off for the test run.
-      - name: Disable timer coalescing on the macOS runner (T-103)
-        if: runner.os == 'macOS'
-        run: sudo sysctl -w kern.timer.coalescing_enabled=0
-
       # Each shard runs every second test (ctest -I start,,stride); together they run the whole suite. Tests run in
       # parallel (T-018): each test process keeps its temp and settings files in its own folder
       # (tests/support/ProcessTempRoot). GitHub-hosted runners have 3-4 cores.
@@ -250,24 +371,10 @@ jobs:
         shell: bash
         run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -I ${{ matrix.shard }},,2
 
-      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
-      # test binary or a vibe-engine started by the RPC tests.
-      - name: Print macOS crash reports (on failure)
-        if: failure() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
-            echo "::group::$report"
-            head -c 40000 "$report"
-            echo
-            echo "::endgroup::"
-          done
-
   repeat:
     name: Repeat timing-sensitive tests
     needs: build
-    if: inputs.repeat && inputs.os != 'linux'
+    if: inputs.repeat && inputs.os == 'windows' # macOS: in the build job
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
     timeout-minutes: 30
     steps:
@@ -300,14 +407,6 @@ jobs:
           key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
           fail-on-cache-miss: true
 
-      # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
-      # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
-      # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
-      # app far less timer leeway; turn timer coalescing off for the test run.
-      - name: Disable timer coalescing on the macOS runner (T-103)
-        if: runner.os == 'macOS'
-        run: sudo sysctl -w kern.timer.coalescing_enabled=0
-
       # T-109 AC1: the spectrogram timing test (2 s bound) must pass 10 times in a row on MSVC Debug.
       - name: Spectrogram timing repeat (T-109 AC1)
         if: runner.os == 'Windows'
@@ -321,24 +420,10 @@ jobs:
         shell: bash
         run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
 
-      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
-      # test binary or a vibe-engine started by the RPC tests.
-      - name: Print macOS crash reports (on failure)
-        if: failure() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
-            echo "::group::$report"
-            head -c 40000 "$report"
-            echo
-            echo "::endgroup::"
-          done
-
   desktop-app:
     name: Desktop app
     needs: build
-    if: inputs.os != 'linux'
+    if: inputs.os == 'windows' # macOS has no smoke tests; the build job checks and uploads its app
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
     timeout-minutes: 30
     steps:
@@ -364,7 +449,6 @@ jobs:
       # `pnpm --filter ui test` (a
       # script) rather than `pnpm --filter ui exec vitest`, which on Windows reports a failing vitest as "not found".
       - name: PowerShell temporary Claude session command (T-105 AC3)
-        if: runner.os == 'Windows'
         shell: bash
         run: |
           pnpm install --frozen-lockfile
@@ -389,7 +473,6 @@ jobs:
       # T-093 AC2: it also logs "VibeDAW: window bounds x,y,w,h work area x,y,w,h" (native frame included) and
       # exits 1 if the window does not lie inside the display's work area.
       - name: Desktop app smoke test (T-012 AC2, T-093 AC2)
-        if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash
         run: timeout 180 "$VIBE_APP" --smoke-test --smoke-test-timeout 60
@@ -401,7 +484,6 @@ jobs:
       # types [...]"); the Windows build (JUCE_ASIO=1, third_party/asiosdk) must register "ASIO", also on a runner
       # without any ASIO driver (then with 0 devices).
       - name: Desktop app audio output smoke test (T-091 AC1, T-117 AC1)
-        if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
@@ -414,7 +496,6 @@ jobs:
       # exist and answer vibeNative.ping through a native function ("VibeDAW: smoke test: vibeNative.ping
       # answered {...}"); the app exits 0, or 1 if the bridge is missing, the reply is wrong or 60 s pass.
       - name: Desktop app bridge smoke test (T-035 AC2)
-        if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash
         run: timeout 180 "$VIBE_APP" --smoke-test=bridge --smoke-test-timeout 60
@@ -425,107 +506,25 @@ jobs:
       # closes it with device.closeEditor, reopens it and checks that device.remove closes it; exits 0, or 1 on
       # any failure or after 90 s.
       - name: Desktop app plugin editor smoke test (T-044 AC2)
-        if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           plugin="$(cygpath -m "$PWD/build/$PRESET/test-plugins/Debug/VST3/VibeTestGain.vst3")"
           timeout 180 "$VIBE_APP" --smoke-test=plugin-editor --smoke-test-plugin "$plugin" --smoke-test-timeout 90
 
-      # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
-      # Windows: a folder with "Vibe DAW.exe", libmp3lame.dll (LGPL, T-092), the bundled UI (ui/), third-party notices
-      # (licenses/, incl. LAME-*.txt and ASIO-SDK-*.txt, T-117) and the GPLv3 LICENSE. The Debug build links the C runtime statically
-      # (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd; libmp3lame.dll too) and WebView2LoaderStatic.lib, so no VC++ redistributable
-      # or other DLL is needed; WebView2 Runtime ships with Windows 10/11. Debug symbols (.pdb) are left out to keep the download small.
-      # macOS: the unsigned .app bundle, zipped with ditto first because upload-artifact drops the executable bit.
-      - name: Stage desktop app artifact (T-012 AC3)
-        shell: bash
-        run: |
-          artefacts="build/$PRESET/app/VibeDAW_artefacts/Debug"
-          stage="$RUNNER_TEMP/VibeDAW"
-          rm -rf "$stage" && mkdir -p "$stage"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "$artefacts/Vibe DAW.exe" "$stage/"
-            cp -R "$artefacts/ui" "$stage/ui"
-            cp -R "$artefacts/mcp-server" "$stage/mcp-server"
-            cp -R "$artefacts/licenses" "$stage/licenses"
-            cp "$artefacts/libmp3lame.dll" "$stage/"
-            cp LICENSE "$stage/LICENSE.txt"
-          else
-            ditto -c -k --keepParent "$artefacts/Vibe DAW.app" "$stage/Vibe DAW.app.zip"
-            cp LICENSE "$stage/LICENSE.txt"
-          fi
-          ls -lR "$stage" | head -n 40
-          if [ "$RUNNER_OS" = "Windows" ]; then stage="$(cygpath -m "$stage")"; fi
-          echo "VIBE_APP_STAGE=$stage" >> "$GITHUB_ENV"
-
-      # T-100 AC3: the staged artifact contains the self-contained MCP server at the path app.getMcpInfo looks for
-      # (Windows: mcp-server/dist/main.js next to the exe; macOS: Contents/Resources/mcp-server/dist/main.js inside
-      # the zipped .app), and the staged copy runs with plain node outside the repository (no node_modules).
-      - name: Check MCP server bundle in the desktop app artifact (T-100 AC3)
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            entry="$VIBE_APP_STAGE/mcp-server/dist/main.js"
-            find "$VIBE_APP_STAGE" -type f | sort
-            ls -l "$entry" "$VIBE_APP_STAGE/mcp-server/dist/THIRD_PARTY_LICENSES.txt"
-            # T-092: libmp3lame next to the exe and its licence files in licenses/.
-            ls -l "$VIBE_APP_STAGE/libmp3lame.dll" "$VIBE_APP_STAGE/licenses/LAME-COPYING.txt" \
-                  "$VIBE_APP_STAGE/licenses/LAME-LICENSE.txt" "$VIBE_APP_STAGE/licenses/LAME-SOURCE.txt"
-            # T-117 AC2: the ASIO SDK licence, the GPLv3 text and the SDK notice in licenses/ (docs/THIRD_PARTY.md).
-            ls -l "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" "$VIBE_APP_STAGE/licenses/ASIO-SDK-GPL-3.0.txt" \
-                  "$VIBE_APP_STAGE/licenses/ASIO-SDK-SOURCE.txt"
-            cmp "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" third_party/asiosdk/LICENSE.txt
-          else
-            unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
-            # T-092: libmp3lame and its licence files inside the bundle.
-            listing="$(unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip")"
-            for f in Frameworks/libmp3lame.0.dylib Resources/licenses/LAME-COPYING.txt Resources/licenses/LAME-LICENSE.txt \
-                     Resources/licenses/LAME-SOURCE.txt; do
-              echo "$listing" | grep -F "Contents/$f" || { echo "::error::missing Contents/$f in the app bundle"; exit 1; }
-            done
-            check="$RUNNER_TEMP/VibeDAW-check"
-            rm -rf "$check" && mkdir -p "$check"
-            ditto -x -k "$VIBE_APP_STAGE/Vibe DAW.app.zip" "$check"
-            entry="$check/Vibe DAW.app/Contents/Resources/mcp-server/dist/main.js"
-            ls -l "$entry"
-          fi
-          sandbox="$RUNNER_TEMP/mcp-bundle-check"
-          rm -rf "$sandbox" && mkdir -p "$sandbox"
-          cp "$entry" "$sandbox/main.js"
-          (cd "$sandbox" && node main.js --help)
-
+      - name: Download the desktop app artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: VibeDAW-${{ inputs.os }}-debug
+          path: ${{ runner.temp }}/VibeDAW
       # T-100 AC2: the staged Windows artifact (the folder users download) started as is: after the UI has loaded,
       # app.getMcpInfo must report mcpServerPath = the bundled mcp-server/dist/main.js inside the artifact folder
       # ("VibeDAW: smoke test: MCP server bundled with the app: mcpServerPath ..."); exits 0, or 1 if it is missing
       # or outside the app folder.
       - name: Desktop app MCP info smoke test on the staged artifact (T-100 AC2)
-        if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: bash
-        run: timeout 180 "$VIBE_APP_STAGE/Vibe DAW.exe" --smoke-test=mcp-info --smoke-test-timeout 60
-
-      - name: Upload desktop app artifact (T-012 AC3)
-        uses: actions/upload-artifact@v7
-        with:
-          name: VibeDAW-${{ inputs.os }}-debug
-          path: ${{ env.VIBE_APP_STAGE }}
-          if-no-files-found: error
-          retention-days: 14
-
-      # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
-      # test binary or a vibe-engine started by the RPC tests.
-      - name: Print macOS crash reports (on failure)
-        if: failure() && runner.os == 'macOS'
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for report in ~/Library/Logs/DiagnosticReports/*.ips; do
-            echo "::group::$report"
-            head -c 40000 "$report"
-            echo
-            echo "::endgroup::"
-          done
+        run: timeout 180 "$(cygpath -m "$RUNNER_TEMP")/VibeDAW/Vibe DAW.exe" --smoke-test=mcp-info --smoke-test-timeout 60
 
   ui-e2e:
     name: UI end-to-end tests
