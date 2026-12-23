@@ -48,6 +48,7 @@ bool LiveNotes::start (tracktion::AudioTrack& track, int pitch, int velocity, Ow
         notes.push_back ({track.itemID, pitch, owner, kind, end});
 
     input->noteOn (pitch, velocity);
+    played = true;
     scheduleTimer();
     return true;
 }

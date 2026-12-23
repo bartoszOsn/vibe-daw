@@ -4,8 +4,8 @@
 //      ownership rules (two clients on one key).
 // AC3: a preview during recording is not in the take: RecordingTests.cpp ("T-125 AC3 ..."); here the project stays
 // clean. Also: transport playing, fast repeats, chords, time limit, bypass, mute, and deleting the track, its
-// instrument or the project while a note sounds; the message-to-audio-thread hand-over (audio::LiveNoteInput) on its
-// own.
+// instrument or the project while a note sounds; removing the last track input; an offline render; the
+// message-to-audio-thread hand-over (audio::LiveNoteInput) and the graph node on their own.
 
 #include "support/AllocationCounter.h"
 #include "support/TestEngine.h"
@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -167,6 +168,31 @@ struct Fixture
     PeakTap tap;
     std::string track;
     std::string instrument;
+};
+
+/** A graph node that sends a number of clip-like MIDI messages in every block, and two channels of silence. */
+class MidiSourceNode final : public tracktion::graph::Node
+{
+public:
+    static constexpr int mostMessages = 256;
+    int messagesPerBlock = 0;
+
+    tracktion::graph::NodeProperties getNodeProperties() override
+    {
+        tracktion::graph::NodeProperties props;
+        props.hasAudio = true;
+        props.hasMidi = true;
+        props.numberOfChannels = 2;
+        return props;
+    }
+
+    bool isReadyToProcess() override { return true; }
+
+    void process (ProcessContext& pc) override
+    {
+        for (int i = 0; i < messagesPerBlock; ++i)
+            pc.buffers.midi.addMidiMessage (juce::MidiMessage::controllerEvent (1, 1, i % 128), 0.001, {});
+    }
 };
 
 /** One processed block as "+60" / "-60" per message. */
@@ -563,4 +589,153 @@ TEST_CASE ("T-125 the key state reaches the audio thread without losing notes", 
         CHECK (midi.size() == LiveNoteInput::maxMessagesPerBlock);
         CHECK (midi.begin() == storage); // juce::Array allocates with malloc, which the counter does not see
     }
+}
+
+TEST_CASE ("T-125 review the live note node does not allocate in process", "[livenotes]")
+{
+    vibe::test::TestEngine testEngine; // no audio device
+    const auto edit = tracktion::Edit::createSingleTrackEdit (testEngine.engine());
+    const tracktion::Plugin::Ptr instrument = edit->getMasterVolumePlugin(); // the node only asks if it is enabled
+    REQUIRE (instrument != nullptr);
+    REQUIRE (instrument->isEnabled());
+
+    constexpr int blockSize = 64;
+    const auto notes = std::make_shared<LiveNoteInput>();
+    auto sourceNode = std::make_unique<MidiSourceNode>();
+    auto& clips = *sourceNode;
+    tracktion::graph::Node& source = clips;
+    const auto node = vibe::audio::makeLiveNoteNode (std::move (sourceNode), notes, instrument);
+    tracktion::graph::NodeGraph graph;
+    const tracktion::graph::PlaybackInitialisationInfo info{48000.0, blockSize, graph};
+    source.initialise (info);
+    node->initialise (info);
+
+    std::int64_t position = 0;
+    const auto allocationsInBlock = [&]
+    {
+        const juce::Range<std::int64_t> range (position, position + blockSize);
+        position += blockSize;
+        source.prepareForNextBlock (range);
+        node->prepareForNextBlock (range);
+        source.process (blockSize, range);
+        const vibe::test::ScopedAllocationCount count;
+        node->process (blockSize, range);
+        return count.count();
+    };
+    const auto strikeAllKeys = [&]
+    {
+        for (int pitch = 0; pitch < LiveNoteInput::numKeys; ++pitch)
+            notes->noteOn (pitch, 100);
+    };
+
+    // The first block takes the reserved buffer: it has storage although there was no message yet.
+    CHECK (allocationsInBlock() == 0);
+    const auto& midi = node->getProcessedOutput().midi;
+    REQUIRE (midi.isEmpty());
+    const auto* const storage = midi.begin();
+    REQUIRE (storage != nullptr);
+
+    clips.messagesPerBlock = MidiSourceNode::mostMessages;
+    strikeAllKeys();
+    CHECK (allocationsInBlock() == 0);
+    CHECK (midi.size() == LiveNoteInput::numKeys + MidiSourceNode::mostMessages);
+    CHECK (midi.begin() == storage);
+    CHECK (midi.begin()->isNoteOn()); // the live notes go first
+
+    // The most messages the node can add, twice: every key is released and struck again. The allocation counter does
+    // not see juce::Array's malloc, so the buffer must also stay where it is.
+    for (int block = 0; block < 2; ++block)
+    {
+        strikeAllKeys();
+        CHECK (allocationsInBlock() == 0);
+        CHECK (midi.size() == LiveNoteInput::maxMessagesPerBlock + MidiSourceNode::mostMessages);
+        CHECK (midi.begin() == storage);
+    }
+    CHECK (allocationsInBlock() == 0); // no live notes due
+    CHECK (midi.size() == MidiSourceNode::mostMessages);
+    CHECK (midi.begin() == storage);
+}
+
+TEST_CASE ("T-125 review removing the last track input while stopped does not cut a live note or its tail",
+           "[livenotes][inputs][realtime]")
+{
+    Fixture f;
+    const auto context = [&]
+    { return f.dispatcher.context().project()->edit().getTransport().getCurrentPlaybackContext(); };
+    REQUIRE (context() == nullptr);
+    const auto other = f.call ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    f.call ("device.addEffect", {{"trackId", f.track}, {"pluginId", "delay"}});
+
+    // The input, not the live note, allocates the playback context.
+    const auto set = f.call ("track.setInput", {{"trackId", other}, {"midiInput", "all_midi_in"}});
+    REQUIRE (set.at ("track").at ("input").at ("available") == true);
+    REQUIRE (context() != nullptr);
+    f.noteOn (60);
+    f.requireSounding();
+
+    SECTION ("a held note")
+    {
+        f.call ("track.setInput", {{"trackId", other}});
+        pumpMessageLoop (100);
+        CHECK (context() != nullptr);
+        f.requireSounding();
+        CHECK (f.noteOff (60));
+    }
+    SECTION ("the tail of a released note")
+    {
+        CHECK (f.noteOff (60));
+        f.call ("track.setInput", {{"trackId", other}});
+        CHECK (f.notes().count() == 0);
+        pumpMessageLoop (250); // past the synth's release: only the delay's repeats are left
+        CHECK (context() != nullptr);
+        (void)f.tap.take();
+        pumpMessageLoop (500);
+        CHECK (f.tap.take() > silence);
+    }
+}
+
+TEST_CASE ("T-125 review an offline render started while a live note is held does not contain it",
+           "[livenotes][render][realtime]")
+{
+    Fixture f;
+    const auto file = f.testEngine.tempDir().file ("render.wav").getFullPathName().toStdString();
+    const auto renderedPeakDb = [&] (double start, double end)
+    { return f.call ("project.render", {{"path", file}, {"start", start}, {"end", end}}).at ("peakDb").get<double>(); };
+    constexpr double silentDb = -200.0; // project.render reports digital silence as -200
+    // Tracktion runs the graph for half a second before the first rendered sample, which would swallow a leaked note.
+    // The delay's repeats carry it into the file.
+    f.call ("device.addEffect", {{"trackId", f.track}, {"pluginId", "delay"}});
+
+    SECTION ("a track without clips") {}
+    SECTION ("a track with a clip, which is rendered")
+    {
+        const auto clip =
+            f.call ("clip.createMidi", {{"trackId", f.track}, {"start", 0}, {"length", 8}}).at ("clip").at ("id");
+        f.call ("notes.add",
+                {{"clipId", clip}, {"notes", json::array ({{{"pitch", 72}, {"start", 4}, {"length", 1}}})}});
+        CHECK (renderedPeakDb (0, 8) > -40.0);
+    }
+
+    f.noteOn (60);
+    f.requireSounding();
+    CHECK (juce::exactlyEqual (renderedPeakDb (0, 2), silentDb));
+
+    // A key press that no live graph has taken yet (the render detached the Edit from the device) is not taken by the
+    // render's graph either.
+    auto& edit = f.dispatcher.context().project()->edit();
+    REQUIRE (edit.getTransport().getCurrentPlaybackContext() == nullptr);
+    const auto input = vibe::liveNoteInputs (f.testEngine.engine())
+                           ->inputFor (edit, tracktion::EditItemID::fromString (juce::String (f.track)));
+    REQUIRE (input != nullptr);
+    REQUIRE (input->isHeld (60));
+    input->noteOn (64, 100);
+    CHECK (juce::exactlyEqual (renderedPeakDb (0, 2), silentDb));
+    input->noteOff (64);
+
+    // The render ended the sound; the client's key up is still fine, and live notes work again.
+    CHECK (f.noteOff (60));
+    f.requireSilent();
+    f.noteOn (67);
+    f.requireSounding();
+    CHECK (f.noteOff (67));
 }

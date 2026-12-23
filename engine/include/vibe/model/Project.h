@@ -165,8 +165,8 @@ private:
     std::unique_ptr<PluginOrderWatcher> pluginOrderWatcher; // destroyed before the Edit
     std::unique_ptr<MasterVolumeSync> masterVolumeSync;     // destroyed before the Edit
     std::unique_ptr<SendLevelSync> sendLevelSync;           // destroyed before the Edit
-    std::unique_ptr<TrackInputSync> inputSync;              // destroyed before the Edit
     std::unique_ptr<LiveNotes> heldNotes;                   // destroyed before the Edit
+    std::unique_ptr<TrackInputSync> inputSync;              // destroyed before the Edit (uses playback and live notes)
     std::unique_ptr<Recorder> takeRecorder;                 // destroyed first (uses playback and inputs)
 };
 } // namespace vibe::model

@@ -23,7 +23,8 @@ namespace vibe::model
    key again and restarts its time.
 
     The first live note of a stopped project allocates its playback context (as playback does); it stays allocated, so
-    that release and effect tails ring out.
+    that release and effect tails ring out. From then on TrackInputSync does not free it either when the last track
+    input goes (see hasPlayed()). An offline render still frees it, which ends the sound.
 
     Message thread only. Owned by Project; destroyed before the Edit.
 */
@@ -66,6 +67,9 @@ public:
     /** Notes that have not ended (sounding keys may be fewer: two clients can hold the same key). */
     [[nodiscard]] std::size_t count() const noexcept { return notes.size(); }
 
+    /** True once a live note was started: the playback context is in use for live notes and their tails. */
+    [[nodiscard]] bool hasPlayed() const noexcept { return played; }
+
 private:
     struct Note
     {
@@ -84,5 +88,6 @@ private:
 
     tracktion::Edit& edit;
     std::vector<Note> notes;
+    bool played = false;
 };
 } // namespace vibe::model
