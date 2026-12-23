@@ -2,17 +2,20 @@
 #
 #   VibeTestSynth  instrument: deterministic sine per note, velocity-scaled, `gain` parameter, two programs
 #   VibeTestGain   effect: `gainDb` parameter (-60..+12 dB), state save/restore
+#   VibeTestTypes  effect (passes audio through): choice, on/off, Hz and unclear parameters (T-126)
 #   VibeTestCrash  crashes on instantiation; only for plugin scan robustness tests (load it in a child process)
 #
 # Bundles (known paths, exposed to the C++ tests as compile definitions by vibe_add_test_plugin_paths()):
 #   <build>/test-plugins/<Config>/VST3/VibeTestSynth.vst3 and VibeTestGain.vst3  (VIBE_TEST_PLUGINS_DIR)
 #   <build>/test-plugins-crash/<Config>/VST3/VibeTestCrash.vst3                    (VIBE_TEST_CRASH_PLUGINS_DIR)
+#   <build>/test-plugins-types/<Config>/VST3/VibeTestTypes.vst3                    (VIBE_TEST_TYPES_PLUGINS_DIR)
+# VibeTestTypes has its own folder because tests check the exact contents of the regular one.
 # VibeTestCrash has its own folder so that scanning the regular test plugin folder never touches it.
 #
 # Each plugin compiles its own copy of the JUCE modules it uses (JUCE plugin defines differ per plugin).
 # Nothing is copied into the user's system plugin folders (COPY_PLUGIN_AFTER_BUILD FALSE). No VST2 SDK is
 # used (JUCE_VST3_CAN_REPLACE_VST2=0). The VST3 manifest step (moduleinfo.json, which runs JUCE's
-# juce_vst3_helper on the built plugin) stays on for the two working plugins and is off for VibeTestCrash,
+# juce_vst3_helper on the built plugin) stays on for the working plugins and is off for VibeTestCrash,
 # so the build never loads the crashing plugin.
 
 # vibe_add_test_plugin(<name> <plugin code> <output root> [juce_add_plugin options...])
@@ -60,17 +63,19 @@ endfunction()
 vibe_add_test_plugin(VibeTestSynth VTsy "${PROJECT_BINARY_DIR}/test-plugins" IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE
                      VST3_CATEGORIES Instrument Synth)
 vibe_add_test_plugin(VibeTestGain VTgn "${PROJECT_BINARY_DIR}/test-plugins" VST3_CATEGORIES Fx)
+vibe_add_test_plugin(VibeTestTypes VTty "${PROJECT_BINARY_DIR}/test-plugins-types" VST3_CATEGORIES Fx)
 vibe_add_test_plugin(VibeTestCrash VTcr "${PROJECT_BINARY_DIR}/test-plugins-crash" VST3_CATEGORIES Fx
                      VST3_AUTO_MANIFEST FALSE)
 
-# All three bundles are built whenever the C++ tests are built.
-add_custom_target(vibe-test-plugins DEPENDS VibeTestSynth_VST3 VibeTestGain_VST3 VibeTestCrash_VST3)
+# All bundles are built whenever the C++ tests are built.
+add_custom_target(vibe-test-plugins DEPENDS VibeTestSynth_VST3 VibeTestGain_VST3 VibeTestTypes_VST3 VibeTestCrash_VST3)
 
 # Gives <target> the bundle locations as string compile definitions.
 function(vibe_add_test_plugin_paths target)
   add_dependencies(${target} vibe-test-plugins)
   target_compile_definitions(
     ${target} PRIVATE VIBE_TEST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins/$<CONFIG>/VST3"
+                      VIBE_TEST_TYPES_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins-types/$<CONFIG>/VST3"
                       VIBE_TEST_CRASH_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins-crash/$<CONFIG>/VST3")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(${target} PRIVATE VIBE_TEST_HANG_PLUGINS_DIR="${PROJECT_BINARY_DIR}/test-plugins-hang/VST3")

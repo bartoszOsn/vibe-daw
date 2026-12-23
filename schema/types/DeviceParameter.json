@@ -1,6 +1,6 @@
 {
   "title": "DeviceParameter",
-  "description": "An automatable parameter of a device (built-in device or VST3 plugin). Read it with device.listParameters or device.getParameter, change it with device.setParameter. Naming is the same everywhere: `normalized` is always the 0..1 position, `value` (and minValue / maxValue) is always the plain value in the parameter's unit; device.setParameter takes the same two names.",
+  "description": "An automatable parameter of a device (built-in device or VST3 plugin). Read it with device.listParameters or device.getParameter, change it with device.setParameter. Naming is the same everywhere: `normalized` is always the 0..1 position, `value` (and minValue / maxValue) is always the plain value in the parameter's unit; `text` is always the display text; device.setParameter takes the same three names. `type` tells which control fits the parameter.",
   "type": "object",
   "properties": {
     "id": {
@@ -11,6 +11,15 @@
       "description": "Display name, e.g. \"Level\" or \"Gain\".",
       "type": "string"
     },
+    "type": {
+      "$ref": "ParameterType.json",
+      "description": "The kind of control: continuous, choice, toggle or frequency (see ParameterType). For a VST3 plugin it is choice, toggle or frequency only if the plugin's own data shows it clearly, else continuous."
+    },
+    "choices": {
+      "description": "Only for type choice and toggle: the display texts of all options, in order (for a toggle: off, on). Choice i (from 0) is at normalized i / (choices.length - 1). Set one by its text with device.setParameter `text`.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "normalized": {
       "description": "Current value normalized to 0..1 (0 = the lowest setting, 1 = the highest). Set it with device.setParameter `normalized`.",
       "type": "number",
@@ -18,7 +27,7 @@
       "maximum": 1
     },
     "text": {
-      "description": "Current value as the device displays it, e.g. \"-6.0 dB\" or \"On\".",
+      "description": "Current value as the device displays it, e.g. \"-6.0 dB\" or \"On\". Set it with device.setParameter `text`.",
       "type": "string"
     },
     "unit": {
@@ -26,7 +35,7 @@
       "type": "string"
     },
     "value": {
-      "description": "Current plain value in the parameter's unit (e.g. -6 for -6 dB). Set it with device.setParameter `value`. Absent if the plain value is not reliably known: a VST3 plugin's display text is not a number, or its unit is not the same over the whole range (e.g. \"50 Hz\" .. \"15.0 kHz\"), or an end of the range is not a finite number (e.g. a lowest setting shown as \"-inf dB\"). Then set the parameter with `normalized`.",
+      "description": "Current plain value in the parameter's unit (e.g. -6 for -6 dB). Set it with device.setParameter `value`. Absent if the plain value is not reliably known: a VST3 plugin's display text is not a number, or its unit is not the same over the whole range (e.g. \"50 Hz\" .. \"15.0 kHz\"), or an end of the range is not a finite number (e.g. a lowest setting shown as \"-inf dB\"). Then set the parameter with `text` or `normalized`.",
       "type": "number"
     },
     "minValue": {
@@ -35,6 +44,10 @@
     },
     "maxValue": {
       "description": "Plain value at normalized 1, in the parameter's unit. Present together with value.",
+      "type": "number"
+    },
+    "defaultValue": {
+      "description": "Default plain value in the parameter's unit, e.g. 1000 for a cutoff of 1000 Hz. Present if the parameter has value and the device reports a default.",
       "type": "number"
     },
     "defaultNormalized": {
@@ -48,6 +61,6 @@
       "type": "integer"
     }
   },
-  "required": ["id", "name", "normalized", "text", "unit"],
+  "required": ["id", "name", "type", "normalized", "text", "unit"],
   "additionalProperties": false
 }

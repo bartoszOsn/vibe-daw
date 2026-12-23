@@ -386,7 +386,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
                     const auto path = "params.parameters[" + std::to_string (i) + "]";
                     device_support::requireParameter (*plugin, parameter.parameterId, path + ".parameterId");
                     device_support::setParameter (*plugin, parameter.parameterId, parameter.value_,
-                                                  parameter.normalized, path);
+                                                  parameter.normalized, parameter.text, path);
                 }
             }
             // The tree of the temporary Edit holds the hosted plugin's state as it is now (as a save flush would).

@@ -127,8 +127,8 @@ const std::array<EffectParameterSpec, 3> chorusSpecs{{
 constexpr std::array<const char*, 2> filterModes{"Low-pass", "High-pass"};
 
 const std::array<EffectParameterSpec, 3> filterSpecs{{
-    {"mode", "Mode", "", 0.0f, 1.0f, 0.0f, 0.0f, 0, filterModes},
-    {"cutoff", "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 1000.0f, 1},
+    {"mode", "Mode", "", 0.0f, 1.0f, 0.0f, 0.0f, 0, filterModes, schema::ParameterType::choice},
+    {"cutoff", "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 1000.0f, 1, {}, schema::ParameterType::frequency},
     {"resonance", "Resonance", "", 0.5f, 10.0f, 0.707f, 2.0f, 3},
 }};
 } // namespace
@@ -200,6 +200,14 @@ juce::CachedValue<float>* BuiltinEffectPlugin::storedValueOf (const tracktion::A
     for (std::size_t i = 0; i < parameters.size(); ++i)
         if (parameters[i].get() == &parameter)
             return values[i].get();
+    return nullptr;
+}
+
+const EffectParameterSpec* BuiltinEffectPlugin::specOf (const tracktion::AutomatableParameter& parameter) const noexcept
+{
+    for (std::size_t i = 0; i < parameters.size(); ++i)
+        if (parameters[i].get() == &parameter)
+            return &specs[i];
     return nullptr;
 }
 

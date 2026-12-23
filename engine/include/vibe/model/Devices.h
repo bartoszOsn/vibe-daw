@@ -41,12 +41,13 @@ namespace vibe::model
 // clang-format on
 
 /** A readable parameter id for a built-in device whose Tracktion parameter ids are not readable (T-046: the EQ,
-    Tracktion's EqualiserPlugin, has ids like "Low-pass freq"), with the unit Tracktion does not report. */
+    Tracktion's EqualiserPlugin, has ids like "Low-pass freq"), with the unit and type Tracktion does not report. */
 struct BuiltinParameterId
 {
-    std::string_view id;          ///< reported id, e.g. "lowShelfFreq"
-    std::string_view tracktionId; ///< tracktion::AutomatableParameter::paramID
-    std::string_view unit;        ///< e.g. "Hz"; "" for none
+    std::string_view id;                                            ///< reported id, e.g. "lowShelfFreq"
+    std::string_view tracktionId;                                   ///< tracktion::AutomatableParameter::paramID
+    std::string_view unit;                                          ///< e.g. "Hz"; "" for none
+    schema::ParameterType type = schema::ParameterType::continuous; ///< T-126
 };
 
 /** A built-in device clients can add, by pluginId. */
