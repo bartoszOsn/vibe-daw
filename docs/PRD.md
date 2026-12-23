@@ -215,20 +215,24 @@ Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypr�
 - Ręczne poruszenie takiej kontrolki wstrzymuje jej automatykę, a znacznik zmienia wygląd. Jednym kliknięciem można ją przywrócić. Punkty automatyki zostają nietknięte.
 - Kliknięcie znacznika pokazuje odpowiednią linię automatyki na ścieżce.
 
-### 9.17. Osobne efekty dla każdego bębna
+### 9.17. Osobne efekty dla części instrumentu
 
-**Zestaw perkusyjny** (wzór: Drum Rack w Abletonie)
+Każdy instrument, nie tylko perkusyjny, można podzielić na części z osobnymi efektami i osobnym kanałem w mikserze.
 
-- Instrument złożony z padów. Każdy pad ma własne źródło dźwięku (sampel, bęben z syntezatora perkusyjnego 9.11 lub wtyczkę VST3) i własny łańcuch efektów, wbudowanych lub VST3.
-- Każdy pad ma własną głośność, panoramę, wyciszenie, solo i sendy.
-- Pady można połączyć w grupę, w której jeden ucina drugi, na przykład zamknięty hi-hat ucina otwarty.
-- Efekty na całej ścieżce nadal działają na cały zestaw.
-- W mikserze ścieżkę z zestawem można rozwinąć i zobaczyć osobny kanał dla każdego pada.
-- Istniejący sampler z kilkoma samplami i syntezator perkusyjny można jednym poleceniem zamienić w zestaw perkusyjny.
+**Instrument złożony** (wzór: Instrument Rack i Drum Rack w Abletonie)
 
-**Wtyczki VST3 z wieloma wyjściami**
+- Składa się z warstw. Każda warstwa ma własne źródło dźwięku (dowolny wbudowany instrument lub wtyczkę VST3) i własny łańcuch efektów, wbudowanych lub VST3.
+- Każda warstwa ma własną głośność, panoramę, wyciszenie, solo i sendy.
+- Warstwa gra na całej klawiaturze albo tylko w wybranym zakresie klawiszy lub siły uderzenia. Przykłady: bas w lewej ręce i pad w prawej, dwa syntezatory grające razem, każdy z innymi efektami.
+- **Zestaw perkusyjny** to ten sam mechanizm pokazany jako pady: jeden pad to jedna warstwa na jednym klawiszu. Pady można połączyć w grupę, w której jeden ucina drugi, na przykład zamknięty hi-hat ucina otwarty.
+- Sampler z kilkoma samplami i syntezator perkusyjny (9.11) można jednym poleceniem rozłożyć na warstwy: osobna dla każdego sampla lub bębna.
+- Efekty na całej ścieżce nadal działają na cały instrument.
+- W mikserze ścieżkę można rozwinąć i zobaczyć osobny kanał dla każdej warstwy.
 
-- Jeśli wtyczka ma osobne wyjścia (na przykład stopa, werbel, hi-hat), pojawiają się one jako osobne kanały pod jej ścieżką, z własnymi efektami, głośnością i sendami.
+**Instrumenty VST3 z wieloma wyjściami**
+
+- Dotyczy każdego instrumentu VST3, który ma więcej niż jedno wyjście: perkusji, samplera, syntezatora.
+- Każde używane wyjście pojawia się jako osobny kanał pod ścieżką instrumentu, z nazwą podaną przez wtyczkę oraz własnymi efektami, głośnością i sendami.
 - Jeśli wtyczka wysyła wszystko jednym wyjściem, interfejs mówi wprost, że rozdzielenie nie jest dostępne.
 
 ## 10. Faza 3: Pitch Editor
