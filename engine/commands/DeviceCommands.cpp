@@ -25,7 +25,7 @@ using device_support::createDevice;
 using device_support::invalidParam;
 using device_support::requireCataloguePlugin;
 
-tracktion::AudioTrack& requireTrack (tracktion::Edit& edit, const std::string& trackId)
+tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
 {
     auto* track = model::findTrack (edit, trackId);
     if (track == nullptr)
@@ -83,11 +83,12 @@ void registerAddInstrument (CommandDispatcher& dispatcher)
                                     "on MIDI tracks");
             auto& track = requireTrack (edit, params.trackId);
             if (model::trackKind (track) != schema::TrackKind::midi)
-                throw invalidParam (
-                    "params.trackId",
-                    "track \"" + params.trackId + "\" is " +
-                        (model::trackKind (track) == schema::TrackKind::return_ ? "a return" : "an audio") +
-                        " track; instruments can only be on MIDI tracks");
+                throw invalidParam ("params.trackId",
+                                    "track \"" + params.trackId + "\" is " +
+                                        (model::isGroup (track)                                   ? "a group"
+                                         : model::trackKind (track) == schema::TrackKind::return_ ? "a return track"
+                                                                                                  : "an audio track") +
+                                        "; instruments can only be on MIDI tracks");
 
             if (!params.pluginId && params.kind && *params.kind != schema::DeviceKind::builtin)
                 throw invalidParam ("params.kind", "kind \"" + nlohmann::json (*params.kind).get<std::string>() +

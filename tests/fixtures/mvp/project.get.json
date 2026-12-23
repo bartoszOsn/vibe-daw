@@ -1,0 +1,183 @@
+{
+  "loop": {
+    "enabled": false,
+    "length": 16.0,
+    "start": 0.0
+  },
+  "master": {
+    "automation": [],
+    "devices": [
+      {
+        "bypassed": false,
+        "id": "1020",
+        "kind": "builtin",
+        "name": "Compressor",
+        "pluginId": "compressor"
+      }
+    ],
+    "id": "master",
+    "pan": 0.0,
+    "volumeDb": -1.0
+  },
+  "name": "Mvp",
+  "tempoBpm": 97.0,
+  "timeSignature": {
+    "denominator": 4,
+    "numerator": 4
+  },
+  "tracks": [
+    {
+      "armed": false,
+      "automation": [
+        {
+          "enabled": true,
+          "pointCount": 2,
+          "pointsHash": "3cdf4bddc8715552",
+          "target": "volume"
+        }
+      ],
+      "clips": [
+        {
+          "color": "#55FF00",
+          "id": "1021",
+          "kind": "midi",
+          "length": 4.0,
+          "muted": false,
+          "name": "Lead",
+          "noteCount": 4,
+          "notesHash": "1ce636fb7cf1f569",
+          "start": 0.0,
+          "trackId": "1007"
+        }
+      ],
+      "devices": [
+        {
+          "bypassed": false,
+          "id": "1016",
+          "kind": "builtin",
+          "name": "Synth",
+          "pluginId": "synth"
+        }
+      ],
+      "id": "1007",
+      "kind": "midi",
+      "monitor": "auto",
+      "muted": false,
+      "name": "Lead",
+      "pan": 0.0,
+      "sends": [
+        {
+          "levelDb": -12.0,
+          "preFader": false,
+          "returnTrackId": "1011"
+        }
+      ],
+      "soloed": false,
+      "volumeDb": -4.5
+    },
+    {
+      "armed": false,
+      "automation": [],
+      "clips": [
+        {
+          "audioFile": "audio/ce1d5623cafc27492434d4f8175de02bf2a48339d3a712c3a50f3349411829ed.wav",
+          "color": "#00FF00",
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "gainDb": -3.0,
+          "id": "1023",
+          "kind": "audio",
+          "length": 0.323333333,
+          "muted": false,
+          "name": "tone",
+          "offset": 0.0,
+          "start": 1.0,
+          "trackId": "1009"
+        }
+      ],
+      "devices": [
+        {
+          "bypassed": false,
+          "id": "1018",
+          "kind": "builtin",
+          "name": "EQ",
+          "pluginId": "eq"
+        }
+      ],
+      "id": "1009",
+      "kind": "audio",
+      "monitor": "off",
+      "muted": false,
+      "name": "Drums",
+      "pan": -0.25,
+      "sends": [
+        {
+          "levelDb": -6.0,
+          "preFader": true,
+          "returnTrackId": "1011"
+        }
+      ],
+      "soloed": false,
+      "volumeDb": 0.0
+    },
+    {
+      "armed": false,
+      "automation": [],
+      "clips": [],
+      "devices": [
+        {
+          "bypassed": false,
+          "id": "1019",
+          "kind": "builtin",
+          "name": "Reverb",
+          "pluginId": "reverb"
+        }
+      ],
+      "id": "1011",
+      "kind": "return",
+      "monitor": "auto",
+      "muted": false,
+      "name": "Room",
+      "pan": 0.0,
+      "sends": [],
+      "soloed": false,
+      "volumeDb": 0.0
+    },
+    {
+      "armed": false,
+      "automation": [],
+      "clips": [
+        {
+          "color": "#00FFAA",
+          "id": "1022",
+          "kind": "midi",
+          "length": 4.0,
+          "muted": false,
+          "name": "Bass",
+          "noteCount": 4,
+          "notesHash": "3cc634ff2acea459",
+          "start": 0.0,
+          "trackId": "1014"
+        }
+      ],
+      "devices": [
+        {
+          "bypassed": false,
+          "id": "1017",
+          "kind": "builtin",
+          "name": "Synth",
+          "pluginId": "synth"
+        }
+      ],
+      "id": "1014",
+      "kind": "midi",
+      "monitor": "auto",
+      "muted": true,
+      "name": "Bass",
+      "pan": 0.0,
+      "sends": [],
+      "soloed": false,
+      "volumeDb": 0.0
+    }
+  ]
+}

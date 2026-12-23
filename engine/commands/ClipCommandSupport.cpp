@@ -21,8 +21,8 @@ CommandFailure invalidParam (const std::string& path, const std::string& reason)
 
 namespace
 {
-/** "a MIDI track" / "an audio track" / "a return track", for error messages. */
-std::string kindPhrase (tracktion::AudioTrack& track)
+/** "a MIDI track" / "an audio track" / "a return track" / "a group", for error messages. */
+std::string kindPhrase (const tracktion::Track& track)
 {
     switch (model::trackKind (track))
     {
@@ -30,6 +30,8 @@ std::string kindPhrase (tracktion::AudioTrack& track)
         return "a MIDI track";
     case schema::TrackKind::return_:
         return "a return track (return tracks hold no clips)";
+    case schema::TrackKind::group:
+        return "a group (groups hold no clips of their own; use one of its tracks)";
     case schema::TrackKind::audio:
         break;
     }
@@ -39,16 +41,16 @@ std::string kindPhrase (tracktion::AudioTrack& track)
 
 tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& path)
 {
-    auto* track = model::findTrack (edit, trackId);
-    if (track == nullptr)
+    const auto* found = model::findTrack (edit, trackId);
+    if (found == nullptr)
         throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
                               nlohmann::json{{"trackId", trackId}});
 
-    if (model::trackKind (*track) != schema::TrackKind::midi)
-        throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*track) +
+    if (model::trackKind (*found) != schema::TrackKind::midi)
+        throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*found) +
                                       "; MIDI clips can only be on MIDI tracks");
 
-    return *track;
+    return *model::findAudioTrack (edit, trackId);
 }
 
 tracktion::Clip& requireAnyClip (tracktion::Edit& edit, const std::string& clipId)
@@ -80,16 +82,16 @@ tracktion::WaveAudioClip& requireAudioClip (tracktion::Edit& edit, const std::st
 
 tracktion::AudioTrack& requireAudioTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& path)
 {
-    auto* track = model::findTrack (edit, trackId);
-    if (track == nullptr)
+    const auto* found = model::findTrack (edit, trackId);
+    if (found == nullptr)
         throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
                               nlohmann::json{{"trackId", trackId}});
 
-    if (model::trackKind (*track) != schema::TrackKind::audio)
-        throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*track) +
+    if (model::trackKind (*found) != schema::TrackKind::audio)
+        throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*found) +
                                       "; audio clips can only be on audio tracks");
 
-    return *track;
+    return *model::findAudioTrack (edit, trackId);
 }
 
 tracktion::AudioTrack& requireTrackFor (tracktion::Clip& clip, const std::string& trackId, const std::string& path)

@@ -196,7 +196,7 @@ void refreshParameter (tracktion::AutomatableParameter& parameter)
         fader->updateAutomationState();
 }
 
-tracktion::PluginList& chainOf (tracktion::Edit& edit, tracktion::AudioTrack* track)
+tracktion::PluginList& chainOf (tracktion::Edit& edit, tracktion::Track* track)
 {
     return track != nullptr ? track->pluginList : edit.getMasterPluginList();
 }
@@ -264,7 +264,7 @@ void restoreCurveState (tracktion::AutomatableParameter& parameter, const CurveS
     refreshParameter (parameter);
 }
 
-AutomationTargetRef makeTarget (tracktion::AudioTrack* track, std::string id, Kind kind, std::string name,
+AutomationTargetRef makeTarget (tracktion::Track* track, std::string id, Kind kind, std::string name,
                                 tracktion::AutomatableParameter* parameter)
 {
     AutomationTargetRef target;
@@ -276,7 +276,7 @@ AutomationTargetRef makeTarget (tracktion::AudioTrack* track, std::string id, Ki
     return target;
 }
 
-std::vector<AutomationTargetRef> mixerTargets (tracktion::Edit& edit, tracktion::AudioTrack* track)
+std::vector<AutomationTargetRef> mixerTargets (tracktion::Edit& edit, tracktion::Track* track)
 {
     std::vector<AutomationTargetRef> result;
     auto* fader = findFader (chainOf (edit, track));
@@ -293,7 +293,7 @@ std::vector<AutomationTargetRef> mixerTargets (tracktion::Edit& edit, tracktion:
     return result;
 }
 
-std::vector<AutomationTargetRef> sendTargets (tracktion::AudioTrack& track)
+std::vector<AutomationTargetRef> sendTargets (tracktion::Track& track)
 {
     std::vector<AutomationTargetRef> result;
     for (auto* plugin : track.pluginList)
@@ -313,7 +313,7 @@ std::vector<AutomationTargetRef> sendTargets (tracktion::AudioTrack& track)
     return result;
 }
 
-std::vector<AutomationTargetRef> deviceTargets (tracktion::AudioTrack* track, tracktion::Plugin& plugin)
+std::vector<AutomationTargetRef> deviceTargets (tracktion::Track* track, tracktion::Plugin& plugin)
 {
     std::vector<AutomationTargetRef> result;
     const auto device = toSchemaDevice (plugin);
@@ -373,7 +373,7 @@ bool hasPoints (const tracktion::AutomatableParameter& parameter)
 tracktion::AutomatableParameter* findTargetParameter (tracktion::Edit& edit, const std::string& channelId,
                                                       const std::string& targetId)
 {
-    tracktion::AudioTrack* track = nullptr;
+    tracktion::Track* track = nullptr;
     if (!isMasterId (channelId))
     {
         track = findTrack (edit, channelId);
@@ -469,7 +469,7 @@ std::string automationUnit (schema::AutomationTargetKind kind)
     return "";
 }
 
-std::vector<AutomationTargetRef> automationTargets (tracktion::Edit& edit, tracktion::AudioTrack* track)
+std::vector<AutomationTargetRef> automationTargets (tracktion::Edit& edit, tracktion::Track* track)
 {
     auto result = mixerTargets (edit, track);
     if (track != nullptr)
@@ -481,7 +481,7 @@ std::vector<AutomationTargetRef> automationTargets (tracktion::Edit& edit, track
     return result;
 }
 
-std::optional<AutomationTargetRef> findAutomationTarget (tracktion::Edit& edit, tracktion::AudioTrack* track,
+std::optional<AutomationTargetRef> findAutomationTarget (tracktion::Edit& edit, tracktion::Track* track,
                                                          std::string_view targetId)
 {
     // Only the matching group is enumerated (device parameters can be many).
@@ -557,7 +557,7 @@ schema::AutomationLane automationLane (tracktion::Edit& edit, const AutomationTa
     return lane;
 }
 
-std::vector<schema::AutomationSummary> automationSummary (tracktion::Edit& edit, tracktion::AudioTrack* track)
+std::vector<schema::AutomationSummary> automationSummary (tracktion::Edit& edit, tracktion::Track* track)
 {
     std::vector<schema::AutomationSummary> result;
     const auto add = [&] (const AutomationTargetRef& target)
