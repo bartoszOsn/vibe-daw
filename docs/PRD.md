@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.0 (2026-12-18)
+Wersja: 1.1 (2026-12-23): dodane fazy 2 i 3 (sekcje 9 i 10)
 
 ## 1. Wizja
 
@@ -41,13 +41,14 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 | 6 | Wersjonowanie | Wersje projektu i porównanie A/B, dostępne także w UI dla zwykłego użytkownika. |
 | 7 | Eksport | WAV i MP3. |
 
-## 5. Poza MVP (później)
+## 5. Poza MVP (później, poza fazami 2 i 3)
 
 - Import i eksport projektów Abletona (mocne nice to have).
 - Kreator „połącz z AI”.
 - Czat z AI wbudowany w DAW.
 - Obsługa ChatGPT (wymaga zdalnego serwera MCP).
 - Generowanie audio modelem text-to-audio.
+- Uruchamianie wtyczek w osobnym procesie (izolacja awarii).
 - Katalog brzmień: indeks wtyczek i presetów użytkownika z automatycznymi opisami, dostępny dla agenta i człowieka (pomysł do rozważenia).
 
 ## 6. Platformy
@@ -66,3 +67,151 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 - Projekt zapisuje się automatycznie i nie traci pracy po awarii wtyczki.
 - Każda operacja dostępna w UI jest dostępna przez MCP.
 - Interfejs i obsługa możliwie bliskie Abletonowi.
+
+## 9. Faza 2: cały utwór bez wracania do Abletona
+
+Cel: w Vibe DAW da się zrobić cały utwór, a AI pomaga w tym, czego użytkownik nie umie. Faza jest
+realizowana ciągiem, z jednym testem PM na końcu. Każda funkcja działa w UI i przez MCP, a zmiany
+w projekcie można cofnąć.
+
+### 9.1. Edycja klipów
+
+- **Łączenie (Ctrl+J).** Zaznaczone klipy na jednej ścieżce (MIDI lub audio) stają się jednym klipem, a przerwy między nimi ciszą.
+- **Zapętlanie.** Klip MIDI lub audio można włączyć w tryb pętli. Rozciąganie prawej krawędzi powtarza wtedy zawartość dowolnie długo. Miejsca powtórzeń są widoczne na klipie. Zmiana nut w pętli zmienia wszystkie powtórzenia.
+- **Kopiowanie przeciąganiem.** Przeciągnięcie klipu z wciśniętym Ctrl tworzy kopię zamiast przesuwać oryginał, w obrębie tej samej ścieżki lub na inną. Działa też dla kilku zaznaczonych klipów naraz, także z różnych ścieżek.
+- **Dzielenie (Ctrl+E).** Istnieje w MVP. Musi działać także na klipach zapętlonych.
+
+### 9.2. Nagrywanie bez luk
+
+- Nagranie pozostaje ciągłe także wtedy, gdy komputer chwilowo nie nadąża (T-115).
+
+### 9.3. Grupy ścieżek i sidechain
+
+- **Grupy.** Kilka ścieżek można połączyć w grupę ze wspólną głośnością, panoramą, wyciszeniem i efektami oraz zwinąć ją w widoku.
+- **Sidechain.** Wbudowany kompresor może reagować na sygnał innej ścieżki. Wtyczki VST3 z wejściem sidechain też mogą z tego korzystać.
+
+### 9.4. Warp i wysokość dźwięku
+
+- Klip audio dopasowuje się do tempa projektu bez zmiany wysokości.
+- Wysokość całego klipu można zmienić bez zmiany długości.
+- Punkty warp pozwalają ręcznie wyrównać rytm nagrania.
+
+### 9.5. Przeglądarka sampli
+
+- Użytkownik dodaje własne foldery z samplami, przeszukuje je po nazwie, odsłuchuje sample i przeciąga je na ścieżkę.
+- Agent może przeglądać te same foldery oraz odsłuchać i przeanalizować sampel przed dodaniem go do projektu.
+
+### 9.6. Lepsze „uszy” agenta
+
+- Wykrywanie ścieżek, które się nawzajem zagłuszają, ze wskazaniem pasma i fragmentu utworu.
+- Porównanie miksu z utworem referencyjnym wskazanym przez użytkownika: głośność, dynamika, pasma, szerokość stereo.
+
+### 9.7. Edytor samplera
+
+- Wbudowany sampler ma własny widok, w którym użytkownik dodaje, podmienia i usuwa sample, także przeciągając pliki z przeglądarki sampli lub z systemu.
+- Dla każdego sampla ustawia się na klawiaturze zakres klawiszy i nutę bazową, a dźwięk można od razu odsłuchać.
+- Zestaw perkusyjny da się ułożyć prosto: jeden sampel na jeden klawisz.
+
+### 9.8. Kontrolki parametrów dopasowane do ich rodzaju
+
+Dotyczy wbudowanych urządzeń, a we wtyczkach VST3 tych parametrów, o których wtyczka podaje potrzebne informacje.
+
+- **Lista wyboru** dla parametrów z kilkoma opcjami, na przykład low-pass i high-pass w filtrze.
+- **Przełącznik** dla parametrów włącz/wyłącz.
+- **Wybór częstotliwości z klawiatury.** Przy częstotliwości otwiera się małe okno z klawiaturą. Wybór A4 ustawia 440 Hz. Nazwa nuty nie jest zapamiętywana, widać tylko herce.
+- **Delay zsynchronizowany z tempem.** Wbudowany delay ma przełącznik: czas w milisekundach albo wartość rytmiczna (na przykład 1/8 lub 1/4, także z kropką i triolowa). Wartość rytmiczna jest zapamiętywana, więc po zmianie BPM czas delaya zmienia się sam.
+- **Wpisanie wartości** po kliknięciu liczby, **powrót do wartości domyślnej** po dwukrotnym kliknięciu kontrolki i **dokładniejsza regulacja** z klawiszem Shift.
+
+### 9.9. Wygodniejszy piano roll
+
+- Gdy kursor jest nad obszarem nut, klawisz na tej samej wysokości podświetla się i pokazuje nazwę, na przykład C4.
+- Kliknięcie klawisza gra tę nutę instrumentem bieżącej ścieżki, dopóki przycisk myszy jest wciśnięty.
+- Nuta gra też krótko przy rysowaniu i przesuwaniu w górę lub w dół. Tę opcję można wyłączyć ikoną słuchawek.
+- Podwójne kliknięcie w pustym miejscu dodaje nutę, a na nucie ją usuwa, bez włączania trybu rysowania.
+- W trybie rysowania przeciągnięcie od razu ustala długość nuty. Kolejne nuty dostają długość ostatnio użytej.
+- Siatkę wybiera się z listy, od 1/1 do 1/32, także triolową. Może też dopasowywać się do powiększenia, tak jak w MVP.
+- Przytrzymanie Alt wyłącza przyciąganie do siatki.
+- Nutę można skracać i wydłużać także od lewej strony.
+- Działa kopiowanie, wycinanie i wklejanie (Ctrl+C, X, V), duplikowanie (Ctrl+D) oraz przeciąganie kopii z klawiszem Ctrl.
+- Po wybraniu skali, na przykład a-moll, jej dźwięki są podświetlone. Można też ukryć pozostałe wiersze.
+
+### 9.10. Graficzne panele wbudowanych instrumentów i efektów
+
+Każde wbudowane urządzenie ma własny panel w stylu Abletona. Wykresy są interaktywne: przeciągnięcie punktu
+zmienia parametr, a podczas grania widać, co urządzenie robi z dźwiękiem. Wartości liczbowe pozostają dostępne
+obok grafiki.
+
+| Urządzenie | Co pokazuje panel |
+|---|---|
+| Equalizer | Krzywa z punktami do przeciągania, a za nią widmo dźwięku na żywo |
+| Filtr | Krzywa filtra z punktem częstotliwości i rezonansu, widmo na żywo |
+| Kompresor | Krzywa kompresji z progiem do przeciągania i wykres ściszania na żywo |
+| Delay | Kolejne powtórzenia na osi czasu, z siatką rytmiczną przy synchronizacji z tempem |
+| Reverb | Kształt wybrzmiewania zależny od wielkości i tłumienia |
+| Chorus | Fala modulacji pokazująca szybkość i głębokość |
+| Synth | Kształty fal oscylatorów, obwiednie z punktami do przeciągania, krzywa filtra |
+| Sampler | Fala sampla i klawiatura z zakresami klawiszy (9.7) |
+| Syntezator perkusyjny | Pady i kształt dźwięku wybranego bębna (9.11) |
+
+### 9.11. Syntezator perkusyjny (eksperyment)
+
+Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypróbowaniu PM decyduje, czy zostaje.
+
+- Osiem padów: stopa, werbel, klaskanie, hi-hat zamknięty i otwarty, dwa tomy, talerz. Zamknięty hi-hat ucina otwarty.
+- Każdy bęben ma kilka parametrów dopasowanych do siebie, na przykład stopa: wysokość, opadanie tonu, długość, atak i przester.
+- Każdy bęben ma własną głośność i panoramę.
+- Pady grają z klawiszy zgodnych ze standardem General MIDI.
+- Kilka gotowych zestawów na start.
+- Agent może ustawić każdy parametr i odsłuchać efekt.
+
+### 9.12. Praca na wielu ścieżkach naraz
+
+- Kilka ścieżek można zaznaczyć jednocześnie: Ctrl dodaje lub odejmuje jedną, Shift zaznacza zakres.
+- Zmiana głośności lub panoramy jednej zaznaczonej ścieżki przesuwa pozostałe o tyle samo, więc proporcje między nimi zostają. Wyciszenie, solo i uzbrojenie do nagrywania działają na wszystkie zaznaczone.
+- Zmiana kolejności, usuwanie, duplikowanie i grupowanie działają na wszystkie zaznaczone ścieżki.
+- Każda taka operacja to jeden krok cofania.
+
+### 9.13. Menu pod prawym przyciskiem myszy
+
+- Menu przeglądarki (np. „Inspect”) i DevTools są niedostępne w aplikacji desktopowej.
+- Własne menu pojawia się tam, gdzie są działania do wykonania. Przy działaniach widać skróty klawiszowe, a menu działa na całe zaznaczenie. Pola tekstowe mają menu z wycinaniem, kopiowaniem i wklejaniem.
+
+| Miejsce | Przykładowe działania |
+|---|---|
+| Ścieżka | Zmień nazwę, duplikuj, usuń, zmień kolor, grupuj, wstaw ścieżkę audio lub MIDI |
+| Klip | Wytnij, kopiuj, duplikuj, usuń, podziel, połącz, zapętl, zmień nazwę i kolor, wycisz; dla audio także warp |
+| Puste miejsce na osi czasu | Wklej, wstaw klip MIDI, importuj audio |
+| Nuty w piano rollu | Wytnij, kopiuj, wklej, duplikuj, usuń, kwantyzuj, wycisz |
+| Urządzenie | Włącz lub wyłącz, duplikuj, usuń, presety, otwórz okno wtyczki |
+| Parametr i suwak miksera | Przywróć wartość domyślną, wpisz wartość, pokaż automatykę |
+| Automatyka | Usuń punkt, wpisz wartość, wyczyść automatykę |
+| Sampel w przeglądarce | Odsłuchaj, dodaj do projektu, wczytaj do samplera, pokaż w folderze |
+
+## 10. Faza 3: Pitch Editor
+
+Cel: osoba, która słabo śpiewa, nagrywa wokal i razem z agentem AI szybko doprowadza go do użytku, nie wychodząc
+z Vibe DAW. „Pitch Editor” to robocza nazwa edytora nut w nagraniach audio. Obsługuje jedną nutę naraz (wokal,
+bas, solówki), bez akordów.
+
+### 10.1. Krok 1: edycja wokalu
+
+- **Edycja nut.** Klip audio otwiera się jako nuty w tym samym edytorze co MIDI, z tą samą siatką, skalą i skrótami. Można zmieniać wysokość, położenie i długość nut, dzielić je i łączyć.
+- **Kształt nuty.** Zmniejszanie i zwiększanie wibrata oraz płynięcia wysokości, przesuwanie momentu przejścia między nutami, głośność nuty, barwa głosu (formanty).
+- **Szybka korekta.** Korekta całego klipu jednym poleceniem, z suwakiem siły.
+- **Zmiany zapisane w klipie.** Oryginalne nagranie pozostaje nietknięte, a zmiany można cofnąć lub porównać w A/B. Kopia klipu przenosi poprawki i można je w niej dalej zmieniać bez wpływu na pierwszy klip.
+- **Zgodność z projektem.** Po zmianie tempa lub tonacji utworu poprawiony wokal idzie za nią.
+- **Korekta znająca utwór.** Fałsz jest oceniany względem akordów i melodii ze ścieżek MIDI, a nie tylko względem skali.
+- **Melodia wzorcowa.** Użytkownik może wpisać melodię w MIDI i dociągnąć do niej wysokość nagrania, momenty przejść albo jedno i drugie.
+- **Praca z agentem.** Agent może wykonać każdą z tych zmian. Jego propozycje są oznaczone na nutach, a użytkownik odsłuchuje je przed i po i przyjmuje lub odrzuca.
+- **Audio na MIDI.** Z klipu audio powstaje nowa ścieżka MIDI z rozpoznanymi nutami, a oryginalny klip zostaje. Nuty zachowują położenie, długość i głośność; opcjonalnie są wyrównywane do siatki. Jeśli klip był poprawiany, ścieżka powstaje z poprawionych nut.
+
+### 10.2. Krok 2: więcej z jednego głosu
+
+- **Składanie z kilku podejść.** Użytkownik nagrywa fragment kilka razy i wybiera najlepsze wersje fraz, a agent może wskazać najczystsze.
+- **Chórki i dublowanie.** Z wokalu powstają nowe ścieżki, na przykład tercja wyżej w skali. Mogą iść za późniejszymi zmianami w głównym wokalu.
+
+### 10.3. Sprawdzanie jakości
+
+- Rozpoznawanie nut jest testowane automatycznie: z nut MIDI powstaje dźwięk, algorytm odczytuje go z powrotem, a test porównuje wysokość, początek i długość nut. Ten sam test działa także z wibratem, płynnymi przejściami, celowym fałszem i szumem oraz na prawdziwych nagraniach śpiewu ze znanymi nutami.
+- Trafność korekty jest mierzona automatycznie względem wartości docelowej.
+- Naturalność brzmienia ocenia PM na własnych nagraniach.
