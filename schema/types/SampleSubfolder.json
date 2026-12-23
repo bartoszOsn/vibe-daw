@@ -1,0 +1,30 @@
+{
+  "title": "SampleSubfolder",
+  "description": "A subfolder in the sample folder tree (samples.listSubfolders).",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "Absolute path; pass it to samples.listSubfolders or as folder to samples.search.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Folder name.",
+      "type": "string"
+    },
+    "fileCount": {
+      "description": "Audio files in this folder and all its subfolders.",
+      "type": "integer"
+    },
+    "subfolderCount": {
+      "description": "Direct subfolders that contain audio files (at any depth); 0 = nothing to expand.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "path",
+    "name",
+    "fileCount",
+    "subfolderCount"
+  ],
+  "additionalProperties": false
+}

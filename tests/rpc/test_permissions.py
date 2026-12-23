@@ -101,12 +101,15 @@ class PermissionTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.result(full, "project.save", {"path": str(Path(folder.name) / "permissions.vibe")})
         self.drain_changed(full)
+        self.result(full, "samples.addFolder", {"path": folder.name})  # T-148
+        self.drain_changed(full)
         return {
             "trackId": track["track"]["id"],
             "clipId": clip["clip"]["id"],
             "audioClipId": audio_clip["clip"]["id"],
             "deviceId": device["device"]["id"],
             "samplerId": sampler["device"]["id"],
+            "sampleFolder": folder.name,
         }
 
     def query_params(self, method: str, ids: dict) -> dict:
@@ -128,6 +131,8 @@ class PermissionTests(unittest.TestCase):
             return {"trackId": ids["trackId"], "target": "volume"}
         if method == "version.diff":  # T-081: needs no saved version
             return {"from": "current", "to": "current"}
+        if method == "samples.listSubfolders":  # T-148
+            return {"path": ids["sampleFolder"]}
         return {}
 
     def test_ac1_read_connection_refuses_every_mutating_command(self) -> None:

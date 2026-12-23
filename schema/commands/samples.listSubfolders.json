@@ -1,0 +1,51 @@
+{
+  "name": "samples.listSubfolders",
+  "description": "List the direct subfolders of a sample folder, to walk the folder tree one level at a time: start with a path from samples.getFolders, then pass the path of a returned subfolder. Only subfolders that contain audio files (at any depth) are listed, sorted by name. List a folder's own files with samples.search (folder = path, recursive = false). Answers from the index, so the result can be incomplete while `scanning` is true, and is empty for a folder without audio files. Read-only query; works without an open project. Fails with not_found (data.path) for a path outside the user's sample folders.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of a sample folder or of a subfolder of one.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "path"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of the listed folder.",
+        "type": "string"
+      },
+      "fileCount": {
+        "description": "Audio files directly in this folder (not in subfolders).",
+        "type": "integer"
+      },
+      "folders": {
+        "description": "The direct subfolders, sorted by name.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/SampleSubfolder.json"
+        }
+      },
+      "scanning": {
+        "description": "true while a sample folder that contains this path is being scanned.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "path",
+      "fileCount",
+      "folders",
+      "scanning"
+    ],
+    "additionalProperties": false
+  }
+}

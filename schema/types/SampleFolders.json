@@ -1,0 +1,23 @@
+{
+  "title": "SampleFolders",
+  "description": "The user's sample folders. An engine setting (kept across engine restarts), not part of any project.",
+  "type": "object",
+  "properties": {
+    "folders": {
+      "description": "The folders in the order they were added.",
+      "type": "array",
+      "items": {
+        "$ref": "SampleFolder.json"
+      }
+    },
+    "scanning": {
+      "description": "true while at least one folder is being scanned; call samples.getFolders again later for the final state.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "folders",
+    "scanning"
+  ],
+  "additionalProperties": false
+}

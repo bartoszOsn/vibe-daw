@@ -1,0 +1,47 @@
+{
+  "title": "SampleFolder",
+  "description": "A sample folder the user added, with the state of its index (samples.getFolders).",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "Absolute path of the folder; identifies it in samples.removeFolder and samples.rescan.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Folder name for display.",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "SampleFolderState.json"
+    },
+    "scanning": {
+      "description": "true while a background scan of this folder is running.",
+      "type": "boolean"
+    },
+    "fileCount": {
+      "description": "Audio files listed from this folder and its subfolders.",
+      "type": "integer"
+    },
+    "problemCount": {
+      "description": "Files and subfolders the last scan skipped (damaged, unreadable, ...).",
+      "type": "integer"
+    },
+    "problems": {
+      "description": "The first of these problems, at most 20.",
+      "type": "array",
+      "items": {
+        "$ref": "SampleProblem.json"
+      }
+    }
+  },
+  "required": [
+    "path",
+    "name",
+    "state",
+    "scanning",
+    "fileCount",
+    "problemCount",
+    "problems"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,67 @@
+{
+  "name": "samples.search",
+  "description": "Find audio files in the user's sample folders by name, a page at a time. Every word of `query` must occur in the file name, in any order and ignoring case (\"kick 808\" finds \"808 Deep Kick.wav\"); without query all files match, so with `folder` this lists a folder. Results are sorted by name. If `total` is larger than offset + the number of returned files, call again with a higher offset. Answers from the index (see samples.rescan), so results can be incomplete, and pages can shift, while `scanning` is true. Put a found wav, aiff or flac file on a track with clip.importAudio. Read-only query; works without an open project. Fails with not_found (data.path) for a folder outside the user's sample folders.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "description": "Words to look for in the file name. Default: all files.",
+        "type": "string"
+      },
+      "folder": {
+        "description": "Only files in this folder: the absolute path of a sample folder (samples.getFolders) or subfolder (samples.listSubfolders). Default: all sample folders.",
+        "type": "string"
+      },
+      "recursive": {
+        "description": "With folder: also search its subfolders. Default: true.",
+        "type": "boolean"
+      },
+      "offset": {
+        "description": "Number of matching files to skip. Default: 0.",
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "description": "Largest number of files to return. Default: 50.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "files": {
+        "description": "The matching files of this page.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/SampleFile.json"
+        }
+      },
+      "total": {
+        "description": "Number of matching files on all pages.",
+        "type": "integer"
+      },
+      "offset": {
+        "description": "Number of matching files before this page.",
+        "type": "integer"
+      },
+      "scanning": {
+        "description": "true while a sample folder is being scanned.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "files",
+      "total",
+      "offset",
+      "scanning"
+    ],
+    "additionalProperties": false
+  }
+}
