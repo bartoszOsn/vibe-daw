@@ -1283,11 +1283,11 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: Outside recording, behaviour follows the ADR (unit test)
 
 ### T-116: Windows: a take is sometimes one audio block early
-- Status: in_progress
+- Status: done
 - Depends: T-110, T-112
 - Attempts: 0/3
 - Milestone: M4
 - Description: Still seen on Windows CI after T-110 and T-112: run 51281242036 (develop + T-114) "T-073 AC1 recording compensates the device input and output latency" (tests/unit/RecordingTests.cpp:513, best lag -256 samples, correlation 1), and develop run 51274534767 "T-110 a take is not a block early …" (same 256 <= 48). Linux and macOS repeats are green. Find the remaining Windows-specific path that starts a take one block early (e.g. test device/null device thread timing on Windows, stream-time update vs Tracktion's playhead, timer resolution, the T-110 bounded waits timing out) and fix it; add diagnostics to the failure output if the cause isn't found locally.
 - Acceptance:
-  - [ ] AC1: The recording tests (T-073|T-074|T-110|T-112) pass 10 times in a row on Windows CI in two separate runs (CI evidence, ADR-017)
-  - [ ] AC2: Root cause documented in the report
+  - [x] AC1: The recording tests (T-073|T-074|T-110|T-112) pass 10 times in a row on Windows CI in two separate runs (CI evidence, ADR-017)
+  - [x] AC2: Root cause documented in the report

@@ -5,6 +5,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -47,6 +48,14 @@ struct SimulatedLatency
     std::atomic<int> outputSamples{0};
 };
 
+/** T-116 test hook: emulates a coarse OS timer (Windows' default ~15.6 ms Sleep granularity). With a granularity g > 0
+    the audio thread wakes only on multiples of g (from the device start), so blocks that became due meanwhile run
+    back-to-back in bursts, as on Windows CI. 0 (default): wake at each block's deadline. Read when the device opens. */
+struct SimulatedWakeGranularity
+{
+    std::atomic<int> microseconds{0};
+};
+
 /** What a NullRealtimeAudioIODevice(Type) is: the plain null device (default) or the T-069 test device. */
 struct RealtimeDeviceOptions
 {
@@ -64,6 +73,8 @@ struct RealtimeDeviceOptions
         n - input - output): what a player in time with what they hear (output latency) produces at the input
         (input latency). Reported as is. */
     std::shared_ptr<SimulatedLatency> latency;
+    /** Optional test hook (T-116): coarse wake-ups of the audio thread (SimulatedWakeGranularity). */
+    std::shared_ptr<SimulatedWakeGranularity> wakeGranularity;
 
     /** The T-069 test device ("Vibe Test"): `input` feeds its inputs (TestAudioInput::silent() if nullptr). */
     [[nodiscard]] static RealtimeDeviceOptions testDevice (std::shared_ptr<const TestAudioInput> input,
@@ -170,8 +181,9 @@ private:
     // Configuration; written by open() before the thread starts and read-only while it runs.
     double sampleRate = defaultNullSampleRate;
     int bufferSize = defaultNullBufferSize;
-    int inputLatency = 0;  // T-073 SimulatedLatency, read at open()
-    int outputLatency = 0; // T-073 SimulatedLatency, read at open()
+    int inputLatency = 0;                         // T-073 SimulatedLatency, read at open()
+    int outputLatency = 0;                        // T-073 SimulatedLatency, read at open()
+    std::chrono::microseconds wakeGranularity{0}; // T-116 SimulatedWakeGranularity, read at open()
     juce::BigInteger activeOutputs;
     juce::BigInteger activeInputs;
     juce::AudioBuffer<float> outputBuffer;

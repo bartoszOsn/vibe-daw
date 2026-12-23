@@ -230,12 +230,13 @@ jobs:
         shell: bash
         run: pnpm --filter ui test test/claudeSession.powershell.test.ts
 
-      # T-110 AC1: the recording tests (T-073 audio, T-074 MIDI) pass 10 times in a row on Windows, where a late
-      # Tracktion MIDI device-list rebuild after start-up used to end a take (T-110 tests included). Each test is
-      # repeated until it fails, at most 10 times. After the Test step, so a failure here does not hide its result.
-      - name: Repeat the recording tests 10 times (T-110 AC1)
+      # T-110 / T-116 AC1: the recording tests (T-073 audio, T-074 MIDI, T-110, T-112, T-116) pass 10 times in a row
+      # on Windows, where a late Tracktion MIDI device-list rebuild after start-up used to end a take (T-110) and a
+      # take was sometimes one audio block early (T-116). Each test is repeated until it fails, at most 10 times.
+      # After the Test step, so a failure here does not hide its result.
+      - name: Repeat the recording tests 10 times (T-110, T-116 AC1)
         if: runner.os == 'Windows'
-        run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4 -R "T-073|T-074|T-110" --repeat until-fail:10
+        run: ctest --preset ${{ env.PRESET }} --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
 
       # T-103: diagnostics when a macOS step fails: the crash reports (stack traces) of processes that died, e.g. a
       # test binary or a vibe-engine started by the RPC tests.

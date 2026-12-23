@@ -5,11 +5,14 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Metronome.h"
 
+#include <tracktion_graph/tracktion_graph.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <sstream>
 #include <thread>
 #include <utility>
 
@@ -334,13 +337,95 @@ PlaybackController::ScopedSuspend::~ScopedSuspend()
     --controller.suspensions;
 }
 
+double RecordStartReport::startSyncBlocks() const
+{
+    if (blockSize <= 0 || sampleRate <= 0.0 || streamTimeAtRelease < 0.0)
+        return 0.0;
+    const auto released = static_cast<double> (tracktion::graph::timeToSample (streamTimeAtRelease, sampleRate));
+    return (static_cast<double> (referenceSyncSample) - released) / blockSize;
+}
+
+double RecordStartReport::contextOffsetBlocks() const
+{
+    if (blockSize <= 0 || sampleRate <= 0.0 || streamTime < 0.0)
+        return 0.0;
+    const auto now = static_cast<double> (tracktion::graph::timeToSample (streamTime, sampleRate));
+    return (static_cast<double> (referenceStart) - now) / blockSize;
+}
+
+std::string RecordStartReport::describe() const
+{
+    if (!fromStop)
+        return "record start: while playing (punch-in)";
+    std::ostringstream text;
+    text << "record start: play head " << (playHeadPlaced ? "placed" : "not placed");
+    if (playHeadPlaced)
+        text << (placeWaitTimedOut ? " (wait TIMED OUT after " : " (applied after ") << placeWaitMs << " ms)";
+    text << "; start posts " << (startPostsGuarded ? "guarded" : "NOT guarded");
+    if (startPostsGuarded)
+        text << " (released at stream time " << streamTimeAtRelease << " s)";
+    text << "; play " << (playWaitTimedOut ? "wait TIMED OUT after " : "started after ") << playWaitMs << " ms";
+    text << "; then: " << (playing ? "playing" : "NOT playing") << ", stream time " << streamTime
+         << " s, reference start " << referenceStart << ", play head " << playheadSample << " (" << sampleRate
+         << " Hz, block " << blockSize << "), synced at reference " << referenceSyncSample << " -> "
+         << playoutSyncSample << "; context offset " << contextOffsetBlocks() << " blocks (0 = in step)";
+    if (startPostsGuarded)
+        text << ", start applied " << startSyncBlocks() << " blocks after the release (1 = with the play)";
+    return text.str();
+}
+
+/** T-116 (see PlaybackController::record()): engaged by recordingAboutToStart() while it exists. */
+class PlaybackController::RecordStartGuard final
+{
+public:
+    RecordStartGuard (PlaybackController& owner, bool armed)
+        : controller (owner)
+        , lock (owner.edit.engine.getDeviceManager().deviceManager.getAudioCallbackLock())
+    {
+        if (armed)
+            controller.recordStartGuard = this;
+    }
+
+    ~RecordStartGuard()
+    {
+        if (controller.recordStartGuard == this)
+            controller.recordStartGuard = nullptr;
+        if (held)
+        {
+            // Still under the lock, so no block is running: the next block starts here.
+            controller.recordStart.streamTimeAtRelease =
+                controller.edit.engine.getDeviceManager().getCurrentStreamTime();
+            lock.exit();
+        }
+    }
+
+    RecordStartGuard (const RecordStartGuard&) = delete;
+    RecordStartGuard& operator= (const RecordStartGuard&) = delete;
+
+    void engage()
+    {
+        if (held)
+            return;
+        lock.enter();
+        held = true;
+        controller.recordStart.startPostsGuarded = true;
+    }
+
+private:
+    PlaybackController& controller;
+    const juce::CriticalSection& lock;
+    bool held = false;
+};
+
 PlaybackController::PlaybackController (tracktion::Edit& editToControl)
     : edit (editToControl)
 {
+    edit.getTransport().addListener (this);
 }
 
 PlaybackController::~PlaybackController()
 {
+    edit.getTransport().removeListener (this);
     stopTimer();
     if (edit.getTransport().isPlaying())
         edit.getTransport().stop (false, true);
@@ -370,8 +455,20 @@ void PlaybackController::record()
     playRequested = true;
     failedRestarts = 0;
     auto& transport = edit.getTransport();
-    const bool placed = !transport.isPlaying() && placePlayHeadForRecord();
-    transport.record (false);
+    const bool fromStop = !transport.isPlaying();
+    recordStart = {};
+    recordStart.fromStop = fromStop;
+    const bool placed = fromStop && placePlayHeadForRecord();
+    {
+        // T-116: engaged by recordingAboutToStart() inside performRecord(), released when record() returns.
+        // Not const: engage() changes it through recordStartGuard.
+        // While it is held, the rest of performRecord() runs with the audio callback blocked. That includes
+        // Tracktion's ScreenSaverDefeater (juce::Desktop::setScreenSaverEnabled: an IOPM call on macOS, an X11 call
+        // on Linux). It is normally far shorter than a block; on a loaded machine it could cost one glitch at the
+        // start of a take from stop, where only input monitoring or the count-in is audible (review T-116 #3).
+        RecordStartGuard guard (*this, fromStop);
+        transport.record (false);
+    }
     if (!transport.isRecording() && !transport.isPlaying())
     {
         // Tracktion refused before it touched the play head: undo the placement (re-review R1).
@@ -380,8 +477,21 @@ void PlaybackController::record()
         endPlayRequest();
         return;
     }
-    waitForPostedPlay();
+    if (fromStop)
+    {
+        recordStart.playWaitTimedOut = !waitForPostedPlay();
+        noteRecordStartState();
+    }
     startTimer (keepPlayingIntervalMs);
+}
+
+void PlaybackController::recordingAboutToStart (tracktion::InputDeviceInstance& instance, tracktion::EditItemID)
+{
+    if (recordStartHookForTesting)
+        recordStartHookForTesting (instance);
+    // Only inside record() from a stopped transport: a punch-in (arming during a take) posts nothing.
+    if (recordStartGuard != nullptr)
+        recordStartGuard->engage();
 }
 
 bool PlaybackController::placePlayHeadForRecord()
@@ -391,47 +501,89 @@ bool PlaybackController::placePlayHeadForRecord()
     if (context == nullptr || context->getNodePlayHead() == nullptr)
         return false;
     // Only the play head: the transport's stored position stays the record position (performRecord reads it).
-    movePlayHeadTo (recordPlayHeadStart (edit, transport.getPosition()));
+    recordStart.playHeadPlaced = true;
+    const auto start = std::chrono::steady_clock::now();
+    recordStart.placeWaitTimedOut = !movePlayHeadTo (recordPlayHeadStart (edit, transport.getPosition()));
+    recordStart.placeWaitMs =
+        std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
     return true;
 }
 
-void PlaybackController::movePlayHeadTo (tracktion::TimePosition position)
+bool PlaybackController::movePlayHeadTo (tracktion::TimePosition position)
 {
     auto* context = edit.getTransport().getCurrentPlaybackContext();
     if (context == nullptr || context->getNodePlayHead() == nullptr)
-        return;
+        return true;
     context->postPosition (position, std::nullopt);
     const auto sampleRate = edit.engine.getDeviceManager().getSampleRate();
     const auto oneSample = sampleRate > 0.0 ? 1.0 / sampleRate : 0.0;
-    waitForAudioThread (
+    return waitForAudioThread (
         [&]
         {
             return !context->getPendingPositionChange().has_value() &&
                    std::abs ((context->getPosition() - position).inSeconds()) <= oneSample;
-        });
+        },
+        "apply the play head position");
 }
 
-void PlaybackController::waitForPostedPlay()
+bool PlaybackController::waitForPostedPlay()
 {
     auto* context = edit.getTransport().getCurrentPlaybackContext();
     if (context == nullptr)
-        return;
+        return true;
     // Until the audio thread has started the play head (EditPlaybackContext: it clears the pending flag, then starts
     // the play head): in between, neither says "playing".
-    waitForAudioThread ([&] { return !context->isPlayPending() && context->isPlaying(); });
+    return waitForAudioThread ([&] { return !context->isPlayPending() && context->isPlaying(); },
+                               "start the posted play", &recordStart.playWaitMs);
 }
 
-void PlaybackController::waitForAudioThread (const std::function<bool()>& done) const
+bool PlaybackController::waitForAudioThread (const std::function<bool()>& done, const char* what,
+                                             double* waitedMs) const
 {
     // Bounded like Tracktion's own EditPlaybackContext::blockUntilSyncPointChange(): without audio blocks (no
     // device, a stalled device) this gives up and Tracktion's behaviour is unchanged. That includes Tracktion's
     // DeviceManager being suspended right after a device (re)start until its prepareToStart runs on the message
     // thread (no block reaches the contexts): the waits then take their full time, which is bounded (re-review R3).
     if (edit.engine.getDeviceManager().deviceManager.getCurrentAudioDevice() == nullptr)
-        return;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (maxAudioThreadWaitMs);
-    while (!done() && std::chrono::steady_clock::now() < deadline)
+        return true;
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::milliseconds (maxAudioThreadWaitMs);
+    bool ok = done();
+    while (!ok && std::chrono::steady_clock::now() < deadline)
+    {
         std::this_thread::sleep_for (std::chrono::microseconds (100));
+        ok = done();
+    }
+    const auto waited = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
+    if (waitedMs != nullptr)
+        *waitedMs = waited;
+    if (!ok)
+        juce::Logger::writeToLog (juce::String ("Vibe DAW: record start: the audio thread did not ") + what +
+                                  " within " + juce::String (maxAudioThreadWaitMs) + " ms");
+    return ok;
+}
+
+void PlaybackController::noteRecordStartState()
+{
+    auto& devices = edit.engine.getDeviceManager();
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+    if (context == nullptr || devices.deviceManager.getCurrentAudioDevice() == nullptr)
+        return;
+    const juce::ScopedLock audioCallback (devices.deviceManager.getAudioCallbackLock());
+    auto* playHead = context->getNodePlayHead();
+    if (playHead == nullptr)
+        return;
+    auto& report = recordStart;
+    report.sampleRate = devices.getSampleRate();
+    report.blockSize = devices.getBlockSize();
+    report.streamTime = devices.getCurrentStreamTime();
+    report.playing = playHead->isPlaying();
+    report.referenceStart = playHead->getReferenceSampleRange().getStart();
+    const auto unlooped = playHead->referenceSamplePositionToTimelinePositionUnlooped (report.referenceStart);
+    report.playheadSample = playHead->getPosition();
+    report.playoutSyncSample = playHead->getPlayoutSyncPosition();
+    // Speed 1 while playing: position = playout sync + (reference - reference sync).
+    report.referenceSyncSample = report.referenceStart - (unlooped - report.playoutSyncSample);
 }
 
 void PlaybackController::playFrom (tracktion::TimePosition position)

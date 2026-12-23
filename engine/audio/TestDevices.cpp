@@ -421,6 +421,7 @@ RealtimeDeviceOptions TestDevices::deviceOptions() const
     auto options = RealtimeDeviceOptions::testDevice (input, streamClock);
     options.openFailures = openFailures;
     options.latency = simulatedLatency;
+    options.wakeGranularity = simulatedWakeGranularity;
     return options;
 }
 } // namespace vibe::audio

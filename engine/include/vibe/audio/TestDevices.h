@@ -218,11 +218,20 @@ public:
         simulatedLatency->outputSamples.store (outputSamples);
     }
 
+    /** Test hook (T-116): the audio thread of the test audio device wakes only on multiples of `microseconds`
+        (SimulatedWakeGranularity, e.g. 15625 for Windows' default timer) from its next open on; 0 = off. */
+    void setSimulatedWakeGranularity (int microseconds) noexcept
+    {
+        simulatedWakeGranularity->microseconds.store (microseconds);
+    }
+
 private:
     const std::shared_ptr<const TestAudioInput> input;
     const std::shared_ptr<DeviceStreamClock> streamClock = std::make_shared<DeviceStreamClock>();
     const std::shared_ptr<std::atomic<int>> openFailures = std::make_shared<std::atomic<int>> (0);
     const std::shared_ptr<SimulatedLatency> simulatedLatency = std::make_shared<SimulatedLatency>();
+    const std::shared_ptr<SimulatedWakeGranularity> simulatedWakeGranularity =
+        std::make_shared<SimulatedWakeGranularity>();
     TestMidiInput midi;
 
     class OffsetProbe;

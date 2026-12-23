@@ -4,7 +4,9 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <cstdint>
 #include <functional>
+#include <string>
 
 namespace vibe::model
 {
@@ -129,6 +131,37 @@ private:
 
 namespace vibe::model
 {
+/** T-116: how the last PlaybackController::record() start from a stopped transport went, for logs and test failure
+    messages. The values after "play" are read under the audio callback lock once the play head runs. */
+struct RecordStartReport
+{
+    bool fromStop = false;          ///< the transport was stopped (else: a punch-in while playing, nothing below)
+    bool playHeadPlaced = false;    ///< placePlayHeadForRecord() posted the record start to the play head
+    bool placeWaitTimedOut = false; ///< ... and the audio thread did not apply it within maxAudioThreadWaitMs
+    double placeWaitMs = 0.0;
+    bool startPostsGuarded = false;    ///< Tracktion's final start posts ran under the audio callback lock (T-116)
+    double streamTimeAtRelease = -1.0; ///< Tracktion stream time (s) where the next block started when it was released
+    bool playWaitTimedOut = false;     ///< the audio thread did not start the play head within maxAudioThreadWaitMs
+    double playWaitMs = 0.0;
+    bool playing = false;                 ///< the play head ran when the values below were read
+    double streamTime = -1.0;             ///< Tracktion stream time (s) where the next block starts
+    std::int64_t referenceStart = 0;      ///< the play head's reference sample range start
+    std::int64_t playheadSample = 0;      ///< the play head's timeline position (samples) at referenceStart
+    std::int64_t referenceSyncSample = 0; ///< the reference sample the play head was last synced (set) at
+    std::int64_t playoutSyncSample = 0;   ///< the timeline sample it was synced to
+    double sampleRate = 0.0;
+    int blockSize = 0;
+
+    /** Blocks from the release of the guard to the play head's last sync: 1 when Tracktion's start position was
+        applied in the block that started the play head (the take is aligned), 0 when it was applied before it (the
+        take would be one block early). Only meaningful when startPostsGuarded. */
+    [[nodiscard]] double startSyncBlocks() const;
+    /** referenceStart minus the stream time, in blocks: 0 when the playback context is in step with the device
+        (T-110), -1 when it runs a block behind. */
+    [[nodiscard]] double contextOffsetBlocks() const;
+    [[nodiscard]] std::string describe() const;
+};
+
 /**
     Play/stop for one Edit, robust against Tracktion stopping the transport on its own.
 
@@ -153,7 +186,7 @@ namespace vibe::model
 
     Message thread only. Must be destroyed before the Edit.
 */
-class PlaybackController final : private juce::Timer
+class PlaybackController final : private juce::Timer, private tracktion::TransportControl::Listener
 {
 public:
     /** Most restarts in a row that may fail (play head still not running at the next check) before
@@ -210,11 +243,32 @@ public:
           audio thread does that, the play head reports neither pending nor playing, and a transport timer (Tracktion's
           or keepPlaying()) running then takes it as stopped and ends the take. record() returns only after the audio
           thread has started the play head (waitForPostedPlay), so no timer runs in between.
-        Both waits are bounded (maxAudioThreadWaitMs) and need no lock. If Tracktion refuses to record after the play
-        head was placed (e.g. no input is armed any more), the play head goes back to the transport position, so
-        Tracktion's transport timer (which copies the stopped play head into the position) does not move the
-        playhead to the count-in start. */
+        Both waits are bounded (maxAudioThreadWaitMs) and need no lock; a wait that times out is logged and noted in
+        lastRecordStart(). If Tracktion refuses to record after the play head was placed (e.g. no input is armed any
+        more), the play head goes back to the transport position, so Tracktion's transport timer (which copies the
+        stopped play head into the position) does not move the playhead to the count-in start.
+
+        T-116: at its end performRecord() posts the start position to the play head again and then the play. The
+        audio thread starts a posted play at the beginning of a block and applies a posted position later in the
+        same block (after the inputs took that block). Both in one block is what Tracktion's take placement relies
+        on (the play head restarts from the start position once the first input block is mapped to it). If the
+        position post lands while the audio thread is between those two points of a block, the position is applied
+        in that block and the play only in the next one: the take is one block early (Windows CI). So from the
+        first input's recordingAboutToStart() (inside performRecord(), after its wait for the audio thread) until
+        record() returns, the audio callback lock is held: the audio thread is then between blocks while the posts
+        are made, and its next block applies both. */
     void record();
+
+    /** T-116: how the last record() from a stopped transport went (wait outcomes, stream time vs play head). */
+    [[nodiscard]] const RecordStartReport& lastRecordStart() const noexcept { return recordStart; }
+
+    /** Test only (T-116): called on the message thread at every recordingAboutToStart() of this Edit's transport,
+        before record()'s guard takes the audio callback lock, so a test can stall the audio thread inside a block
+        that the guard then has to wait for. Empty by default. */
+    void setRecordStartHookForTesting (std::function<void (tracktion::InputDeviceInstance&)> hook)
+    {
+        recordStartHookForTesting = std::move (hook);
+    }
 
     /** Stops playback; the playhead stays where playback stopped. */
     void stop();
@@ -233,24 +287,36 @@ public:
     [[nodiscard]] int restartCount() const noexcept { return restarts; }
 
 private:
+    /** T-116: holds the audio callback lock from the first recordingAboutToStart() inside record()'s
+        TransportControl::record() until record() leaves it (see record()). */
+    class RecordStartGuard;
+
     void timerCallback() override;
+    void recordingAboutToStart (tracktion::InputDeviceInstance&, tracktion::EditItemID) override;
     void endPlayRequest();
     /** After starting the transport: undoes Tracktion's jump to the loop start for a `position` in the loop. */
     void keepLoopPosition (tracktion::TimePosition position);
     /** record(), stopped: moves the play head (not the stored position) to where Tracktion will start it. False if
         there is no play head to move. */
     bool placePlayHeadForRecord();
-    /** Posts `position` to the play head (not the stored position) and waits until the audio thread applied it. */
-    void movePlayHeadTo (tracktion::TimePosition position);
-    /** record(): until the audio thread has started the play head Tracktion posted. */
-    void waitForPostedPlay();
-    /** Polls `done` until it is true or maxAudioThreadWaitMs passed (nothing without an audio device). */
-    void waitForAudioThread (const std::function<bool()>& done) const;
+    /** Posts `position` to the play head (not the stored position) and waits until the audio thread applied it.
+        False if that wait timed out. */
+    bool movePlayHeadTo (tracktion::TimePosition position);
+    /** record(): until the audio thread has started the play head Tracktion posted. False if that wait timed out. */
+    bool waitForPostedPlay();
+    /** Polls `done` until it is true or maxAudioThreadWaitMs passed (returns at once without an audio device). False
+        (and a log line naming `what`) if it timed out; `waitedMs` receives the time waited. */
+    bool waitForAudioThread (const std::function<bool()>& done, const char* what, double* waitedMs = nullptr) const;
+    /** record(): the play head and stream time once the play head runs (recordStart). */
+    void noteRecordStartState();
 
     tracktion::Edit& edit;
     bool playRequested = false;
     int suspensions = 0;
     int restarts = 0;
     int failedRestarts = 0; // consecutive restarts after which the play head was not running
+    RecordStartReport recordStart;
+    RecordStartGuard* recordStartGuard = nullptr; // set only while record() runs TransportControl::record()
+    std::function<void (tracktion::InputDeviceInstance&)> recordStartHookForTesting;
 };
 } // namespace vibe::model

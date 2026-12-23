@@ -142,6 +142,9 @@ juce::String NullRealtimeAudioIODevice::open (const juce::BigInteger& inputChann
     bufferSize = size;
     inputLatency = deviceOptions.latency != nullptr ? std::max (0, deviceOptions.latency->inputSamples.load()) : 0;
     outputLatency = deviceOptions.latency != nullptr ? std::max (0, deviceOptions.latency->outputSamples.load()) : 0;
+    wakeGranularity = std::chrono::microseconds (deviceOptions.wakeGranularity != nullptr
+                                                     ? std::max (0, deviceOptions.wakeGranularity->microseconds.load())
+                                                     : 0);
 
     activeOutputs = outputChannels;
     activeOutputs.setRange (numOutputChannels, activeOutputs.getHighestBit() + 1, false);
@@ -402,7 +405,16 @@ void NullRealtimeAudioIODevice::runAudioLoop (const juce::Thread& thread) noexce
         }
 
         if (nextDeadline > blockEnd)
-            std::this_thread::sleep_until (nextDeadline);
+        {
+            auto wakeAt = nextDeadline;
+            if (wakeGranularity.count() > 0)
+            {
+                // T-116: the next multiple of the granularity at or after the deadline (a coarse OS timer).
+                const auto ticks = (nextDeadline - epoch + wakeGranularity - Clock::duration (1)) / wakeGranularity;
+                wakeAt = epoch + ticks * std::chrono::duration_cast<Clock::duration> (wakeGranularity);
+            }
+            std::this_thread::sleep_until (wakeAt);
+        }
     }
 }
 

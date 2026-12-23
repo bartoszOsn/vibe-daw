@@ -151,11 +151,14 @@ private:
 /** An engine with the test audio device playing `source`, a project and helpers for the recording tests. */
 struct RecordingRig
 {
+    /** `wakeGranularityUs` (T-116): coarse wake-ups of the test device's audio thread (SimulatedWakeGranularity);
+        -1: the environment variable VIBE_TEST_WAKE_GRANULARITY_US (e.g. 15625 to run every recording test with
+        Windows-like bursty audio blocks), else 0. */
     explicit RecordingRig (int inputLatency = 0, int outputLatency = 0, int seed = 7, double sourceSeconds = 3.0,
-                           int bufferSize = 256)
+                           int bufferSize = 256, int wakeGranularityUs = -1)
         : source (noise (sourceSeconds, 2, seed))
         , sourceFile (writeSource (files, source))
-        , host (options (settings, sourceFile, inputLatency, outputLatency, bufferSize))
+        , host (options (settings, sourceFile, inputLatency, outputLatency, bufferSize, wakeGranularityUs))
         , dispatcher (host.engine())
     {
         REQUIRE (host.audioDeviceError().empty());
@@ -195,8 +198,11 @@ struct RecordingRig
     }
 
     static vibe::EngineHostOptions options (const vibe::test::TempDir& settingsDir, const juce::File& input, int in,
-                                            int out, int bufferSize)
+                                            int out, int bufferSize, int wakeGranularityUs)
     {
+        if (wakeGranularityUs < 0)
+            wakeGranularityUs =
+                juce::SystemStats::getEnvironmentVariable ("VIBE_TEST_WAKE_GRANULARITY_US", "0").getIntValue();
         vibe::EngineHostOptions result;
         result.applicationName = "VibeDAWTests";
         result.settingsDirectory = settingsDir.path();
@@ -206,6 +212,7 @@ struct RecordingRig
         result.bufferSize = bufferSize;
         result.testInputLatencySamples = in;
         result.testOutputLatencySamples = out;
+        result.testDeviceWakeGranularityMicroseconds = std::max (0, wakeGranularityUs);
         return result;
     }
 
@@ -236,11 +243,17 @@ struct RecordingRig
     json transport() { return call (dispatcher, "transport.get"); }
 
     /** Records from `fromBeat` for `beats` beats of the take (after any count-in) and stops. */
-    json recordFor (double fromBeat, double beats)
+    json recordFor (double fromBeat, double beats, const std::function<void()>& whileRecording = {})
     {
         call (dispatcher, "transport.setPosition", {{"position", fromBeat}});
         const auto started = call (dispatcher, "transport.record");
         REQUIRE (started.at ("recording").at ("active") == true);
+        if (whileRecording)
+        {
+            auto& transport = dispatcher.context().project()->edit().getTransport();
+            REQUIRE (waitFor ([&] { return transport.isRecording(); }));
+            whileRecording();
+        }
         const auto start = started.at ("recording").at ("startBeat").get<double>();
         REQUIRE (
             waitFor ([&] { return transport().at ("recording").at ("currentBeat").get<double>() >= start + beats; }));
@@ -283,6 +296,9 @@ struct RecordingRig
              << "; Tracktion CPU usage " << devices.getCpuUsage();
         return text.str();
     }
+
+    /** T-116: how the last record start went (PlaybackController::lastRecordStart), for failure messages. */
+    std::string recordStartReport() { return dispatcher.context().project()->playback().lastRecordStart().describe(); }
 
     juce::ScopedJuceInitialiser_GUI juceInit;
     vibe::test::TempDir settings;
@@ -473,8 +489,27 @@ std::int64_t markerStreamSample (const OutputCapture& capture)
     return -1;
 }
 
+/** AC1 (correlation and start error) of a take against the marker in `capture`. T-116: the failure message always
+    says how the record start went (waits, start posts, stream time vs play head) and what the device did, and
+    describes the take when it does not match the source. */
+void checkTakeAlignment (RecordingRig& rig, const juce::AudioBuffer<float>& recorded, const OutputCapture& capture,
+                         double clipStart, double markerBeat)
+{
+    // The source sample that was being played (heard) when the output of timeline time clipStart was written.
+    const auto marker = markerStreamSample (capture);
+    const auto expectedStart = marker + std::llround ((clipStart - markerBeat) * secondsPerBeat * sampleRate);
+    const auto result = align (recorded, rig.source, 0, expectedStart);
+    const auto details = result.correlation < 0.99 ? describeTake (recorded, rig.source) + "\n" : std::string();
+    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation << "\n"
+                      << details << rig.recordStartReport() << "\n"
+                      << rig.deviceReport() << "; marker at stream sample " << marker);
+    CHECK (result.correlation >= 0.99);
+    CHECK (std::abs (result.lag) <= static_cast<int> (0.001 * sampleRate)); // start error of the audio <= 1 ms
+}
+
 /** Records 2 s on one track with a marker and checks AC1 (correlation and start error). */
-void checkRecordingAlignment (RecordingRig& rig, const std::function<void()>& beforeRecording = {})
+void checkRecordingAlignment (RecordingRig& rig, const std::function<void()>& beforeRecording = {},
+                              const std::function<void()>& whileRecording = {})
 {
     constexpr double markerBeat = 4.0; // 2 s
     constexpr double startBeat = 2.0;  // 1 s
@@ -485,7 +520,7 @@ void checkRecordingAlignment (RecordingRig& rig, const std::function<void()>& be
 
     OutputCapture capture (static_cast<int> (10 * sampleRate));
     const ScopedTap tap (rig.device(), capture);
-    const auto stopped = rig.recordFor (startBeat, 4.0); // 4 beats = 2 s
+    const auto stopped = rig.recordFor (startBeat, 4.0, whileRecording); // 4 beats = 2 s
     CHECK (stopped.at ("recording").at ("active") == false);
 
     const auto clips = rig.clipsOf (track);
@@ -501,16 +536,7 @@ void checkRecordingAlignment (RecordingRig& rig, const std::function<void()>& be
     const auto recorded = readAll (rig.audioFileOf (clip));
     CHECK (recorded.getNumChannels() == 1);
     CHECK (recorded.getNumSamples() >= static_cast<int> (1.95 * sampleRate));
-
-    // The source sample that was being played (heard) when the output of timeline time clipStart was written.
-    const auto marker = markerStreamSample (capture);
-    const auto expectedStart = marker + std::llround ((clipStart - markerBeat) * secondsPerBeat * sampleRate);
-    const auto result = align (recorded, rig.source, 0, expectedStart);
-    const auto details =
-        result.correlation < 0.99 ? describeTake (recorded, rig.source) + "\n" + rig.deviceReport() : std::string();
-    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation << "\n" << details);
-    CHECK (result.correlation >= 0.99);
-    CHECK (std::abs (result.lag) <= static_cast<int> (0.001 * sampleRate)); // start error of the audio <= 1 ms
+    checkTakeAlignment (rig, recorded, capture, clipStart, markerBeat);
 }
 } // namespace
 
@@ -604,13 +630,7 @@ TEST_CASE ("T-110 a take is not a block early when no audio block runs while Tra
     const auto clipStart = clips[0].at ("start").get<double>();
     INFO ("clip " << clips[0].dump());
     CHECK (std::abs (clipStart - startBeat) * secondsPerBeat <= 0.001);
-    const auto recorded = readAll (rig.audioFileOf (clips[0]));
-    const auto marker = markerStreamSample (capture);
-    const auto expectedStart = marker + std::llround ((clipStart - markerBeat) * secondsPerBeat * sampleRate);
-    const auto result = align (recorded, rig.source, 0, expectedStart);
-    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation);
-    CHECK (result.correlation >= 0.99);
-    CHECK (std::abs (result.lag) <= static_cast<int> (0.001 * sampleRate));
+    checkTakeAlignment (rig, readAll (rig.audioFileOf (clips[0])), capture, clipStart, markerBeat);
 }
 
 TEST_CASE ("T-110 the deferred record start returns only once the audio thread has started the play head",
@@ -664,6 +684,173 @@ TEST_CASE ("T-110 a take is not a block early when the playback context was crea
                                  context->resyncToGlobalStreamTime ({staleStreamTime, staleStreamTime + block},
                                                                     devices.getSampleRate());
                              });
+}
+
+namespace
+{
+/** T-116: an input consumer of a wave input device instance that, once armed, keeps the audio thread asleep inside
+    Tracktion's block: after the block's posted play was dispatched and before its posted position is applied
+    (DeviceManager: contexts' nextBlockStarted, then the wave inputs and their consumers, then fillNextNodeBlock).
+    Test only. */
+class InBlockStaller final : public tracktion::InputDeviceInstance::Consumer
+{
+public:
+    explicit InBlockStaller (std::chrono::milliseconds holdFor)
+        : hold (holdFor)
+    {
+    }
+
+    void acceptInputBuffer (choc::buffer::ChannelArrayView<float>) override
+    {
+        if (requested.exchange (false))
+        {
+            stalling.store (true);
+            std::this_thread::sleep_for (hold);
+            stalling.store (false);
+            stalls.fetch_add (1);
+        }
+    }
+
+    /** Asks the audio thread to sleep at its next block; true once it does (false after `timeout`). */
+    bool stall (std::chrono::milliseconds timeout)
+    {
+        requested.store (true);
+        const auto deadline = Clock::now() + timeout;
+        while (!stalling.load())
+        {
+            if (Clock::now() > deadline)
+                return false;
+            std::this_thread::yield();
+        }
+        return true;
+    }
+
+    [[nodiscard]] int stallCount() const noexcept { return stalls.load(); }
+
+private:
+    std::chrono::milliseconds hold;
+    std::atomic<bool> requested{false};
+    std::atomic<bool> stalling{false};
+    std::atomic<int> stalls{0};
+};
+
+/** T-116: at the take start (recordingAboutToStart, inside Tracktion's performRecord() just before its final start
+    position and play posts) attaches an InBlockStaller to the recording input and makes the audio thread sleep inside
+    its block, so the posts land there, as they can by chance on a loaded machine (Windows CI). Runs through
+    PlaybackController's test hook, i.e. before record()'s guard takes the audio callback lock: the guard then has to
+    wait for the stalled block to end. */
+struct StallAtRecordStart final
+{
+    StallAtRecordStart (vibe::model::PlaybackController& playbackToWatch, std::chrono::milliseconds holdFor)
+        : playback (playbackToWatch)
+        , staller (holdFor)
+    {
+        playback.setRecordStartHookForTesting ([this] (tracktion::InputDeviceInstance& instance)
+                                               { recordingAboutToStart (instance); });
+    }
+
+    ~StallAtRecordStart()
+    {
+        playback.setRecordStartHookForTesting ({});
+        detach();
+    }
+
+    StallAtRecordStart (const StallAtRecordStart&) = delete;
+    StallAtRecordStart& operator= (const StallAtRecordStart&) = delete;
+
+    void recordingAboutToStart (tracktion::InputDeviceInstance& instance)
+    {
+        if (input != nullptr)
+            return;
+        input = &instance;
+        input->addConsumer (&staller);
+        stalledInBlock = staller.stall (std::chrono::milliseconds (200));
+    }
+
+    /** Message thread, while the take runs (the instance exists while it records). */
+    void detach()
+    {
+        if (input != nullptr)
+            input->removeConsumer (&staller);
+        input = nullptr;
+    }
+
+    vibe::model::PlaybackController& playback;
+    InBlockStaller staller;
+    tracktion::InputDeviceInstance* input = nullptr;
+    bool stalledInBlock = false;
+};
+} // namespace
+
+TEST_CASE ("T-116 a take is not a block early when Tracktion posts the record start while the audio thread is inside "
+           "a block",
+           "[recording][realtime][testdevices]")
+{
+    // Windows CI: "best lag -256 samples" (one block, correlation 1) after T-110. performRecord() ends with
+    // postPosition (start) and postPlay. The audio thread starts a posted play at the beginning of a block and applies
+    // a posted position after the inputs took the block. If both posts land between those two points, the position
+    // is applied in that block and the play in the next: the play head then runs on from the start position
+    // without the restart Tracktion's take placement relies on, and the take is one block early. Here the audio
+    // thread sleeps at exactly that point when the guard engages, so without the guard the posts land inside that
+    // block. PlaybackController::record() takes the audio callback lock (waiting for the stalled block to end) and
+    // holds it around them, so they reach the audio thread between blocks.
+    RecordingRig rig (240, 480);
+    auto& playback = rig.dispatcher.context().project()->playback();
+    std::unique_ptr<StallAtRecordStart> stall;
+    checkRecordingAlignment (
+        rig, [&] { stall = std::make_unique<StallAtRecordStart> (playback, std::chrono::milliseconds (30)); },
+        [&]
+        {
+            REQUIRE (stall != nullptr);
+            INFO (rig.recordStartReport());
+            CHECK (stall->input != nullptr);
+            // The audio thread was asleep inside a block when the guard engaged: engage() waited for that block.
+            CHECK (stall->stalledInBlock);
+            CHECK (stall->staller.stallCount() == 1);
+            const auto& report = playback.lastRecordStart();
+            CHECK (report.startPostsGuarded);
+            CHECK (std::abs (report.startSyncBlocks() - 1.0) < 1.0e-9);
+            stall->detach();
+        });
+}
+
+TEST_CASE ("T-116 recording stays aligned with Windows-like bursty audio blocks (15.6 ms timer)",
+           "[recording][realtime][testdevices]")
+{
+    // On Windows the null/test device thread sleeps with the default ~15.6 ms timer, so 256-sample blocks (5.3 ms)
+    // arrive three at a time back-to-back. The test device emulates that here.
+    RecordingRig rig (240, 480, 7, 3.0, 256, 15625);
+    checkRecordingAlignment (rig);
+    const auto& report = rig.dispatcher.context().project()->playback().lastRecordStart();
+    INFO (rig.recordStartReport());
+    CHECK (report.startPostsGuarded);
+    CHECK_FALSE (report.placeWaitTimedOut);
+    CHECK_FALSE (report.playWaitTimedOut);
+    CHECK (std::abs (report.contextOffsetBlocks()) < 1.0e-9);
+    CHECK (std::abs (report.startSyncBlocks() - 1.0) < 1.0e-9);
+}
+
+TEST_CASE ("T-116 the test device wakes only on multiples of its simulated timer granularity",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig (0, 0, 7, 3.0, 256, 15625);
+    auto& device = rig.device();
+    // Over ~0.5 s: about as many blocks as in real time, delivered in bursts (several blocks per wake-up).
+    std::vector<std::uint64_t> counts;
+    const auto start = Clock::now();
+    while (Clock::now() - start < std::chrono::milliseconds (500))
+    {
+        counts.push_back (device.getCallbackCount());
+        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    }
+    const auto blocks = counts.back() - counts.front();
+    INFO ("blocks " << blocks << " in 0.5 s");
+    CHECK (blocks >= 50);
+    CHECK (blocks <= 110);
+    std::uint64_t biggestStep = 0;
+    for (std::size_t i = 1; i < counts.size(); ++i)
+        biggestStep = std::max (biggestStep, counts[i] - counts[i - 1]);
+    CHECK (biggestStep >= 2);
 }
 
 TEST_CASE ("T-073 AC2 two armed audio tracks record in one take into two clips", "[recording][realtime][testdevices]")
@@ -1679,7 +1866,7 @@ void checkRecordedNoteTiming (RecordingRig& rig)
     const auto clips = rig.clipsOf (track);
     REQUIRE (clips.size() == 1);
     const auto& clip = clips.front();
-    INFO ("clip " << clip.dump());
+    INFO ("clip " << clip.dump() << "\n" << rig.recordStartReport() << "\n" << rig.deviceReport());
     CHECK (clip.at ("kind") == "midi");
     CHECK (std::abs (clip.at ("start").get<double>()) * secondsPerBeat <= 0.001);
     CHECK (clip.at ("noteCount") == played.size());

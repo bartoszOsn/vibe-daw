@@ -83,6 +83,9 @@ struct EngineHostOptions
         and simulates (audio::SimulatedLatency). */
     int testInputLatencySamples = 0;
     int testOutputLatencySamples = 0;
+    /** AudioDeviceMode::test, T-116 test hook: the test audio device's audio thread wakes only on multiples of this
+        many microseconds (audio::SimulatedWakeGranularity; 15625 emulates Windows' default timer); 0 = off. */
+    int testDeviceWakeGranularityMicroseconds = 0;
 
     /** T-044: makes the engine's UIBehaviour for a host that can show plugin editor windows (the desktop app;
         vibe/model/PluginEditors.h). Empty (default, headless): Tracktion's default UIBehaviour, which shows nothing,
