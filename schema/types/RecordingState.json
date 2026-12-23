@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "active": {
-      "description": "True from transport.record until the take is finished (transport.stop or another command that ends a recording, see transport.record), including the count-in.",
+      "description": "True from transport.record until the take is finished (transport.pause, transport.stop or another command that ends a recording, see transport.record), including the count-in.",
       "type": "boolean"
     },
     "startBeat": {

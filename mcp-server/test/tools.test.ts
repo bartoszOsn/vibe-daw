@@ -76,6 +76,13 @@ describe("tool name mapping", () => {
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("set_metronome_transport");
   });
 
+  it("T-189 exposes transport.pause as pause_transport, not read-only", () => {
+    const tool = buildTools().find((t) => t.name === "pause_transport");
+    expect(tool?.command).toBe("transport.pause");
+    expect(tool?.description).toContain("stays where playback stopped");
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("pause_transport");
+  });
+
   it("T-073 exposes transport.record as record_transport, not read-only", () => {
     const tool = buildTools().find((t) => t.name === "record_transport");
     expect(tool?.command).toBe("transport.record");

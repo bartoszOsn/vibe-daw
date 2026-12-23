@@ -26,7 +26,9 @@
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -40,6 +42,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1010,6 +1013,95 @@ TEST_CASE ("T-073 with a count-in the take starts at the record position after t
     CHECK (clips[0].at ("length").get<double>() >= 1.9);
 }
 
+TEST_CASE (
+    "T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start",
+    "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setMetronome", {{"countInBars", 1}});
+    const auto position = [&] { return rig.transport().at ("position").get<double>(); };
+
+    // An earlier playback from another beat: its start must not be used.
+    call (rig.dispatcher, "transport.setPosition", {{"position", 1.0}});
+    call (rig.dispatcher, "transport.play");
+    vibe::test::pumpMessageLoop (100);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto* const command = GENERATE ("transport.stop", "transport.pause");
+    INFO (command);
+    const bool stop = std::string_view (command) == "transport.stop";
+    call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+
+    SECTION ("during the take")
+    {
+        call (rig.dispatcher, "transport.record");
+        double reached = 0.0;
+        REQUIRE (waitFor (
+            [&]
+            {
+                reached = rig.transport().at ("recording").at ("currentBeat").get<double>();
+                return reached >= 6.0;
+            }));
+        const auto ended = call (rig.dispatcher, command);
+        CHECK (ended.at ("playing") == false);
+        CHECK (ended.at ("recording").at ("active") == false);
+
+        const auto clips = rig.clipsOf (track);
+        REQUIRE (clips.size() == 1);
+        const auto clipStart = clips[0].at ("start").get<double>();
+        const auto clipEnd = clipStart + clips[0].at ("length").get<double>();
+        INFO ("clip " << clipStart << " to " << clipEnd << ", reached " << reached);
+        CHECK (std::abs (clipStart - 4.0) * secondsPerBeat <= 0.001);
+        // The whole take (less the input latency of a block or two, ADR-105).
+        CHECK ((reached - clipEnd) * secondsPerBeat <= 0.02);
+
+        const auto endedAt = ended.at ("position").get<double>();
+        if (stop)
+            CHECK (endedAt == Catch::Approx (4.0).margin (1.0e-6));
+        else
+            CHECK (std::abs (endedAt - clipEnd) * secondsPerBeat <= 0.02);
+        vibe::test::pumpMessageLoop (400);
+        CHECK (position() == Catch::Approx (endedAt).margin (1.0e-6));
+        CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+        CHECK (call (rig.dispatcher, "transport.stop").at ("position") == 0.0);
+        CHECK (rig.clipsOf (track) == clips);
+    }
+
+    SECTION ("before Tracktion started the take")
+    {
+        call (rig.dispatcher, "transport.record");
+        CHECK (call (rig.dispatcher, command).at ("position").get<double>() == Catch::Approx (4.0).margin (1.0e-6));
+        CHECK (rig.clipsOf (track).empty());
+    }
+
+    SECTION ("during the count-in")
+    {
+        call (rig.dispatcher, "transport.record");
+        REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() < 3.0; }));
+        const auto endedAt = call (rig.dispatcher, command).at ("position").get<double>();
+        if (stop)
+            CHECK (endedAt == Catch::Approx (4.0).margin (1.0e-6));
+        else
+            CHECK (endedAt < 3.5);
+    }
+}
+
+TEST_CASE ("T-189 a recording started while playing does not change where Stop returns to",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setPosition", {{"position", 2.0}});
+    call (rig.dispatcher, "transport.play");
+    REQUIRE (waitFor ([&] { return rig.transport().at ("position").get<double>() >= 3.0; }));
+    call (rig.dispatcher, "transport.record");
+    REQUIRE (waitFor ([&] { return rig.transport().at ("position").get<double>() >= 5.0; }));
+    CHECK (call (rig.dispatcher, "transport.stop").at ("position").get<double>() ==
+           Catch::Approx (2.0).margin (1.0e-6));
+    CHECK (rig.clipsOf (track).size() == 1);
+}
+
 TEST_CASE ("T-073 a take replaces existing clips in its range and undo brings them back",
            "[recording][realtime][testdevices]")
 {
@@ -1305,7 +1397,7 @@ TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording]
     CommandDispatcher dispatcher (testEngine.engine());
     for (const auto* name :
          {"audio.setDevice", "edit.redo", "edit.undo", "export.audio", "midi.setInputEnabled", "plugins.scan",
-          "project.new", "project.open", "project.render", "recovery.restore", "transport.setLoop",
+          "project.new", "project.open", "project.render", "recovery.restore", "transport.pause", "transport.setLoop",
           "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
           "version.setAB", "version.switch", "version.toggleAB"})
         CHECK (dispatcher.hasHandler (name));
@@ -1932,7 +2024,7 @@ TEST_CASE ("T-074 AC2 a note still held at the stop ends at the stop position",
             true);
     waitDelivered (rig, delivered, 3);
     waitForBeat (rig, currentBeat (rig) + 2.0);
-    const auto stopped = call (rig.dispatcher, "transport.stop");
+    const auto stopped = call (rig.dispatcher, "transport.pause"); // T-189: keeps the stop position
     const auto stopPosition = stopped.at ("position").get<double>();
 
     const auto clips = rig.clipsOf (track);
@@ -1946,7 +2038,7 @@ TEST_CASE ("T-074 AC2 a note still held at the stop ends at the stop position",
     CHECK (notes[1].at ("pitch") == 62);
     CHECK (notes[1].at ("velocity") == 111);
     // The held note ends exactly where the take (the clip) ends: where the transport stopped recording, as for audio
-    // takes. That is the end of the last audio block played; transport.stop reports the frozen play head, which is
+    // takes. That is the end of the last audio block played; transport.pause reports the frozen play head, which is
     // the start of that block (PlaybackController::stop), so the take ends at most one block (256 samples) after it.
     const auto heldEnd =
         clip.at ("start").get<double>() + notes[1].at ("start").get<double>() + notes[1].at ("length").get<double>();

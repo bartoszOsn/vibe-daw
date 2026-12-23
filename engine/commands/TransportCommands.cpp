@@ -55,7 +55,7 @@ bool commandEndsRecording (std::string_view command) noexcept
 {
     // Sorted. They move the playhead, change the timing or loop, replace the Edit (or its undo state) or rebuild the
     // devices, which would make Tracktion end the recording inside the command's own undo transaction.
-    static constexpr std::array<std::string_view, 18> commands{"audio.setDevice",
+    static constexpr std::array<std::string_view, 19> commands{"audio.setDevice",
                                                                "edit.redo",
                                                                "edit.undo",
                                                                "export.audio",
@@ -65,6 +65,7 @@ bool commandEndsRecording (std::string_view command) noexcept
                                                                "project.open",
                                                                "project.render",
                                                                "recovery.restore",
+                                                               "transport.pause",
                                                                "transport.setLoop",
                                                                "transport.setPosition",
                                                                "transport.setTempo",
@@ -149,11 +150,20 @@ void registerTransportCommands (CommandDispatcher& dispatcher)
             return currentState (project);
         });
 
+    // T-189: like transport.stop, a take is finished by the dispatcher first.
+    dispatcher.registerHandler<sc::TransportPause> (
+        [] (CommandContext& context, const schema::TransportPauseParams&)
+        {
+            auto& project = context.requireProject();
+            project.playback().stop();
+            return currentState (project);
+        });
+
     dispatcher.registerHandler<sc::TransportStop> (
         [] (CommandContext& context, const schema::TransportStopParams&)
         {
             auto& project = context.requireProject();
-            project.playback().stop();
+            project.playback().stopAndReturn (context.recordingFinishedForCommand());
             return currentState (project);
         });
 

@@ -1,0 +1,15 @@
+{
+  "name": "transport.pause",
+  "description": "Pause playback and return the transport state: the playhead stays where playback stopped, and the next transport.play goes on from there (and becomes the start that transport.stop returns to). Pausing while not playing changes nothing. It also ends a recording and keeps the take, exactly like transport.stop (see transport.record); a paused take cannot be continued. Not undoable (playback is not project state); a take that it finishes is one undo step of its own (transport.record) that edit.undo removes.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

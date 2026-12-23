@@ -26,7 +26,7 @@
       "maximum": 127
     },
     "held": {
-      "description": "True while the key is still down (no note-off yet). A note still held when the take ends ends where the take (the new clip) ends, at most one audio block after the position transport.stop reports.",
+      "description": "True while the key is still down (no note-off yet). A note still held when the take ends ends where the take (the new clip) ends, at most one audio block after the position transport.pause reports.",
       "type": "boolean"
     }
   },

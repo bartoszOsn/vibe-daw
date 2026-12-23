@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
+import type { EngineClient } from "../src/engine/rpcClient";
 import { expect, openUi, test } from "./fixtures";
 
 const uiDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,7 +38,7 @@ test.afterEach(async ({ agent }) => {
   await agent.call("transport.stop", {});
 });
 
-test("T-032 AC1 Space starts playback, the playhead moves right over 1 s, Space again stops", async ({
+test("T-032 AC1 Space starts playback, the playhead moves right over 1 s, Space again pauses", async ({
   page,
   agent,
 }) => {
@@ -50,10 +51,7 @@ test("T-032 AC1 Space starts playback, the playhead moves right over 1 s, Space 
 
   await page.keyboard.press("Space");
   await expect.poll(async () => (await agent.call("transport.get", {})).playing).toBe(true);
-  await expect(transportGroup(page).getByRole("button", { name: "Play" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(transportGroup(page).getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(playhead).toHaveAttribute("data-playing", "true");
   const x0 = (await boxOf(playhead)).x;
   await page.waitForTimeout(1000);
@@ -66,11 +64,9 @@ test("T-032 AC1 Space starts playback, the playhead moves right over 1 s, Space 
 
   await page.keyboard.press("Space");
   await expect.poll(async () => (await agent.call("transport.get", {})).playing).toBe(false);
-  await expect(transportGroup(page).getByRole("button", { name: "Play" })).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
-  // Stopped: the playhead stays where the engine stopped (ADR-030).
+  await expect(transportGroup(page).getByRole("button", { name: "Play" })).toBeVisible();
+  // Paused: the playhead stays where the engine stopped (ADR-030, T-189).
+  expect((await agent.call("transport.get", {})).position).toBeGreaterThan(0.5);
   const stopped = await agent.call("transport.get", {});
   await expect(playhead).toHaveAttribute("data-position", String(stopped.position));
   const xStopped = (await boxOf(playhead)).x;
@@ -120,6 +116,73 @@ test("T-032 AC1 the Play and Stop buttons and an agent's transport.play are refl
   await expect
     .poll(async () => Number(await page.getByTestId("playhead").getAttribute("data-position")))
     .toBeGreaterThan(0.5);
+});
+
+/** The playhead position once the UI shows the engine's stopped state. */
+async function stoppedPosition(page: Page, agent: EngineClient): Promise<number> {
+  await expect(transportGroup(page).getByRole("button", { name: "Play" })).toBeVisible();
+  const state = await agent.call("transport.get", {});
+  expect(state.playing).toBe(false);
+  await expect(page.getByTestId("playhead")).toHaveAttribute("data-position", String(state.position));
+  return state.position;
+}
+
+test("T-189 AC1 Play, Pause, Play, Stop from beat 8, then Stop again goes to the song start", async ({
+  page,
+  agent,
+}) => {
+  await agent.call("transport.setPosition", { position: 8 });
+  await openUi(page);
+  const bar = transportGroup(page);
+  const past = (beat: number) =>
+    expect.poll(async () => (await agent.call("transport.get", {})).position).toBeGreaterThan(beat);
+
+  await bar.getByRole("button", { name: "Play" }).click();
+  await past(8.5);
+  await bar.getByRole("button", { name: "Pause" }).click();
+  const paused = await stoppedPosition(page, agent);
+  expect(paused).toBeGreaterThan(8.5);
+
+  await bar.getByRole("button", { name: "Play" }).click();
+  await past(paused + 0.5);
+  await bar.getByRole("button", { name: "Stop" }).click();
+  expect(await stoppedPosition(page, agent)).toBeCloseTo(paused, 5);
+
+  await bar.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByTestId("playhead")).toHaveAttribute("data-position", "0");
+  await expect(page.getByTestId("position-display")).toHaveText("1.1.1");
+});
+
+test("T-189 AC2 the button shows Pause while an agent plays, Space toggles the same way", async ({
+  page,
+  agent,
+}) => {
+  await openUi(page);
+  const bar = transportGroup(page);
+  const play = bar.getByRole("button", { name: "Play" });
+  const pause = bar.getByRole("button", { name: "Pause" });
+  await expect(play).toBeVisible();
+  await expect(pause).toHaveCount(0);
+  mkdirSync(screenshotDir, { recursive: true });
+  await bar.screenshot({ path: resolve(screenshotDir, "T-189-stopped.png") });
+
+  await agent.call("transport.play", {});
+  await expect(pause).toBeVisible();
+  await expect(play).toHaveCount(0);
+  await page.screenshot({ path: resolve(screenshotDir, "T-189-playing.png") });
+  await bar.screenshot({ path: resolve(screenshotDir, "T-189-playing-bar.png") });
+
+  await focusBody(page);
+  await expect.poll(async () => (await agent.call("transport.get", {})).position).toBeGreaterThan(0.5);
+  await page.keyboard.press("Space");
+  const paused = await stoppedPosition(page, agent);
+  expect(paused).toBeGreaterThan(0.5);
+  await page.keyboard.press("Space");
+  await expect(pause).toBeVisible();
+
+  await agent.call("transport.pause", {});
+  await expect(play).toBeVisible();
+  await expect(pause).toHaveCount(0);
 });
 
 test("T-032 playhead updates at >= 20 Hz during playback without re-rendering the track lanes", async ({

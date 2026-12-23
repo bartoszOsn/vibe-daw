@@ -331,6 +331,8 @@ TEST_CASE ("T-080 AC1 toggling during headless playback swaps project.get to the
         CHECK (set.at ("ab") == json ({{"a", "v1"}, {"b", "v2"}, {"active", "a"}}));
         CHECK_FALSE (set.contains ("autoVersion"));
 
+        constexpr double playedFrom = 1.0;
+        call (dispatcher, "transport.setPosition", {{"position", playedFrom}});
         REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
         pumpFor (0.6);
 
@@ -375,6 +377,12 @@ TEST_CASE ("T-080 AC1 toggling during headless playback swaps project.get to the
             CHECK (later.at ("positionSeconds").get<double>() > after.at ("positionSeconds").get<double>() + 0.3);
             CHECK (later.at ("positionSeconds").get<double>() <
                    after.at ("positionSeconds").get<double>() + 0.5 + 0.15);
+        }
+
+        SECTION ("T-189 transport.stop after the toggles returns to where playback started")
+        {
+            CHECK (call (dispatcher, "transport.stop").at ("position").get<double>() ==
+                   Catch::Approx (playedFrom).margin (1.0e-6));
         }
 
         SECTION ("toggling while stopped keeps the position and stays stopped")
