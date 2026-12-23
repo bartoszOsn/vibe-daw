@@ -1,0 +1,14 @@
+{
+  "title": "ProjectChangeReason",
+  "description": "Why the engine changed the project between commands, without a command asking for it (project.changed reason).",
+  "type": "object",
+  "properties": {
+    "code": { "$ref": "ProjectChangeReasonCode.json" },
+    "message": {
+      "description": "The reason in one or two English sentences, for a user or an agent.",
+      "type": "string"
+    }
+  },
+  "required": ["code", "message"],
+  "additionalProperties": false
+}

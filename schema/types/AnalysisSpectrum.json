@@ -1,0 +1,26 @@
+{
+  "title": "AnalysisSpectrum",
+  "description": "Spectral summary of an analysed render: seven band energies, spectral centroid and rolloff. 0 Hz centroid/rolloff and -160 dB band levels mean silence.",
+  "type": "object",
+  "properties": {
+    "bands": {
+      "description": "The seven bands, low to high: sub, bass, lowMid, mid, upperMid, presence, air.",
+      "type": "array",
+      "items": { "$ref": "AnalysisBand.json" }
+    },
+    "totalPowerDb": {
+      "description": "Mean-square power of the whole spectrum (0 Hz to Nyquist) in dB; -160 for silence.",
+      "type": "number"
+    },
+    "centroidHz": {
+      "description": "Spectral centroid (power-weighted mean frequency) in Hz: higher = brighter.",
+      "type": "number"
+    },
+    "rolloffHz": {
+      "description": "Frequency below which 85 % of the power lies, in Hz.",
+      "type": "number"
+    }
+  },
+  "required": ["bands", "totalPowerDb", "centroidHz", "rolloffHz"],
+  "additionalProperties": false
+}

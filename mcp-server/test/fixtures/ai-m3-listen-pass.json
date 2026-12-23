@@ -1,0 +1,1428 @@
+{
+  "project": {
+    "dirty": true,
+    "loop": {
+      "enabled": true,
+      "length": 16,
+      "start": 0
+    },
+    "master": {
+      "automation": [],
+      "devices": [],
+      "id": "master",
+      "pan": 0,
+      "volumeDb": 0
+    },
+    "name": "m3-listen",
+    "path": "/tmp/tmp.6LVeFfTXY9/setup/m3-listen.vibe",
+    "tempoBpm": 96,
+    "timeSignature": {
+      "denominator": 4,
+      "numerator": 4
+    },
+    "tracks": [
+      {
+        "automation": [],
+        "clips": [
+          {
+            "color": "#55FF00",
+            "id": "1010",
+            "kind": "midi",
+            "length": 16,
+            "muted": false,
+            "name": "Drums",
+            "noteCount": 48,
+            "notesHash": "23798d94fbc23d93",
+            "start": 0,
+            "trackId": "1007"
+          }
+        ],
+        "devices": [
+          {
+            "bypassed": false,
+            "id": "1009",
+            "kind": "builtin",
+            "name": "Sampler",
+            "pluginId": "sampler"
+          }
+        ],
+        "id": "1007",
+        "kind": "midi",
+        "muted": false,
+        "name": "Drums",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": -12
+      },
+      {
+        "automation": [],
+        "clips": [
+          {
+            "color": "#00FF00",
+            "id": "1014",
+            "kind": "midi",
+            "length": 16,
+            "muted": false,
+            "name": "Bass",
+            "noteCount": 32,
+            "notesHash": "5d012e997b19902e",
+            "start": 0,
+            "trackId": "1011"
+          }
+        ],
+        "devices": [
+          {
+            "bypassed": false,
+            "id": "1013",
+            "kind": "builtin",
+            "name": "Synth",
+            "pluginId": "synth"
+          }
+        ],
+        "id": "1011",
+        "kind": "midi",
+        "muted": false,
+        "name": "Bass",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": -12
+      },
+      {
+        "automation": [],
+        "clips": [
+          {
+            "color": "#00FF55",
+            "id": "1018",
+            "kind": "midi",
+            "length": 16,
+            "muted": false,
+            "name": "Keys",
+            "noteCount": 20,
+            "notesHash": "4f99b47f0cf2933a",
+            "start": 0,
+            "trackId": "1015"
+          }
+        ],
+        "devices": [
+          {
+            "bypassed": false,
+            "id": "1017",
+            "kind": "builtin",
+            "name": "Synth",
+            "pluginId": "synth"
+          },
+          {
+            "bypassed": false,
+            "id": "1019",
+            "kind": "builtin",
+            "name": "EQ",
+            "pluginId": "eq"
+          }
+        ],
+        "id": "1015",
+        "kind": "midi",
+        "muted": false,
+        "name": "Keys",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": -16
+      },
+      {
+        "automation": [],
+        "clips": [
+          {
+            "color": "#00FFAA",
+            "id": "1023",
+            "kind": "midi",
+            "length": 16,
+            "muted": false,
+            "name": "Lead",
+            "noteCount": 16,
+            "notesHash": "2d819a152679efcc",
+            "start": 0,
+            "trackId": "1020"
+          }
+        ],
+        "devices": [
+          {
+            "bypassed": false,
+            "id": "1022",
+            "kind": "builtin",
+            "name": "Synth",
+            "pluginId": "synth"
+          }
+        ],
+        "id": "1020",
+        "kind": "midi",
+        "muted": false,
+        "name": "Lead",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": -14
+      }
+    ]
+  },
+  "notes": {
+    "1010": [
+      {
+        "id": "n1",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 0,
+        "velocity": 120
+      },
+      {
+        "id": "n2",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 0,
+        "velocity": 95
+      },
+      {
+        "id": "n3",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 0.5,
+        "velocity": 70
+      },
+      {
+        "id": "n4",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 1,
+        "velocity": 105
+      },
+      {
+        "id": "n5",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 1,
+        "velocity": 95
+      },
+      {
+        "id": "n6",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 1.5,
+        "velocity": 70
+      },
+      {
+        "id": "n7",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 2,
+        "velocity": 120
+      },
+      {
+        "id": "n8",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 2,
+        "velocity": 95
+      },
+      {
+        "id": "n9",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 2.5,
+        "velocity": 70
+      },
+      {
+        "id": "n10",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 3,
+        "velocity": 105
+      },
+      {
+        "id": "n11",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 3,
+        "velocity": 95
+      },
+      {
+        "id": "n12",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 3.5,
+        "velocity": 70
+      },
+      {
+        "id": "n13",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 4,
+        "velocity": 120
+      },
+      {
+        "id": "n14",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 4,
+        "velocity": 95
+      },
+      {
+        "id": "n15",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 4.5,
+        "velocity": 70
+      },
+      {
+        "id": "n16",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 5,
+        "velocity": 105
+      },
+      {
+        "id": "n17",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 5,
+        "velocity": 95
+      },
+      {
+        "id": "n18",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 5.5,
+        "velocity": 70
+      },
+      {
+        "id": "n19",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 6,
+        "velocity": 120
+      },
+      {
+        "id": "n20",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 6,
+        "velocity": 95
+      },
+      {
+        "id": "n21",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 6.5,
+        "velocity": 70
+      },
+      {
+        "id": "n22",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 7,
+        "velocity": 105
+      },
+      {
+        "id": "n23",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 7,
+        "velocity": 95
+      },
+      {
+        "id": "n24",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 7.5,
+        "velocity": 70
+      },
+      {
+        "id": "n25",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 8,
+        "velocity": 120
+      },
+      {
+        "id": "n26",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 8,
+        "velocity": 95
+      },
+      {
+        "id": "n27",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 8.5,
+        "velocity": 70
+      },
+      {
+        "id": "n28",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 9,
+        "velocity": 105
+      },
+      {
+        "id": "n29",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 9,
+        "velocity": 95
+      },
+      {
+        "id": "n30",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 9.5,
+        "velocity": 70
+      },
+      {
+        "id": "n31",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 10,
+        "velocity": 120
+      },
+      {
+        "id": "n32",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 10,
+        "velocity": 95
+      },
+      {
+        "id": "n33",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 10.5,
+        "velocity": 70
+      },
+      {
+        "id": "n34",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 11,
+        "velocity": 105
+      },
+      {
+        "id": "n35",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 11,
+        "velocity": 95
+      },
+      {
+        "id": "n36",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 11.5,
+        "velocity": 70
+      },
+      {
+        "id": "n37",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 12,
+        "velocity": 120
+      },
+      {
+        "id": "n38",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 12,
+        "velocity": 95
+      },
+      {
+        "id": "n39",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 12.5,
+        "velocity": 70
+      },
+      {
+        "id": "n40",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 13,
+        "velocity": 105
+      },
+      {
+        "id": "n41",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 13,
+        "velocity": 95
+      },
+      {
+        "id": "n42",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 13.5,
+        "velocity": 70
+      },
+      {
+        "id": "n43",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 36,
+        "start": 14,
+        "velocity": 120
+      },
+      {
+        "id": "n44",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 14,
+        "velocity": 95
+      },
+      {
+        "id": "n45",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 14.5,
+        "velocity": 70
+      },
+      {
+        "id": "n46",
+        "length": 0.25,
+        "muted": false,
+        "pitch": 38,
+        "start": 15,
+        "velocity": 105
+      },
+      {
+        "id": "n47",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 15,
+        "velocity": 95
+      },
+      {
+        "id": "n48",
+        "length": 0.125,
+        "muted": false,
+        "pitch": 42,
+        "start": 15.5,
+        "velocity": 70
+      }
+    ],
+    "1014": [
+      {
+        "id": "n1",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 0,
+        "velocity": 110
+      },
+      {
+        "id": "n2",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 0.5,
+        "velocity": 90
+      },
+      {
+        "id": "n3",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 1,
+        "velocity": 110
+      },
+      {
+        "id": "n4",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 1.5,
+        "velocity": 90
+      },
+      {
+        "id": "n5",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 2,
+        "velocity": 110
+      },
+      {
+        "id": "n6",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 2.5,
+        "velocity": 90
+      },
+      {
+        "id": "n7",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 3,
+        "velocity": 110
+      },
+      {
+        "id": "n8",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 33,
+        "start": 3.5,
+        "velocity": 90
+      },
+      {
+        "id": "n9",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 4,
+        "velocity": 110
+      },
+      {
+        "id": "n10",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 4.5,
+        "velocity": 90
+      },
+      {
+        "id": "n11",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 5,
+        "velocity": 110
+      },
+      {
+        "id": "n12",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 5.5,
+        "velocity": 90
+      },
+      {
+        "id": "n13",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 6,
+        "velocity": 110
+      },
+      {
+        "id": "n14",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 6.5,
+        "velocity": 90
+      },
+      {
+        "id": "n15",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 7,
+        "velocity": 110
+      },
+      {
+        "id": "n16",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 29,
+        "start": 7.5,
+        "velocity": 90
+      },
+      {
+        "id": "n17",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 8,
+        "velocity": 110
+      },
+      {
+        "id": "n18",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 8.5,
+        "velocity": 90
+      },
+      {
+        "id": "n19",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 9,
+        "velocity": 110
+      },
+      {
+        "id": "n20",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 9.5,
+        "velocity": 90
+      },
+      {
+        "id": "n21",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 10,
+        "velocity": 110
+      },
+      {
+        "id": "n22",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 10.5,
+        "velocity": 90
+      },
+      {
+        "id": "n23",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 11,
+        "velocity": 110
+      },
+      {
+        "id": "n24",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 36,
+        "start": 11.5,
+        "velocity": 90
+      },
+      {
+        "id": "n25",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 12,
+        "velocity": 110
+      },
+      {
+        "id": "n26",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 12.5,
+        "velocity": 90
+      },
+      {
+        "id": "n27",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 13,
+        "velocity": 110
+      },
+      {
+        "id": "n28",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 13.5,
+        "velocity": 90
+      },
+      {
+        "id": "n29",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 14,
+        "velocity": 110
+      },
+      {
+        "id": "n30",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 14.5,
+        "velocity": 90
+      },
+      {
+        "id": "n31",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 15,
+        "velocity": 110
+      },
+      {
+        "id": "n32",
+        "length": 0.4,
+        "muted": false,
+        "pitch": 31,
+        "start": 15.5,
+        "velocity": 90
+      }
+    ],
+    "1018": [
+      {
+        "id": "n1",
+        "length": 4,
+        "muted": false,
+        "pitch": 45,
+        "start": 0,
+        "velocity": 100
+      },
+      {
+        "id": "n2",
+        "length": 4,
+        "muted": false,
+        "pitch": 52,
+        "start": 0,
+        "velocity": 100
+      },
+      {
+        "id": "n3",
+        "length": 4,
+        "muted": false,
+        "pitch": 57,
+        "start": 0,
+        "velocity": 100
+      },
+      {
+        "id": "n4",
+        "length": 4,
+        "muted": false,
+        "pitch": 60,
+        "start": 0,
+        "velocity": 100
+      },
+      {
+        "id": "n5",
+        "length": 4,
+        "muted": false,
+        "pitch": 64,
+        "start": 0,
+        "velocity": 100
+      },
+      {
+        "id": "n6",
+        "length": 4,
+        "muted": false,
+        "pitch": 41,
+        "start": 4,
+        "velocity": 100
+      },
+      {
+        "id": "n7",
+        "length": 4,
+        "muted": false,
+        "pitch": 48,
+        "start": 4,
+        "velocity": 100
+      },
+      {
+        "id": "n8",
+        "length": 4,
+        "muted": false,
+        "pitch": 53,
+        "start": 4,
+        "velocity": 100
+      },
+      {
+        "id": "n9",
+        "length": 4,
+        "muted": false,
+        "pitch": 57,
+        "start": 4,
+        "velocity": 100
+      },
+      {
+        "id": "n10",
+        "length": 4,
+        "muted": false,
+        "pitch": 60,
+        "start": 4,
+        "velocity": 100
+      },
+      {
+        "id": "n11",
+        "length": 4,
+        "muted": false,
+        "pitch": 48,
+        "start": 8,
+        "velocity": 100
+      },
+      {
+        "id": "n12",
+        "length": 4,
+        "muted": false,
+        "pitch": 52,
+        "start": 8,
+        "velocity": 100
+      },
+      {
+        "id": "n13",
+        "length": 4,
+        "muted": false,
+        "pitch": 55,
+        "start": 8,
+        "velocity": 100
+      },
+      {
+        "id": "n14",
+        "length": 4,
+        "muted": false,
+        "pitch": 60,
+        "start": 8,
+        "velocity": 100
+      },
+      {
+        "id": "n15",
+        "length": 4,
+        "muted": false,
+        "pitch": 64,
+        "start": 8,
+        "velocity": 100
+      },
+      {
+        "id": "n16",
+        "length": 4,
+        "muted": false,
+        "pitch": 43,
+        "start": 12,
+        "velocity": 100
+      },
+      {
+        "id": "n17",
+        "length": 4,
+        "muted": false,
+        "pitch": 50,
+        "start": 12,
+        "velocity": 100
+      },
+      {
+        "id": "n18",
+        "length": 4,
+        "muted": false,
+        "pitch": 55,
+        "start": 12,
+        "velocity": 100
+      },
+      {
+        "id": "n19",
+        "length": 4,
+        "muted": false,
+        "pitch": 59,
+        "start": 12,
+        "velocity": 100
+      },
+      {
+        "id": "n20",
+        "length": 4,
+        "muted": false,
+        "pitch": 62,
+        "start": 12,
+        "velocity": 100
+      }
+    ],
+    "1023": [
+      {
+        "id": "n1",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 76,
+        "start": 0,
+        "velocity": 96
+      },
+      {
+        "id": "n2",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 72,
+        "start": 1,
+        "velocity": 96
+      },
+      {
+        "id": "n3",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 74,
+        "start": 2,
+        "velocity": 96
+      },
+      {
+        "id": "n4",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 76,
+        "start": 3,
+        "velocity": 96
+      },
+      {
+        "id": "n5",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 77,
+        "start": 4,
+        "velocity": 96
+      },
+      {
+        "id": "n6",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 76,
+        "start": 5,
+        "velocity": 96
+      },
+      {
+        "id": "n7",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 74,
+        "start": 6,
+        "velocity": 96
+      },
+      {
+        "id": "n8",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 72,
+        "start": 7,
+        "velocity": 96
+      },
+      {
+        "id": "n9",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 79,
+        "start": 8,
+        "velocity": 96
+      },
+      {
+        "id": "n10",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 76,
+        "start": 9,
+        "velocity": 96
+      },
+      {
+        "id": "n11",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 72,
+        "start": 10,
+        "velocity": 96
+      },
+      {
+        "id": "n12",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 76,
+        "start": 11,
+        "velocity": 96
+      },
+      {
+        "id": "n13",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 74,
+        "start": 12,
+        "velocity": 96
+      },
+      {
+        "id": "n14",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 71,
+        "start": 13,
+        "velocity": 96
+      },
+      {
+        "id": "n15",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 74,
+        "start": 14,
+        "velocity": 96
+      },
+      {
+        "id": "n16",
+        "length": 0.9,
+        "muted": false,
+        "pitch": 79,
+        "start": 15,
+        "velocity": 96
+      }
+    ]
+  },
+  "parameters": {
+    "1009": [],
+    "1013": [
+      {
+        "defaultNormalized": 0.9090909361839294,
+        "id": "level",
+        "maxValue": 6,
+        "minValue": -60,
+        "name": "Level",
+        "normalized": 0.9090909361839294,
+        "text": "0.0 dB",
+        "unit": "dB",
+        "value": 0
+      }
+    ],
+    "1017": [
+      {
+        "defaultNormalized": 0.9090909361839294,
+        "id": "level",
+        "maxValue": 6,
+        "minValue": -60,
+        "name": "Level",
+        "normalized": 0.9090909361839294,
+        "text": "0.0 dB",
+        "unit": "dB",
+        "value": 0
+      }
+    ],
+    "1019": [
+      {
+        "defaultNormalized": 0.0030030030757188797,
+        "id": "lowShelfFreq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "Low-shelf freq",
+        "normalized": 0.0030030030757188797,
+        "text": "80 Hz",
+        "unit": "Hz",
+        "value": 80
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "lowShelfGain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "Low-shelf gain",
+        "normalized": 0.5,
+        "text": "+0.00 dB",
+        "unit": "dB",
+        "value": 0
+      },
+      {
+        "defaultNormalized": 0.15566839277744293,
+        "id": "lowShelfQ",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "Low-shelf Q",
+        "normalized": 0.15566839277744293,
+        "text": "0.707",
+        "unit": "",
+        "value": 0.70710677
+      },
+      {
+        "defaultNormalized": 0.14914914965629578,
+        "id": "mid1Freq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "Mid freq 1",
+        "normalized": 0.014014014042913914,
+        "text": "300 Hz",
+        "unit": "Hz",
+        "value": 300
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "mid1Gain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "Mid gain 1",
+        "normalized": 0.7250000238418579,
+        "text": "+9.00 dB",
+        "unit": "dB",
+        "value": 9
+      },
+      {
+        "defaultNormalized": 0.10256410390138626,
+        "id": "mid1Q",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "Mid Q 1",
+        "normalized": 0.23076921701431274,
+        "text": "1.000",
+        "unit": "",
+        "value": 1
+      },
+      {
+        "defaultNormalized": 0.24924924969673157,
+        "id": "mid2Freq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "Mid freq 2",
+        "normalized": 0.24924924969673157,
+        "text": "5000 Hz",
+        "unit": "Hz",
+        "value": 5000
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "mid2Gain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "Mid gain 2",
+        "normalized": 0.5,
+        "text": "+0.00 dB",
+        "unit": "dB",
+        "value": 0
+      },
+      {
+        "defaultNormalized": 0.10256410390138626,
+        "id": "mid2Q",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "Mid Q 2",
+        "normalized": 0.10256410390138626,
+        "text": "0.500",
+        "unit": "",
+        "value": 0.5
+      },
+      {
+        "defaultNormalized": 0.8498498201370239,
+        "id": "highShelfFreq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "High-shelf freq",
+        "normalized": 0.8498498201370239,
+        "text": "17000 Hz",
+        "unit": "Hz",
+        "value": 17000
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "highShelfGain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "High-shelf gain",
+        "normalized": 0.5,
+        "text": "+0.00 dB",
+        "unit": "dB",
+        "value": 0
+      },
+      {
+        "defaultNormalized": 0.15566839277744293,
+        "id": "highShelfQ",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "High-shelf Q",
+        "normalized": 0.15566839277744293,
+        "text": "0.707",
+        "unit": "",
+        "value": 0.70710677
+      }
+    ],
+    "1022": [
+      {
+        "defaultNormalized": 0.9090909361839294,
+        "id": "level",
+        "maxValue": 6,
+        "minValue": -60,
+        "name": "Level",
+        "normalized": 0.9090909361839294,
+        "text": "0.0 dB",
+        "unit": "dB",
+        "value": 0
+      }
+    ]
+  },
+  "analysis": {
+    "1007": {
+      "name": "Drums",
+      "integratedLufs": -29.45284619813298,
+      "truePeakDb": -13.246914627380209,
+      "bandsDb": {
+        "sub": -31.18347576544204,
+        "bass": -38.41788661950483,
+        "lowMid": -61.00505006619034,
+        "mid": -56.96087718634307,
+        "upperMid": -54.18396462603756,
+        "presence": -54.96878193595833,
+        "air": -46.39789640935881
+      }
+    },
+    "1011": {
+      "name": "Bass",
+      "integratedLufs": -33.397981624280014,
+      "truePeakDb": -22.76639327028269,
+      "bandsDb": {
+        "sub": -60.027181458561245,
+        "bass": -37.079183419912304,
+        "lowMid": -42.76264775361537,
+        "mid": -44.501384917769414,
+        "upperMid": -54.47083259744372,
+        "presence": -66.03439647521999,
+        "air": -74.96827450445909
+      }
+    },
+    "1015": {
+      "name": "Keys",
+      "integratedLufs": -25.531760353235896,
+      "truePeakDb": -11.45779180857508,
+      "bandsDb": {
+        "sub": -104.20395049215729,
+        "bass": -41.14421133787056,
+        "lowMid": -30.697549425689168,
+        "mid": -32.38514210196173,
+        "upperMid": -44.9999567303393,
+        "presence": -56.58545966994733,
+        "air": -65.33735045749594
+      }
+    },
+    "1020": {
+      "name": "Lead",
+      "integratedLufs": -35.53417168645566,
+      "truePeakDb": -27.453927143131512,
+      "bandsDb": {
+        "sub": -121.0361842413269,
+        "bass": -113.40313109844523,
+        "lowMid": -75.06507028381625,
+        "mid": -41.09926712866389,
+        "upperMid": -47.10969731805051,
+        "presence": -58.63101403563934,
+        "air": -67.65525724096962
+      }
+    }
+  },
+  "toolCalls": [
+    {
+      "tool": "get_project",
+      "args": {},
+      "ok": true
+    },
+    {
+      "tool": "analyze_audio",
+      "args": {
+        "spectrogram": false
+      },
+      "ok": true
+    },
+    {
+      "tool": "set_volume_mixer",
+      "args": {
+        "trackId": "1015",
+        "volumeDb": -16
+      },
+      "ok": true
+    }
+  ],
+  "baseline": {
+    "scenario": "m3-listen",
+    "range": {
+      "start": 0,
+      "end": 16
+    },
+    "tracks": {
+      "1007": {
+        "name": "Drums",
+        "integratedLufs": -29.45284619813298,
+        "truePeakDb": -13.246914627380209,
+        "bandsDb": {
+          "sub": -31.18347576544204,
+          "bass": -38.41788661950483,
+          "lowMid": -61.00505006619034,
+          "mid": -56.96087718634307,
+          "upperMid": -54.18396462603756,
+          "presence": -54.96878193595833,
+          "air": -46.39789640935881
+        }
+      },
+      "1011": {
+        "name": "Bass",
+        "integratedLufs": -33.397981624280014,
+        "truePeakDb": -22.76639327028269,
+        "bandsDb": {
+          "sub": -60.027181458561245,
+          "bass": -37.079183419912304,
+          "lowMid": -42.76264775361537,
+          "mid": -44.501384917769414,
+          "upperMid": -54.47083259744372,
+          "presence": -66.03439647521999,
+          "air": -74.96827450445909
+        }
+      },
+      "1015": {
+        "name": "Keys",
+        "integratedLufs": -19.531760272105124,
+        "truePeakDb": -5.457791468851802,
+        "bandsDb": {
+          "sub": -98.20393804010862,
+          "bass": -35.14421127481941,
+          "lowMid": -24.697549308888526,
+          "mid": -26.38514203045076,
+          "upperMid": -38.99995665968986,
+          "presence": -50.58545957774651,
+          "air": -59.337350227527175
+        }
+      },
+      "1020": {
+        "name": "Lead",
+        "integratedLufs": -35.53417168645566,
+        "truePeakDb": -27.453927143131512,
+        "bandsDb": {
+          "sub": -121.0361842413269,
+          "bass": -113.40313109844523,
+          "lowMid": -75.06507028381625,
+          "mid": -41.09926712866389,
+          "upperMid": -47.10969731805051,
+          "presence": -58.63101403563934,
+          "air": -67.65525724096962
+        }
+      }
+    }
+  }
+}

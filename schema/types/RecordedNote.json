@@ -1,0 +1,35 @@
+{
+  "title": "RecordedNote",
+  "description": "A note recorded so far in the MIDI take in progress (transport.recordingProgress). It gets its note id only when the take is finished (notes.list of the new clip).",
+  "type": "object",
+  "properties": {
+    "pitch": {
+      "description": "MIDI note number 0..127 (60 = middle C, C4).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "start": {
+      "description": "Start in beats relative to the take start (RecordingTake start; 0 = first beat of the clip the take becomes). A note held when the take started starts at 0.",
+      "type": "number",
+      "minimum": 0
+    },
+    "length": {
+      "description": "Length in beats; for a note still held (held true) up to the current playhead position, so it grows.",
+      "type": "number",
+      "minimum": 0
+    },
+    "velocity": {
+      "description": "MIDI note-on velocity 1..127.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 127
+    },
+    "held": {
+      "description": "True while the key is still down (no note-off yet). A note still held when the take ends ends where the take (the new clip) ends, at most one audio block after the position transport.stop reports.",
+      "type": "boolean"
+    }
+  },
+  "required": ["pitch", "start", "length", "velocity", "held"],
+  "additionalProperties": false
+}

@@ -1,0 +1,35 @@
+{
+  "name": "notes.update",
+  "description": "Change pitch, start, length, velocity and/or mute of existing notes of a MIDI clip by id and return the changed notes. Partial updates: only the fields given for a note change. Note times are in beats relative to the clip start. All changes are validated first; if any is invalid nothing changes: out-of-range or invalid values fail with invalid_params (data.path names the field, e.g. \"params.notes[1].pitch\"; pitch 0..127, velocity 1..127, start >= 0 and less than the clip length, length > 0), a note id listed twice fails with invalid_params (data.path = \"params.notes[i].id\"), an unknown note id with note_not_found (data.noteId) and an unknown clip with clip_not_found. Note ids stay the same. One undo step for all notes; an update that changes nothing adds no undo step. An audio clip id fails with invalid_params (data.path = \"params.clipId\").",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip.",
+        "type": "string"
+      },
+      "notes": {
+        "description": "One entry per note to change: its id plus the fields to change.",
+        "type": "array",
+        "items": { "$ref": "../types/NoteUpdate.json" }
+      }
+    },
+    "required": ["clipId", "notes"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "notes": {
+        "description": "The changed notes after the update, in input order.",
+        "type": "array",
+        "items": { "$ref": "../types/Note.json" }
+      }
+    },
+    "required": ["notes"],
+    "additionalProperties": false
+  }
+}

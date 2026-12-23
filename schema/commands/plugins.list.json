@@ -1,0 +1,24 @@
+{
+  "name": "plugins.list",
+  "description": "List the plugin catalogue: every built-in device and every VST3 plugin found by earlier plugins.scan calls (the known-plugin list is kept in the engine settings, so it survives restarts without a new scan). Built-in plugins come first, then VST3 plugins sorted by name. Read-only query: scans nothing and changes nothing; call plugins.scan to find newly installed plugins. Works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "plugins": {
+        "description": "The catalogue: built-in plugins first, then VST3 plugins by name.",
+        "type": "array",
+        "items": { "$ref": "../types/PluginInfo.json" }
+      }
+    },
+    "required": ["plugins"],
+    "additionalProperties": false
+  }
+}

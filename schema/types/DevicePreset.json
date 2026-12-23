@@ -1,0 +1,25 @@
+{
+  "title": "DevicePreset",
+  "description": "A preset a device can load with device.loadPreset (from device.listPresets).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Preset id for device.loadPreset: \"program:<index>\" for a factory program (index from 0), \"file:<absolute path>\" for a .vstpreset file.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name: the program name, or the file name without .vstpreset.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "DevicePresetKind.json",
+      "description": "Factory program or preset file."
+    },
+    "path": {
+      "description": "Absolute path of the .vstpreset file; only for kind \"file\".",
+      "type": "string"
+    }
+  },
+  "required": ["id", "name", "kind"],
+  "additionalProperties": false
+}

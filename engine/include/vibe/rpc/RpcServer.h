@@ -1,0 +1,150 @@
+#pragma once
+
+#include "vibe/commands/CommandDispatcher.h"
+
+#include <juce_events/juce_events.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace vibe::rpc
+{
+class WebSocketTransport;
+
+/** Default TCP port of the engine's RPC server. */
+inline constexpr int defaultRpcPort = 7653;
+
+struct RpcServerOptions
+{
+    /** TCP port; 0 picks a free ephemeral port (read it back with RpcServer::port()). */
+    int port = defaultRpcPort;
+
+    /** Larger incoming messages close the connection with 1009. */
+    std::size_t maxIncomingMessageBytes = 4 * 1024 * 1024;
+
+    /** Unsent outgoing data per client; a client that stops reading is closed with 1008 beyond this. */
+    std::size_t maxOutgoingQueueBytes = 8 * 1024 * 1024;
+
+    /** Requests of one client waiting for the message thread; one more closes the client with 1008. */
+    std::size_t maxPendingRequestsPerClient = 1024;
+
+    /** Bytes of those waiting requests; exceeding it also closes the client with 1008. */
+    std::size_t maxPendingRequestBytesPerClient = 32 * 1024 * 1024;
+
+    /** Interval of the mixer.meters notification while the transport plays (T-050); 50 ms = 20 Hz. */
+    int meterIntervalMilliseconds = 50;
+
+    /** T-101: an open live control gesture without a call for this long is closed (commands::Gestures.h). */
+    int gestureIdleTimeoutMilliseconds = static_cast<int> (commands::gestureIdleTimeout.count());
+};
+
+/**
+    Exposes the command layer as JSON-RPC 2.0 over WebSocket on 127.0.0.1 (docs/ARCHITECTURE.md §1, §3).
+
+    - Binds to 127.0.0.1 only; connections from non-loopback peers or disallowed browser origins are
+      closed (vibe/rpc/ConnectionPolicy.h).
+    - Protocol and error codes: vibe/rpc/JsonRpc.h. One JSON-RPC request per WebSocket text message.
+    - Limits (RpcServerOptions): incoming message size, requests waiting per client, and unsent outgoing
+      data per client. Responses and notifications are queued per client and written by a sender thread,
+      so a client that stops reading never blocks the message thread; it is closed when its queue is full.
+    - After every successful command whose schema has `mutates: true`, a `project.changed` notification
+      (schema/notifications/project.changed.json) is sent to all connected clients, after the response to
+      the client that sent the command.
+    - Access levels (T-024): a client picks `full` (default) or `read` with the query of its WebSocket URL
+      (`ws://127.0.0.1:7653/?access=read`); an invalid query closes it with 1008. On a read connection every
+      `mutates: true` command fails with `permission_denied` (-32012); it still receives project.changed.
+    - Level meters (T-050): while a project is open, its transport is playing and a client is connected, a
+      `mixer.meters` notification (schema/notifications/mixer.meters.json, the mixer.getMeters result) is sent to
+      all clients every meterIntervalMilliseconds; none while stopped. Not sent while a command is running (e.g.
+      inside an offline render's nested dispatch loop).
+    - Recording progress (T-073): while the open project records (transport.record, including its count-in) and a
+      client is connected, a `transport.recordingProgress` notification is sent every meterIntervalMilliseconds,
+      before mixer.meters, under the same conditions. A change the engine made on its own between commands
+      (CommandDispatcher::takeEngineChanges: a take Tracktion ended by itself, a recording that could not start) is
+      broadcast from the same timer as project.changed with cause transport.record and a reason (T-110).
+    - Live control gestures (T-101): commands run with the client id as CommandContext::caller(). When a client
+      disconnects, its open gestures are closed (in order after its queued requests), and gestures idle for
+      gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
+      followed by a project.changed broadcast (cause: the gesture's command).
+
+    Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
+    strictly one at a time in arrival order: a command that spins a nested dispatch loop
+    (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
+    Construct, start, stop and destroy on the message thread.
+*/
+class RpcServer final : private juce::AsyncUpdater, private juce::Timer
+{
+public:
+    RpcServer (commands::CommandDispatcher& dispatcher, RpcServerOptions options = {});
+    ~RpcServer() override;
+
+    RpcServer (const RpcServer&) = delete;
+    RpcServer& operator= (const RpcServer&) = delete;
+
+    /** Starts listening. Returns an error message (e.g. port in use) on failure. */
+    [[nodiscard]] std::optional<std::string> start();
+
+    /** Closes all connections and stops listening; queued requests are dropped. */
+    void stop();
+
+    /** The listening port (the actual one if options.port was 0); 0 when not listening. */
+    [[nodiscard]] int port() const noexcept;
+
+    /** Number of accepted, connected clients. Thread-safe. */
+    [[nodiscard]] std::size_t clientCount() const;
+
+    /** Queues a command from inside the process (T-044: a parameter change made in a plugin editor window, see
+        commands::parameterGestureCommand) behind the clients' requests. It runs like a client's JSON-RPC
+        notification with full access: no response, and project.changed is broadcast to all clients if it mutates.
+        Failures are only visible in the engine's log (none: the command's result is dropped). Message thread. */
+    void submitLocalCommand (std::string_view method, const nlohmann::json& params);
+
+    /** Number of project.changed notifications broadcast so far (= the latest `version`). */
+    [[nodiscard]] std::uint64_t projectVersion() const noexcept { return version; }
+
+private:
+    struct PendingRequest
+    {
+        std::uint64_t client;
+        commands::AccessLevel access;
+        std::string message;
+        /** T-101: not a request: the client disconnected (close its gestures). */
+        bool disconnected = false;
+    };
+
+    void handleAsyncUpdate() override;
+    /** Meter notification tick (T-050). */
+    void timerCallback() override;
+    /** Network thread: queues a request; false if the client exceeded its pending-request limits. */
+    bool enqueue (std::uint64_t client, commands::AccessLevel access, std::string message);
+    void processQueue();
+    /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
+    void broadcastClosedGestures (const std::vector<std::string>& causes);
+    /** Broadcasts one project.changed (with its reason) per change the engine made on its own (T-073, T-110). */
+    void broadcastEngineChanges (const std::vector<commands::EngineChange>& changes);
+
+    commands::CommandDispatcher& dispatcher;
+    RpcServerOptions options;
+    std::unique_ptr<WebSocketTransport> transport;
+
+    struct PendingTotals
+    {
+        std::size_t count = 0;
+        std::size_t bytes = 0;
+    };
+
+    std::mutex queueMutex;
+    std::deque<PendingRequest> queue;                     // guarded by queueMutex
+    std::map<std::uint64_t, PendingTotals> pendingTotals; // per client, guarded by queueMutex
+
+    bool processing = false;   // message thread only
+    std::uint64_t version = 0; // message thread only
+};
+} // namespace vibe::rpc

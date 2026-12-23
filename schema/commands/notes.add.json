@@ -1,0 +1,35 @@
+{
+  "name": "notes.add",
+  "description": "Add notes to a MIDI clip and return their new ids (in the same order as the input). Note times are in beats relative to the clip start. All notes are validated first; if any is invalid nothing is added (invalid_params, data.path names the note, e.g. \"params.notes[2].length\"). Overlapping or duplicate notes are allowed. Fails with clip_not_found for an unknown clipId. One undo step for all notes. Adding an empty list changes nothing. An audio clip id fails with invalid_params (data.path = \"params.clipId\").",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip to add the notes to.",
+        "type": "string"
+      },
+      "notes": {
+        "description": "Notes to add.",
+        "type": "array",
+        "items": { "$ref": "../types/NoteInput.json" }
+      }
+    },
+    "required": ["clipId", "notes"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "noteIds": {
+        "description": "Ids of the added notes, in input order. Use them with notes.remove; notes.list shows them too.",
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "required": ["noteIds"],
+    "additionalProperties": false
+  }
+}

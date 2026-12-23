@@ -1,0 +1,32 @@
+{
+  "name": "transport.setLoop",
+  "description": "Change the arrangement loop and return the transport state. Omitted fields keep their current value, so {enabled: true} just switches looping on. The resulting loop must be at least 0.25 beats long (invalid_params, data.path = \"params.length\", otherwise). While the loop is enabled, playback repeats start .. start + length (play starts at the loop start if the playhead is outside the loop). Changing nothing adds no undo step. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "description": "Turn looping on (true) or off (false). Default: unchanged.",
+        "type": "boolean"
+      },
+      "start": {
+        "description": "Loop start in beats (quarter notes) from the song start. Default: unchanged.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 8]
+      },
+      "length": {
+        "description": "Loop length in beats (quarter notes), at least 0.25. Default: unchanged.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [8, 16]
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "device.listParameters",
+  "description": "List a device's parameters with their current values: id, name, normalized value (0..1), display text, unit and, when the device shows the value as a number, the plain value and its range (minValue..maxValue). Built-in devices and VST3 plugins alike; a VST3 plugin whose file is missing has none. Read-only query. Fails with device_not_found for an unknown deviceId.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The device.",
+        "type": "string"
+      },
+      "parameters": {
+        "description": "The device's parameters in the device's own order.",
+        "type": "array",
+        "items": { "$ref": "../types/DeviceParameter.json" }
+      }
+    },
+    "required": ["deviceId", "parameters"],
+    "additionalProperties": false
+  }
+}

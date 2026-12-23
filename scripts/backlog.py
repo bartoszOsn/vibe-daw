@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Backlog tool for docs/BACKLOG.md.
+"""Backlog tool for docs/backlog/T-NNN.md (one file per task; format rules in docs/BACKLOG.md).
 
 Usage:
   backlog.py status                 counts per status + in-progress/blocked tasks
   backlog.py ready                  todo tasks whose dependencies are all done
   backlog.py show T-001             print one task
+  backlog.py claim T-001 team-a     take a ready task for a team (in_progress + Owner); refuses a taken one
   backlog.py set T-001 <status>     change status (done requires a PASS report)
   backlog.py attempt T-001          record a failed attempt; 3rd failure -> blocked
   backlog.py check-done T-001       exit 0 if the task's report allows `done`
@@ -21,14 +22,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(os.environ.get("VIBE_REPO_ROOT", Path(__file__).resolve().parent.parent))
-BACKLOG = ROOT / "docs" / "BACKLOG.md"
+BACKLOG = ROOT / "docs" / "backlog"
 REPORTS = ROOT / "docs" / "reports"
 
 STATUSES = ("todo", "in_progress", "done", "blocked", "needs_decision")
 MAX_ATTEMPTS = 3
 FIELDS = ("Status", "Depends", "Attempts", "Milestone", "Description", "Acceptance")
 
-HEADING_RE = re.compile(r"^### (T-\d{3}): (.+)$")
+TEAMS = ("team-a", "team-b")
+
+HEADING_RE = re.compile(r"^# (T-\d{3}): (.+)$")
 FIELD_RE = re.compile(r"^- (\w+):\s*(.*)$")
 AC_RE = re.compile(r"^  - \[( |x)\] (AC\d+): (.+)$")
 ATTEMPTS_RE = re.compile(r"^(\d+)/(\d+)$")
@@ -38,8 +41,8 @@ ATTEMPTS_RE = re.compile(r"^(\d+)/(\d+)$")
 class Task:
     id: str
     title: str
-    start: int  # line index of heading
-    end: int  # line index after last line
+    path: Path
+    lines: list[str]
     fields: dict[str, tuple[int, str]] = field(default_factory=dict)  # name -> (line idx, value)
     acs: list[tuple[int, str, bool, str]] = field(default_factory=list)  # (line idx, id, checked, text)
 
@@ -60,36 +63,27 @@ class Task:
         return int(m.group(1)) if m else 0
 
 
-def load() -> tuple[list[str], list[Task]]:
-    lines = BACKLOG.read_text(encoding="utf-8").splitlines()
+def load() -> list[Task]:
+    """All tasks in ID order. A file that does not start with `# T-NNN: <title>` is reported by `validate`."""
     tasks: list[Task] = []
-    current: Task | None = None
-    for i, line in enumerate(lines):
-        m = HEADING_RE.match(line)
-        if m:
-            if current:
-                current.end = i
-            current = Task(m.group(1), m.group(2).strip(), i, len(lines))
-            tasks.append(current)
-            continue
-        if current is None:
-            continue
-        if line.startswith("## ") or line.startswith("### "):
-            current.end = i
-            current = None
-            continue
-        fm = FIELD_RE.match(line)
-        if fm and fm.group(1) in FIELDS:
-            current.fields[fm.group(1)] = (i, fm.group(2))
-            continue
-        am = AC_RE.match(line)
-        if am:
-            current.acs.append((i, am.group(2), am.group(1) == "x", am.group(3)))
-    return lines, tasks
+    for path in sorted(BACKLOG.glob("*.md")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        m = HEADING_RE.match(lines[0]) if lines else None
+        task = Task(m.group(1) if m else path.stem, m.group(2).strip() if m else "", path, lines)
+        for i, line in enumerate(lines):
+            fm = FIELD_RE.match(line)
+            if fm and (fm.group(1) in FIELDS or fm.group(1) == "Owner"):
+                task.fields[fm.group(1)] = (i, fm.group(2))
+                continue
+            am = AC_RE.match(line)
+            if am:
+                task.acs.append((i, am.group(2), am.group(1) == "x", am.group(3)))
+        tasks.append(task)
+    return tasks
 
 
-def save(lines: list[str]) -> None:
-    BACKLOG.write_text("\n".join(lines) + "\n", encoding="utf-8")
+def save(task: Task) -> None:
+    task.path.write_text("\n".join(task.lines) + "\n", encoding="utf-8")
 
 
 def by_id(tasks: list[Task]) -> dict[str, Task]:
@@ -137,12 +131,15 @@ def find_cycles(tasks: list[Task]) -> list[str]:
 
 def validate(tasks: list[Task]) -> list[str]:
     errors: list[str] = []
-    seen: set[str] = set()
     index = by_id(tasks)
+    if not tasks:
+        errors.append(f"no task files in {BACKLOG}")
     for t in tasks:
-        if t.id in seen:
-            errors.append(f"{t.id}: duplicate id")
-        seen.add(t.id)
+        if not t.title or t.id != t.path.stem:
+            errors.append(f"{t.path.name}: first line must be '# {t.path.stem}: <title>'")
+        owner = t.fields.get("Owner")
+        if owner and owner[1] not in TEAMS:
+            errors.append(f"{t.id}: invalid owner '{owner[1]}'")
         for f in FIELDS:
             if f not in t.fields:
                 errors.append(f"{t.id}: missing field '{f}'")
@@ -184,7 +181,8 @@ def cmd_status(tasks: list[Task]) -> int:
     for s in ("in_progress", "blocked", "needs_decision"):
         for t in tasks:
             if t.status == s:
-                print(f"{s}: {t.id} {t.title} (attempts {t.attempts}/{MAX_ATTEMPTS})")
+                owner = f", {t.fields['Owner'][1]}" if "Owner" in t.fields else ""
+                print(f"{s}: {t.id} {t.title} (attempts {t.attempts}/{MAX_ATTEMPTS}{owner})")
     return 0
 
 
@@ -197,21 +195,40 @@ def cmd_ready(tasks: list[Task]) -> int:
     return 0
 
 
-def cmd_show(lines: list[str], tasks: list[Task], tid: str) -> int:
+def cmd_show(tasks: list[Task], tid: str) -> int:
     t = by_id(tasks).get(tid)
     if not t:
         print(f"unknown task {tid}", file=sys.stderr)
         return 1
-    print("\n".join(lines[t.start : t.end]).rstrip())
+    print("\n".join(t.lines).rstrip())
     return 0
 
 
-def set_field(lines: list[str], t: Task, name: str, value: str) -> None:
+def set_field(t: Task, name: str, value: str) -> None:
     idx, _ = t.fields[name]
-    lines[idx] = f"- {name}: {value}"
+    t.lines[idx] = f"- {name}: {value}"
+    t.fields[name] = (idx, value)
 
 
-def cmd_set(lines: list[str], tasks: list[Task], tid: str, status: str) -> int:
+def cmd_claim(tasks: list[Task], tid: str, team: str) -> int:
+    t = by_id(tasks).get(tid)
+    if team not in TEAMS:
+        print(f"unknown team {team}; use one of {', '.join(TEAMS)}", file=sys.stderr)
+        return 1
+    if t is None or t not in ready(tasks):
+        print(f"REFUSED: {tid} is not ready (status {t.status if t else 'unknown'})", file=sys.stderr)
+        return 1
+    set_field(t, "Status", "in_progress")
+    if "Owner" in t.fields:
+        set_field(t, "Owner", team)
+    else:
+        t.lines.insert(t.fields["Status"][0] + 1, f"- Owner: {team}")
+    save(t)
+    print(f"{tid} -> in_progress ({team}). The claim counts only once it is pushed (scripts/worktree.sh claim does both).")
+    return 0
+
+
+def cmd_set(tasks: list[Task], tid: str, status: str) -> int:
     t = by_id(tasks).get(tid)
     if not t:
         print(f"unknown task {tid}", file=sys.stderr)
@@ -227,26 +244,26 @@ def cmd_set(lines: list[str], tasks: list[Task], tid: str, status: str) -> int:
             print("REFUSED: task cannot be marked done:\n  " + "\n  ".join(problems), file=sys.stderr)
             return 1
         for idx, ac_id, _, text in t.acs:
-            lines[idx] = f"  - [x] {ac_id}: {text}"
-    set_field(lines, t, "Status", status)
-    save(lines)
+            t.lines[idx] = f"  - [x] {ac_id}: {text}"
+    set_field(t, "Status", status)
+    save(t)
     print(f"{tid} -> {status}")
     return 0
 
 
-def cmd_attempt(lines: list[str], tasks: list[Task], tid: str) -> int:
+def cmd_attempt(tasks: list[Task], tid: str) -> int:
     t = by_id(tasks).get(tid)
     if not t:
         print(f"unknown task {tid}", file=sys.stderr)
         return 1
     n = t.attempts + 1
-    set_field(lines, t, "Attempts", f"{n}/{MAX_ATTEMPTS}")
+    set_field(t, "Attempts", f"{n}/{MAX_ATTEMPTS}")
     if n >= MAX_ATTEMPTS:
-        set_field(lines, t, "Status", "blocked")
-        save(lines)
+        set_field(t, "Status", "blocked")
+        save(t)
         print(f"{tid}: attempt {n}/{MAX_ATTEMPTS} failed -> blocked. Document the reason in docs/PROGRESS.md.")
     else:
-        save(lines)
+        save(t)
         print(f"{tid}: attempt {n}/{MAX_ATTEMPTS} failed; retry allowed.")
     return 0
 
@@ -255,18 +272,20 @@ def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 1
-    lines, tasks = load()
+    tasks = load()
     cmd, args = argv[0], argv[1:]
     if cmd == "status":
         return cmd_status(tasks)
     if cmd == "ready":
         return cmd_ready(tasks)
     if cmd == "show" and len(args) == 1:
-        return cmd_show(lines, tasks, args[0])
+        return cmd_show(tasks, args[0])
+    if cmd == "claim" and len(args) == 2:
+        return cmd_claim(tasks, args[0], args[1])
     if cmd == "set" and len(args) == 2:
-        return cmd_set(lines, tasks, args[0], args[1])
+        return cmd_set(tasks, args[0], args[1])
     if cmd == "attempt" and len(args) == 1:
-        return cmd_attempt(lines, tasks, args[0])
+        return cmd_attempt(tasks, args[0])
     if cmd == "check-done" and len(args) == 1:
         t = by_id(tasks).get(args[0])
         problems = report_problems(t) if t else [f"unknown task {args[0]}"]

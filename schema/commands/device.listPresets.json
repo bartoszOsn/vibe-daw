@@ -1,0 +1,34 @@
+{
+  "name": "device.listPresets",
+  "description": "List the presets a device can load with device.loadPreset: the plugin's factory programs (in the plugin's order) followed by the .vstpreset files made for this plugin in the standard VST3 preset folders (<folder>/<vendor>/<plugin name>/, subfolders included, symlinks followed except around a loop, a file reached under several paths listed once; Windows: Documents\\VST3 Presets, %APPDATA%\\VST3 Presets, %PROGRAMDATA%\\VST3 Presets; macOS: ~/Library/Audio/Presets, /Library/Audio/Presets, /Network/Library/Audio/Presets; Linux: ~/.vst3/presets, /usr/share/vst3/presets, /usr/local/share/vst3/presets), sorted by path. Files made for another plugin are left out. Built-in devices and VST3 plugins whose file is missing have none. Read-only query. Fails with device_not_found for an unknown deviceId.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The device.",
+        "type": "string"
+      },
+      "presets": {
+        "description": "Factory programs first, then preset files.",
+        "type": "array",
+        "items": { "$ref": "../types/DevicePreset.json" }
+      }
+    },
+    "required": ["deviceId", "presets"],
+    "additionalProperties": false
+  }
+}

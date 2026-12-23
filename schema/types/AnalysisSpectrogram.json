@@ -1,0 +1,24 @@
+{
+  "title": "AnalysisSpectrogram",
+  "description": "A spectrogram PNG of an analysed render, written into an engine-owned temporary folder.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "Absolute path of the PNG file. The engine keeps only its 16 most recent spectrograms and deletes the folder when it exits, so copy the file if you need it later.",
+      "type": "string"
+    },
+    "width": { "description": "Image width in pixels.", "type": "integer" },
+    "height": { "description": "Image height in pixels.", "type": "integer" },
+    "byteSize": {
+      "description": "Size of the PNG file in bytes.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "base64": {
+      "description": "The PNG bytes, base64-encoded (only when requested with spectrogram.base64 = true).",
+      "type": "string"
+    }
+  },
+  "required": ["path", "width", "height", "byteSize"],
+  "additionalProperties": false
+}

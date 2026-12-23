@@ -1,9 +1,28 @@
 name: CI
 
+# What runs when (docs/decisions/process-2026-12-23.md; the repository is public, so Actions minutes are free):
+# - push to develop or task/T-NNN, pull request: Linux + Windows. A task is merged only after its branch is green.
+# - pull request to main, nightly schedule on develop, manual dispatch: also macOS.
+# - nightly schedule, or a manual dispatch with `repeat`: also the 10x repeats of the timing-sensitive tests.
+# - only documentation changed (scripts/ci/docs_only.py): no build, only the process checks.
 on:
   push:
-    branches: [develop, main]
+    branches: [develop, "task/**"]
   pull_request:
+  schedule:
+    - cron: "23 1 * * *" # every night 01:23 UTC, on the default branch (develop)
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: Also repeat the timing-sensitive tests 10 times
+        type: boolean
+        default: false
+
+# A new push cancels the older run of the same task branch or pull request. Runs on develop never cancel each other:
+# a documentation push would otherwise cancel the run of the code pushed just before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/develop' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -13,15 +32,98 @@ jobs:
     name: Backlog and agent hooks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Validate backlog
         run: python3 scripts/backlog.py validate
       - name: Hook self-test
         run: scripts/hooks/selftest.sh
+      - name: CI script self-test
+        run: python3 -m unittest discover -s scripts/ci -p "test_*.py"
       - name: Validate Claude Code settings JSON
         run: python3 -m json.tool .claude/settings.json > /dev/null
 
-  # Build and test jobs for Linux, Windows and macOS are added by backlog task T-003.
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # develop: everything since the previous push. Task branches and pull requests: everything since the base branch,
+      # so a documentation commit on top of code still builds.
+      - name: Compare with the base
+        id: detect
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.ref == 'refs/heads/develop' && github.event.before || 'origin/develop') }}
+        run: |
+          if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
+            python3 scripts/ci/docs_only.py "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "code=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # Schema codegen, TypeScript type check, lint and the UI unit tests need no engine build. T-025 AC3: the unit tests
+  # include the UI-to-MCP parity check: every engine command the UI calls must be in schema/ with mcp: true, and engine
+  # traffic must go through the typed client.
+  typescript:
+    name: TypeScript checks and UI unit tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Type check, lint and format check
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r typecheck
+          pnpm --filter ui lint
+          pnpm --filter ui format:check
+      - name: UI unit tests and UI-to-MCP parity check (T-025)
+        run: pnpm --filter ui test
+
+  build-test:
+    name: ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'main')) && '["linux", "windows", "macos"]' || '["linux", "windows"]') }}
+    uses: ./.github/workflows/build-test.yml
+    with:
+      os: ${{ matrix.os }}
+      repeat: ${{ github.event_name == 'schedule' || inputs.repeat == true }}
+
+  # One result to look at (and to require): green only if every job above passed or was skipped because only
+  # documentation changed.
+  result:
+    name: CI result
+    needs: [process, changes, typescript, build-test]
+    if: ${{ !cancelled() }} # a run replaced by a newer push reports nothing
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the results of all jobs
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "code=$CODE results: $RESULTS"
+          case "$CODE" in
+            true) expected="success success success success" ;;
+            false) expected="success success skipped skipped" ;;
+            *) echo "::error::change detection gave no answer"; exit 1 ;;
+          esac
+          [ "$RESULTS" = "$expected" ]

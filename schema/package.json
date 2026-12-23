@@ -1,0 +1,18 @@
+{
+  "name": "@vibe-daw/schema",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Command types generated from schema/ (JSON Schema): params/result types, method map and registry.",
+  "type": "module",
+  "exports": {
+    ".": "./ts/index.ts"
+  },
+  "scripts": {
+    "codegen": "node codegen/run.mjs",
+    "typecheck": "node codegen/run.mjs && tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

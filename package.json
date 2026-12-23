@@ -1,0 +1,14 @@
+{
+  "name": "vibe-daw",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "codegen": "pnpm --filter @vibe-daw/schema codegen",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter ui test"
+  }
+}

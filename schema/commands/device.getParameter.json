@@ -1,0 +1,33 @@
+{
+  "name": "device.getParameter",
+  "description": "Get one parameter of a device with its current value (as in device.listParameters). Read-only query. Fails with device_not_found for an unknown deviceId and invalid_params for an unknown parameterId.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      },
+      "parameterId": {
+        "description": "Id of the parameter (from device.listParameters).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId", "parameterId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "parameter": {
+        "$ref": "../types/DeviceParameter.json",
+        "description": "The parameter."
+      }
+    },
+    "required": ["parameter"],
+    "additionalProperties": false
+  }
+}

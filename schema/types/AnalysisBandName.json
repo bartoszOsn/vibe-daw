@@ -1,0 +1,5 @@
+{
+  "title": "AnalysisBandName",
+  "description": "Spectral analysis band: sub 20-60 Hz, bass 60-250 Hz, lowMid 250-500 Hz, mid 500-2000 Hz, upperMid 2-4 kHz, presence 4-6 kHz, air 6-20 kHz.",
+  "enum": ["sub", "bass", "lowMid", "mid", "upperMid", "presence", "air"]
+}

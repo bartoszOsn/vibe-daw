@@ -1,0 +1,21 @@
+{
+  "title": "Send",
+  "description": "A send from a track to a return track: a copy of the track's signal at levelDb goes to the return track. A track has at most one send per return track.",
+  "type": "object",
+  "properties": {
+    "returnTrackId": {
+      "description": "Id of the return track (kind \"return\") the send feeds. Identifies the send together with the sending track's id.",
+      "type": "string"
+    },
+    "levelDb": {
+      "description": "Send level in dB, -100 to +6. -100 means -inf (nothing is sent); 0 dB sends the signal unchanged. Reported rounded to 0.0001 dB. Change it with send.setLevel.",
+      "type": "number"
+    },
+    "preFader": {
+      "description": "true: the send taps the signal after the track's devices but before its volume and pan, so it keeps feeding the return when the track's fader is down. false (post-fader): it taps the signal after volume and pan. Either way a muted track (or a track silenced by another track's solo) sends nothing.",
+      "type": "boolean"
+    }
+  },
+  "required": ["returnTrackId", "levelDb", "preFader"],
+  "additionalProperties": false
+}

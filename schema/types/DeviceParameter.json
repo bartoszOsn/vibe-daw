@@ -1,0 +1,53 @@
+{
+  "title": "DeviceParameter",
+  "description": "An automatable parameter of a device (built-in device or VST3 plugin). Read it with device.listParameters or device.getParameter, change it with device.setParameter. Naming is the same everywhere: `normalized` is always the 0..1 position, `value` (and minValue / maxValue) is always the plain value in the parameter's unit; device.setParameter takes the same two names.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Parameter id, unique within the device and stable across project.save / project.open. Built-in devices use readable ids (e.g. \"level\"); VST3 plugins use the plugin's numeric VST3 parameter id as text (e.g. \"1043283447\"). Pass it to device.getParameter and device.setParameter.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name, e.g. \"Level\" or \"Gain\".",
+      "type": "string"
+    },
+    "normalized": {
+      "description": "Current value normalized to 0..1 (0 = the lowest setting, 1 = the highest). Set it with device.setParameter `normalized`.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "text": {
+      "description": "Current value as the device displays it, e.g. \"-6.0 dB\" or \"On\".",
+      "type": "string"
+    },
+    "unit": {
+      "description": "Unit label, e.g. \"dB\", \"Hz\" or \"%\"; empty if the parameter has none.",
+      "type": "string"
+    },
+    "value": {
+      "description": "Current plain value in the parameter's unit (e.g. -6 for -6 dB). Set it with device.setParameter `value`. Absent if the plain value is not reliably known: a VST3 plugin's display text is not a number, or its unit is not the same over the whole range (e.g. \"50 Hz\" .. \"15.0 kHz\"), or an end of the range is not a finite number (e.g. a lowest setting shown as \"-inf dB\"). Then set the parameter with `normalized`.",
+      "type": "number"
+    },
+    "minValue": {
+      "description": "Plain value at normalized 0, in the parameter's unit. Present together with value.",
+      "type": "number"
+    },
+    "maxValue": {
+      "description": "Plain value at normalized 1, in the parameter's unit. Present together with value.",
+      "type": "number"
+    },
+    "defaultNormalized": {
+      "description": "Default value normalized to 0..1, if the device reports one.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "steps": {
+      "description": "Number of distinct values for a discrete parameter (e.g. 2 for an on/off switch); absent for a continuous parameter.",
+      "type": "integer"
+    }
+  },
+  "required": ["id", "name", "normalized", "text", "unit"],
+  "additionalProperties": false
+}

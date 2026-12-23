@@ -1,0 +1,34 @@
+{
+  "name": "sampler.getSounds",
+  "description": "List the samples of a built-in Sampler device (pluginId \"sampler\"): stored audio file, name, root note, key range and gain of each, in order. Read-only query. Fails with device_not_found for an unknown deviceId and invalid_params (data.path = \"params.deviceId\") if the device is not a sampler.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the Sampler device (from project.get devices).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The Sampler device.",
+        "type": "string"
+      },
+      "sounds": {
+        "description": "The sampler's samples in order (empty for a new sampler).",
+        "type": "array",
+        "items": { "$ref": "../types/SamplerSound.json" }
+      }
+    },
+    "required": ["deviceId", "sounds"],
+    "additionalProperties": false
+  }
+}

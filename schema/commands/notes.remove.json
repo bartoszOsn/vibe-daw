@@ -1,0 +1,35 @@
+{
+  "name": "notes.remove",
+  "description": "Remove notes from a MIDI clip by id. If any id is unknown nothing is removed and the command fails with note_not_found (data.noteId = the first unknown id); an unknown clip fails with clip_not_found. Repeated ids count once. One undo step for all notes. Removing an empty list changes nothing. An audio clip id fails with invalid_params (data.path = \"params.clipId\").",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip.",
+        "type": "string"
+      },
+      "noteIds": {
+        "description": "Ids of the notes to remove (from notes.list or notes.add).",
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "required": ["clipId", "noteIds"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "removedNoteIds": {
+        "description": "Ids of the removed notes, without repeats, in input order.",
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "required": ["removedNoteIds"],
+    "additionalProperties": false
+  }
+}

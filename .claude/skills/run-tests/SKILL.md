@@ -5,8 +5,9 @@ description: Commands to build Vibe DAW and run each test level (C++ unit, golde
 
 # Build and test
 
-Run from the task worktree root. Commands below become valid as milestone M0 tasks land; if a level does
-not exist yet, say so in your report instead of skipping silently.
+Run from the task worktree root, after `export CPM_SOURCE_CACHE=$HOME/.cache/CPM` (shared dependency downloads).
+Compiled objects are shared between worktrees through ccache, so a clean build in a new worktree compiles only what
+differs.
 
 | Level | Command |
 |---|---|
@@ -20,7 +21,12 @@ not exist yet, say so in your report instead of skipping silently.
 | Backlog + hooks | `python3 scripts/backlog.py validate && scripts/hooks/selftest.sh` |
 
 ## Rules
-- Full suite before a task is verified; targeted tests while iterating.
+- Full suite before a task is verified; targeted tests while iterating. CI runs the full suite on Linux and Windows for
+  every pushed task branch.
+- Another developer or tester may be using the same 4 cores. If a timing test fails, check the load (`uptime`) and re-run it
+  alone before you draw conclusions; report both results.
+- Repeating a flaky or timing-sensitive test: `ctest ... --repeat until-fail:10`. On Windows and macOS: manual CI dispatch
+  with `repeat`.
 - After a failure, re-run only the failing tests while fixing, then the full suite once at the end.
 - Golden files change only with `VIBE_UPDATE_GOLDENS=1` and an explanation in the report.
 - Never mark flaky tests as skipped. Report flakiness with the failing seed/output.

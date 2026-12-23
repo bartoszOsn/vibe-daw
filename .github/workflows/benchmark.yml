@@ -1,0 +1,89 @@
+name: Playback benchmark
+
+# T-051 (PRD §8 "16 tracks, a few plugins, no dropouts"): a linux-release build of the playback benchmark
+# (tests/benchmark/PlaybackBenchmark.cpp: 16 MIDI tracks with the built-in synth + EQ + compressor, 2 returns with
+# reverb and delay). AC1: offline render of 30 s >= 4x real time. AC2: 30 s of real-time playback on the null device
+# with 0 audio-callback overruns. Thresholds per ADR-021 (provisional, PM Q1).
+# To save Actions minutes (ADR-014, ADR-021) this runs only weekly and on manual dispatch, never on push or pull
+# request, so it never blocks a merge (it is not a required check).
+on:
+  schedule:
+    - cron: "41 4 * * 2" # Tuesdays 04:41 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Playback benchmark (linux-release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PRESET: linux-release
+      CCACHE_NOHASHDIR: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          scripts/setup.sh
+
+      # A Release compiler cache of its own (ci.yml fills only the debug caches); saved by this workflow so the
+      # next weekly run is faster.
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-release-benchmark
+          max-size: 1G
+
+      - name: Locate CPM source cache
+        run: echo "CPM_SOURCE_CACHE=$RUNNER_TEMP/cpm" >> "$GITHUB_ENV"
+      - name: Restore CPM sources
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+
+      - name: Configure (linux-release, benchmark on)
+        run: |
+          for attempt in 1 2 3; do
+            if cmake --preset "$PRESET" -DVIBE_BUILD_BENCHMARKS=ON; then exit 0; fi
+            echo "::warning::Configure attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 30; fi
+          done
+          exit 1
+
+      # Only the benchmark binary (and the engine library it links), not the whole test suite.
+      - name: Build vibe-benchmarks
+        run: cmake --build --preset "$PRESET" --target vibe-benchmarks
+
+      # T-051 AC1 + AC2. Only the tests labelled "benchmark"; they run one at a time (RUN_SERIAL).
+      - name: Run the benchmark (T-051 AC1 AC2)
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          ctest --preset "$PRESET" -L benchmark --output-on-failure --verbose | tee "$RUNNER_TEMP/benchmark.log"
+
+      - name: Benchmark summary
+        if: always()
+        run: |
+          {
+            echo "### Playback benchmark (linux-release, $(nproc) CPUs)"
+            echo '```text'
+            grep -h 'T-051 BENCHMARK' "$RUNNER_TEMP/benchmark.log" || echo "(no benchmark output)"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: ccache statistics
+        if: always()
+        run: if command -v ccache >/dev/null 2>&1; then ccache --show-stats; else echo "ccache not installed"; fi

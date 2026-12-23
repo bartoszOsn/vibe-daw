@@ -1,0 +1,239 @@
+{
+  "project": {
+    "name": "Untitled",
+    "tempoBpm": 100,
+    "timeSignature": {
+      "numerator": 4,
+      "denominator": 4
+    },
+    "loop": {
+      "enabled": true,
+      "start": 0,
+      "length": 16
+    },
+    "tracks": [
+      {
+        "id": "t1",
+        "name": "Chords",
+        "kind": "midi",
+        "clips": [
+          {
+            "id": "c1",
+            "trackId": "t1",
+            "kind": "midi",
+            "name": "Chords",
+            "start": 0,
+            "length": 16,
+            "noteCount": 12,
+            "notesHash": "0000000000000001",
+            "color": "#3FA9F5",
+            "muted": false
+          }
+        ],
+        "devices": [
+          {
+            "id": "d1",
+            "kind": "builtin",
+            "name": "Synth",
+            "pluginId": "synth",
+            "bypassed": false
+          }
+        ]
+      },
+      {
+        "id": "t2",
+        "name": "Bass",
+        "kind": "midi",
+        "clips": [
+          {
+            "id": "c2",
+            "trackId": "t2",
+            "kind": "midi",
+            "name": "Bass",
+            "start": 0,
+            "length": 16,
+            "noteCount": 8,
+            "notesHash": "0000000000000002",
+            "color": "#FF8800",
+            "muted": false
+          }
+        ],
+        "devices": [
+          {
+            "id": "d2",
+            "kind": "builtin",
+            "name": "Synth",
+            "pluginId": "synth",
+            "bypassed": false
+          }
+        ]
+      }
+    ]
+  },
+  "notes": {
+    "c1": [
+      {
+        "id": "n1",
+        "pitch": 60,
+        "start": 0,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n2",
+        "pitch": 64,
+        "start": 0,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n3",
+        "pitch": 67,
+        "start": 0,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n4",
+        "pitch": 57,
+        "start": 4,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n5",
+        "pitch": 60,
+        "start": 4,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n6",
+        "pitch": 64,
+        "start": 4,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n7",
+        "pitch": 53,
+        "start": 8,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n8",
+        "pitch": 57,
+        "start": 8,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n9",
+        "pitch": 60,
+        "start": 8,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n10",
+        "pitch": 55,
+        "start": 12,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n11",
+        "pitch": 59,
+        "start": 12,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      },
+      {
+        "id": "n12",
+        "pitch": 62,
+        "start": 12,
+        "length": 4,
+        "velocity": 80,
+        "muted": false
+      }
+    ],
+    "c2": [
+      {
+        "id": "n1",
+        "pitch": 36,
+        "start": 0,
+        "length": 2,
+        "velocity": 110,
+        "muted": false
+      },
+      {
+        "id": "n2",
+        "pitch": 43,
+        "start": 2,
+        "length": 2,
+        "velocity": 100,
+        "muted": false
+      },
+      {
+        "id": "n3",
+        "pitch": 33,
+        "start": 4,
+        "length": 2,
+        "velocity": 110,
+        "muted": false
+      },
+      {
+        "id": "n4",
+        "pitch": 40,
+        "start": 6,
+        "length": 2,
+        "velocity": 100,
+        "muted": false
+      },
+      {
+        "id": "n5",
+        "pitch": 29,
+        "start": 8,
+        "length": 2,
+        "velocity": 110,
+        "muted": false
+      },
+      {
+        "id": "n6",
+        "pitch": 36,
+        "start": 10,
+        "length": 2,
+        "velocity": 100,
+        "muted": false
+      },
+      {
+        "id": "n7",
+        "pitch": 31,
+        "start": 12,
+        "length": 2,
+        "velocity": 110,
+        "muted": false
+      },
+      {
+        "id": "n8",
+        "pitch": 38,
+        "start": 14,
+        "length": 2,
+        "velocity": 100,
+        "muted": false
+      }
+    ]
+  }
+}

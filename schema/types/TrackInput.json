@@ -1,0 +1,22 @@
+{
+  "title": "TrackInput",
+  "description": "The input a track records from and monitors (track.setInput). An audio track has audioChannels, a MIDI track has midiInput.",
+  "type": "object",
+  "properties": {
+    "audioChannels": {
+      "description": "Audio tracks: the input channels, by name as in audio.getDevices current.inputChannels: one channel (mono) or two neighbouring channels of a stereo pair, first and second, third and fourth, ... (stereo, e.g. [\"Test In 1\", \"Test In 2\"]).",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "midiInput": {
+      "description": "MIDI tracks: the MIDI input id from midi.listInputs, or \"all_midi_in\" for all hardware MIDI inputs together.",
+      "type": "string"
+    },
+    "available": {
+      "description": "True if the input exists now and can be heard and recorded: the open audio device has these channels, or the MIDI input is present and enabled (midi.listInputs). False after a device change removed it; the choice is kept and works again when the input comes back. Also false for one channel of a stereo pair while another track of the project uses that pair as its stereo input (Tracktion offers a pair either as one stereo input or as two mono inputs); it becomes available when no track uses the pair as stereo any more.",
+      "type": "boolean"
+    }
+  },
+  "required": ["available"],
+  "additionalProperties": false
+}

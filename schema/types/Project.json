@@ -1,0 +1,52 @@
+{
+  "title": "Project",
+  "description": "Snapshot of the open project as returned by project.get.",
+  "type": "object",
+  "properties": {
+    "tempoBpm": {
+      "description": "Tempo in beats (quarter notes) per minute.",
+      "type": "number",
+      "minimum": 20,
+      "maximum": 999
+    },
+    "timeSignature": { "$ref": "TimeSignature.json" },
+    "loop": {
+      "$ref": "Loop.json",
+      "description": "Arrangement loop: range in beats and whether looping is on (set with transport.setLoop)."
+    },
+    "tracks": {
+      "description": "Tracks in arrangement order (top to bottom).",
+      "type": "array",
+      "items": { "$ref": "Track.json" }
+    },
+    "master": {
+      "$ref": "Master.json",
+      "description": "The master channel (volume, pan and effects applied to the sum of all tracks); trackId \"master\"."
+    },
+    "name": {
+      "description": "Project name: the project folder name without .vibe. Absent until the project is saved or opened from a folder.",
+      "type": "string"
+    },
+    "path": {
+      "description": "Absolute path of the project folder (<name>.vibe). Absent until the project is saved or opened from a folder.",
+      "type": "string"
+    },
+    "dirty": {
+      "description": "True if the project has unsaved changes: false right after project.new, project.open and project.save (after version.switch only if the project file holds the version's state); true after any command that changes the project (every undoable command, including edit.batch). Undoing or redoing back to the saved state makes it false again. Transport playback and position do not count as changes.",
+      "type": "boolean"
+    },
+    "ab": {
+      "$ref": "ABComparison.json",
+      "description": "The A/B comparison (version.setAB, version.toggleAB): both slots and the active one. Absent when no pair is set; project.new and project.open clear it."
+    }
+  },
+  "required": [
+    "tempoBpm",
+    "timeSignature",
+    "loop",
+    "tracks",
+    "master",
+    "dirty"
+  ],
+  "additionalProperties": false
+}

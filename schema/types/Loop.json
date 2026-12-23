@@ -1,0 +1,23 @@
+{
+  "title": "Loop",
+  "description": "The arrangement loop (loop brace). Positions are in beats (quarter notes) from the song start. While the loop is enabled, playback repeats the range start .. start + length.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "description": "True if playback loops over the range.",
+      "type": "boolean"
+    },
+    "start": {
+      "description": "Loop start in beats (quarter notes) from the song start, 0 = song start.",
+      "type": "number",
+      "minimum": 0
+    },
+    "length": {
+      "description": "Loop length in beats (quarter notes). The loop ends at start + length.",
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": ["enabled", "start", "length"],
+  "additionalProperties": false
+}

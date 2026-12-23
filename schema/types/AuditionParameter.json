@@ -1,0 +1,23 @@
+{
+  "title": "AuditionParameter",
+  "description": "One parameter value for analysis.audition, with the same meaning as device.setParameter: give exactly one of `value` (plain value in the parameter's unit) or `normalized` (0..1).",
+  "type": "object",
+  "properties": {
+    "parameterId": {
+      "description": "Id of the parameter (DeviceParameter.id, as listed in the audition result's `parameters` or by device.listParameters).",
+      "type": "string"
+    },
+    "value": {
+      "description": "Plain value in the parameter's unit (DeviceParameter.value), from minValue to maxValue. Not for parameters without value.",
+      "type": "number",
+      "examples": [-12]
+    },
+    "normalized": {
+      "description": "Value normalized to 0..1 (DeviceParameter.normalized).",
+      "type": "number",
+      "examples": [0.5]
+    }
+  },
+  "required": ["parameterId"],
+  "additionalProperties": false
+}

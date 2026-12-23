@@ -1,0 +1,33 @@
+{
+  "name": "send.remove",
+  "description": "Remove the send from a track to a return track and return the sending track. Deleting a return track (track.delete) removes every send to it in the same step. Fails with track_not_found for an unknown trackId or returnTrackId, and with invalid_params if the track has no send to that return track. Undoable (one edit.undo puts the send back with its level and pre/post-fader setting).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the sending track.",
+        "type": "string"
+      },
+      "returnTrackId": {
+        "description": "Id of the return track the send feeds.",
+        "type": "string"
+      }
+    },
+    "required": ["trackId", "returnTrackId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The sending track after the change."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

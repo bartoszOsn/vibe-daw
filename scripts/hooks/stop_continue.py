@@ -40,7 +40,9 @@ def main() -> None:
 
     # Loop guard: detect repeated stops without any progress.
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
-    backlog_hash = hashlib.sha256((root / "docs" / "BACKLOG.md").read_bytes()).hexdigest()
+    backlog_hash = hashlib.sha256(
+        b"".join(p.read_bytes() for p in sorted((root / "docs" / "backlog").glob("*.md")))
+    ).hexdigest()
     fingerprint = f"{head}:{backlog_hash}"
     state_dir.mkdir(parents=True, exist_ok=True)
     guard_file = state_dir / "stop-guard.json"

@@ -1,0 +1,8 @@
+{
+  "lengthSamples": 192000,
+  "sampleRate": 48000,
+  "channels": [
+    { "peakDb": -3.649, "rmsDb": -19.25 },
+    { "peakDb": -1.095, "rmsDb": -15.151 }
+  ]
+}

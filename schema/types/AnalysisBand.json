@@ -1,0 +1,20 @@
+{
+  "title": "AnalysisBand",
+  "description": "Energy of one spectral band of an analysed render (average spectrum: FFT 8192 at 48 kHz, Hann window, 50 % overlap, power averaged over channels).",
+  "type": "object",
+  "properties": {
+    "name": { "$ref": "AnalysisBandName.json" },
+    "lowHz": { "description": "Lower band edge in Hz.", "type": "number" },
+    "highHz": { "description": "Upper band edge in Hz.", "type": "number" },
+    "powerDb": {
+      "description": "Mean-square power in the band in dB (10 log10; a full-scale sine inside the band reads -3.01). -160 for no energy.",
+      "type": "number"
+    },
+    "relativeDb": {
+      "description": "Share of the band in the energy between 20 Hz and 20 kHz, in dB (0 = all energy is in this band, -3 = half, -10 = a tenth). -160 for no energy.",
+      "type": "number"
+    }
+  },
+  "required": ["name", "lowHz", "highHz", "powerDb", "relativeDb"],
+  "additionalProperties": false
+}

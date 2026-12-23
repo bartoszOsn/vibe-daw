@@ -1,0 +1,6 @@
+{
+  "title": "PluginFormat",
+  "description": "Where a plugin comes from: \"builtin\" = shipped with Vibe DAW (no scan needed), \"vst3\" = a VST3 plugin found by plugins.scan.",
+  "type": "string",
+  "enum": ["builtin", "vst3"]
+}

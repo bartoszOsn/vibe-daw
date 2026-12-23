@@ -1,0 +1,6 @@
+{
+  "title": "PluginCategory",
+  "description": "\"instrument\" = makes sound from MIDI (goes first on a MIDI track); \"effect\" = processes audio.",
+  "type": "string",
+  "enum": ["effect", "instrument"]
+}

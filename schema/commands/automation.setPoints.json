@@ -1,0 +1,53 @@
+{
+  "name": "automation.setPoints",
+  "description": "Write automation for one target of a track or of the master (trackId \"master\"): the existing points from `start` to `end` (both inclusive, in beats) are replaced by `points`. Without start/end the range is from the first to the last given point, so points elsewhere are kept; e.g. a volume fade-in over bar 1 = points [{beat: 0, value: -100}, {beat: 4, value: 0}] on target \"volume\". Values are in the target's unit (automation.listTargets): dB for volume and send levels, -1..1 for pan, normalized 0..1 for device parameters. Points need not be sorted; points at the same beat keep their order (a jump). The result is the whole lane. Writing exactly the points that are already there changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId; with invalid_params for a target that is not in automation.listTargets of the track (data.path \"params.target\"), a value out of the target's range or a point outside start..end (data.path \"params.points[i]....\"), start > end, or no points without both start and end; with limit_exceeded (data.what \"automationPoints\") above 10000 points per target. Undoable (one step). With `gesture` (e.g. while dragging a breakpoint), every call applies its points immediately and the whole gesture is one undo step; give each call the whole range the gesture has changed so far (start..end covering every beat it touched), so that each call is correct whatever the earlier calls did. An ordinary undo step recorded while the gesture is open (another command changing the project, e.g. an automation.setPoints without gesture or a tempo change, or another gesture ending) splits it: the gesture's change so far becomes an undo step of its own just before that step, and the rest of the gesture is one more step. edit.undo and edit.redo split it too: edit.undo while the gesture has changed points undoes the gesture's change so far (a further edit.undo then undoes earlier steps), and the gesture's next call goes on from the restored points, so the rest of the gesture is one more undo step; edit.redo while the gesture has changed points finds the redo history dropped by that change. The split happens before the command runs, so a command that then fails or changes nothing also splits the gesture (one undo step more).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get), or \"master\".",
+        "type": "string"
+      },
+      "target": {
+        "description": "Target id from automation.listTargets, e.g. \"volume\", \"pan\", \"send:<returnTrackId>\" or \"device:<deviceId>:<parameterId>\".",
+        "type": "string",
+        "examples": ["volume", "pan", "device:1043:level"]
+      },
+      "points": {
+        "description": "The new points (may be empty to clear start..end).",
+        "type": "array",
+        "items": { "$ref": "../types/AutomationPointInput.json" }
+      },
+      "start": {
+        "description": "Start of the replaced range in beats (inclusive). Default: the first point's beat.",
+        "type": "number",
+        "minimum": 0
+      },
+      "end": {
+        "description": "End of the replaced range in beats (inclusive). Default: the last point's beat.",
+        "type": "number",
+        "minimum": 0
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a continuous gesture such as a breakpoint drag (see Gesture): the points apply at once, and the whole gesture is one undo step. Omit for an ordinary change."
+      }
+    },
+    "required": ["trackId", "target", "points"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "lane": {
+        "$ref": "../types/AutomationLane.json",
+        "description": "The target's automation after the change."
+      }
+    },
+    "required": ["lane"],
+    "additionalProperties": false
+  }
+}

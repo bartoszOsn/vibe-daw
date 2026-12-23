@@ -1,0 +1,7 @@
+{
+  "name": "mixer.meters",
+  "description": "Sent by the engine to every connected client about 20 times per second while the transport is playing (none while stopped): the same levels as mixer.getMeters.",
+  "params": {
+    "$ref": "../types/MixerMeters.json"
+  }
+}

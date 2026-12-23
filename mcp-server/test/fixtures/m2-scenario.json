@@ -1,0 +1,486 @@
+{
+  "project": {
+    "dirty": false,
+    "loop": { "enabled": false, "length": 16, "start": 0 },
+    "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": -1.5 },
+    "name": "mix",
+    "path": "<projectDir>/mix.vibe",
+    "tempoBpm": 120,
+    "timeSignature": { "denominator": 4, "numerator": 4 },
+    "tracks": [
+      {
+        "armed": false,
+        "automation": [],
+        "clips": [
+          {
+            "color": "#55FF00",
+            "id": "<clip:1>",
+            "kind": "midi",
+            "length": 8,
+            "muted": false,
+            "name": "Melody",
+            "noteCount": 8,
+            "notesHash": "<notesHash:1>",
+            "start": 0,
+            "trackId": "<track:1>"
+          }
+        ],
+        "devices": [
+          { "bypassed": false, "id": "<device:1>", "kind": "builtin", "name": "Synth", "pluginId": "synth" },
+          { "bypassed": false, "id": "<device:2>", "kind": "builtin", "name": "EQ", "pluginId": "eq" }
+        ],
+        "id": "<track:1>",
+        "kind": "midi",
+        "monitor": "auto",
+        "muted": false,
+        "name": "Lead",
+        "pan": -0.3,
+        "sends": [{ "levelDb": -12, "preFader": false, "returnTrackId": "<track:4>" }],
+        "soloed": false,
+        "volumeDb": -2
+      },
+      {
+        "armed": false,
+        "automation": [],
+        "clips": [
+          {
+            "color": "#00FF00",
+            "id": "<clip:2>",
+            "kind": "midi",
+            "length": 8,
+            "muted": false,
+            "name": "Beat",
+            "noteCount": 20,
+            "notesHash": "<notesHash:2>",
+            "start": 0,
+            "trackId": "<track:2>"
+          }
+        ],
+        "devices": [
+          { "bypassed": false, "id": "<device:3>", "kind": "builtin", "name": "Sampler", "pluginId": "sampler" },
+          { "bypassed": false, "id": "<device:4>", "kind": "builtin", "name": "Compressor", "pluginId": "compressor" }
+        ],
+        "id": "<track:2>",
+        "kind": "midi",
+        "monitor": "auto",
+        "muted": false,
+        "name": "Drums",
+        "pan": 0,
+        "sends": [{ "levelDb": -18, "preFader": true, "returnTrackId": "<track:4>" }],
+        "soloed": false,
+        "volumeDb": 0
+      },
+      {
+        "armed": false,
+        "automation": [],
+        "clips": [
+          {
+            "color": "#00FF55",
+            "id": "<clip:3>",
+            "kind": "midi",
+            "length": 8,
+            "muted": false,
+            "name": "Chords",
+            "noteCount": 6,
+            "notesHash": "<notesHash:3>",
+            "start": 0,
+            "trackId": "<track:3>"
+          }
+        ],
+        "devices": [
+          {
+            "bypassed": false,
+            "id": "<device:5>",
+            "kind": "vst3",
+            "name": "VibeTestSynth",
+            "pluginId": "vst3:1b7f6f3e"
+          },
+          { "bypassed": false, "id": "<device:6>", "kind": "vst3", "name": "VibeTestGain", "pluginId": "vst3:1b7f6333" }
+        ],
+        "id": "<track:3>",
+        "kind": "midi",
+        "monitor": "auto",
+        "muted": false,
+        "name": "Pad",
+        "pan": 0.4,
+        "sends": [{ "levelDb": -8, "preFader": false, "returnTrackId": "<track:4>" }],
+        "soloed": false,
+        "volumeDb": 0
+      },
+      {
+        "armed": false,
+        "automation": [],
+        "clips": [],
+        "devices": [
+          { "bypassed": false, "id": "<device:7>", "kind": "builtin", "name": "Reverb", "pluginId": "reverb" }
+        ],
+        "id": "<track:4>",
+        "kind": "return",
+        "monitor": "auto",
+        "muted": false,
+        "name": "Reverb",
+        "pan": 0,
+        "sends": [],
+        "soloed": false,
+        "volumeDb": -3
+      }
+    ]
+  },
+  "notes": {
+    "<clip:1>": [
+      { "id": "n1", "length": 0.75, "muted": false, "pitch": 72, "start": 0, "velocity": 96 },
+      { "id": "n2", "length": 0.75, "muted": false, "pitch": 74, "start": 1, "velocity": 96 },
+      { "id": "n3", "length": 0.75, "muted": false, "pitch": 76, "start": 2, "velocity": 96 },
+      { "id": "n4", "length": 0.75, "muted": false, "pitch": 79, "start": 3, "velocity": 96 },
+      { "id": "n5", "length": 0.75, "muted": false, "pitch": 77, "start": 4, "velocity": 96 },
+      { "id": "n6", "length": 0.75, "muted": false, "pitch": 76, "start": 5, "velocity": 96 },
+      { "id": "n7", "length": 0.75, "muted": false, "pitch": 74, "start": 6, "velocity": 96 },
+      { "id": "n8", "length": 0.75, "muted": false, "pitch": 72, "start": 7, "velocity": 96 }
+    ],
+    "<clip:2>": [
+      { "id": "n1", "length": 0.25, "muted": false, "pitch": 36, "start": 0, "velocity": 120 },
+      { "id": "n5", "length": 0.125, "muted": false, "pitch": 42, "start": 0, "velocity": 70 },
+      { "id": "n6", "length": 0.125, "muted": false, "pitch": 42, "start": 0.5, "velocity": 100 },
+      { "id": "n7", "length": 0.125, "muted": false, "pitch": 42, "start": 1, "velocity": 70 },
+      { "id": "n8", "length": 0.125, "muted": false, "pitch": 42, "start": 1.5, "velocity": 100 },
+      { "id": "n2", "length": 0.25, "muted": false, "pitch": 36, "start": 2, "velocity": 120 },
+      { "id": "n9", "length": 0.125, "muted": false, "pitch": 42, "start": 2, "velocity": 70 },
+      { "id": "n10", "length": 0.125, "muted": false, "pitch": 42, "start": 2.5, "velocity": 100 },
+      { "id": "n11", "length": 0.125, "muted": false, "pitch": 42, "start": 3, "velocity": 70 },
+      { "id": "n12", "length": 0.125, "muted": false, "pitch": 42, "start": 3.5, "velocity": 100 },
+      { "id": "n3", "length": 0.25, "muted": false, "pitch": 36, "start": 4, "velocity": 120 },
+      { "id": "n13", "length": 0.125, "muted": false, "pitch": 42, "start": 4, "velocity": 70 },
+      { "id": "n14", "length": 0.125, "muted": false, "pitch": 42, "start": 4.5, "velocity": 100 },
+      { "id": "n15", "length": 0.125, "muted": false, "pitch": 42, "start": 5, "velocity": 70 },
+      { "id": "n16", "length": 0.125, "muted": false, "pitch": 42, "start": 5.5, "velocity": 100 },
+      { "id": "n4", "length": 0.25, "muted": false, "pitch": 36, "start": 6, "velocity": 120 },
+      { "id": "n17", "length": 0.125, "muted": false, "pitch": 42, "start": 6, "velocity": 70 },
+      { "id": "n18", "length": 0.125, "muted": false, "pitch": 42, "start": 6.5, "velocity": 100 },
+      { "id": "n19", "length": 0.125, "muted": false, "pitch": 42, "start": 7, "velocity": 70 },
+      { "id": "n20", "length": 0.125, "muted": false, "pitch": 42, "start": 7.5, "velocity": 100 }
+    ],
+    "<clip:3>": [
+      { "id": "n1", "length": 4, "muted": false, "pitch": 60, "start": 0, "velocity": 100 },
+      { "id": "n3", "length": 4, "muted": false, "pitch": 64, "start": 0, "velocity": 100 },
+      { "id": "n5", "length": 4, "muted": false, "pitch": 67, "start": 0, "velocity": 100 },
+      { "id": "n2", "length": 4, "muted": false, "pitch": 65, "start": 4, "velocity": 100 },
+      { "id": "n4", "length": 4, "muted": false, "pitch": 69, "start": 4, "velocity": 100 },
+      { "id": "n6", "length": 4, "muted": false, "pitch": 72, "start": 4, "velocity": 100 }
+    ]
+  },
+  "parameters": {
+    "<device:1>": [
+      {
+        "defaultNormalized": 0.909091,
+        "id": "level",
+        "maxValue": 6,
+        "minValue": -60,
+        "name": "Level",
+        "normalized": 0.818182,
+        "text": "-6.0 dB",
+        "unit": "dB",
+        "value": -6
+      }
+    ],
+    "<device:2>": [
+      {
+        "defaultNormalized": 0.003003,
+        "id": "lowShelfFreq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "Low-shelf freq",
+        "normalized": 0.003003,
+        "text": "80 Hz",
+        "unit": "Hz",
+        "value": 80
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "lowShelfGain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "Low-shelf gain",
+        "normalized": 0.5,
+        "text": "+0.00 dB",
+        "unit": "dB",
+        "value": 0
+      },
+      {
+        "defaultNormalized": 0.155668,
+        "id": "lowShelfQ",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "Low-shelf Q",
+        "normalized": 0.155668,
+        "text": "0.707",
+        "unit": "",
+        "value": 0.707107
+      },
+      {
+        "defaultNormalized": 0.149149,
+        "id": "mid1Freq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "Mid freq 1",
+        "normalized": 0.0590591,
+        "text": "1200 Hz",
+        "unit": "Hz",
+        "value": 1200
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "mid1Gain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "Mid gain 1",
+        "normalized": 0.6,
+        "text": "+4.00 dB",
+        "unit": "dB",
+        "value": 4
+      },
+      {
+        "defaultNormalized": 0.102564,
+        "id": "mid1Q",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "Mid Q 1",
+        "normalized": 0.102564,
+        "text": "0.500",
+        "unit": "",
+        "value": 0.5
+      },
+      {
+        "defaultNormalized": 0.249249,
+        "id": "mid2Freq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "Mid freq 2",
+        "normalized": 0.249249,
+        "text": "5000 Hz",
+        "unit": "Hz",
+        "value": 5000
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "mid2Gain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "Mid gain 2",
+        "normalized": 0.5,
+        "text": "+0.00 dB",
+        "unit": "dB",
+        "value": 0
+      },
+      {
+        "defaultNormalized": 0.102564,
+        "id": "mid2Q",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "Mid Q 2",
+        "normalized": 0.102564,
+        "text": "0.500",
+        "unit": "",
+        "value": 0.5
+      },
+      {
+        "defaultNormalized": 0.84985,
+        "id": "highShelfFreq",
+        "maxValue": 20000,
+        "minValue": 20,
+        "name": "High-shelf freq",
+        "normalized": 0.84985,
+        "text": "17000 Hz",
+        "unit": "Hz",
+        "value": 17000
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "highShelfGain",
+        "maxValue": 20,
+        "minValue": -20,
+        "name": "High-shelf gain",
+        "normalized": 0.35,
+        "text": "-6.00 dB",
+        "unit": "dB",
+        "value": -6
+      },
+      {
+        "defaultNormalized": 0.155668,
+        "id": "highShelfQ",
+        "maxValue": 4,
+        "minValue": 0.1,
+        "name": "High-shelf Q",
+        "normalized": 0.155668,
+        "text": "0.707",
+        "unit": "",
+        "value": 0.707107
+      }
+    ],
+    "<device:3>": [],
+    "<device:4>": [
+      {
+        "defaultNormalized": 0.666667,
+        "id": "threshold",
+        "maxValue": 0,
+        "minValue": -60,
+        "name": "Threshold",
+        "normalized": 0.6,
+        "text": "-24.0 dB",
+        "unit": "dB",
+        "value": -24
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "ratio",
+        "maxValue": 20,
+        "minValue": 1,
+        "name": "Ratio",
+        "normalized": 0.5,
+        "text": "4.00",
+        "unit": "",
+        "value": 4
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "attack",
+        "maxValue": 100,
+        "minValue": 0.1,
+        "name": "Attack",
+        "normalized": 0.404933,
+        "text": "5.00 ms",
+        "unit": "ms",
+        "value": 5
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "release",
+        "maxValue": 1000,
+        "minValue": 10,
+        "name": "Release",
+        "normalized": 0.529861,
+        "text": "120.0 ms",
+        "unit": "ms",
+        "value": 120
+      },
+      {
+        "defaultNormalized": 0,
+        "id": "makeup",
+        "maxValue": 24,
+        "minValue": 0,
+        "name": "Makeup",
+        "normalized": 0.125,
+        "text": "3.0 dB",
+        "unit": "dB",
+        "value": 3
+      }
+    ],
+    "<device:5>": [
+      {
+        "defaultNormalized": 0.5,
+        "id": "3165055",
+        "maxValue": 1,
+        "minValue": 0,
+        "name": "Gain",
+        "normalized": 0.125,
+        "text": "0.1250000",
+        "unit": "",
+        "value": 0.125
+      },
+      {
+        "defaultNormalized": 0,
+        "id": "1886548852",
+        "name": "Program",
+        "normalized": 1,
+        "steps": 2,
+        "text": "Quiet",
+        "unit": ""
+      }
+    ],
+    "<device:6>": [
+      {
+        "defaultNormalized": 0.833333,
+        "id": "894136413",
+        "maxValue": 12,
+        "minValue": -60,
+        "name": "Gain",
+        "normalized": 0.875,
+        "text": "3.0 dB",
+        "unit": "dB",
+        "value": 3
+      }
+    ],
+    "<device:7>": [
+      {
+        "defaultNormalized": 0.5,
+        "id": "size",
+        "maxValue": 100,
+        "minValue": 0,
+        "name": "Size",
+        "normalized": 0.7,
+        "text": "70 %",
+        "unit": "%",
+        "value": 70
+      },
+      {
+        "defaultNormalized": 0.5,
+        "id": "damping",
+        "maxValue": 100,
+        "minValue": 0,
+        "name": "Damping",
+        "normalized": 0.4,
+        "text": "40 %",
+        "unit": "%",
+        "value": 40
+      },
+      {
+        "defaultNormalized": 1,
+        "id": "width",
+        "maxValue": 100,
+        "minValue": 0,
+        "name": "Width",
+        "normalized": 1,
+        "text": "100 %",
+        "unit": "%",
+        "value": 100
+      },
+      {
+        "defaultNormalized": 0.25,
+        "id": "mix",
+        "maxValue": 100,
+        "minValue": 0,
+        "name": "Mix",
+        "normalized": 1,
+        "text": "100 %",
+        "unit": "%",
+        "value": 100
+      }
+    ]
+  },
+  "presets": {
+    "<device:5>": [
+      { "id": "program:0", "kind": "program", "name": "Default" },
+      { "id": "program:1", "kind": "program", "name": "Quiet" }
+    ],
+    "<device:6>": []
+  },
+  "samplerSounds": {
+    "<device:3>": [
+      {
+        "audioFile": "audio/<sha256:1>.wav",
+        "gainDb": 0,
+        "highNote": 36,
+        "lowNote": 36,
+        "name": "kick",
+        "rootNote": 36
+      },
+      {
+        "audioFile": "audio/<sha256:2>.wav",
+        "gainDb": -4,
+        "highNote": 42,
+        "lowNote": 42,
+        "name": "hat",
+        "rootNote": 42
+      }
+    ]
+  }
+}

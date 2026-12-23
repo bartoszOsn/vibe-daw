@@ -1,0 +1,45 @@
+{
+  "name": "clip.setFades",
+  "description": "Set the linear fade-in and/or fade-out of an audio clip, in beats, and return the clip. The fade-in starts at silence at the clip start and reaches full level after fadeIn beats; the fade-out goes from full level to silence over the last fadeOut beats. 0 removes a fade; an omitted fade stays unchanged. The two fades together may not be longer than the clip (invalid_params, data.path names the fade). If a clip is later made shorter than its fades, both fades shrink proportionally (project.get reports the fades as they play). Setting the current values changes nothing and adds no undo step. Fails with clip_not_found for an unknown clipId and with invalid_params (data.path = \"params.clipId\") for a MIDI clip. Undoable (one step). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the audio clip.",
+        "type": "string"
+      },
+      "fadeIn": {
+        "description": "Fade-in length in beats (>= 0). Default: unchanged.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [1, 0.25]
+      },
+      "fadeOut": {
+        "description": "Fade-out length in beats (>= 0). Default: unchanged.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [2]
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a continuous control gesture such as a fader drag (see Gesture): the value applies at once, and the whole gesture is one undo step. Omit for an ordinary change."
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the change."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

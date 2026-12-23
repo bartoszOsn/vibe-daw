@@ -1,0 +1,38 @@
+{
+  "name": "clip.move",
+  "description": "Move a clip to a new start position and/or onto another track, keeping its length, notes and id, and return it. Works on MIDI and audio clips; MIDI clips can only be moved to MIDI tracks and audio clips to audio tracks (invalid_params, data.path = \"params.trackId\", otherwise). Fails with clip_not_found / track_not_found for unknown ids and with clip_overlap (data.clipId = the clip in the way) if the clip would overlap another clip on the target track. Moving a clip to where it already is changes nothing and adds no undo step. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the clip to move.",
+        "type": "string"
+      },
+      "start": {
+        "description": "New start position in beats from the song start (>= 0). Default: unchanged.",
+        "type": "number",
+        "minimum": 0
+      },
+      "trackId": {
+        "description": "Id of the track to move the clip to. Default: the clip's current track.",
+        "type": "string"
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the move."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

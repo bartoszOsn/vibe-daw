@@ -1,0 +1,83 @@
+{
+  "title": "Track",
+  "description": "A track in the arrangement.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable track identifier, unique within the project. Pass it as trackId to track.* and clip.* commands.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "TrackKind.json",
+      "description": "Track type (\"midi\", \"audio\" or \"return\"); fixed when the track is created."
+    },
+    "clips": {
+      "description": "Clips on this track, ordered by start (ties by id). Clips on one track never overlap. Notes are not included; read them with notes.list {clipId}. Always empty for a return track.",
+      "type": "array",
+      "items": { "$ref": "Clip.json" }
+    },
+    "devices": {
+      "description": "The track's device chain in signal-flow order: the instrument first (MIDI tracks), then the effects; the position in this array is the device index used by device.addEffect and device.move. The track's pre-fader sends, its fader (volumeDb, pan) and its post-fader sends are not listed and always come after the chain. A return track's chain processes the sum of the sends it receives. Empty for a new track.",
+      "type": "array",
+      "items": { "$ref": "Device.json" }
+    },
+    "volumeDb": {
+      "description": "Track fader level in dB, -100 to +6, applied after the track's devices. -100 means -inf (fader fully down, silence); 0 dB leaves the level unchanged. Reported rounded to 0.0001 dB. Change it with mixer.setVolume.",
+      "type": "number"
+    },
+    "pan": {
+      "description": "Track pan, -1 (hard left) to 1 (hard right), 0 = centre. Constant-power law with unity gain at the centre: left gain = sqrt(2)*cos((pan+1)*pi/4), right gain = sqrt(2)*sin((pan+1)*pi/4), so the centre passes the signal unchanged and a hard-panned side is +3.01 dB with the other side silent. Change it with mixer.setPan.",
+      "type": "number"
+    },
+    "muted": {
+      "description": "True if the track is muted: it does not play or render. Change it with track.setMute.",
+      "type": "boolean"
+    },
+    "soloed": {
+      "description": "True if the track is soloed. While any track is soloed, only soloed tracks and return tracks play and render (return tracks are never silenced by another track's solo, but they only receive sends from tracks that play). Change it with track.setSolo.",
+      "type": "boolean"
+    },
+    "input": {
+      "$ref": "TrackInput.json",
+      "description": "The track's input (track.setInput); absent when the track has no input (\"No input\", the default) and always absent for a return track."
+    },
+    "monitor": {
+      "$ref": "TrackMonitor.json",
+      "description": "Input monitoring (track.setMonitor): \"auto\" (default), \"in\" or \"off\". Always \"auto\" for a return track."
+    },
+    "armed": {
+      "description": "True if the track is armed for recording (track.setArmed). Not saved with the project and not undoable: every opened project and every version switched to starts with all tracks unarmed.",
+      "type": "boolean"
+    },
+    "sends": {
+      "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send).",
+      "type": "array",
+      "items": { "$ref": "Send.json" }
+    },
+    "automation": {
+      "description": "The track's automated targets (automation.setPoints), in automation.listTargets order: volume, pan, sends, then device parameters in chain order. Empty if nothing is automated.",
+      "type": "array",
+      "items": { "$ref": "AutomationSummary.json" }
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "clips",
+    "devices",
+    "volumeDb",
+    "pan",
+    "muted",
+    "soloed",
+    "monitor",
+    "armed",
+    "sends",
+    "automation"
+  ],
+  "additionalProperties": false
+}

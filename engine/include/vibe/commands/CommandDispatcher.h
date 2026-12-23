@@ -1,0 +1,338 @@
+#pragma once
+
+#include "vibe/McpInfo.h"
+#include "vibe/analysis/AnalysisOutputs.h"
+#include "vibe/commands/AccessLevel.h"
+#include "vibe/commands/CommandResult.h"
+#include "vibe/commands/Gestures.h"
+#include "vibe/model/AudioPeaks.h"
+#include "vibe/model/DevicePresets.h"
+#include "vibe/model/Project.h"
+#include "vibe/plugins/PluginScanner.h"
+#include "vibe/recovery/Autosave.h"
+#include "vibe/schema/Commands.h"
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace vibe::commands
+{
+/** State shared by command handlers: the engine, the open project (if any) and engine-owned caches. */
+class CommandContext final
+{
+public:
+    explicit CommandContext (tracktion::Engine& engineToUse) noexcept
+        : trackEngine (engineToUse)
+    {
+    }
+
+    [[nodiscard]] tracktion::Engine& engine() noexcept { return trackEngine; }
+
+    /** The open project, or nullptr. */
+    [[nodiscard]] model::Project* project() noexcept { return openProject.get(); }
+
+    /** The open project; throws CommandFailure(noProject) when there is none. */
+    [[nodiscard]] model::Project& requireProject();
+
+    /** Replaces (and destroys) the open project. */
+    void setProject (std::unique_ptr<model::Project> newProject);
+
+    /** T-108: given to every project set from now on as its recorder's takes-changed callback
+        (model::Recorder::setTakesChangedCallback); the CommandDispatcher sets it. */
+    void setTakesChangedHandler (std::function<void()> handler) { takesChangedHandler = std::move (handler); }
+
+    /** T-086: counts project replacements (setProject), so autosave can tell a new project from the old one. */
+    [[nodiscard]] std::uint64_t projectGeneration() const noexcept { return generation; }
+
+    /** T-086: autosave settings and recovery files (vibe/recovery/Autosave.h). */
+    [[nodiscard]] recovery::AutosaveManager& autosave() noexcept { return autosaveManager; }
+
+    /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
+    [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
+
+    /** Engine-owned folder for analysis output files such as spectrogram PNGs (analysis.analyze, T-063); deleted
+        with this context (engine exit). */
+    [[nodiscard]] analysis::AnalysisOutputs& analysisOutputs() noexcept { return analysisFiles; }
+
+    /** How plugins.scan runs its scanner child processes (T-039). Tests that do not run inside the engine
+        executable point workerExecutable at it. */
+    [[nodiscard]] plugins::ScannerOptions& pluginScanner() noexcept { return scannerOptions; }
+
+    /** Folders device.listPresets searches for .vstpreset files (T-042): the platform's standard VST3 preset
+        folders. Tests replace them with their own folder so they do not depend on the machine. */
+    [[nodiscard]] std::vector<juce::File>& vst3PresetRoots() noexcept { return presetRoots; }
+
+    /** TCP port of the RPC server that serves this dispatcher, 0 if none (app.getMcpInfo, T-099). Set by
+        rpc::RpcServer::start() and reset by stop(). */
+    [[nodiscard]] int rpcPort() const noexcept { return servedRpcPort; }
+    void setRpcPort (int port) noexcept { servedRpcPort = port; }
+
+    /** Where app.getMcpInfo looks for the MCP server entry (T-099); tests replace it. */
+    [[nodiscard]] McpServerLookup& mcpServerLookup() noexcept { return mcpLookup; }
+
+    /** T-044: notes where a parameter change made in a plugin's editor window started (normalized 0..1), so the
+        device.setParameter call that records the finished gesture (parameterGestureCommand) restores this value
+        on undo. If a start is already noted for the parameter (an earlier gesture whose command has not run yet),
+        the earlier one is kept, so the one command covers both gestures. */
+    void noteParameterGestureStart (const std::string& deviceId, const std::string& parameterId, float normalized);
+
+    /** Removes and returns the noted gesture start of the parameter (see noteParameterGestureStart). */
+    [[nodiscard]] std::optional<float> takeParameterGestureStart (const std::string& deviceId,
+                                                                  const std::string& parameterId);
+
+    /** T-101: the open live control gestures of the open project (Gestures.h); cleared with the project. */
+    [[nodiscard]] GestureRegistry& gestures() noexcept { return openGestures; }
+
+    /** T-101: who runs the current command (gesture ids are scoped per caller). rpc::RpcServer sets the client id
+        around each command; 0 otherwise. */
+    [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
+    void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
+
+    /** T-104, tests only: called by version.switch / version.setAB / version.toggleAB right after the target version
+        was loaded and before the open project is replaced, so tests can make a version load slow. */
+    std::function<void()> versionLoadedHookForTests;
+
+    /** T-106: the phases of a version switch (version.switch / version.setAB / version.toggleAB), in this order. */
+    enum class VersionSwitchPhase
+    {
+        requested,        ///< the command started; the play head was anchored
+        loaded,           ///< the target version is loaded (after versionLoadedHookForTests)
+        changesKept,      ///< unversioned changes were saved as an automatic version (if any)
+        oldStopped,       ///< the resume position is computed and the old Edit is stopped
+        replaced,         ///< the old project is destroyed and the new one is open
+        contextAllocated, ///< the new Edit's playback context and graph exist (only when resuming playback)
+        playStarted,      ///< PlaybackController::playFrom returned (only when resuming playback)
+    };
+
+    /** T-106, tests and diagnostics only: called at each VersionSwitchPhase (message thread), so tests can log when
+        each phase of a slow switch happened. */
+    std::function<void (VersionSwitchPhase)> versionSwitchPhaseHookForTests;
+
+    /** Calls versionSwitchPhaseHookForTests, if set. */
+    void noteVersionSwitchPhase (VersionSwitchPhase phase) const
+    {
+        if (versionSwitchPhaseHookForTests)
+            versionSwitchPhaseHookForTests (phase);
+    }
+
+private:
+    tracktion::Engine& trackEngine;
+    std::unique_ptr<model::Project> openProject;
+    model::AudioPeakCache peaks;
+    analysis::AnalysisOutputs analysisFiles;
+    plugins::ScannerOptions scannerOptions;
+    std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
+    int servedRpcPort = 0;
+    McpServerLookup mcpLookup;
+    std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
+    GestureRegistry openGestures;
+    GestureOwner currentCaller = 0;
+    std::uint64_t generation = 0;
+    std::function<void()> takesChangedHandler; // T-108
+    recovery::AutosaveManager autosaveManager;
+};
+
+/** Whether a command needs an open project. Undoable commands always do. */
+enum class ProjectRequirement
+{
+    required,
+    none,
+};
+
+/** Metadata of a registered command. */
+struct CommandSpec
+{
+    std::string name;
+    bool undoable = false;
+    ProjectRequirement project = ProjectRequirement::required;
+    /** True if the command can change project state (schema flag `mutates`; implied by undoable). After a
+        successful mutating command the RPC server broadcasts `project.changed`. */
+    bool mutates = false;
+};
+
+/** T-073/T-110: a change the engine made to the project on its own, between commands (one project.changed each). */
+struct EngineChange
+{
+    std::string cause;                                 ///< project.changed cause, e.g. transport.record
+    std::optional<schema::ProjectChangeReason> reason; ///< project.changed reason
+};
+
+/**
+    Executes commands by name: the single entry point for every state change and query
+    (UI and MCP via RPC, tests directly). See docs/ARCHITECTURE.md §3.
+
+    - Every command in the generated schema registry (vibe::schema::commandRegistry) has a handler,
+      registered with registerHandler<Cmd>() so params/result types and the undoable flag come
+      from the schema. A test enforces that no schema command lacks a handler; at runtime a missing
+      handler yields `not_implemented`.
+    - Undoable commands run in their own undo transaction (named after the command), so one command
+      is one undo step. A failing undoable command rolls back its partial changes.
+    - Before an undoable command's transaction is closed, the project's pending asynchronous Tracktion
+      follow-up changes are performed synchronously (model::Project::settlePendingChanges()), so they are
+      part of that command's undo step instead of becoming a separate step later, when the message loop
+      runs between two commands. Debug builds assert if undo actions still appear between two commands.
+    - Non-undoable commands also start a fresh transaction, so they can never merge changes into the
+      previous command's undo step. If a non-undoable handler records undo actions anyway, its changes
+      are reverted and the command fails with `internal_error` (a handler bug).
+    - edit.batch runs a list of undoable commands inside its own single transaction (one undo step);
+      the first failure rolls back the whole batch and is reported with data.index / data.method.
+    - dispatch() never throws: every failure is returned as a structured CommandError.
+
+    Threading: construct, dispatch and destroy on the JUCE message thread only. Must be destroyed
+    before the tracktion::Engine it uses.
+*/
+class CommandDispatcher final
+{
+public:
+    /** JSON handler: receives params (always an object) and returns the result JSON. May throw;
+        dispatch() converts exceptions into error results. */
+    using Handler = std::function<nlohmann::json (CommandContext&, const nlohmann::json& params)>;
+
+    /** Creates a dispatcher with all built-in command handlers and no open project. */
+    explicit CommandDispatcher (tracktion::Engine& engine);
+    ~CommandDispatcher();
+
+    CommandDispatcher (const CommandDispatcher&) = delete;
+    CommandDispatcher& operator= (const CommandDispatcher&) = delete;
+
+    /** Runs a command. `params` may be null (treated as {}) or an object. Never throws.
+        With `access` = AccessLevel::read, a command whose spec `mutates` (schema flag, implied by undoable)
+        is refused with `permission_denied` (data.method) before its params are even parsed (T-024). */
+    [[nodiscard]] CommandResult dispatch (std::string_view method, const nlohmann::json& params = nullptr,
+                                          AccessLevel access = AccessLevel::full) noexcept;
+
+    /** Registers the handler of schema command `Cmd` (a vibe::schema::commands:: trait). Params are parsed
+        strictly with the generated from_json (errors become invalid_params); the result is serialized with
+        the generated to_json. */
+    template <typename Cmd>
+    void registerHandler (std::function<typename Cmd::Result (CommandContext&, const typename Cmd::Params&)> handler,
+                          ProjectRequirement requirement = ProjectRequirement::required)
+    {
+        [[maybe_unused]] const bool added =
+            addHandler (CommandSpec{std::string (Cmd::name), Cmd::undoable, requirement, Cmd::mutates},
+                        [fn = std::move (handler)] (CommandContext& context, const nlohmann::json& params)
+                        {
+                            const auto typedParams = params.template get<typename Cmd::Params>();
+                            return nlohmann::json (fn (context, typedParams));
+                        });
+        jassert (added); // each schema command has exactly one handler
+    }
+
+    /** Registers a command that is not part of the schema (tests, internal tooling). Not exposed in
+        the generated TS/MCP types. Returns false (and registers nothing) if the name is a schema
+        command or already registered. */
+    bool registerCustomCommand (CommandSpec spec, Handler handler);
+
+    /** True if a handler is registered for `method`. */
+    [[nodiscard]] bool hasHandler (std::string_view method) const;
+
+    /** True if `method` is a registered command that can change project state (CommandSpec::mutates). */
+    [[nodiscard]] bool isMutating (std::string_view method) const;
+
+    /** Names of all registered commands, sorted. */
+    [[nodiscard]] std::vector<std::string> registeredCommands() const;
+
+    [[nodiscard]] CommandContext& context() noexcept { return commandContext; }
+
+    /**
+        T-101: closes abandoned live control gestures (see Gestures.h): every open gesture of `owner` (its connection
+        closed), or every gesture without a call since `now` - `idle`. Each one records its single undo step (from
+        the value before the gesture to its current value) in a transaction of its own named after the command that
+        opened it, as if it had been ended. Returns the commands of the gestures that recorded an undo step (one
+        project.changed each); T-107: if only other open gestures that were split recorded a step, the command of
+        the first of them. Call between commands only (not from inside a running command).
+    */
+    std::vector<std::string> closeGesturesOf (GestureOwner owner);
+
+    /**
+        T-086: turns on autosave with the engine's state folder `stateFolder` (settings file and recovery entries,
+        recovery::AutosaveManager::enable) and starts a 1 s message-thread timer that calls runAutosave(). Without it
+        nothing is autosaved (tests, tools). vibe-engine --headless and the desktop app call it with the engine's
+        settings folder. `recoveryParent`: the folder of Recovery/ (recovery::defaultRecoveryParent; `stateFolder` if
+        not given). Destroying the dispatcher writes a final copy of unsaved changes (AutosaveManager::shutdown).
+    */
+    void enableAutosave (const juce::File& stateFolder, const juce::File& recoveryParent = {});
+
+    /** T-086: one autosave tick (recovery::AutosaveManager::tick) for the open project; skipped (idle) while a
+        command runs (e.g. inside an offline render's nested dispatch loop). The timer calls it; tests may too. */
+    recovery::AutosaveOutcome
+    runAutosave (std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    std::vector<std::string> closeIdleGestures (std::chrono::steady_clock::time_point now,
+                                                std::chrono::milliseconds idle = gestureIdleTimeout);
+
+    /**
+        T-073: changes the engine made on its own between commands since the last call, one project.changed each
+        (cause and, T-110, reason): a take Tracktion ended by itself (reason recordingStopped: one undo step
+        transport.record of its own; devicesChanged: a device-list rebuild discarded it) or a recording whose
+        deferred start failed (recordStartFailed: recording.active became false). See
+        model::Recorder::takeUnannouncedChange. The RPC server calls it from its timer and broadcasts them.
+    */
+    std::vector<EngineChange> takeEngineChanges();
+
+private:
+    struct Entry
+    {
+        CommandSpec spec;
+        Handler handler;
+    };
+
+    bool addHandler (CommandSpec spec, Handler handler);
+    std::vector<std::string> closeGestures (std::vector<OpenGesture> gestures);
+    /** T-102 / T-107: before an ordinary undo step: records the step so far of every open gesture (OpenGesture) as
+        one undo step of its own. `ends` (the gesture the command ends) is split only
+        together with other gestures. */
+    void splitGestures (const std::optional<std::pair<GestureOwner, std::string>>& ends);
+    /** Records the steps of `gestures` (in this order) as one undo step; split gestures (OpenGesture) restart
+        at their next call. Returns the gestures that recorded anything (none if recording failed). */
+    std::vector<const OpenGesture*> recordGestureSteps (const std::vector<OpenGesture*>& gestures);
+    CommandResult run (const Entry& entry, const nlohmann::json& params);
+    CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);
+    /** T-073: finishes a recording in progress (its own undo step) if the command would end it. */
+    void finishRecordingBefore (const CommandSpec& spec, const nlohmann::json& params);
+    /** T-073: finishes a recording in progress as its own undo step transport.record; true if it added one. */
+    bool finishRecording();
+    /** T-073: takes a change the recorder made between commands into engineChanges (and the autosave count). */
+    void collectEngineChanges();
+    /** T-108: the recorder's audio takes in progress changed (model::Recorder::setTakesChangedCallback): tells
+        autosave now, or after the running command (it writes a recovery copy, which needs a fresh undo transaction). */
+    void noteTakesChanged();
+    /** T-108: passes a noted takes change to autosave (between commands only). */
+    void applyTakesChanged();
+    CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
+                              const std::function<void()>& rollBackOnFailure);
+    /** edit.batch (T-028): runs undoable commands in the caller's undo transaction, all-or-nothing. */
+    nlohmann::json runBatch (CommandContext& context, const nlohmann::json& params);
+
+    /** Undo history shape when the last command finished; compared when the next one starts to detect
+        undo actions recorded in between (asynchronous Edit changes). */
+    struct UndoFingerprint
+    {
+        const model::Project* project = nullptr;
+        int undoSteps = 0;
+        int redoSteps = 0;
+        int actionsInCurrentTransaction = 0;
+
+        bool operator== (const UndoFingerprint&) const = default;
+
+        /** True if no undo action was recorded since `earlier` was taken (robust against Tracktion's
+            UndoTransactionTimer starting a new, empty transaction in between). */
+        [[nodiscard]] bool unchangedSince (const UndoFingerprint& earlier) const noexcept;
+    };
+    [[nodiscard]] UndoFingerprint undoFingerprint();
+
+    CommandContext commandContext;
+    std::map<std::string, Entry, std::less<>> handlers;
+    UndoFingerprint fingerprintAfterLastCommand;
+    bool commandRunning = false;                // T-086: no autosave inside a command
+    bool takesChangedPending = false;           // T-108: see noteTakesChanged()
+    std::vector<EngineChange> engineChanges;    // T-073: see takeEngineChanges()
+    std::unique_ptr<juce::Timer> autosaveTimer; // T-086
+};
+} // namespace vibe::commands

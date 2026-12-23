@@ -1,0 +1,442 @@
+# Third-party dependencies, pinned to exact commits and added with CPM.
+#
+# Set CPM_SOURCE_CACHE (environment or cache variable), e.g. ~/.cache/CPM, to share downloads
+# between build directories and worktrees.
+#
+# Every dependency is fetched with vibe_fetch_git_commit(): a shallow (depth 1) fetch of exactly the
+# pinned commit SHA, retried on failure and verified with `git rev-parse HEAD`. Full clones of JUCE
+# and Tracktion Engine are large and failed transiently on CI runners. CPM/FetchContent's own
+# GIT_SHALLOW is not used: JUCE is pinned to a commit that is not a tag, and CMake shallow-clones
+# with --no-single-branch, which still downloads every branch tip and tagged commit.
+
+include(CPM)
+find_package(Git REQUIRED)
+
+# Fails the configure step unless the git checkout in <source_dir> is at <commit>. Sources without
+# git metadata are accepted: the CI CPM cache strips .git and is keyed on the hash of this file.
+function(vibe_verify_git_commit name source_dir commit)
+  if(NOT EXISTS "${source_dir}/.git")
+    message(STATUS "${name}: no git metadata in ${source_dir}, commit not verified (cached sources)")
+    return()
+  endif()
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+    WORKING_DIRECTORY "${source_dir}"
+    OUTPUT_VARIABLE _head
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE _result)
+  if(NOT _result EQUAL 0 OR NOT _head STREQUAL commit)
+    message(FATAL_ERROR "${name}: ${source_dir} is at '${_head}', expected pinned commit ${commit}. "
+                        "Delete that directory and configure again.")
+  endif()
+endfunction()
+
+# Shallow-fetches <repository> at exactly <commit> (git fetch --depth 1 <repository> <commit>, retried)
+# into the CPM source cache (or the build tree without one) and returns the directory in <out_var>.
+# No submodules are fetched. A finished checkout is marked with .vibe-commit and reused.
+function(vibe_fetch_git_commit name repository commit out_var)
+  string(TOLOWER "${name}" _lower)
+  string(SUBSTRING "${commit}" 0 12 _short)
+  if(CPM_SOURCE_CACHE)
+    set(_dir "${CPM_SOURCE_CACHE}/${_lower}/git-${_short}")
+  else()
+    set(_dir "${CMAKE_BINARY_DIR}/_deps/${_lower}-src")
+  endif()
+  set(${out_var} "${_dir}" PARENT_SCOPE)
+
+  get_filename_component(_parent "${_dir}" DIRECTORY)
+  file(MAKE_DIRECTORY "${_parent}")
+  file(LOCK "${_dir}.lock" GUARD FUNCTION)
+
+  if(EXISTS "${_dir}/.vibe-commit")
+    file(READ "${_dir}/.vibe-commit" _marker)
+    string(STRIP "${_marker}" _marker)
+    if(_marker STREQUAL commit)
+      vibe_verify_git_commit(${name} "${_dir}" ${commit})
+      return()
+    endif()
+  endif()
+
+  message(STATUS "${name}: fetching ${repository} at ${commit} (depth 1)")
+  file(REMOVE_RECURSE "${_dir}")
+  file(MAKE_DIRECTORY "${_dir}")
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -c init.defaultBranch=main init -q
+                  WORKING_DIRECTORY "${_dir}" COMMAND_ERROR_IS_FATAL ANY)
+  foreach(_attempt RANGE 1 3)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" fetch -q --depth 1 --no-tags "${repository}" ${commit}
+      WORKING_DIRECTORY "${_dir}"
+      RESULT_VARIABLE _result)
+    if(_result EQUAL 0)
+      break()
+    endif()
+    message(STATUS "${name}: git fetch attempt ${_attempt} failed (${_result})")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 10)
+  endforeach()
+  if(NOT _result EQUAL 0)
+    message(FATAL_ERROR "${name}: could not fetch ${repository} at ${commit}")
+  endif()
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+                  WORKING_DIRECTORY "${_dir}" COMMAND_ERROR_IS_FATAL ANY)
+  vibe_verify_git_commit(${name} "${_dir}" ${commit})
+  file(WRITE "${_dir}/.vibe-commit" "${commit}\n")
+endfunction()
+
+# Tracktion Engine (GPLv3 / commercial). Pinned to tag v3.2.0 (VIBE_TRACKTION_COMMIT is the commit
+# the tag points to).
+# Its JUCE git submodule (modules/juce) uses an SSH URL (git@github.com:...), which fails on machines
+# without GitHub SSH keys (CI). vibe_fetch_git_commit() never fetches submodules, and JUCE is added
+# separately at exactly the commit the submodule points to in this release.
+# VIBE_TRACKTION_VERSION and VIBE_TRACKTION_COMMIT must always be changed together (the version
+# string is printed by `vibe-engine --version`); also update VIBE_JUCE_COMMIT to the new
+# modules/juce submodule commit.
+set(VIBE_TRACKTION_VERSION "3.2.0")
+set(VIBE_TRACKTION_COMMIT "0a5f4e6a5f53d09c89b414a44386a12df7fa1ec6")
+
+# JUCE 8 (AGPLv3 / commercial; GPLv3-compatible use) at the commit referenced by
+# tracktion_engine v3.2.0 (modules/juce submodule).
+set(VIBE_JUCE_COMMIT "19edd538429c93d277bf95b55aaa7e3eb545f951")
+
+# This commit is 8.0.6-19-g19edd53842, not a release tag.
+vibe_fetch_git_commit(JUCE https://github.com/juce-framework/JUCE.git ${VIBE_JUCE_COMMIT} _vibe_juce_dir)
+CPMAddPackage(
+  NAME JUCE
+  SOURCE_DIR "${_vibe_juce_dir}"
+  EXCLUDE_FROM_ALL YES
+  OPTIONS "JUCE_BUILD_EXAMPLES OFF" "JUCE_BUILD_EXTRAS OFF" "JUCE_ENABLE_MODULE_SOURCE_GROUPS ON")
+
+# JUCE's recommended config flags hard-code /Zi for MSVC Debug; use /Z7 like the rest of the build
+# (see CMAKE_MSVC_DEBUG_INFORMATION_FORMAT in the top-level CMakeLists.txt) so ccache can cache it.
+if(MSVC)
+  get_target_property(_vibe_juce_config_flags juce_recommended_config_flags INTERFACE_COMPILE_OPTIONS)
+  string(REPLACE "/Zi" "/Z7" _vibe_juce_config_flags "${_vibe_juce_config_flags}")
+  set_target_properties(juce_recommended_config_flags PROPERTIES INTERFACE_COMPILE_OPTIONS
+                                                                 "${_vibe_juce_config_flags}")
+  unset(_vibe_juce_config_flags)
+endif()
+
+# Local patches of dependency sources (T-113, T-114): replaces the only occurrence of <old> in the variable <text_var>
+# (read from <file_name>); the configure step fails if <old> is not found exactly once.
+function(vibe_replace_exactly_once file_name text_var old new)
+  string(LENGTH "${${text_var}}" _len)
+  string(REPLACE "${old}" "" _without "${${text_var}}")
+  string(LENGTH "${_without}" _len_without)
+  string(LENGTH "${old}" _len_old)
+  math(EXPR _matches "(${_len} - ${_len_without}) / ${_len_old}")
+  if(NOT _matches EQUAL 1)
+    message(FATAL_ERROR "Expected exactly one '${old}' in ${file_name} (found ${_matches}); "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "${old}" "${new}" _patched "${${text_var}}")
+  set(${text_var} "${_patched}" PARENT_SCOPE)
+endfunction()
+
+# Writes <content> to <path> only if it differs, so configuring again does not rebuild the file.
+function(vibe_write_if_different path content)
+  file(WRITE "${path}.tmp" "${content}")
+  file(COPY_FILE "${path}.tmp" "${path}" ONLY_IF_DIFFERENT)
+  file(REMOVE "${path}.tmp")
+endfunction()
+
+# Local patch (T-114), Linux only, applied to copies in the build tree (the cached sources stay pristine): JUCE's
+# Linux event loop (juce_events/native/juce_Messaging_linux.cpp, InternalRunLoop::dispatchPendingEvents) collects the
+# callbacks of every ready file descriptor, then calls them one after another, also a callback that an earlier one in
+# the same batch has unregistered. The VST3 host's RunLoop (juce_VST3PluginFormat.cpp) registers one callback per
+# descriptor of a JUCE-based plugin (its message pipe), capturing a shared RunLoop::Impl; when the message-queue
+# callback destroys the last VST3 instance (project.new, device delete) while the plugin's descriptor is also ready,
+# the next callback runs on the freed Impl: heap corruption, SIGSEGV/SIGABRT or a hang in the e2e tests' shared
+# engine. Patched: a callback runs only while it is still registered. The configure step fails if the patched text
+# no longer matches exactly (update this patch with JUCE).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_events" _vibe_je_module_dir)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_events" _vibe_je_patched_dir)
+
+  file(READ "${_vibe_je_module_dir}/native/juce_Messaging_linux.cpp" _vibe_je_messaging)
+  # Single-line match: a checkout with CRLF line endings (Windows) patches the same way.
+  vibe_replace_exactly_once(
+    juce_Messaging_linux.cpp _vibe_je_messaging "(*fn)();"
+    "if ([&] { const ScopedLock stillRegisteredLock (lock); return std::any_of (callbacks.begin(), callbacks.end(), [&fn] (const auto& entry) { return entry.second == fn; }); }()) (*fn)(); // Vibe DAW patch (T-114), see cmake/Dependencies.cmake"
+  )
+  # Marker for tests (tests/unit/LinuxEventLoopTests.cpp): the patched event loop is the one compiled in.
+  string(APPEND _vibe_je_messaging
+         "\n// Vibe DAW patch (T-114)\nextern \"C\" int vibeJuceLinuxEventLoopPatched() { return 1; }\n")
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_Messaging_linux.cpp" "${_vibe_je_messaging}")
+
+  # The module's unity file, copied: it includes the patched file (same folder) and every other file at its
+  # original absolute path (@VIBE_JE_DIR@ is a placeholder, replaced literally afterwards).
+  file(READ "${_vibe_je_module_dir}/juce_events.cpp" _vibe_je_unity)
+  string(REGEX REPLACE "#include \"([^\"]+)\"" "#include \"@VIBE_JE_DIR@/\\1\"" _vibe_je_unity "${_vibe_je_unity}")
+  string(REPLACE "#include \"@VIBE_JE_DIR@/native/juce_Messaging_linux.cpp\"" "#include \"juce_Messaging_linux.cpp\""
+                 _vibe_je_patched_unity "${_vibe_je_unity}")
+  if(_vibe_je_patched_unity STREQUAL _vibe_je_unity)
+    message(FATAL_ERROR "JUCE: juce_events.cpp no longer includes native/juce_Messaging_linux.cpp; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "@VIBE_JE_DIR@" "${_vibe_je_module_dir}" _vibe_je_patched_unity "${_vibe_je_patched_unity}")
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_events.cpp" "${_vibe_je_patched_unity}")
+
+  get_target_property(_vibe_je_sources juce_events INTERFACE_SOURCES)
+  set(_vibe_je_found FALSE)
+  set(_vibe_je_new_sources)
+  foreach(_vibe_je_source IN LISTS _vibe_je_sources)
+    file(TO_CMAKE_PATH "${_vibe_je_source}" _vibe_je_normalised)
+    if(_vibe_je_normalised STREQUAL "${_vibe_je_module_dir}/juce_events.cpp")
+      list(APPEND _vibe_je_new_sources "${_vibe_je_patched_dir}/juce_events.cpp")
+      set(_vibe_je_found TRUE)
+    else()
+      list(APPEND _vibe_je_new_sources "${_vibe_je_source}")
+    endif()
+  endforeach()
+  if(NOT _vibe_je_found)
+    message(FATAL_ERROR "JUCE: juce_events.cpp not found in the juce_events module's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  set_property(TARGET juce_events PROPERTY INTERFACE_SOURCES ${_vibe_je_new_sources})
+  foreach(_vibe_je_var module_dir patched_dir messaging unity patched_unity sources
+                       found new_sources source normalised)
+    unset(_vibe_je_${_vibe_je_var})
+  endforeach()
+endif()
+
+vibe_fetch_git_commit(tracktion_engine https://github.com/Tracktion/tracktion_engine.git
+                      ${VIBE_TRACKTION_COMMIT} tracktion_engine_SOURCE_DIR)
+
+# Register tracktion_core, tracktion_graph and tracktion_engine as JUCE modules
+# (targets tracktion::tracktion_*).
+add_subdirectory("${tracktion_engine_SOURCE_DIR}/modules" "${CMAKE_BINARY_DIR}/_deps/tracktion_modules"
+                 EXCLUDE_FROM_ALL)
+
+# Local patch (T-113, split from T-111; ADR-113), applied to copies in the build tree (the cached sources stay
+# pristine, other build trees and worktrees sharing CPM_SOURCE_CACHE are not affected): CRASH_TRACER /
+# CRASH_TRACER_PLUGIN record nothing.
+# Unpatched, every CrashStackTracer pushes itself onto one process-wide juce::Array guarded by a juce::SpinLock, on
+# the audio thread (every DeviceManager callback, ExternalPlugin::applyToBuffer) and thousands of times on the message
+# thread while an Edit loads or is destroyed. A real-time thread spinning on that lock (sched_yield never yields to a
+# normal thread) starves a preempted message thread that holds it until the kernel throttles real-time threads
+# (~950 ms on Linux), and the array can allocate on the audio thread past 64 entries. Vibe never reads the stack
+# (CrashStackTracer::dump / getCrashedPlugins / getCrashedPlugin / getCrashLocation; Tracktion itself does not call
+# them either), so push and pop become no-ops: no lock, no allocation, on every thread and platform.
+# tracktion_CrashTracer.cpp is #included by the module's unity file tracktion_engine_utils.cpp, so both are copied:
+# the copied unity file includes the patched tracer (same folder) and every other file at its original absolute path.
+# The configure step fails if the patched text no longer matches exactly (update this patch with Tracktion).
+# Forward slashes only (a Windows CPM_SOURCE_CACHE such as C:\Users\... may arrive with backslashes); the path is
+# never part of a regex replacement (placeholder + string(REPLACE) below), so no character in it is an escape.
+file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine" _vibe_te_module_dir)
+file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_engine" _vibe_te_patched_dir)
+
+file(READ "${_vibe_te_module_dir}/utilities/tracktion_CrashTracer.cpp" _vibe_te_tracer)
+# Single-line matches: a checkout with CRLF line endings (Windows) patches the same way.
+vibe_replace_exactly_once(tracktion_CrashTracer.cpp _vibe_te_tracer "entries.add (c);"
+                          "juce::ignoreUnused (c); // Vibe DAW patch (T-113), see cmake/Dependencies.cmake")
+vibe_replace_exactly_once(tracktion_CrashTracer.cpp _vibe_te_tracer "entries.removeFirstMatchingValue (c);"
+                          "juce::ignoreUnused (c); // Vibe DAW patch (T-113), see cmake/Dependencies.cmake")
+# Marker for tests (tests/unit/ProcessPriorityTests.cpp, T-113 AC1): the patched tracer is the one compiled in.
+string(APPEND _vibe_te_tracer "\n// Vibe DAW patch (T-113)\nextern \"C\" int vibeTracktionCrashTracerPatched() { return 1; }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_CrashTracer.cpp" "${_vibe_te_tracer}")
+
+file(READ "${_vibe_te_module_dir}/tracktion_engine_utils.cpp" _vibe_te_utils)
+vibe_replace_exactly_once(tracktion_engine_utils.cpp _vibe_te_utils "#include \"utilities/tracktion_CrashTracer.cpp\""
+                          "#include \"vibe_patched/tracktion_CrashTracer.cpp\"")
+# Every other include points at its original file: @VIBE_TE_DIR@ is a placeholder, replaced literally afterwards.
+string(REGEX REPLACE "#include \"([^\"]+)\"" "#include \"@VIBE_TE_DIR@/\\1\"" _vibe_te_utils "${_vibe_te_utils}")
+string(REPLACE "#include \"@VIBE_TE_DIR@/vibe_patched/tracktion_CrashTracer.cpp\""
+               "#include \"tracktion_CrashTracer.cpp\"" _vibe_te_utils "${_vibe_te_utils}")
+string(REPLACE "@VIBE_TE_DIR@" "${_vibe_te_module_dir}" _vibe_te_utils "${_vibe_te_utils}")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${_vibe_te_utils}")
+
+# Look the unity file up by its normalised path, whatever slash form JUCE stored it with.
+get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
+set(_vibe_te_index -1)
+set(_vibe_te_i 0)
+foreach(_vibe_te_source IN LISTS _vibe_te_sources)
+  file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
+  if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/tracktion_engine_utils.cpp")
+    set(_vibe_te_index ${_vibe_te_i})
+    break()
+  endif()
+  math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+endforeach()
+if(_vibe_te_index EQUAL -1)
+  message(FATAL_ERROR "tracktion_engine: tracktion_engine_utils.cpp not found in the module's sources; "
+                      "update the local patch in cmake/Dependencies.cmake")
+endif()
+list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
+list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/tracktion_engine_utils.cpp")
+set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sources})
+unset(_vibe_te_module_dir)
+unset(_vibe_te_patched_dir)
+unset(_vibe_te_tracer)
+unset(_vibe_te_utils)
+unset(_vibe_te_sources)
+unset(_vibe_te_source)
+unset(_vibe_te_source_normalised)
+unset(_vibe_te_index)
+unset(_vibe_te_i)
+
+# Catch2 v3 (BSL-1.0, GPLv3-compatible) for C++ unit tests. Pinned to tag v3.9.1 = commit below.
+if(VIBE_BUILD_TESTS)
+  set(VIBE_CATCH2_COMMIT "644821ce28cb25d7992a4d0375b1d83214392592") # v3.9.1
+  vibe_fetch_git_commit(Catch2 https://github.com/catchorg/Catch2.git ${VIBE_CATCH2_COMMIT} _vibe_catch2_dir)
+  CPMAddPackage(
+    NAME Catch2
+    VERSION 3.9.1
+    SOURCE_DIR "${_vibe_catch2_dir}"
+    EXCLUDE_FROM_ALL YES
+    OPTIONS "CATCH_INSTALL_DOCS OFF" "CATCH_INSTALL_EXTRAS OFF")
+  list(APPEND CMAKE_MODULE_PATH "${Catch2_SOURCE_DIR}/extras")
+endif()
+
+# nlohmann/json (MIT, GPLv3-compatible) for the generated command (de)serializers (vibe_schema).
+# Pinned to tag v3.12.0 = commit below. Header-only.
+set(VIBE_NLOHMANN_JSON_COMMIT "55f93686c01528224f448c19128836e7df245f72") # v3.12.0
+vibe_fetch_git_commit(nlohmann_json https://github.com/nlohmann/json.git ${VIBE_NLOHMANN_JSON_COMMIT}
+                      _vibe_nlohmann_json_dir)
+CPMAddPackage(
+  NAME nlohmann_json
+  VERSION 3.12.0
+  SOURCE_DIR "${_vibe_nlohmann_json_dir}"
+  EXCLUDE_FROM_ALL YES
+  OPTIONS "JSON_BuildTests OFF" "JSON_Install OFF")
+
+# IXWebSocket (BSD-3-Clause, GPLv3-compatible) for the engine's localhost WebSocket JSON-RPC server
+# (engine/rpc). Pinned to tag v11.4.6 (commit below). Built without TLS and without zlib
+# (no permessage-deflate): the server only listens on 127.0.0.1, so neither is needed and the
+# build has no extra system dependencies on Windows/macOS/Linux.
+set(VIBE_IXWEBSOCKET_COMMIT "2efe037c9cc96fd536774f17bdb5215161ee5087") # v11.4.6
+vibe_fetch_git_commit(ixwebsocket https://github.com/machinezone/IXWebSocket.git ${VIBE_IXWEBSOCKET_COMMIT}
+                      _vibe_ixwebsocket_dir)
+CPMAddPackage(
+  NAME ixwebsocket
+  VERSION 11.4.6
+  SOURCE_DIR "${_vibe_ixwebsocket_dir}"
+  EXCLUDE_FROM_ALL YES
+  OPTIONS "USE_TLS OFF" "USE_ZLIB OFF" "USE_WS OFF" "USE_TEST OFF" "BUILD_DEMO OFF"
+          "IXWEBSOCKET_INSTALL OFF" "BUILD_SHARED_LIBS OFF")
+if(TARGET ixwebsocket)
+  set_target_properties(ixwebsocket PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  # Third-party code: its warnings (e.g. unused parameters in the zlib-less stubs) are not ours to fix.
+  if(MSVC)
+    target_compile_options(ixwebsocket PRIVATE /W0)
+  else()
+    target_compile_options(ixwebsocket PRIVATE -w)
+  endif()
+
+  # Local patch, applied to a copy in the build tree (the cached sources stay pristine): server-side
+  # connections must not use IXWebSocket's "blocking send". With it, sendText() called from another
+  # thread (engine/rpc's per-client sender threads) waits for socket writability itself while the
+  # connection's network thread waits for readability on the same socket. On Windows ix::poll() is
+  # WSAEventSelect-based, and WSAEventSelect replaces a socket's previous event selection: the sender's
+  # select/deselect cancels the network thread's FD_READ selection, which then waits forever (no timeout
+  # without pings) while the client's next request sits unread. Without blocking send, sendText() only
+  # appends to the connection's send buffer and wakes its network thread, the only thread that polls the
+  # socket; engine/rpc/WebSocketTransport.cpp bounds that buffer instead (bufferedAmount()).
+  set(_vibe_ix_transport_cpp "${_vibe_ixwebsocket_dir}/ixwebsocket/IXWebSocketTransport.cpp")
+  file(READ "${_vibe_ix_transport_cpp}" _vibe_ix_source)
+  set(_vibe_ix_blocking "_blockingSend = true;")
+  string(REPLACE "${_vibe_ix_blocking}" "" _vibe_ix_without "${_vibe_ix_source}")
+  string(LENGTH "${_vibe_ix_source}" _vibe_ix_len)
+  string(LENGTH "${_vibe_ix_without}" _vibe_ix_len_without)
+  string(LENGTH "${_vibe_ix_blocking}" _vibe_ix_len_blocking)
+  math(EXPR _vibe_ix_matches "(${_vibe_ix_len} - ${_vibe_ix_len_without}) / ${_vibe_ix_len_blocking}")
+  if(NOT _vibe_ix_matches EQUAL 1)
+    message(FATAL_ERROR "ixwebsocket: expected exactly one '${_vibe_ix_blocking}' in ${_vibe_ix_transport_cpp} "
+                        "(found ${_vibe_ix_matches}); update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "${_vibe_ix_blocking}" "_blockingSend = false; // Vibe DAW patch, see cmake/Dependencies.cmake"
+                 _vibe_ix_source "${_vibe_ix_source}")
+  set(_vibe_ix_patched_dir "${CMAKE_BINARY_DIR}/_vibe_patched/ixwebsocket")
+  file(WRITE "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp.tmp" "${_vibe_ix_source}")
+  file(COPY_FILE "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp.tmp"
+       "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp" ONLY_IF_DIFFERENT)
+  get_target_property(_vibe_ix_sources ixwebsocket SOURCES)
+  list(FIND _vibe_ix_sources "ixwebsocket/IXWebSocketTransport.cpp" _vibe_ix_index)
+  if(_vibe_ix_index EQUAL -1)
+    message(FATAL_ERROR "ixwebsocket: IXWebSocketTransport.cpp not found in the target's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  list(REMOVE_AT _vibe_ix_sources ${_vibe_ix_index})
+  list(APPEND _vibe_ix_sources "${_vibe_ix_patched_dir}/IXWebSocketTransport.cpp")
+  set_property(TARGET ixwebsocket PROPERTY SOURCES ${_vibe_ix_sources})
+  # The copy includes its neighbours with "IX...h".
+  target_include_directories(ixwebsocket PRIVATE "${_vibe_ixwebsocket_dir}/ixwebsocket")
+endif()
+
+# Microsoft WebView2 SDK (NuGet package Microsoft.Web.WebView2; BSD-3-Clause, GPLv3-compatible) for the
+# desktop app's WebView on Windows (app/, JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING: WebView2LoaderStatic.lib,
+# no extra DLL to ship). Only the SDK headers and the static loader are used; the browser itself is the
+# WebView2 Runtime that ships with Windows 10/11. Pinned to the version JUCE 8 documents
+# (extras/Build/CMake/FindWebView2.cmake). nuget.org package versions are immutable; the package's SHA-512
+# is also checked when VIBE_WEBVIEW2_SHA512 is set (the hash is printed on every download).
+if(WIN32 AND VIBE_BUILD_APP)
+  set(VIBE_WEBVIEW2_VERSION "1.0.1901.177")
+  set(VIBE_WEBVIEW2_SHA512 "" CACHE STRING "Expected SHA-512 (hex) of the Microsoft.Web.WebView2 .nupkg (optional)")
+  if(CPM_SOURCE_CACHE)
+    set(_vibe_webview2_root "${CPM_SOURCE_CACHE}/webview2")
+  else()
+    set(_vibe_webview2_root "${CMAKE_BINARY_DIR}/_deps/webview2")
+  endif()
+  set(_vibe_webview2_dir "${_vibe_webview2_root}/Microsoft.Web.WebView2.${VIBE_WEBVIEW2_VERSION}")
+  if(NOT EXISTS "${_vibe_webview2_dir}/build/native/include/WebView2.h")
+    set(_vibe_webview2_nupkg "${_vibe_webview2_root}/microsoft.web.webview2.${VIBE_WEBVIEW2_VERSION}.nupkg")
+    set(_vibe_webview2_url
+        "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${VIBE_WEBVIEW2_VERSION}/microsoft.web.webview2.${VIBE_WEBVIEW2_VERSION}.nupkg")
+    message(STATUS "WebView2: downloading ${_vibe_webview2_url}")
+    foreach(_attempt RANGE 1 3)
+      file(DOWNLOAD "${_vibe_webview2_url}" "${_vibe_webview2_nupkg}" STATUS _status TLS_VERIFY ON)
+      list(GET _status 0 _code)
+      if(_code EQUAL 0)
+        break()
+      endif()
+      message(STATUS "WebView2: download attempt ${_attempt} failed (${_status})")
+      execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 10)
+    endforeach()
+    if(NOT _code EQUAL 0)
+      message(FATAL_ERROR "WebView2: could not download ${_vibe_webview2_url}")
+    endif()
+    file(SHA512 "${_vibe_webview2_nupkg}" _vibe_webview2_sha512)
+    message(STATUS "WebView2: ${_vibe_webview2_nupkg} SHA-512 ${_vibe_webview2_sha512}")
+    if(VIBE_WEBVIEW2_SHA512 AND NOT _vibe_webview2_sha512 STREQUAL VIBE_WEBVIEW2_SHA512)
+      file(REMOVE "${_vibe_webview2_nupkg}")
+      message(FATAL_ERROR "WebView2: SHA-512 mismatch, expected ${VIBE_WEBVIEW2_SHA512}")
+    endif()
+    file(REMOVE_RECURSE "${_vibe_webview2_dir}")
+    file(ARCHIVE_EXTRACT INPUT "${_vibe_webview2_nupkg}" DESTINATION "${_vibe_webview2_dir}")
+    file(REMOVE "${_vibe_webview2_nupkg}")
+  endif()
+  # License check: the SDK must still be under the BSD-3-Clause text we approved.
+  file(GLOB _vibe_webview2_license "${_vibe_webview2_dir}/LICENSE*")
+  if(NOT _vibe_webview2_license)
+    message(FATAL_ERROR "WebView2: no LICENSE file in ${_vibe_webview2_dir}")
+  endif()
+  list(GET _vibe_webview2_license 0 VIBE_WEBVIEW2_LICENSE_FILE)
+  file(READ "${VIBE_WEBVIEW2_LICENSE_FILE}" _vibe_webview2_license_text)
+  if(NOT _vibe_webview2_license_text MATCHES "Redistribution and use in source and binary forms")
+    message(FATAL_ERROR "WebView2: unexpected license text in ${VIBE_WEBVIEW2_LICENSE_FILE}")
+  endif()
+  # JUCE's FindWebView2.cmake looks for *Microsoft.Web.WebView2* folders here and creates juce::juce_webview2.
+  set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${_vibe_webview2_root}")
+  list(APPEND CMAKE_MODULE_PATH "${JUCE_CMAKE_UTILS_DIR}")
+  find_package(WebView2 REQUIRED)
+endif()
+
+# LAME / libmp3lame (LGPL-2.0-or-later, GPLv3-compatible; ADR-021, T-092) for MP3 export. The official 3.100
+# source release tarball from SourceForge, verified against the pinned SHA-256 (the SHA-256 SourceForge publishes
+# for this file). LAME has no CMake build: third_party/lame/ builds only libmp3lame (no frontend, no mpglib
+# decoder) as a separate shared library that the engine links dynamically (LGPL: the user can replace it).
+# Licence texts and a pointer to this exact source go into licenses/ next to the binaries; see
+# docs/THIRD_PARTY.md. VIBE_LAME_VERSION, VIBE_LAME_URL and VIBE_LAME_SHA256 must always change together.
+set(VIBE_LAME_VERSION "3.100")
+set(VIBE_LAME_URL "https://downloads.sourceforge.net/project/lame/lame/${VIBE_LAME_VERSION}/lame-${VIBE_LAME_VERSION}.tar.gz")
+set(VIBE_LAME_SHA256 "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e")
+CPMAddPackage(
+  NAME lame
+  VERSION ${VIBE_LAME_VERSION}
+  URL "${VIBE_LAME_URL}"
+  URL_HASH "SHA256=${VIBE_LAME_SHA256}"
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  DOWNLOAD_ONLY YES)
+if(NOT EXISTS "${lame_SOURCE_DIR}/include/lame.h" OR NOT EXISTS "${lame_SOURCE_DIR}/COPYING")
+  message(FATAL_ERROR "lame: ${lame_SOURCE_DIR} does not look like the LAME ${VIBE_LAME_VERSION} sources; "
+                      "delete it and configure again.")
+endif()
+add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/lame" "${CMAKE_BINARY_DIR}/third_party/lame")

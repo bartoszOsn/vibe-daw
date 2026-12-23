@@ -1,0 +1,25 @@
+{
+  "title": "AutosaveSettings",
+  "description": "Autosave of unsaved changes for crash recovery (T-086). While the open project has unsaved changes, the engine writes a recovery copy of it: in the project folder (recovery/) for a saved project, in the engine's settings folder for a never-saved one. The user's project file is never written by autosave. A recovery copy is written when the oldest change it does not hold yet is intervalSeconds old, or once afterCommands changing commands have run since the last copy, whichever comes first; never while a live control gesture (e.g. a fader drag) is open. Saving the project (or getting back to the saved state) removes the copy.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "description": "Whether autosave runs (default true). Turning it off keeps existing recovery copies.",
+      "type": "boolean"
+    },
+    "intervalSeconds": {
+      "description": "Longest time in seconds an unsaved change waits before a recovery copy holds it (default 120 = 2 minutes).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "afterCommands": {
+      "description": "Also write a recovery copy after this many successful changing commands since the last copy (default 25); 0 = only by time.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "required": ["enabled", "intervalSeconds", "afterCommands"],
+  "additionalProperties": false
+}

@@ -1,0 +1,28 @@
+{
+  "name": "version.list",
+  "description": "List the saved versions of the open project, oldest first, and which one the current state is based on. Versions are stored in the project folder and survive closing and reopening the project. Requires a saved project: fails with no_path if the project has never been saved. Read-only query.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "versions": {
+        "description": "All versions of the project in the order they were saved (oldest first).",
+        "type": "array",
+        "items": { "$ref": "../types/ProjectVersion.json" }
+      },
+      "current": {
+        "description": "Id of the version the open project's state is based on (saved or switched to last); absent if there is none.",
+        "type": "string"
+      }
+    },
+    "required": ["versions"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "title": "EngineSettings",
+  "description": "Engine settings (T-086). They belong to the engine, not to a project, and are kept in the engine's settings folder across restarts.",
+  "type": "object",
+  "properties": {
+    "autosave": { "$ref": "AutosaveSettings.json" }
+  },
+  "required": ["autosave"],
+  "additionalProperties": false
+}

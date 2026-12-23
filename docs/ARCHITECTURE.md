@@ -46,7 +46,7 @@ RPC server on. Tests, the browser-hosted UI and the MCP server all use this mode
 
 - Each command: name (`track.create`, `clip.createMidi`, `mixer.setVolume` …), JSON Schema for params and result, handler in C++, undoable unless marked otherwise.
 - UI, MCP and tests call commands via RPC (`method` = command name). C++ tests may call handlers directly.
-- Events: the engine publishes state-change notifications (`project.changed` with a diff) so the UI stays in sync with changes made by the agent.
+- Events: the engine publishes state-change notifications (`project.changed` with a diff) so the UI stays in sync with changes made by the agent. After connecting, a client receives `project.changed` broadcasts reliably only once its first request has completed, so clients should call `project.get` right after connecting.
 - Read access (queries) uses the same mechanism (`project.get`, `track.list` …).
 
 ## 4. Audio
@@ -89,5 +89,6 @@ RPC server on. Tests, the browser-hosted UI and the MCP server all use this mode
 ## 9. Build
 
 - CMake ≥ 3.25 with presets (`cmake --preset linux-debug` …), dependencies via CPM (JUCE, Tracktion Engine, Catch2).
-- Node 22 + pnpm workspaces for `ui/`, `mcp-server/`, `schema/` codegen.
+- Node 22 + pnpm workspaces for `ui/`, `mcp-server/` and the `@vibe-daw/schema` TS package.
+- Command codegen: `schema/codegen/generate.py` (Python 3.10+, stdlib only) run by CMake on every build; C++ JSON via nlohmann/json (ADR-013).
 - Linux build deps for JUCE are installed by `scripts/setup.sh`.

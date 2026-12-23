@@ -1,0 +1,41 @@
+{
+  "title": "SamplerSound",
+  "description": "One sample of a built-in Sampler device (sampler.setSounds / sampler.getSounds): an audio file from the project's audio/ folder played on a range of MIDI notes. A note in lowNote..highNote plays the sample transposed by (note - rootNote) semitones (playback speed changes with pitch); the sample plays while the note is held (it stops with a short fade at note-off) and at most to its end. Velocity 127 plays at gainDb, lower velocities quieter (-20 dB at velocity 0).",
+  "type": "object",
+  "properties": {
+    "audioFile": {
+      "description": "The stored copy in the project: path relative to the project folder, `audio/<sha256>.<wav|aiff|flac>` (as Clip.audioFile). Pass it back as `filePath` to sampler.setSounds to keep this sample when changing the sounds.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name: the imported file's name without extension.",
+      "type": "string"
+    },
+    "rootNote": {
+      "description": "MIDI note (0..127, 60 = C4) at which the sample plays at its original pitch.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "lowNote": {
+      "description": "Lowest MIDI note (0..127) that plays this sample.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "highNote": {
+      "description": "Highest MIDI note (0..127, >= lowNote) that plays this sample.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 127
+    },
+    "gainDb": {
+      "description": "Gain of this sample in dB (-48..48; 0 = unchanged).",
+      "type": "number",
+      "minimum": -48,
+      "maximum": 48
+    }
+  },
+  "required": ["audioFile", "name", "rootNote", "lowNote", "highNote", "gainDb"],
+  "additionalProperties": false
+}

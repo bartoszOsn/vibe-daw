@@ -1,0 +1,31 @@
+{
+  "title": "PluginInfo",
+  "description": "A plugin (instrument or effect) in the engine's plugin catalogue (plugins.list, plugins.scan).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Catalogue identifier, unique in plugins.list. Built-in: a short name, e.g. \"synth\" (the device.addInstrument pluginId). VST3: \"vst3:\" followed by 8 lowercase hex digits derived from the plugin's VST3 class id, e.g. \"vst3:1a2b3c4d\"; it stays the same when the plugin file moves.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name, e.g. \"Synth\" or \"VibeTestGain\".",
+      "type": "string"
+    },
+    "vendor": {
+      "description": "Manufacturer name; empty if the plugin does not report one.",
+      "type": "string"
+    },
+    "format": { "$ref": "PluginFormat.json" },
+    "category": { "$ref": "PluginCategory.json" },
+    "builtIn": {
+      "description": "True for devices shipped with Vibe DAW (format \"builtin\").",
+      "type": "boolean"
+    },
+    "path": {
+      "description": "VST3 only: absolute path of the plugin file (the .vst3 bundle) it was found in. Absent for built-in plugins.",
+      "type": "string"
+    }
+  },
+  "required": ["id", "name", "vendor", "format", "category", "builtIn"],
+  "additionalProperties": false
+}

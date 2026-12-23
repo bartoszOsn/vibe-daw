@@ -1,0 +1,34 @@
+{
+  "title": "ProjectVersion",
+  "description": "A saved version of the project (version.save, version.list): a snapshot of the whole project state stored in the project folder's versions/ folder. Audio files are referenced from the project's audio/ folder, never copied.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Version id, unique within the project folder: \"v\" followed by a number that grows with every saved version (v1, v2, ...).",
+      "type": "string",
+      "examples": ["v3"]
+    },
+    "name": {
+      "description": "Version name given to version.save (automatic versions get a generated name).",
+      "type": "string"
+    },
+    "note": {
+      "description": "Optional note given to version.save.",
+      "type": "string"
+    },
+    "timestamp": {
+      "description": "When the version was saved, ISO 8601 with the UTC offset, e.g. 2026-12-21T14:03:12.345+01:00.",
+      "type": "string"
+    },
+    "parent": {
+      "description": "Id of the version the saved state was based on (the version saved or switched to last before it). Absent for a version saved from a state that came from no version.",
+      "type": "string"
+    },
+    "auto": {
+      "description": "True for an automatic version that version.switch saved to keep changes not stored in any version.",
+      "type": "boolean"
+    }
+  },
+  "required": ["id", "name", "timestamp", "auto"],
+  "additionalProperties": false
+}

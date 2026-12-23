@@ -1,0 +1,5 @@
+# Audio files (golden renders) are binary: no EOL conversion, no text diffs.
+*.wav binary
+# T-117: vendored Steinberg ASIO SDK files stay byte-identical to the SDK zip (CRLF, scripts/check-asio-sdk.py).
+third_party/asiosdk/common/* -text
+third_party/asiosdk/LICENSE.txt -text

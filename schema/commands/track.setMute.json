@@ -1,0 +1,33 @@
+{
+  "name": "track.setMute",
+  "description": "Mute or unmute a track and return the track. A muted track does not play or render (its clips and settings are kept). Setting the current state changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId, and with invalid_params for \"master\" (the master has no mute). Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track (from project.get or track.list).",
+        "type": "string"
+      },
+      "muted": {
+        "description": "true to mute, false to unmute.",
+        "type": "boolean"
+      }
+    },
+    "required": ["trackId", "muted"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The track after the change."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

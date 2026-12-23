@@ -1,0 +1,45 @@
+{
+  "name": "app.getMcpInfo",
+  "description": "Return what an AI client needs to start the Vibe DAW MCP server against this engine: the engine WebSocket URL (actual port), the absolute path of the MCP server entry (mcp-server/dist/main.js) and the command that runs it (node, Node.js 22.12 or newer). The UI's \"Connect AI\" dialog builds its setup instructions from it. Read-only query; works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "serverName": {
+        "description": "Suggested name of the MCP server entry in the client configuration (\"vibe-daw\").",
+        "type": "string"
+      },
+      "engineUrl": {
+        "description": "WebSocket URL of this engine's JSON-RPC server (ws://127.0.0.1:<port>), passed to the MCP server as VIBE_ENGINE_URL. Absent when the engine is not serving RPC.",
+        "type": "string"
+      },
+      "nodeCommand": {
+        "description": "Command that runs the MCP server entry (\"node\", found on the PATH).",
+        "type": "string"
+      },
+      "mcpServerPath": {
+        "description": "Absolute path of the MCP server entry script (mcp-server/dist/main.js): the VIBE_MCP_SERVER environment variable of the engine if set, otherwise the first <folder>/mcp-server/dist/main.js found in the engine executable's folder or one of its parent folders. Absent when not found (see mcpServerHint).",
+        "type": "string"
+      },
+      "mcpServerHint": {
+        "description": "Why mcpServerPath is absent and how to fix it; absent when the path was found.",
+        "type": "string"
+      },
+      "platform": {
+        "description": "Operating system of the engine (and of the paths above), so clients can quote paths correctly.",
+        "title": "McpInfoPlatform",
+        "type": "string",
+        "enum": ["windows", "macos", "linux"]
+      }
+    },
+    "required": ["serverName", "nodeCommand", "platform"],
+    "additionalProperties": false
+  }
+}

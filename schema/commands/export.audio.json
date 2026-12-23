@@ -1,0 +1,143 @@
+{
+  "name": "export.audio",
+  "description": "Export the master output to an audio file, rendered offline (faster than real time). Format \"wav\": 16-bit or 24-bit PCM (optionally with TPDF dither) or 32-bit float, stereo, 44.1 or 48 kHz. Format \"mp3\": constant bit rate 128, 192 or 320 kbps (default 320), joint stereo, 44.1 or 48 kHz (no resampling), with optional ID3v2.3 title and artist tags (any Unicode text) and a LAME/Info tag that records the encoder delay and padding, so gapless players play exactly the exported length. The MP3 encoder filters out the highest frequencies (more at lower bit rates) and a decoded MP3 can peak slightly above the level that was encoded. The range is in beats (quarter notes): by default the whole song, which runs from 0 to the end of the last clip plus the effect tail (rendering continues up to 10 s past the last clip end and the file ends after the last sample at or above -90 dBFS, measured after normalization, so reverb and delay tails ring out; a silent tail adds nothing); an empty project has no song and returns invalid_params, so pass start/end instead. `range: \"loop\"` exports exactly the arrangement loop range (also when looping is off) and `start` + `end` exactly a custom range (omit `range` then); neither adds a tail. `normalize: true` scales the whole file so its highest sample peak is -0.1 dBFS. The file is written atomically (temporary file in the same folder, then renamed); an existing file at `path` is replaced; on any error nothing is written at `path`. Like project.render, exporting stops playback. Not undoable; the project and its undo history are unchanged.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of the file to write; its extension must match the format (.wav or .mp3), e.g. /home/me/exports/song.wav or /home/me/exports/song.mp3. `~` is not expanded; on Windows use X:\\... or a UNC path. The folder must exist (io_error with data.path = the folder otherwise); an existing folder at this path is refused (invalid_params).",
+        "type": "string"
+      },
+      "format": {
+        "$ref": "../types/AudioExportFormat.json",
+        "description": "File format: \"wav\" or \"mp3\"."
+      },
+      "sampleRate": {
+        "description": "Sample rate of the file in Hz: 44100 or 48000. Default 48000.",
+        "type": "integer",
+        "minimum": 44100,
+        "maximum": 48000,
+        "examples": [48000, 44100]
+      },
+      "bitDepth": {
+        "$ref": "../types/AudioExportBitDepth.json",
+        "description": "WAV sample format: \"16\", \"24\" (integer PCM; samples above 0 dBFS clip, use normalize to avoid that) or \"32f\" (32-bit float). Default \"24\". Only for \"wav\" (invalid_params with \"mp3\")."
+      },
+      "bitrate": {
+        "description": "MP3 bit rate in kbit/s, constant (CBR): 128, 192 or 320. Default 320. Only for \"mp3\" (invalid_params with \"wav\").",
+        "type": "integer",
+        "minimum": 128,
+        "maximum": 320,
+        "examples": [320, 192, 128]
+      },
+      "title": {
+        "description": "MP3 only: song title written as an ID3v2.3 tag (TIT2), up to 256 characters, any Unicode text, no control characters. Omitted or empty: no title tag.",
+        "type": "string",
+        "examples": ["Summer Song"]
+      },
+      "artist": {
+        "description": "MP3 only: artist written as an ID3v2.3 tag (TPE1), up to 256 characters, any Unicode text, no control characters. Omitted or empty: no artist tag.",
+        "type": "string",
+        "examples": ["The Vibes"]
+      },
+      "range": {
+        "$ref": "../types/RenderRange.json",
+        "description": "Which part of the arrangement to export: \"song\" (default; 0 to the end of the last clip plus the effect tail) or \"loop\" (exactly the transport loop range). Not allowed together with start/end."
+      },
+      "start": {
+        "description": "Custom range start in beats (quarter notes) from the song start; requires `end`.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 16]
+      },
+      "end": {
+        "description": "Custom range end in beats (quarter notes), greater than `start`; requires `start`.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [4, 32]
+      },
+      "normalize": {
+        "description": "Scale the whole export (up or down) so its highest sample peak is -0.1 dBFS. Default false. A silent export is left unchanged.",
+        "type": "boolean"
+      },
+      "dither": {
+        "description": "Add TPDF dither (triangular noise of +-1 LSB, fixed seed so exports are reproducible) before reducing to 16 or 24 bits. Default false. Ignored for \"32f\" (the result reports dither: false). Only for \"wav\" (invalid_params with \"mp3\").",
+        "type": "boolean"
+      }
+    },
+    "required": ["path", "format"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Absolute path of the file that was written.",
+        "type": "string"
+      },
+      "format": {
+        "$ref": "../types/AudioExportFormat.json",
+        "description": "File format of the export."
+      },
+      "sampleRate": {
+        "description": "Sample rate of the file in Hz.",
+        "type": "integer"
+      },
+      "bitDepth": {
+        "$ref": "../types/AudioExportBitDepth.json",
+        "description": "Sample format of a WAV file (absent for \"mp3\")."
+      },
+      "bitrate": {
+        "description": "Bit rate of an MP3 file in kbit/s (constant; absent for \"wav\").",
+        "type": "integer"
+      },
+      "channels": {
+        "description": "Number of channels (2, the stereo master).",
+        "type": "integer"
+      },
+      "lengthSamples": {
+        "description": "Length of the exported audio in sample frames (per channel); for MP3 the gapless length (without the encoder delay and padding recorded in the LAME tag). For loop and custom ranges round((end - start) in seconds * sampleRate); for the song that plus the tail.",
+        "type": "integer",
+        "minimum": 1
+      },
+      "tailSeconds": {
+        "description": "Length of the effect tail after the end of the last clip in seconds (song range only; 0 for loop and custom ranges or when the tail is silent).",
+        "type": "number",
+        "minimum": 0
+      },
+      "gainDb": {
+        "description": "Gain applied by normalize in dB (0 without normalize or for a silent export).",
+        "type": "number"
+      },
+      "peakDb": {
+        "description": "Highest absolute sample value of the export in dBFS after normalize, before reduction to 16/24 bits and dither, or before MP3 encoding (above 0 means the 16/24-bit file clipped; a decoded MP3 can peak slightly higher than this). Silence reports -200.",
+        "type": "number"
+      },
+      "dither": {
+        "description": "Whether TPDF dither was applied (requested and the bit depth is 16 or 24; always false for \"mp3\").",
+        "type": "boolean"
+      },
+      "nonFiniteSamples": {
+        "description": "Number of samples (counted per channel) that the render produced as NaN or infinity, usually from a misbehaving plugin. They are written as 0 (silence) and ignored for normalize and the effect tail, so the export still succeeds; anything above 0 means the file has dropouts there: find the device responsible (e.g. bypass devices with device.setBypass one at a time and export again) and fix or remove it.",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "path",
+      "format",
+      "sampleRate",
+      "channels",
+      "lengthSamples",
+      "tailSeconds",
+      "gainDb",
+      "peakDb",
+      "dither",
+      "nonFiniteSamples"
+    ],
+    "additionalProperties": false
+  }
+}

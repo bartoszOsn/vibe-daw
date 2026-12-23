@@ -1,0 +1,86 @@
+{
+  "title": "Clip",
+  "description": "A clip in the arrangement. Times are in beats (quarter notes) from the song start (beat 0). The clip's notes are not part of the clip object: read them with notes.list {clipId}.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable clip identifier, unique within the project. Pass it as clipId to clip.* and notes.* commands. It stays the same when the clip is moved, resized, or the project is saved and opened again.",
+      "type": "string"
+    },
+    "trackId": {
+      "description": "Id of the track the clip is on.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "ClipKind.json",
+      "description": "Clip type: \"midi\" for clips created with clip.createMidi, \"audio\" for clips created with clip.importAudio."
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "start": {
+      "description": "Start position in beats (quarter notes) from the song start, 0 = song start.",
+      "type": "number",
+      "minimum": 0
+    },
+    "length": {
+      "description": "Length in beats (quarter notes); always > 0. The clip ends at start + length.",
+      "type": "number",
+      "minimum": 0
+    },
+    "noteCount": {
+      "description": "Number of notes in the clip (MIDI clips only), including notes that lie beyond the clip end.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "notesHash": {
+      "description": "Opaque fingerprint of the clip's notes (MIDI clips only): it changes whenever a note is added, removed or changed, and is identical whenever the notes are identical (also after undo). Clients can cache notes.list results per clip and refetch only when notesHash changes.",
+      "type": "string"
+    },
+    "color": {
+      "description": "Display color as \"#RRGGBB\" (uppercase hex, e.g. \"#3FA9F5\"). New clips get a color from their track; change it with clip.update.",
+      "type": "string",
+      "examples": ["#3FA9F5"]
+    },
+    "muted": {
+      "description": "True if the clip is muted: it stays in the arrangement but does not play or render. Change it with clip.update.",
+      "type": "boolean"
+    },
+    "audioFile": {
+      "description": "Audio clips only: the audio file the clip plays, relative to the project folder (audio/<SHA-256 of the content>.<wav|aiff|flac>, a copy made by clip.importAudio).",
+      "type": "string",
+      "examples": ["audio/1f0e3dad99908345f7439f8ffabdffc4a2a96e1c4ea0b0e1f5a8a2a9c4d0e1f2.wav"]
+    },
+    "gainDb": {
+      "description": "Audio clips only: clip gain in dB (0 = unchanged level, -70..24). Change it with clip.setGain.",
+      "type": "number"
+    },
+    "fadeIn": {
+      "description": "Audio clips only: length of the linear fade-in at the clip start, in beats (0 = none). Change it with clip.setFades.",
+      "type": "number",
+      "minimum": 0
+    },
+    "fadeOut": {
+      "description": "Audio clips only: length of the linear fade-out at the clip end, in beats (0 = none). Change it with clip.setFades.",
+      "type": "number",
+      "minimum": 0
+    },
+    "offset": {
+      "description": "Audio clips only: position in the audio file, in beats, that plays at the clip start (0 = the file's beginning; > 0 means the start of the file is trimmed). Change it with clip.setOffset.",
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "id",
+    "trackId",
+    "kind",
+    "name",
+    "start",
+    "length",
+    "color",
+    "muted"
+  ],
+  "additionalProperties": false
+}

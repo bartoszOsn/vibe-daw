@@ -1,0 +1,6 @@
+{
+  "title": "ABSlot",
+  "description": "A slot of the A/B comparison (version.setAB): \"a\" or \"b\".",
+  "type": "string",
+  "enum": ["a", "b"]
+}

@@ -1,0 +1,48 @@
+{
+  "name": "send.add",
+  "description": "Add a send from a track to a return track (track.create {kind: \"return\"}) and return the sending track (its sends in result.track.sends). The send copies the track's signal at levelDb to the return track, which plays the sum of its sends through its own effects, volume and pan into the master; the track itself keeps playing to the master as before. preFader false (post-fader, the default) taps the signal after the track's volume and pan; preFader true taps it after the devices but before volume and pan, so it keeps sending when the track's fader is down. A muted track sends nothing. A track has at most one send per return track (change the level with send.setLevel; to switch pre/post fader, send.remove then send.add). Fails with track_not_found for an unknown trackId or returnTrackId; with invalid_params if returnTrackId is not a return track, if trackId is a return track or \"master\" (they cannot send), or if the send already exists; with limit_exceeded if the track cannot hold another send. Undoable (one step). With `gesture` (phase \"begin\"), the send is created by the first call of a live control gesture that continues with send.setLevel.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the sending track (a MIDI or audio track, from project.get or track.list).",
+        "type": "string"
+      },
+      "returnTrackId": {
+        "description": "Id of the return track to send to (a track of kind \"return\").",
+        "type": "string"
+      },
+      "levelDb": {
+        "description": "Send level in dB, -100 (= -inf, nothing sent) to 6. Default: 0 (the signal unchanged).",
+        "type": "number",
+        "minimum": -100,
+        "maximum": 6,
+        "examples": [-6, 0, -12]
+      },
+      "preFader": {
+        "description": "true for a pre-fader send (before the track's volume and pan), false for post-fader. Default: false.",
+        "type": "boolean"
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: the send is created by the first call of a continuous control gesture (a send knob turned up from \"no send\"); continue the gesture with send.setLevel calls with the same gesture id. If nothing else is recorded in between, the whole gesture stays one undo step (undo removes the send); else the level change is a second step."
+      }
+    },
+    "required": ["trackId", "returnTrackId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The sending track after the change."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

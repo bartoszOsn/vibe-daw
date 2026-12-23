@@ -1,0 +1,21 @@
+{
+  "title": "AnalysisChannelLevels",
+  "description": "Levels of one channel of an analysed render. -160 means -inf (silence).",
+  "type": "object",
+  "properties": {
+    "samplePeakDb": {
+      "description": "Highest absolute sample value in dBFS (0 = full scale; can exceed 0, the render is floating point).",
+      "type": "number"
+    },
+    "truePeakDb": {
+      "description": "Highest inter-sample (4x or more oversampled) peak in dBTP; never below samplePeakDb.",
+      "type": "number"
+    },
+    "rmsDb": {
+      "description": "RMS level over the whole range in dBFS (a full-scale sine reads -3.01).",
+      "type": "number"
+    }
+  },
+  "required": ["samplePeakDb", "truePeakDb", "rmsDb"],
+  "additionalProperties": false
+}

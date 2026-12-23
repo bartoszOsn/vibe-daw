@@ -1,0 +1,39 @@
+{
+  "title": "RecoveryEntry",
+  "description": "Unsaved work that the engine autosaved before it stopped without saving it (crash, kill, quit without saving) (T-086).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Recovery id, for recovery.restore and recovery.discard.",
+      "type": "string"
+    },
+    "savedAt": {
+      "description": "When the recovery copy was written (ISO 8601, UTC).",
+      "type": "string"
+    },
+    "name": {
+      "description": "Project name: the project folder name without .vibe, or \"Untitled\" for a project that was never saved.",
+      "type": "string"
+    },
+    "projectPath": {
+      "description": "Absolute path of the project folder the work belongs to; absent for a project that was never saved.",
+      "type": "string"
+    },
+    "projectFileNewer": {
+      "description": "True if the project file at projectPath is not the one this copy's state is based on (it was saved again after the engine read or wrote it, by any engine, or that cannot be told): recovery.restore then opens the copy as a never-saved project (no path), so saving it can never overwrite the newer file. Warn the user. Always false for a never-saved project.",
+      "type": "boolean"
+    },
+    "trackCount": {
+      "description": "Number of tracks in the recovered project (without the master).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "partialRecordings": {
+      "description": "Audio takes that were being recorded when the engine stopped (T-108): recovery.restore adds each as a take clip with the audio recorded until then (the project otherwise as it was when the take started or later); recovery.discard deletes their files. Absent if there are none. Tell the user, e.g. \"includes a partial recording on <trackName> (<lengthSeconds> s)\".",
+      "type": "array",
+      "items": { "$ref": "../types/PartialRecording.json" }
+    }
+  },
+  "required": ["id", "savedAt", "name", "projectFileNewer", "trackCount"],
+  "additionalProperties": false
+}

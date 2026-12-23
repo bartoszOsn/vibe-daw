@@ -1,0 +1,17 @@
+{
+  "title": "MeterChannel",
+  "description": "Levels of one channel of a meter, in dBFS (0 = full scale). -160 means -inf (silence).",
+  "type": "object",
+  "properties": {
+    "peakDb": {
+      "description": "Peak level: the highest sample value, held and falling at 24 dB per second.",
+      "type": "number"
+    },
+    "rmsDb": {
+      "description": "RMS level, averaged over roughly the last 300 ms (exponential average, time constant 150 ms).",
+      "type": "number"
+    }
+  },
+  "required": ["peakDb", "rmsDb"],
+  "additionalProperties": false
+}

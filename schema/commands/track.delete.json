@@ -1,0 +1,29 @@
+{
+  "name": "track.delete",
+  "description": "Delete a track and everything on it (clips, devices, sends). Deleting a return track also removes every send to it from the other tracks. The tracks below it move up by one. Undoable (one edit.undo restores the track with the same id, position and content). Fails with track_not_found if no track has this id, and with invalid_params (data.path = \"params.trackId\") for \"master\" (the master cannot be deleted).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track to delete (from project.get or track.list).",
+        "type": "string"
+      }
+    },
+    "required": ["trackId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deletedTrackId": {
+        "description": "Id of the deleted track.",
+        "type": "string"
+      }
+    },
+    "required": ["deletedTrackId"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "title": "AutomationTarget",
+  "description": "Something on a track (or the master) that can be automated, as listed by automation.listTargets.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "description": "Target id, unique within the track; pass it as `target` to the other automation.* commands. \"volume\", \"pan\", \"send:<returnTrackId>\" or \"device:<deviceId>:<parameterId>\" (parameterId as in device.listParameters).",
+      "type": "string",
+      "examples": ["volume", "pan", "send:1042", "device:1043:level"]
+    },
+    "kind": { "$ref": "AutomationTargetKind.json" },
+    "name": {
+      "description": "Display name, e.g. \"Volume\", \"Send to Return 1\" or \"Synth: Level\".",
+      "type": "string"
+    },
+    "unit": {
+      "description": "Unit of the point values: \"dB\" (volume and send: -100 = -inf .. +6), \"\" (pan: -1 = hard left .. 1 = hard right) or \"normalized\" (device parameters: 0 = the parameter's lowest setting .. 1 = its highest, as DeviceParameter.normalized).",
+      "type": "string"
+    },
+    "minValue": {
+      "description": "Lowest point value: -100 (volume, send), -1 (pan) or 0 (device parameter).",
+      "type": "number"
+    },
+    "maxValue": {
+      "description": "Highest point value: 6 (volume, send) or 1 (pan, device parameter).",
+      "type": "number"
+    },
+    "returnTrackId": {
+      "description": "kind \"send\": id of the return track the send feeds.",
+      "type": "string"
+    },
+    "deviceId": {
+      "description": "kind \"deviceParameter\": id of the device.",
+      "type": "string"
+    },
+    "parameterId": {
+      "description": "kind \"deviceParameter\": id of the parameter (device.listParameters).",
+      "type": "string"
+    },
+    "pointCount": {
+      "description": "Number of automation points of the target; 0 = not automated.",
+      "type": "integer"
+    },
+    "enabled": {
+      "description": "False if the target's automation is switched off with automation.setEnabled (then the target keeps its own value). True for a target without points.",
+      "type": "boolean"
+    }
+  },
+  "required": ["target", "kind", "name", "unit", "minValue", "maxValue", "pointCount", "enabled"],
+  "additionalProperties": false
+}

@@ -1,0 +1,13 @@
+{
+  "name": "settings.get",
+  "description": "Return the engine settings (not part of any project; kept across engine restarts): currently the autosave settings used for crash recovery (enabled, interval in seconds, number of commands). Read-only query; works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": { "$ref": "../types/EngineSettings.json" }
+}

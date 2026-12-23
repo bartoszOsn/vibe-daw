@@ -1,0 +1,5 @@
+{
+  "title": "RenderRange",
+  "description": "Which part of the arrangement to render: \"song\" (from 0 to the end of the last clip) or \"loop\" (the transport loop range, also when looping is off).",
+  "enum": ["song", "loop"]
+}

@@ -1,0 +1,42 @@
+{
+  "name": "device.addInstrument",
+  "description": "Put an instrument on a MIDI track so its MIDI clips make sound, and return the device. pluginId is any instrument from plugins.list (category \"instrument\"): a built-in one such as \"synth\" (a simple polyphonic synth: sawtooth + sine through a low-pass filter, short attack, 150 ms release), \"sampler\" (plays audio samples mapped to keys, set with sampler.setSounds; silent until then) or a scanned VST3 instrument (\"vst3:...\"). Without pluginId the built-in synth is added. The instrument goes first in the track's device chain. A track has at most one instrument: if the track already has one, it is replaced in place (result.replacedDeviceId). Fails with track_not_found for an unknown trackId; with invalid_params (data.path = \"params.trackId\") if the track is an audio track or the master; with invalid_params (data.path = \"params.pluginId\") for an id that is not in plugins.list or is an effect; with invalid_params (data.path = \"params.kind\") if kind does not match the plugin; with not_found (data.path = the plugin file) if a VST3 plugin's file is gone, and with internal_error if the plugin cannot be loaded. Undoable (one step, also when replacing).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the MIDI track (from project.get or track.list).",
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "../types/DeviceKind.json",
+        "description": "Optional check of where the instrument comes from; the pluginId alone already decides it. Without pluginId only \"builtin\" is allowed (the built-in synth)."
+      },
+      "pluginId": {
+        "description": "Catalogue id of an instrument from plugins.list, e.g. \"synth\" or \"vst3:1a2b3c4d\". Default: \"synth\".",
+        "type": "string",
+        "examples": ["synth"]
+      }
+    },
+    "required": ["trackId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "$ref": "../types/Device.json",
+        "description": "The added instrument (also listed first in the track's devices in project.get)."
+      },
+      "replacedDeviceId": {
+        "description": "Id of the instrument that was removed because the track already had one; absent otherwise.",
+        "type": "string"
+      }
+    },
+    "required": ["device"],
+    "additionalProperties": false
+  }
+}

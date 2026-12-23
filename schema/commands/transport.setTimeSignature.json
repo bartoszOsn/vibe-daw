@@ -1,0 +1,31 @@
+{
+  "name": "transport.setTimeSignature",
+  "description": "Set the project time signature and return the transport state. A beat is always a quarter note, so clip, note and loop positions in beats and the tempo do not change; only the bar grid does (e.g. in 3/4 bar 2 starts at beat 3). Setting the current time signature changes nothing and adds no undo step. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "numerator": {
+        "description": "Beats per bar, 1..32.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 32,
+        "examples": [4, 3, 7]
+      },
+      "denominator": {
+        "description": "Note value of one beat: 1, 2, 4, 8, 16 or 32 (invalid_params otherwise).",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 32,
+        "examples": [4, 8]
+      }
+    },
+    "required": ["numerator", "denominator"],
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

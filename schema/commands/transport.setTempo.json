@@ -1,0 +1,24 @@
+{
+  "name": "transport.setTempo",
+  "description": "Set the project tempo and return the transport state. Clip, note and loop positions and audio clip fade lengths stay at the same beats (their times in seconds change), as in Ableton Live; the playhead also keeps its beat position. Setting the current tempo changes nothing and adds no undo step. Undoable.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "tempoBpm": {
+        "description": "Tempo in beats (quarter notes) per minute, 20..999.",
+        "type": "number",
+        "minimum": 20,
+        "maximum": 999,
+        "examples": [120, 92.5]
+      }
+    },
+    "required": ["tempoBpm"],
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

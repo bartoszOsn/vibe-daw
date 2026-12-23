@@ -1,0 +1,26 @@
+{
+  "title": "SpectrogramRequest",
+  "description": "Request a spectrogram image (PNG): time left to right, frequency bottom (20 Hz) to top (20 kHz) on a log axis, level as colour (magma: black = -100 dBFS or below, pale yellow = 0 dBFS), with labelled axes and a dB colour bar.",
+  "type": "object",
+  "properties": {
+    "width": {
+      "description": "Image width in pixels, 128..1024. Default 1024.",
+      "type": "integer",
+      "minimum": 128,
+      "maximum": 1024,
+      "examples": [1024, 512]
+    },
+    "height": {
+      "description": "Image height in pixels, 96..1024. Default 512.",
+      "type": "integer",
+      "minimum": 96,
+      "maximum": 1024,
+      "examples": [512, 256]
+    },
+    "base64": {
+      "description": "Also return the PNG bytes base64-encoded in the result (spectrogram.base64). Default false (only the file path).",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}

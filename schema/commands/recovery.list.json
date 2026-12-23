@@ -1,0 +1,24 @@
+{
+  "name": "recovery.list",
+  "description": "List unsaved work that can be recovered: autosaved copies of projects whose engine stopped (crash, kill, quit) before they were saved. Call it after the engine starts and offer the entries to the user (recovery.restore or recovery.discard). Work autosaved by an engine that is still running (including this one) is not listed. Newest first. Saving a project never removes entries of its folder (they are then listed with projectFileNewer). Read-only query: it deletes nothing (dead entries that can never be offered are cleaned up when the engine starts); works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "entries": {
+        "description": "Recoverable work, newest first; empty if there is none.",
+        "type": "array",
+        "items": { "$ref": "../types/RecoveryEntry.json" }
+      }
+    },
+    "required": ["entries"],
+    "additionalProperties": false
+  }
+}

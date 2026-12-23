@@ -1,0 +1,172 @@
+/*
+ * Design tokens: the single place for colours, spacing, fonts and fixed sizes of the UI.
+ * Components and styles.css use only these custom properties (no literal colours elsewhere).
+ * Resizable panel sizes are not tokens: they live in src/layout/layoutState.ts and are persisted.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces (Ableton-like dark theme, darkest = background) */
+  --color-bg: #1b1b1b;
+  --color-surface: #2b2b2b;
+  --color-surface-raised: #363636;
+  --color-surface-sunken: #232323;
+  --color-lcd: #151515;
+  --color-lane: #242424;
+  --color-lane-alt: #222222;
+  --color-grid: #2f2f2f;
+  --color-grid-minor: #282828;
+  --color-grid-tick: #3c3c3c;
+  --color-border: #111111;
+  --color-border-control: #4a4a4a;
+  --color-border-lcd: #3a3a3a;
+  --color-splitter: #111111;
+  --color-splitter-hover: #ff9f43;
+
+  /* Text */
+  --color-text: #d8d8d8;
+  --color-text-strong: #ffffff;
+  --color-text-dim: #8a8a8a;
+  --color-text-faint: #666666;
+  --color-text-on-accent: #1b1b1b;
+
+  /* Accent and status */
+  --color-accent: #ff9f43;
+  --color-accent-2: #ff6f61;
+  --color-ok: #57d16a;
+  --color-warn: #f5c542;
+  --color-bad: #ef5350;
+
+  /* Track kinds and track colour palette (index derived from the track id) */
+  --color-kind-midi: #8c9eff;
+  --color-kind-audio: #7bd389;
+  --color-kind-return: #f0b86e;
+  --track-palette-0: #ff9f43;
+  --track-palette-1: #f5d547;
+  --track-palette-2: #7bd389;
+  --track-palette-3: #4fc3d9;
+  --track-palette-4: #8c9eff;
+  --track-palette-5: #e57fd8;
+  --track-palette-6: #ff6f61;
+  --track-palette-7: #b5e655;
+  --color-track-selected: #45413b;
+
+  /* Track header mixer (T-055) */
+  --color-mixer-mute: #f5c542;
+  --color-mixer-solo: #4fa3f7;
+  --color-mixer-volume-fill: #5d4a33;
+  --color-mixer-pan: #ff9f43;
+  --color-mixer-meter-bg: #151515;
+  --color-mixer-meter-low: #57d16a;
+  --color-mixer-meter-mid: #f5c542;
+  --color-mixer-meter-high: #ef5350;
+  /* Recording (T-075): arm and record buttons, the growing clip of a take in progress */
+  --color-record: #ef5350;
+  --color-record-region: #ef535059;
+  /* Mixer view (T-056) */
+  --color-mixer-strip: #2f2f2f;
+  --color-mixer-strip-return: #33302b;
+  --color-mixer-strip-master: #2b2f33;
+  --color-device: #333333;
+  --color-device-on: #ff9f43;
+
+  /* Overlays */
+  --shadow-menu: 0 4px 14px #00000099;
+
+  /* Clips (the clip's own colour comes from the project: Clip.color) */
+  --color-clip-body: #1e1e1e;
+  --clip-body-tint: 28%;
+  --color-clip-border: #111111;
+  --color-clip-note: #e8e8e8;
+  --color-clip-note-muted: #6a6a6a;
+  --color-clip-hatch: #ffffff14;
+  --color-clip-selected: #ffffff;
+  --color-clip-ghost-body: #ffffff1f;
+  --color-grid-fine: #262626;
+  --size-clip-resize-handle: 6px;
+  /* Audio clips (T-033) */
+  --color-clip-waveform: #e8e8e8d9;
+  --color-clip-fade-area: #0000006b;
+  --color-clip-fade-curve: #ffffffb3;
+  --color-clip-gain-line: #ffffff59;
+  --color-clip-handle: #d8d8d8;
+  --color-clip-handle-hover: #ffffff;
+  --size-clip-handle: 8px;
+  --color-backdrop: #00000080;
+  /* Automation lanes (T-078): envelope line and breakpoints; grey while switched off, as in Ableton */
+  --color-automation-lane: #1f1f1f;
+  --color-automation-line: #ff5a4f;
+  --color-automation-line-off: #7a7a7a;
+  --color-automation-point-fill: #1b1b1b;
+  --color-automation-point-hover: #ffffff;
+
+  /* Transport overlays: playhead, loop brace */
+  --color-playhead: #ffffff;
+  --color-loop-on: #ff9f43;
+  --color-loop-off: #5a5a5a;
+  --color-loop-strip: #202020;
+
+  /* Piano roll (detail panel clip view). Note fill goes from -low (velocity 0) to -high (127). */
+  --color-pr-row: #2a2a2a;
+  --color-pr-row-black: #232323;
+  --color-pr-row-line: #1f1f1f;
+  --color-pr-octave-line: #111111;
+  --color-pr-grid-bar: #4a4a4a;
+  --color-pr-grid-beat: #363636;
+  --color-pr-grid-fine: #2f2f2f;
+  --color-pr-outside: #00000059;
+  --color-pr-key-white: #d9d9d9;
+  --color-pr-key-black: #1e1e1e;
+  --color-pr-key-line: #9a9a9a;
+  --color-pr-key-label: #3a3a3a;
+  --color-pr-note-high: #ff5a3c;
+  --color-pr-note-low: #f2c9b8;
+  --color-pr-note-border: #1b1b1b;
+  --color-pr-note-muted: #6a6a6a;
+
+  /* Spacing scale */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+
+  /* Radii */
+  --radius-sm: 3px;
+  --radius-pill: 8px;
+
+  /* Typography */
+  --font-family: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-size-xs: 10px;
+  --font-size-sm: 11px;
+  --font-size-md: 12px;
+  --font-weight-medium: 500;
+  --font-weight-bold: 600;
+
+  /* Fixed sizes */
+  --size-panel-header: 26px;
+  --size-collapsed-strip: 26px;
+  --size-ruler: 24px;
+  --size-loop-strip: 12px;
+  --size-loop-grip: 6px;
+  --size-playhead-marker: 5px;
+  --size-track-header: 220px;
+  --size-track-height: 44px;
+  --size-track-border: 1px;
+  --size-mixer-toggle: 16px;
+  --size-track-input: 57px;
+  --size-track-monitor: 38px;
+  --size-mixer-control: 18px;
+  --size-mixer-meter-bar: 3px;
+  /* Track height minus its bottom border, the header padding and the meter padding (2 x space-1 each). */
+  --size-mixer-meter-height: calc(var(--size-track-height) - var(--size-track-border) - 4 * var(--space-1));
+  --size-mixer-strip: 88px;
+  --size-mixer-send-row: 22px;
+  --size-mixer-strip-meter-bar: 5px;
+  --size-ruler-tick: 6px;
+  --size-clip-title: 14px;
+  --size-automation-lane: 56px;
+  --size-automation-point: 7px;
+}

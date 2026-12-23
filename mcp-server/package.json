@@ -1,0 +1,38 @@
+{
+  "name": "@vibe-daw/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "MCP server (stdio) exposing Vibe DAW engine commands as tools.",
+  "type": "module",
+  "bin": {
+    "vibe-daw-mcp": "./dist/main.js"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "pnpm --filter @vibe-daw/schema codegen && tsc --noEmit -p tsconfig.json",
+    "lint": "eslint . && prettier --check . \"../tests/ai/**/*.{mjs,mts,md}\"",
+    "format": "prettier --write . \"../tests/ai/**/*.{mjs,mts,md}\"",
+    "test": "pnpm --filter @vibe-daw/schema codegen && vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "@types/ws": "8.18.2",
+    "@vibe-daw/schema": "workspace:*",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "mpg123-decoder": "1.0.3",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  }
+}

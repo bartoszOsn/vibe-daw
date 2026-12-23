@@ -1,0 +1,368 @@
+/* Piano roll (T-030). Colours and spacing come from theme/tokens.css; the fixed sizes and the zoom-dependent
+   values (--pr-*) are set by PianoRoll.tsx. One scroll container: the ruler row sticks to the top, the
+   keyboard to the left, so keys, rows and notes share one vertical coordinate system. */
+/* Two classes: wins over .detail-body from styles.css, which is loaded after this file. */
+.detail-body.detail-body-content {
+  display: flex;
+  flex-direction: column;
+  place-items: stretch;
+  overflow: hidden;
+}
+
+.pianoroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.pianoroll-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--size-panel-header);
+  padding: 0 var(--space-2) 0 var(--space-5);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.pianoroll-clip-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-sm);
+}
+
+.pianoroll-clip-name {
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+}
+
+.pianoroll-clip-info {
+  color: var(--color-text-dim);
+  font-size: var(--font-size-sm);
+}
+
+.pianoroll-toolbar-spacer {
+  flex: 1;
+}
+
+.pianoroll-zoom {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.pianoroll-toolbar button {
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  line-height: 16px;
+}
+
+.pianoroll-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-bg);
+}
+
+.pianoroll-content {
+  width: calc(var(--pr-keys-width) + var(--pr-timeline-width));
+}
+
+.pianoroll-ruler-row,
+.pianoroll-body {
+  display: flex;
+}
+
+.pianoroll-ruler-row {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: var(--pr-ruler-height);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.pianoroll-corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  width: var(--pr-keys-width);
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+}
+
+.pianoroll-ruler {
+  position: relative;
+  flex: none;
+  width: var(--pr-timeline-width);
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-dim);
+}
+
+.pianoroll-ruler-bar,
+.pianoroll-ruler-tick {
+  position: absolute;
+  bottom: 0;
+  white-space: nowrap;
+}
+
+.pianoroll-ruler-bar {
+  top: 0;
+  padding: var(--space-2) 0 0 var(--space-2);
+  border-left: 1px solid var(--color-border-control);
+}
+
+.pianoroll-ruler-tick {
+  height: var(--size-ruler-tick);
+  border-left: 1px solid var(--color-grid-tick);
+}
+
+.pianoroll-ruler-tick-labelled {
+  top: 0;
+  height: auto;
+  padding: var(--space-2) 0 0 var(--space-2);
+  color: var(--color-text-faint);
+}
+
+/* Keyboard: one key per row; a black key is a dark bar over the left part of a white strip. */
+.pianoroll-keys {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  width: var(--pr-keys-width);
+  border-right: 1px solid var(--color-border);
+  background: var(--color-pr-key-white);
+}
+
+.pianoroll-key {
+  position: relative;
+  height: var(--pr-row-height);
+  overflow: hidden;
+}
+
+.pianoroll-key-black {
+  background: linear-gradient(to right, var(--color-pr-key-black) 62%, transparent 62%);
+}
+
+/* Line between neighbouring white keys (B|C and E|F). */
+.pianoroll-key[data-octave-start="true"],
+.pianoroll-key[data-note-name^="F"]:not([data-note-name^="F#"]) {
+  box-shadow: inset 0 -1px 0 var(--color-pr-key-line);
+}
+
+.pianoroll-key-label {
+  position: absolute;
+  right: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-pr-key-label);
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pianoroll-key-black .pianoroll-key-label {
+  color: var(--color-text-faint);
+}
+
+.pianoroll-grid {
+  position: relative;
+  flex: none;
+  width: var(--pr-timeline-width);
+  height: calc(128 * var(--pr-row-height));
+  overflow: hidden;
+}
+
+.pianoroll-rows {
+  position: absolute;
+  inset: 0;
+}
+
+.pianoroll-row {
+  height: var(--pr-row-height);
+  background: var(--color-pr-row);
+  box-shadow: inset 0 -1px 0 var(--color-pr-row-line);
+}
+
+.pianoroll-row-black {
+  background: var(--color-pr-row-black);
+}
+
+.pianoroll-row[data-octave-start="true"] {
+  box-shadow: inset 0 -1px 0 var(--color-pr-octave-line);
+}
+
+.pianoroll-gridlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--color-pr-grid-bar) 0 1px, transparent 1px),
+    linear-gradient(to right, var(--color-pr-grid-beat) 0 1px, transparent 1px),
+    linear-gradient(to right, var(--color-pr-grid-fine) 0 1px, transparent 1px);
+  background-size:
+    var(--pr-grid-major) 100%,
+    var(--pr-grid-minor) 100%,
+    var(--pr-grid-fine) 100%;
+  background-position:
+    var(--pr-grid-major-offset) 0,
+    0 0,
+    0 0;
+  background-repeat: repeat-x;
+}
+
+/* Beats before the clip start and after its end. */
+.pianoroll-outside {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  background: var(--color-pr-outside);
+}
+
+.pianoroll-note {
+  position: absolute;
+  border: 1px solid var(--color-pr-note-border);
+  border-radius: var(--radius-sm);
+  /* Fallback for WebViews without color-mix() (WKWebView before Safari 16.2). */
+  background: var(--color-pr-note-high);
+  background: color-mix(
+    in srgb,
+    var(--color-pr-note-high) calc(var(--note-velocity) * 100%),
+    var(--color-pr-note-low)
+  );
+}
+
+.pianoroll-note[data-muted="true"] {
+  background: var(--color-pr-note-muted);
+}
+
+/* Shown when notes.list failed for the open clip (after one automatic retry). */
+.pianoroll-error {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-bad);
+  font-size: var(--font-size-sm);
+}
+
+/* Editing (T-031). */
+.pianoroll-tools {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.pianoroll-tools button[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+
+.pianoroll-scroll:focus {
+  outline: none;
+}
+
+.pianoroll-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.pianoroll-grid {
+  touch-action: none;
+  user-select: none;
+}
+
+.pianoroll-grid[data-mode="draw"] {
+  cursor: crosshair;
+}
+
+.pianoroll-note {
+  cursor: move;
+}
+
+.pianoroll-note[data-selected="true"] {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+/* Right edge grip: dragging it resizes the note. */
+.pianoroll-note-edge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(6px, 33%);
+  cursor: ew-resize;
+}
+
+.pianoroll-selection-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+}
+
+.pianoroll-velocity {
+  display: flex;
+  flex: none;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.pianoroll-velocity-label {
+  flex: none;
+  padding: var(--space-2);
+  border-right: 1px solid var(--color-border);
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+}
+
+.pianoroll-velocity-view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pianoroll-velocity-lane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  touch-action: none;
+  user-select: none;
+  cursor: ns-resize;
+}
+
+.pianoroll-velocity-bar {
+  position: absolute;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1px;
+  background: var(--color-pr-note-high);
+  background: color-mix(
+    in srgb,
+    var(--color-pr-note-high) calc(var(--note-velocity) * 100%),
+    var(--color-pr-note-low)
+  );
+}
+
+.pianoroll-velocity-bar[data-selected="true"] {
+  background: var(--color-accent);
+}

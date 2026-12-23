@@ -1,0 +1,30 @@
+{
+  "title": "AutomationLane",
+  "description": "The automation of one target: its points in song order. Between two points the value follows the first point's curve; before the first point the value is the first point's value, after the last point the last point's value. Volume and send levels move along the fader scale (Tracktion's fader law: fader position = e^((dB - 6) / 20)), so a straight segment from -100 dB to 0 dB rises slowly at first in dB terms and is smooth to the ear; pan moves linearly; device parameters move linearly in the parameter's plain value. While the automation is enabled it sets the target's value during playback and renders. It never changes the target's own value: project.get and device.getParameter always report the value set with the target's own command (mixer.setVolume, mixer.setPan, send.setLevel, device.setParameter), during and after playback or renders, and a saved project keeps that value. The command still works while the target is automated (it changes the target's own value, not the points). Switched off (automation.setEnabled) or removed, the automation leaves the target at its own value, whatever was played or rendered before. A lane with a single point holds that point's value.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "description": "Target id (AutomationTarget.target).",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name of the target (AutomationTarget.name).",
+      "type": "string"
+    },
+    "unit": {
+      "description": "Unit of the values (AutomationTarget.unit).",
+      "type": "string"
+    },
+    "enabled": {
+      "description": "False while the automation is switched off (automation.setEnabled): the target then keeps its own value. A lane without points is always enabled.",
+      "type": "boolean"
+    },
+    "points": {
+      "description": "The points ordered by beat (points at the same beat keep the order they were given in, so two points at one beat make a jump).",
+      "type": "array",
+      "items": { "$ref": "AutomationPoint.json" }
+    }
+  },
+  "required": ["target", "name", "unit", "enabled", "points"],
+  "additionalProperties": false
+}

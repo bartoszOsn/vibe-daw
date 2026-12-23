@@ -1,0 +1,15 @@
+{
+  "name": "mixer.getMeters",
+  "description": "Current peak and RMS levels (dBFS, -160 = -inf) of every track (post-fader) and of the master output, measured live during real-time playback. Peaks are held and fall at 24 dB/s, RMS averages over ~300 ms, so after the transport stops the levels fall to -160 within a few seconds; a muted track reads -160, and offline renders are not metered. While playing, the engine also pushes the same data to every client as the mixer.meters notification about 20 times per second. To analyse a mix precisely, render it instead. Read-only query.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/MixerMeters.json"
+  }
+}

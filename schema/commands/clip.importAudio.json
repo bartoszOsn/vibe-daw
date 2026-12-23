@@ -1,0 +1,40 @@
+{
+  "name": "clip.importAudio",
+  "description": "Import an audio file (WAV, AIFF or FLAC) as a new audio clip on an audio track and return the clip. The file is copied into the project's audio/ folder under a name derived from its content (SHA-256), so importing the same file again stores it only once and the project keeps working if the original file is moved or deleted; the copy happens immediately, also before the project's first save (it is then kept in a temporary folder and copied into the project folder by project.save). The clip starts at `start` (beats) and is as long as the whole file at the current tempo (e.g. 1 s at 120 BPM = 2 beats). Clips on one track may touch but not overlap: fails with clip_overlap (data.clipId = the clip in the way). Fails with track_not_found for an unknown trackId, invalid_params (data.path = \"params.trackId\") for a MIDI track, not_found (data.path = the file path) if the file does not exist, and invalid_params (data.path = \"params.filePath\") for a relative path or a file that is not a readable WAV/AIFF/FLAC file. Nothing changes on failure. Undoable (undo removes the clip; the stored copy stays in audio/).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the audio track to put the clip on (from project.get or track.list).",
+        "type": "string"
+      },
+      "filePath": {
+        "description": "Absolute path of the audio file to import (.wav, .aif/.aiff or .flac), e.g. /home/me/Samples/kick.wav or C:\\Samples\\kick.wav. `~` is not expanded.",
+        "type": "string",
+        "examples": ["/home/me/Samples/kick.wav"]
+      },
+      "start": {
+        "description": "Start position in beats from the song start (>= 0).",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 4, 16]
+      }
+    },
+    "required": ["trackId", "filePath", "start"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The created audio clip."
+      }
+    },
+    "required": ["clip"],
+    "additionalProperties": false
+  }
+}

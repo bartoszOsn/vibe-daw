@@ -1,0 +1,172 @@
+name: Open-source VST3 plugin check
+
+# T-043 (ARCHITECTURE §8 "one open-source plugin"): build the headless engine, download a pinned release of an
+# open-source VST3 instrument (Surge XT, GPL-3.0-or-later), verify its pinned SHA-256, unpack it into the runner's
+# temp folder (never committed, never installed system-wide), then scan it, add it to a MIDI track, render one note
+# and require a peak above -40 dBFS and a clean engine exit (tests/rpc/oss_plugin_check.py).
+# To save Actions minutes (ADR-014, ADR-021) this runs only weekly and on manual dispatch, never on push or PR.
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  workflow_dispatch:
+
+concurrency:
+  # Like ci.yml: the event name is part of the group, so a manual dispatch and the weekly schedule never cancel
+  # each other; only a newer run of the same event on the same ref replaces an older one.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The pinned plugin release: Surge XT 1.3.4, GPL-3.0-or-later. Source code: https://github.com/surge-synthesizer/surge;
+  # the official binary releases are published in the separate repo https://github.com/surge-synthesizer/releases-xt
+  # (tags like `1.3.4`). Downloaded in CI only, never committed or bundled.
+  # Updating it: change the tag and both SHA-256 values below together (take the hashes from the release assets'
+  # `digest` field: `gh api repos/surge-synthesizer/releases-xt/releases/tags/<tag> --jq '.assets[] | [.name, .digest]'`,
+  # or from a run's log: every asset is printed as `ASSET <name> DIGEST <digest|null>` and the selected one as
+  # `ASSET <name> DIGEST <digest|null> COMPUTED_SHA256 <hex>`, also when the pin is empty or wrong). If the tag does
+  # not exist, the log lists the repo's recent releases as `AVAILABLE_TAG <tag>` lines.
+  PLUGIN_REPO: surge-synthesizer/releases-xt
+  PLUGIN_TAG: "1.3.4"
+  PLUGIN_NAME: Surge XT
+
+jobs:
+  oss-plugin:
+    name: Surge XT hosting check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            preset: linux-debug
+            engine: build/linux-debug/bin/vibe-engine
+            # Debian package (e.g. surge-xt-linux-x64-1.3.4.deb): unpacked without root by `dpkg-deb -x` (files only,
+            # no maintainer scripts); its Depends field drives the runtime-library install below. ARM builds are
+            # excluded; if several assets still match, the fetch fails and prints every asset name.
+            asset-regex: '(?i)^surge-xt-(?!.*(arm|aarch64)).*linux.*\.deb$'
+            sha256: "a6e55064487f624147d515b9ae5fc79a568b69746675b2083abde628ca7bb151" # surge-xt-linux-x64-1.3.4.deb, TOFU from run 50674720626 (GitHub digest null)
+          - os: windows
+            runner: windows-2025
+            preset: windows-ninja-debug
+            engine: build/windows-ninja-debug/bin/vibe-engine.exe
+            # Plugins-only zip, e.g. surge-xt-win64-1.3.4-pluginsonly.zip (no installer is run).
+            asset-regex: '(?i)^surge-xt-win64-.*pluginsonly.*\.zip$'
+            sha256: "564e162c560af07ad4ed47fe1bfcd827cf97a575de30d06c48249aad2e7c35e6" # surge-xt-win64-1.3.4-pluginsonly.zip, TOFU from run 50674720626 (GitHub digest null)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      PRESET: ${{ matrix.preset }}
+      CCACHE_NOHASHDIR: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # Download, verify and unpack first: a missing pin or a changed release fails in seconds, before the build.
+      # Nothing from the download is unpacked or run unless its SHA-256 equals the pin.
+      - name: Download and verify the pinned plugin release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then temp="$(cygpath -m "$RUNNER_TEMP")"; else temp="$RUNNER_TEMP"; fi
+          dest="$temp/oss-plugin"
+          python scripts/ci/fetch_release_asset.py --repo "$PLUGIN_REPO" --tag "$PLUGIN_TAG" \
+            --asset-regex '${{ matrix.asset-regex }}' --sha256 '${{ matrix.sha256 }}' --dest "$dest" | tee "$temp/fetch.log"
+          unpacked="$(sed -n 's/^UNPACKED=//p' "$temp/fetch.log")"
+          asset="$(sed -n 's/^ASSET_PATH=//p' "$temp/fetch.log")"
+          if [ "$RUNNER_OS" = "Windows" ]; then unpacked="$(cygpath -w "$unpacked")"; fi
+          echo "PLUGIN_ASSET=$asset" >> "$GITHUB_ENV"
+          echo "PLUGIN_DIR=$unpacked" >> "$GITHUB_ENV"
+          find "$dest/unpacked" -maxdepth 6 -name '*.vst3' -print
+
+      # The greppable `ASSET <name> DIGEST <digest|null> [COMPUTED_SHA256 <hex>]` and `AVAILABLE_TAG <tag>` lines also
+      # go to the job summary (in a fenced code block), also when the step above failed (missing tag, empty or wrong
+      # pin), so the hashes can be reviewed and pinned.
+      - name: Asset digests for pinning
+        if: always()
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then temp="$(cygpath -m "$RUNNER_TEMP")"; else temp="$RUNNER_TEMP"; fi
+          if [ -f "$temp/fetch.log" ]; then
+            {
+              echo "### Release assets ($PLUGIN_REPO $PLUGIN_TAG, ${{ matrix.os }})"
+              echo '```text'
+              grep -E '^(ASSET|AVAILABLE_TAG) ' "$temp/fetch.log" || echo "(no ASSET or AVAILABLE_TAG lines)"
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install Linux build dependencies and the plugin's runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          scripts/setup.sh
+          # The package's declared dependencies (first alternative, version constraints dropped), without the package.
+          deps="$(dpkg-deb -f "$PLUGIN_ASSET" Depends | tr ',' '\n' | sed -E 's/\|.*//; s/\(.*\)//; s/^ +| +$//g' | grep -v '^$' || true)"
+          echo "Surge XT package dependencies: $deps"
+          if [ -n "$deps" ]; then sudo apt-get install -y --no-install-recommends $deps; fi
+          # Surge XT looks for its factory data next to the system data folders; point it at the unpacked copy.
+          echo "XDG_DATA_HOME=$PLUGIN_DIR/usr/share" >> "$GITHUB_ENV"
+
+      - name: Install Ninja
+        if: runner.os == 'Windows'
+        run: python -m pip install ninja==1.13.0
+
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # Reuses the compiler cache that ci.yml fills on develop (same key); this workflow never saves it.
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ matrix.os }}-debug
+          max-size: 2G
+          save: false
+
+      - name: Locate CPM source cache
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then base="$(cygpath -m "$RUNNER_TEMP")"; else base="$RUNNER_TEMP"; fi
+          echo "CPM_SOURCE_CACHE=$base/cpm" >> "$GITHUB_ENV"
+      - name: Restore CPM sources
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+
+      - name: Configure
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if cmake --preset "$PRESET"; then exit 0; fi
+            echo "::warning::Configure attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 30; fi
+          done
+          exit 1
+
+      # Only the headless engine (it is also the plugin scanner child, ADR-060).
+      - name: Build vibe-engine
+        run: cmake --build --preset ${{ env.PRESET }} --target vibe-engine
+
+      # T-043 AC2: scan, add the instrument, render one note (peak > -40 dBFS), clean exit (code 0 after stdin EOF).
+      - name: Scan, play and render one note with Surge XT (T-043 AC2)
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          python tests/rpc/oss_plugin_check.py --engine "${{ matrix.engine }}" --plugin-dir "$PLUGIN_DIR" \
+            --plugin-name "$PLUGIN_NAME" --min-peak-db -40
+
+      # Also runs after an early failure, when ccache may not be installed yet (exit 127 otherwise).
+      - name: ccache statistics
+        if: always()
+        shell: bash
+        run: if command -v ccache >/dev/null 2>&1; then ccache --show-stats; else echo "ccache not installed"; fi

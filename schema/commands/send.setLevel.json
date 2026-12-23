@@ -1,0 +1,44 @@
+{
+  "name": "send.setLevel",
+  "description": "Set the level in dB of an existing send (send.add) from a track to a return track and return the sending track. Range -100 to +6 dB; -100 means -inf (nothing is sent). Setting the current level changes nothing and adds no undo step. Fails with track_not_found for an unknown trackId or returnTrackId, and with invalid_params if the track has no send to that return track. Undoable (one step). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the sending track.",
+        "type": "string"
+      },
+      "returnTrackId": {
+        "description": "Id of the return track the send feeds.",
+        "type": "string"
+      },
+      "levelDb": {
+        "description": "New send level in dB, -100 (= -inf) to 6.",
+        "type": "number",
+        "minimum": -100,
+        "maximum": 6,
+        "examples": [-6, 0, -100]
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a continuous control gesture such as a fader drag (see Gesture): the value applies at once, and the whole gesture is one undo step. Omit for an ordinary change."
+      }
+    },
+    "required": ["trackId", "returnTrackId", "levelDb"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The sending track after the change."
+      }
+    },
+    "required": ["track"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "transport.setPosition",
+  "description": "Move the playhead to a position in beats and return the transport state. Works while playing (playback continues from the new position) and while stopped. Not undoable (the playhead is not project state).",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "position": {
+        "description": "New playhead position in beats (quarter notes) from the song start, 0 = song start.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 16]
+      }
+    },
+    "required": ["position"],
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/TransportState.json"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "project.new",
+  "description": "Replace the open project with a new empty project. Clears the undo history.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "tempoBpm": {
+        "description": "Initial tempo in BPM. Default 120.",
+        "type": "number",
+        "minimum": 20,
+        "maximum": 999,
+        "default": 120
+      },
+      "timeSignature": {
+        "description": "Initial time signature. Default 4/4.",
+        "$ref": "../types/TimeSignature.json"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "project": { "$ref": "../types/Project.json" }
+    },
+    "required": ["project"],
+    "additionalProperties": false
+  }
+}

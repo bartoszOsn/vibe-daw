@@ -1,0 +1,33 @@
+{
+  "name": "device.setBypass",
+  "description": "Bypass a device or turn it back on, and return the device. A bypassed effect passes its input through unchanged; a bypassed instrument makes no sound. The device keeps its place and settings. Setting the current state changes nothing and adds no undo step. Fails with device_not_found for an unknown deviceId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the device (from project.get devices).",
+        "type": "string"
+      },
+      "bypassed": {
+        "description": "true to bypass the device, false to turn it on again.",
+        "type": "boolean"
+      }
+    },
+    "required": ["deviceId", "bypassed"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "$ref": "../types/Device.json",
+        "description": "The device after the change."
+      }
+    },
+    "required": ["device"],
+    "additionalProperties": false
+  }
+}

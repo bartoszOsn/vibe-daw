@@ -17,6 +17,9 @@ check() { # name expected(deny|allow|block|pass) actual-output
 }
 
 cp -a "$SRC/scripts" "$SRC/docs" "$TMP/"
+# Fixture: reset the copied backlog to a pristine state, independent of real project progress.
+find "$TMP/docs/reports" -name 'T-*.md' -delete
+sed -i -E -e 's/^- Status: .*/- Status: todo/' -e 's/^- Attempts: .*/- Attempts: 0\/3/' -e 's/^  - \[x\] /  - [ ] /' "$TMP"/docs/backlog/T-*.md
 mkdir -p "$TMP/.claude"
 cd "$TMP"
 git init -q -b main && git config user.email t@t && git config user.name t
@@ -83,8 +86,30 @@ R
 $B set T-001 done >/dev/null && echo "ok   done with PASS report accepted" || { echo "FAIL done with report refused"; fail=1; }
 $B validate >/dev/null && echo "ok   validate after done" || { echo "FAIL validate after done"; fail=1; }
 $B ready | grep -q "T-002" && echo "ok   T-002 ready after T-001 done" || { echo "FAIL T-002 not ready"; fail=1; }
+if $B claim T-002 team-x 2>/dev/null; then echo "FAIL claim by unknown team accepted"; fail=1; else echo "ok   claim by unknown team refused"; fi
+$B claim T-002 team-a >/dev/null && $B show T-002 | grep -q "Owner: team-a" && echo "ok   claim sets the owner" || { echo "FAIL claim"; fail=1; }
+if $B claim T-002 team-b 2>/dev/null; then echo "FAIL task claimed twice"; fail=1; else echo "ok   second claim refused"; fi
+$B validate >/dev/null && echo "ok   validate after claim" || { echo "FAIL validate after claim"; fail=1; }
 $B attempt T-002 >/dev/null; $B attempt T-002 >/dev/null; $B attempt T-002 >/dev/null
 $B show T-002 | grep -q "Status: blocked" && echo "ok   3 failed attempts -> blocked" || { echo "FAIL attempts not blocking"; fail=1; }
+
+# Merging a task needs green CI for its current code (stub `gh`: prints the commit CI "tested").
+mkdir -p "$TMP/bin" && printf '#!/bin/sh\ncat "%s/ci-sha"\n' "$TMP" > "$TMP/bin/gh" && chmod +x "$TMP/bin/gh"
+printf 'bin/\nci-sha\n.worktrees/\n' >> .git/info/exclude
+git add -A && git -c core.hooksPath=/dev/null commit -qm "chore: selftest state"
+W="$TMP/scripts/worktree.sh"
+$W create T-003 >/dev/null 2>&1
+(cd .worktrees/T-003 && echo 1 > code.txt && git add -A && git -c core.hooksPath=/dev/null commit -qm "feat(T-003): code")
+: > ci-sha
+if PATH="$TMP/bin:$PATH" $W merge T-003 >/dev/null 2>&1; then echo "FAIL merge without CI accepted"; fail=1; else echo "ok   merge without CI refused"; fi
+git -C .worktrees/T-003 rev-parse HEAD > ci-sha
+(cd .worktrees/T-003 && echo 2 > code.txt && git -c core.hooksPath=/dev/null commit -qam "fix(T-003): untested code")
+if PATH="$TMP/bin:$PATH" $W merge T-003 >/dev/null 2>&1; then echo "FAIL merge of untested code accepted"; fail=1; else echo "ok   merge of code newer than CI refused"; fi
+git -C .worktrees/T-003 rev-parse HEAD > ci-sha
+(cd .worktrees/T-003 && echo r > docs/reports/T-003.md && git add -A && git -c core.hooksPath=/dev/null commit -qm "docs: report")
+if PATH="$TMP/bin:$PATH" $W merge T-003 >/dev/null 2>&1 && [[ "$(git diff --cached --name-only | sort | tr '\n' ' ')" == "code.txt docs/reports/T-003.md " ]]; then
+  echo "ok   merge with green CI plus report accepted"; else echo "FAIL merge with green CI refused"; fail=1; fi
+git reset -q --hard && $W remove T-003 >/dev/null 2>&1
 
 # Git hooks
 git config core.hooksPath scripts/githooks
