@@ -83,9 +83,9 @@ jobs:
           # A full Debug build is about 0.5 GB per OS. 2 GB caches overflowed the 10 GB limit of the repository, so GitHub
           # evicted them and builds started cold (macOS always did).
           max-size: 800M
-          # Pushes (develop, task branches) and the nightly run on develop save the cache; a task branch falls back to
-          # develop's cache. Pull requests and manual dispatches only read it.
-          save: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
+          # Pushes (develop, task branches), nightly runs and manual dispatches save the cache; a task branch falls back
+          # to develop's cache. Pull requests only read it.
+          save: ${{ github.event_name != 'pull_request' }}
 
       # Dependency sources (JUCE, Tracktion Engine, Catch2, nlohmann/json; shallow fetches, see
       # cmake/Dependencies.cmake). Only the sources are cached: the git metadata is removed before saving.
@@ -222,6 +222,19 @@ jobs:
         shell: bash
         run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
 
+      # The CTest files include Catch2's test discovery script from the dependency sources (saved by the build job).
+      - name: Locate CPM source cache
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then base="$(cygpath -m "$RUNNER_TEMP")"; else base="$RUNNER_TEMP"; fi
+          echo "CPM_SOURCE_CACHE=$base/cpm" >> "$GITHUB_ENV"
+      - name: Restore CPM sources
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+          fail-on-cache-miss: true
+
       # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
       # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
       # (meter notification rate, transport watchdog, null device window) failed. A desktop Mac gives a foreground
@@ -273,6 +286,19 @@ jobs:
       - name: Unpack the build tree
         shell: bash
         run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
+
+      # The CTest files include Catch2's test discovery script from the dependency sources (saved by the build job).
+      - name: Locate CPM source cache
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then base="$(cygpath -m "$RUNNER_TEMP")"; else base="$RUNNER_TEMP"; fi
+          echo "CPM_SOURCE_CACHE=$base/cpm" >> "$GITHUB_ENV"
+      - name: Restore CPM sources
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+          fail-on-cache-miss: true
 
       # T-103: the macOS runner (a VM) coalesces the timers of its non-real-time threads by up to 75 ms
       # (kern.timer_coalesce_tier3_ns_max), so a 20 ms sleep or juce::Timer tick took 40-100 ms and the timing tests
@@ -583,5 +609,6 @@ jobs:
         env:
           VIBE_ENGINE_BIN: ${{ github.workspace }}/build/${{ env.PRESET }}/bin/vibe-engine
         run: |
+          pnpm codegen # the type-aware lint rules need the generated command types
           pnpm --filter @vibe-daw/mcp-server lint
           pnpm --filter @vibe-daw/mcp-server test
