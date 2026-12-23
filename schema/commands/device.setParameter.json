@@ -1,6 +1,6 @@
 {
   "name": "device.setParameter",
-  "description": "Set one parameter of a device and return it. Give exactly one of `value` (plain value in the parameter's unit, e.g. -6 for -6 dB; the same meaning as DeviceParameter.value, only for parameters that report value, within minValue..maxValue) or `normalized` (0..1, the same meaning as DeviceParameter.normalized). A value out of range fails with invalid_params; so does a plain value the device cannot set exactly (its text parser gives a different value): then use normalized. The device may round the value to what it supports (e.g. a step of a discrete parameter or the precision of its display). Setting the current value changes nothing and adds no undo step. The value is saved with the project. Fails with device_not_found for an unknown deviceId and invalid_params for an unknown parameterId. Undoable (one step; several changes of one parameter inside one edit.batch are one change). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
+  "description": "Set one parameter of a device and return it. Give the new value in exactly one way (none or several fail with invalid_params): `value` (plain value in the parameter's unit, e.g. -6 for -6 dB; the same meaning as DeviceParameter.value, only for parameters that report value, within minValue..maxValue), `normalized` (0..1, the same meaning as DeviceParameter.normalized) or `text` (as displayed, e.g. \"1.2 kHz\", \"-6 dB\" or a choice such as \"High-pass\"). A value out of range fails with invalid_params; so does a plain value the device cannot set exactly (its text parser gives a different value): then use normalized. A text that is not one of the choices, not a number, or in a unit that does not fit the parameter also fails with invalid_params. The device may round the value to what it supports (e.g. a step of a discrete parameter or the precision of its display). Setting the current value changes nothing and adds no undo step. The value is saved with the project. Fails with device_not_found for an unknown deviceId and invalid_params for an unknown parameterId. Undoable (one step; several changes of one parameter inside one edit.batch are one change). With `gesture` (e.g. while dragging a control), every call applies its value immediately and the whole gesture is one undo step.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -24,6 +24,11 @@
         "description": "New value normalized to 0..1 (DeviceParameter.normalized; 0 = the parameter's lowest setting, 1 = its highest).",
         "type": "number",
         "examples": [0.5]
+      },
+      "text": {
+        "description": "New value as text. For a parameter with choices (DeviceParameter.choices; type choice or toggle): one of them, upper and lower case do not matter, e.g. \"High-pass\" or \"On\". Otherwise a number with a decimal point and an optional unit, which is converted to the parameter's unit: dB, Hz, kHz, ms, s or % (\"1.2 kHz\" = \"1200 Hz\", \"0.25 s\" = \"250 ms\"); without a unit the number is in the parameter's own unit. A text the device displays itself (DeviceParameter.text) is accepted too, if the plugin can read it back.",
+        "type": "string",
+        "examples": ["1.2 kHz", "-6 dB", "High-pass"]
       },
       "gesture": {
         "$ref": "../types/Gesture.json",

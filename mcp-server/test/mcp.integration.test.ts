@@ -174,6 +174,15 @@ describe("MCP server against a headless engine", () => {
       normalized: set.parameter.normalized,
     })) as { parameter: DeviceParameter };
     expect(renormalized.parameter.value).toBeCloseTo(-6, 4);
+
+    // T-126: the type and default of a parameter, and a value given as text.
+    expect(level).toMatchObject({ type: "continuous", defaultValue: 0 });
+    const byText = (await call(mcp(), toolNameForCommand("device.setParameter"), {
+      deviceId,
+      parameterId: "level",
+      text: "-12 dB",
+    })) as { parameter: DeviceParameter };
+    expect(byText.parameter).toMatchObject({ value: -12, text: "-12.0 dB" });
   });
 
   it("T-077 automation tools list targets, write, read, disable and undo volume automation", async () => {

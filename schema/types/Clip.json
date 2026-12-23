@@ -30,7 +30,7 @@
       "minimum": 0
     },
     "noteCount": {
-      "description": "Number of notes in the clip (MIDI clips only), including notes that lie beyond the clip end.",
+      "description": "Number of notes in the clip (MIDI clips only), including notes that lie beyond the clip end. Notes of a looped clip count once, not per repeat.",
       "type": "integer",
       "minimum": 0
     },
@@ -67,9 +67,13 @@
       "minimum": 0
     },
     "offset": {
-      "description": "Audio clips only: position in the audio file, in beats, that plays at the clip start (0 = the file's beginning; > 0 means the start of the file is trimmed). Change it with clip.setOffset.",
+      "description": "Audio clips only: position in the audio file, in beats, that plays at the clip start (0 = the file's beginning; > 0 means the start of the file is trimmed). Change it with clip.setOffset. For a looped clip it is loop.start + loop.offset.",
       "type": "number",
       "minimum": 0
+    },
+    "loop": {
+      "$ref": "ClipLoop.json",
+      "description": "Present only while the clip is looped: the part of its content that repeats until the clip ends. Switch it on, change it or switch it off with clip.setLoop."
     }
   },
   "required": [

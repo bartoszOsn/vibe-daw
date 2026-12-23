@@ -5,6 +5,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
+#include "vibe/model/ClipLoops.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
 
@@ -28,6 +29,14 @@ CommandFailure noteNotFound (const std::string& clipId, const std::string& noteI
 {
     return CommandFailure (ErrorCode::noteNotFound, "Clip \"" + clipId + "\" has no note with id \"" + noteId + "\"",
                            nlohmann::json{{"clipId", clipId}, {"noteId", noteId}});
+}
+
+/** invalid_params for a note start at or after `notesEnd` (model::playedNotesEnd()). */
+CommandFailure startBeyond (const std::string& path, tracktion::Clip& clip, double notesEnd)
+{
+    return invalidParam (path, std::string ("must be less than ") +
+                                   (clip.isLooping() ? "the end of the clip's loop (beat " : "the clip length (") +
+                                   std::to_string (notesEnd) + (clip.isLooping() ? ")" : " beats)"));
 }
 
 std::string noteIdOf (const tracktion::MidiNote& note)
@@ -165,7 +174,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
             const auto span = model::clipSpan (clip);
             requireFreeSpan (*track, {span.start, span.start + params.length}, &clip, "params.length");
             if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip);
-                audioClip != nullptr && params.length > reported.length)
+                audioClip != nullptr && !audioClip->isLooping() && params.length > reported.length)
                 requireWithinSource (clip, model::offsetBeats (*audioClip), params.length, "params.length");
 
             model::resizeClip (clip, params.length);
@@ -178,15 +187,14 @@ void registerClipCommands (CommandDispatcher& dispatcher)
             auto& edit = context.requireProject().edit();
             auto& clip = requireClip (edit, params.clipId);
 
-            const auto clipLength = model::toSchemaClip (clip).length;
+            const auto notesEnd = model::playedNotesEnd (clip);
             for (std::size_t i = 0; i < params.notes.size(); ++i)
             {
                 const auto& note = params.notes[i];
                 const auto path = "params.notes[" + std::to_string (i) + "]";
                 requirePositive (note.length, path + ".length");
-                if (!(note.start < clipLength))
-                    throw invalidParam (path + ".start", "must be less than the clip length (" +
-                                                             std::to_string (clipLength) + " beats)");
+                if (!(note.start < notesEnd))
+                    throw startBeyond (path + ".start", clip, notesEnd);
             }
 
             return schema::NotesAddResult{model::addNotes (clip, params.notes)};
@@ -227,7 +235,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
             auto& clip = requireClip (edit, params.clipId);
 
             // Validate everything first, so an invalid entry changes nothing.
-            const auto clipLength = model::toSchemaClip (clip).length;
+            const auto notesEnd = model::playedNotesEnd (clip);
             std::vector<tracktion::MidiNote*> targets;
             std::set<std::string> seen;
             for (std::size_t i = 0; i < params.notes.size(); ++i)
@@ -241,9 +249,8 @@ void registerClipCommands (CommandDispatcher& dispatcher)
                 if (note == nullptr)
                     throw noteNotFound (params.clipId, update.id);
 
-                if (update.start && !(*update.start < clipLength))
-                    throw invalidParam (path + ".start", "must be less than the clip length (" +
-                                                             std::to_string (clipLength) + " beats)");
+                if (update.start && !(*update.start < notesEnd))
+                    throw startBeyond (path + ".start", clip, notesEnd);
                 if (update.length)
                     requirePositive (*update.length, path + ".length");
                 targets.push_back (note);
@@ -282,6 +289,7 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             auto& clip = requireClip (edit, params.clipId);
+            requireNotLooped (clip, "notes.quantize"); // T-120
             const auto selection = selectNotes (clip, params.clipId, params.noteIds);
 
             const auto grid = params.grid; // 1e-6..64 (schema)

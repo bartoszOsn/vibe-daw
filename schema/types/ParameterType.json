@@ -1,0 +1,6 @@
+{
+  "title": "ParameterType",
+  "description": "What kind of control a device parameter is. \"continuous\": a number on a range (also a stepped number such as 1..16 voices, then with DeviceParameter.steps, and every plugin parameter whose kind is not clear). \"choice\": one of the named options in DeviceParameter.choices, e.g. Low-pass / High-pass. \"toggle\": an on/off switch; DeviceParameter.choices holds its two texts, off first. \"frequency\": an audible frequency in Hz (e.g. a filter cutoff), so a musical pitch makes sense as its value (A4 = 440 Hz); slow modulation rates in Hz are \"continuous\".",
+  "type": "string",
+  "enum": ["continuous", "choice", "toggle", "frequency"]
+}

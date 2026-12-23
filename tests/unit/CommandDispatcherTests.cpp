@@ -271,6 +271,18 @@ std::vector<UndoCase> undoCases()
              setup.push_back ({"clip.setFades", {{"clipId", "$clip0"}, {"fadeIn", 0.5}, {"fadeOut", 0.5}}});
              return setup;
          }()},
+        // T-119: clip loops, switched on and off (switching off trims the clip and removes a note).
+        {"clip.setLoop", {{"clipId", "$clip0"}, {"enabled", true}, {"loopLength", 1}}, clipWithNotesSetup()},
+        {"clip.setLoop",
+         {{"clipId", "$clip0"}, {"enabled", false}},
+         []
+         {
+             auto setup = clipWithNotesSetup();
+             setup.push_back ({"clip.setLoop", {{"clipId", "$clip0"}, {"enabled", true}, {"loopLength", 2}}});
+             setup.push_back ({"clip.setStart", {{"clipId", "$clip0"}, {"start", 1}}});
+             return setup;
+         }()},
+        {"clip.setLoop", {{"clipId", "$clip0"}, {"enabled", true}, {"loopStart", 0.5}}, audioClipSetup()},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",
