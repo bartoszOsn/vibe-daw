@@ -112,7 +112,7 @@ jobs:
   result:
     name: CI result
     needs: [process, changes, typescript, build-test]
-    if: always()
+    if: ${{ !cancelled() }} # a run replaced by a newer push reports nothing
     runs-on: ubuntu-latest
     steps:
       - name: Check the results of all jobs
