@@ -143,7 +143,6 @@ Dotyczy wbudowanych urządzeń, a we wtyczkach VST3 tych parametrów, o których
   - Dźwięki akordu nie zaczynają się idealnie razem, a długości nut lekko się różnią.
   - Użytkownik ustawia siłę efektu i osobno wpływ na czas, głośność i długość. Wybiera charakter: perkusja, klawisze, bas lub ogólny.
   - Efekt można odsłuchać przed zatwierdzeniem i wylosować inny wariant. Wynik zapisuje się w nutach, więc brzmi za każdym razem tak samo.
-  - Groove można też pobrać z innego klipu, na przykład z partii zagranej na żywo, i nałożyć na zaznaczone nuty.
 
 ### 9.10. Graficzne panele wbudowanych instrumentów i efektów
 
