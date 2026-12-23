@@ -109,7 +109,11 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
         state the message thread writes (seqlocks, spin locks such as CRASH_TRACER's); a message thread preempted
         by one of them in such a section cannot run again on that CPU until the kernel throttles real-time threads
         (~950 ms on Linux), which froze A/B toggles and playback on loaded machines. With one CPU the audio thread
-        (the null device's, normal priority) processes the whole graph itself; offline renders do too. */
+        (the null device's, normal priority) processes the whole graph itself; offline renders do too.
+        T-113 patched CRASH_TRACER to record nothing (no lock). Headless engines still use one CPU: the workers keep
+        other pure spin waits on locks the message thread takes (T-111, post-MVP); T-113 caught a worker spinning in
+        VolumeAndPanPlugin::getVCAPosDelta (vcaTrackLock, a RealTimeSpinLock) while the message thread held it in
+        refreshVCATrack during a graph rebuild (~950 ms stall, about 1 run in 40 on one CPU). */
     int getNumberOfCPUsToUseForAudio() override
     {
         return systemAudioDevices ? tracktion::EngineBehaviour::getNumberOfCPUsToUseForAudio() : 1;

@@ -1252,15 +1252,15 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Root cause documented in the report
 
 ### T-113: Make Tracktion's CRASH_TRACER record nothing
-- Status: in_progress
+- Status: done
 - Depends: T-106
 - Attempts: 0/3
 - Milestone: M4
 - Description: Split from T-111 (implemented on task/T-111 at e39fbf6). Patch Tracktion locally in the build tree (copied CrashTracer source + module unity file, shared CPM cache untouched) so CrashTracer push/pop do nothing: removes the global SpinLock that T-106 found causing ~1 s freezes with real-time threads, and a possible audio-thread allocation past 64 entries. Nothing in Vibe or Tracktion reads the tracer stack.
 - Acceptance:
-  - [ ] AC1: No lock or allocation from CrashTracer remains on the audio thread: with 100+ nested tracers the tracer stack stays empty on every thread (unit test, all platforms)
-  - [ ] AC2: In the 1-CPU real-time stress test (desktop-app configuration on Linux), the unpatched build shows T-106's ~950 ms CrashTracer stall and the patched build shows no stall whose stack involves CrashTracer (test output + gdb evidence in the report)
-  - [ ] AC3: The patch configures and builds on Windows, macOS and Linux CI
+  - [x] AC1: No lock or allocation from CrashTracer remains on the audio thread: with 100+ nested tracers the tracer stack stays empty on every thread (unit test, all platforms)
+  - [x] AC2: In the 1-CPU real-time stress test (desktop-app configuration on Linux), the unpatched build shows T-106's ~950 ms CrashTracer stall and the patched build shows no stall whose stack involves CrashTracer (test output + gdb evidence in the report)
+  - [x] AC3: The patch configures and builds on Windows, macOS and Linux CI
 
 ### T-114: Shared e2e engine died mid-run on Linux CI
 - Status: in_progress

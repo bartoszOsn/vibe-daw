@@ -123,6 +123,94 @@ vibe_fetch_git_commit(tracktion_engine https://github.com/Tracktion/tracktion_en
 add_subdirectory("${tracktion_engine_SOURCE_DIR}/modules" "${CMAKE_BINARY_DIR}/_deps/tracktion_modules"
                  EXCLUDE_FROM_ALL)
 
+# Local patch (T-113, split from T-111; ADR-113), applied to copies in the build tree (the cached sources stay
+# pristine, other build trees and worktrees sharing CPM_SOURCE_CACHE are not affected): CRASH_TRACER /
+# CRASH_TRACER_PLUGIN record nothing.
+# Unpatched, every CrashStackTracer pushes itself onto one process-wide juce::Array guarded by a juce::SpinLock, on
+# the audio thread (every DeviceManager callback, ExternalPlugin::applyToBuffer) and thousands of times on the message
+# thread while an Edit loads or is destroyed. A real-time thread spinning on that lock (sched_yield never yields to a
+# normal thread) starves a preempted message thread that holds it until the kernel throttles real-time threads
+# (~950 ms on Linux), and the array can allocate on the audio thread past 64 entries. Vibe never reads the stack
+# (CrashStackTracer::dump / getCrashedPlugins / getCrashedPlugin / getCrashLocation; Tracktion itself does not call
+# them either), so push and pop become no-ops: no lock, no allocation, on every thread and platform.
+# tracktion_CrashTracer.cpp is #included by the module's unity file tracktion_engine_utils.cpp, so both are copied:
+# the copied unity file includes the patched tracer (same folder) and every other file at its original absolute path.
+# The configure step fails if the patched text no longer matches exactly (update this patch with Tracktion).
+function(vibe_replace_exactly_once file_name text_var old new)
+  string(LENGTH "${${text_var}}" _len)
+  string(REPLACE "${old}" "" _without "${${text_var}}")
+  string(LENGTH "${_without}" _len_without)
+  string(LENGTH "${old}" _len_old)
+  math(EXPR _matches "(${_len} - ${_len_without}) / ${_len_old}")
+  if(NOT _matches EQUAL 1)
+    message(FATAL_ERROR "tracktion_engine: expected exactly one '${old}' in ${file_name} (found ${_matches}); "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  string(REPLACE "${old}" "${new}" _patched "${${text_var}}")
+  set(${text_var} "${_patched}" PARENT_SCOPE)
+endfunction()
+
+# Writes <content> to <path> only if it differs, so configuring again does not rebuild the file.
+function(vibe_write_if_different path content)
+  file(WRITE "${path}.tmp" "${content}")
+  file(COPY_FILE "${path}.tmp" "${path}" ONLY_IF_DIFFERENT)
+  file(REMOVE "${path}.tmp")
+endfunction()
+
+# Forward slashes only (a Windows CPM_SOURCE_CACHE such as C:\Users\... may arrive with backslashes); the path is
+# never part of a regex replacement (placeholder + string(REPLACE) below), so no character in it is an escape.
+file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine" _vibe_te_module_dir)
+file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_engine" _vibe_te_patched_dir)
+
+file(READ "${_vibe_te_module_dir}/utilities/tracktion_CrashTracer.cpp" _vibe_te_tracer)
+# Single-line matches: a checkout with CRLF line endings (Windows) patches the same way.
+vibe_replace_exactly_once(tracktion_CrashTracer.cpp _vibe_te_tracer "entries.add (c);"
+                          "juce::ignoreUnused (c); // Vibe DAW patch (T-113), see cmake/Dependencies.cmake")
+vibe_replace_exactly_once(tracktion_CrashTracer.cpp _vibe_te_tracer "entries.removeFirstMatchingValue (c);"
+                          "juce::ignoreUnused (c); // Vibe DAW patch (T-113), see cmake/Dependencies.cmake")
+# Marker for tests (tests/unit/ProcessPriorityTests.cpp, T-113 AC1): the patched tracer is the one compiled in.
+string(APPEND _vibe_te_tracer "\n// Vibe DAW patch (T-113)\nextern \"C\" int vibeTracktionCrashTracerPatched() { return 1; }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_CrashTracer.cpp" "${_vibe_te_tracer}")
+
+file(READ "${_vibe_te_module_dir}/tracktion_engine_utils.cpp" _vibe_te_utils)
+vibe_replace_exactly_once(tracktion_engine_utils.cpp _vibe_te_utils "#include \"utilities/tracktion_CrashTracer.cpp\""
+                          "#include \"vibe_patched/tracktion_CrashTracer.cpp\"")
+# Every other include points at its original file: @VIBE_TE_DIR@ is a placeholder, replaced literally afterwards.
+string(REGEX REPLACE "#include \"([^\"]+)\"" "#include \"@VIBE_TE_DIR@/\\1\"" _vibe_te_utils "${_vibe_te_utils}")
+string(REPLACE "#include \"@VIBE_TE_DIR@/vibe_patched/tracktion_CrashTracer.cpp\""
+               "#include \"tracktion_CrashTracer.cpp\"" _vibe_te_utils "${_vibe_te_utils}")
+string(REPLACE "@VIBE_TE_DIR@" "${_vibe_te_module_dir}" _vibe_te_utils "${_vibe_te_utils}")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${_vibe_te_utils}")
+
+# Look the unity file up by its normalised path, whatever slash form JUCE stored it with.
+get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
+set(_vibe_te_index -1)
+set(_vibe_te_i 0)
+foreach(_vibe_te_source IN LISTS _vibe_te_sources)
+  file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
+  if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/tracktion_engine_utils.cpp")
+    set(_vibe_te_index ${_vibe_te_i})
+    break()
+  endif()
+  math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+endforeach()
+if(_vibe_te_index EQUAL -1)
+  message(FATAL_ERROR "tracktion_engine: tracktion_engine_utils.cpp not found in the module's sources; "
+                      "update the local patch in cmake/Dependencies.cmake")
+endif()
+list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
+list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/tracktion_engine_utils.cpp")
+set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sources})
+unset(_vibe_te_module_dir)
+unset(_vibe_te_patched_dir)
+unset(_vibe_te_tracer)
+unset(_vibe_te_utils)
+unset(_vibe_te_sources)
+unset(_vibe_te_source)
+unset(_vibe_te_source_normalised)
+unset(_vibe_te_index)
+unset(_vibe_te_i)
+
 # Catch2 v3 (BSL-1.0, GPLv3-compatible) for C++ unit tests. Pinned to tag v3.9.1 = commit below.
 if(VIBE_BUILD_TESTS)
   set(VIBE_CATCH2_COMMIT "644821ce28cb25d7992a4d0375b1d83214392592") # v3.9.1
