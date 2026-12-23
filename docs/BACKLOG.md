@@ -1127,7 +1127,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Both exported files exist, decode and have the expected duration ±1 frame (Vitest)
 
 ### T-088: Real-AI scenario M4
-- Status: todo
+- Status: in_progress
 - Depends: T-087, T-037
 - Attempts: 0/3
 - Milestone: M4
