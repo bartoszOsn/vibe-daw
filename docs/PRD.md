@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.2 (2026-12-23): dodane fazy 2 i 3 (sekcje 9 i 10)
+Wersja: 1.3 (2026-12-23): dodane fazy 2, 3 i 4 (sekcje 9, 10 i 11)
 
 ## 1. Wizja
 
@@ -41,7 +41,7 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 | 6 | Wersjonowanie | Wersje projektu i porównanie A/B, dostępne także w UI dla zwykłego użytkownika. |
 | 7 | Eksport | WAV i MP3. |
 
-## 5. Poza MVP (później, poza fazami 2 i 3)
+## 5. Poza MVP (później, poza fazami 2, 3 i 4)
 
 - Import i eksport projektów Abletona (mocne nice to have).
 - Kreator „połącz z AI”.
@@ -49,7 +49,6 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 - Obsługa ChatGPT (wymaga zdalnego serwera MCP).
 - Generowanie audio modelem text-to-audio.
 - Uruchamianie wtyczek w osobnym procesie (izolacja awarii).
-- Modulatory: dowolny parametr, także wtyczki VST, zmienia się sam w rytm utworu (wzór: Bitwig).
 - Katalog brzmień: indeks wtyczek i presetów użytkownika z automatycznymi opisami, dostępny dla agenta i człowieka (pomysł do rozważenia).
 
 ## 6. Platformy
@@ -208,6 +207,14 @@ Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypr�
 - Zmiana tonacji lub akordu nie zmienia sama istniejących nut. Dopasowanie ich to osobne polecenie.
 - Agent korzysta z tych informacji przy komponowaniu, a w fazie 3 Pitch Editor ocenia względem nich fałsze.
 
+### 9.16. Widoczna automatyka
+
+- Podczas grania suwaki, pokrętła i liczby pokazują bieżącą wartość z automatyki: w mikserze, nagłówkach ścieżek, panelu urządzeń, graficznych panelach (9.10) i masterze.
+- Kontrolka sterowana automatyką ma wyraźny znacznik, więc widać, że porusza ją automatyka, a nie użytkownik.
+- Po zatrzymaniu lub przewinięciu kontrolka pokazuje wartość z miejsca, w którym stoi odtwarzanie.
+- Ręczne poruszenie takiej kontrolki wstrzymuje jej automatykę, a znacznik zmienia wygląd. Jednym kliknięciem można ją przywrócić. Punkty automatyki zostają nietknięte.
+- Kliknięcie znacznika pokazuje odpowiednią linię automatyki na ścieżce.
+
 ## 10. Faza 3: Pitch Editor
 
 Cel: osoba, która słabo śpiewa, nagrywa wokal i razem z agentem AI szybko doprowadza go do użytku, nie wychodząc
@@ -236,3 +243,39 @@ bas, solówki), bez akordów.
 - Rozpoznawanie nut jest testowane automatycznie: z nut MIDI powstaje dźwięk, algorytm odczytuje go z powrotem, a test porównuje wysokość, początek i długość nut. Ten sam test działa także z wibratem, płynnymi przejściami, celowym fałszem i szumem oraz na prawdziwych nagraniach śpiewu ze znanymi nutami.
 - Trafność korekty jest mierzona automatycznie względem wartości docelowej.
 - Naturalność brzmienia ocenia PM na własnych nagraniach.
+
+## 11. Faza 4: automaty i instrumenty na życzenie
+
+Cel: agent pisze skrypty, które działają dalej bez niego: natychmiast, za każdym razem tak samo i bez zużywania
+subskrypcji AI. Użytkownik opisuje, czego chce, zwykłym językiem. Zasada: **ukryty jest kod, nigdy działanie.**
+
+### 11.1. Automaty
+
+- **Własne narzędzia** uruchamiane kliknięciem, na przykład pocięcie wokalu na sylaby i rozłożenie ich na klawiszach.
+- **Strażnicy projektu** reagujący na zmiany, na przykład zestaw efektów dodawany do każdej nowej ścieżki wokalu.
+- **Reakcje na dźwięk podczas grania**, na przykład gitary przycichają, gdy wchodzi wokal. Obejmuje to też modulatory parametrów w rytm utworu (wzór: Bitwig).
+- **Żywe nuty**, na przykład hi-hat, który w każdym powtórzeniu gra trochę inaczej, albo arpeggia z paska akordów.
+- Automat ma nazwę, opis zwykłym językiem, włącznik i kilka pokręteł.
+- Wynik automatu można zamrozić w zwykłe nuty i automatykę.
+
+### 11.2. Instrumenty i efekty na życzenie
+
+- Użytkownik opisuje brzmienie. Agent najpierw szuka go wśród istniejących instrumentów, a jeśli nic nie pasuje, pisze nowy instrument lub efekt.
+- Agent odsłuchuje wynik („uszy”) i poprawia go, zanim odda go użytkownikowi.
+- Gotowy instrument lub efekt jest w przeglądarce jak każdy inny, z pokrętłami i podpisem „stworzony przez AI”. Można go użyć w innych projektach, zapisać presety i poprosić agenta o zmiany.
+- Działa w czasie rzeczywistym bez trzasków, także przy eksporcie.
+
+### 11.3. Świadomość i kontrola użytkownika
+
+- Automat nie włącza się bez zgody użytkownika. Przed zgodą widać prostym językiem, co będzie robił.
+- Ścieżka, na którą wpływa automat, ma ikonę. Kliknięcie pokazuje opis działania i pozwala go wyłączyć.
+- Sterowana kontrolka ma inny znacznik niż przy zwykłej automatyce (9.16) i widać, jak się porusza.
+- Jeden przycisk wyłącza wszystkie automaty naraz.
+- Widać, co który automat zmienił, i można to cofnąć.
+- Kod jest dostępny pod „Pokaż kod”. Dopóki projekt nie ma żadnego automatu, interfejs nic o nich nie pokazuje, a agent sam ich nie proponuje.
+
+### 11.4. Bezpieczeństwo
+
+- Skrypt ma dostęp tylko do projektu. Dostęp do plików i internetu wymaga zgody użytkownika.
+- Automaty w projekcie otrzymanym od kogoś innego startują wyłączone.
+- Nagły, bardzo głośny dźwięk jest obcinany, a skrypt, który za mocno obciąża komputer lub się zawiesza, wyłącza się z komunikatem.
