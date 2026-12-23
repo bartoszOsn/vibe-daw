@@ -126,7 +126,6 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio
-            const auto reported = model::toSchemaClip (clip);
 
             if (!params.enabled)
             {

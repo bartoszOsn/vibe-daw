@@ -247,8 +247,10 @@ vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${
 # Local patch (T-119), same technique: an audio clip's loop repeats at its exact length. Unpatched, WaveNodeRealTime
 # rounds the loop to whole samples and repeats that, so a loop whose length is not a whole number of samples (one bar
 # at 128 BPM and 44.1 kHz is 82687.5) drifts away from the beat by up to half a sample per repeat: milliseconds in a
-# long clip. Patched, repeat n starts at the sample nearest to n * length, exactly where a separate copy of the clip
-# would. Clips without a loop take the unpatched path. The code is in cmake/patches/tracktion_ExactLoopReading.h,
+# long clip. Patched, repeat n starts at the file sample nearest to n * length: exactly where a separate copy of the
+# clip would if the file rate equals the render rate, otherwise at most about one sample from it, without drift.
+# The patch also fixes a FLAC loop that reaches past the file end (ADR T-119-3). Clips without a loop take the
+# unpatched path. The code is in cmake/patches/tracktion_ExactLoopReading.h,
 # pasted into the class AudioFileCacheReader of playback/graph/tracktion_WaveNode.cpp.
 file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_ExactLoopReading.h" _vibe_te_loop_code)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

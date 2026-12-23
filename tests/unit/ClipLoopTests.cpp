@@ -304,6 +304,46 @@ TEST_CASE ("T-119 AC1 a seamless audio loop has no click at the repeats", "[clip
     CHECK (largestDifference (looped, uninterrupted) < 1.0e-4f);
 }
 
+TEST_CASE ("T-119 AC1 a resampled audio loop does not drift away from copies", "[clip-loop]")
+{
+    // One bar at 128 BPM has 82687.5 samples at 44.1 kHz. Repeating a rounded loop would be 15 samples off at the last
+    // repeat. Copies restart the resampler at each join and the loop does not, so the two differ by up to about one
+    // sample, and by more next to the joins: only the inside of each bar is compared, and the difference may not grow.
+    constexpr int repeats = 32;
+    constexpr double fileRate = 44100.0;
+    Fixture f;
+    f.run ("transport.setTempo", {{"tempoBpm", 128}});
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (2.0, 440.0, fileRate, 1), fileRate);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 4}});
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 4 * repeats}});
+    const auto looped = f.render (4 * repeats);
+    f.run ("edit.undo");
+    f.run ("edit.undo");
+    f.repeatWithCopies (id, repeats);
+    const auto copies = f.render (4 * repeats);
+    REQUIRE (looped.getNumSamples() == copies.getNumSamples());
+
+    constexpr int bar = 90000;  // samples at 48 kHz
+    constexpr int margin = 480; // 10 ms
+    const auto difference = [&] (int repeat)
+    {
+        float largest = 0.0f;
+        for (int i = repeat * bar + margin; i < (repeat + 1) * bar - margin; ++i)
+            largest = std::max (largest, std::abs (looped.getSample (0, i) - copies.getSample (0, i)));
+        return largest;
+    };
+    REQUIRE (copies.getNumSamples() >= repeats * bar);
+    CHECK (copies.getMagnitude (31 * bar + margin, bar - 2 * margin) > 0.4f);
+    // One sample of the file is a difference of at most 0.031 here. Measured: at most 0.034 in every repeat; without
+    // the Tracktion patch it grows by about 0.016 per repeat, to about 0.48.
+    for (int repeat = 0; repeat < repeats; ++repeat)
+    {
+        CAPTURE (repeat);
+        CHECK (difference (repeat) < 0.045f);
+    }
+}
+
 TEST_CASE ("T-119 a loop starts anywhere in the file, and is silent after the end of the file", "[clip-loop]")
 {
     const bool flac = GENERATE (false, true);
