@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.1 (2026-12-23): dodane fazy 2 i 3 (sekcje 9 i 10)
+Wersja: 1.2 (2026-12-23): dodane fazy 2 i 3 (sekcje 9 i 10)
 
 ## 1. Wizja
 
@@ -49,6 +49,7 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 - Obsługa ChatGPT (wymaga zdalnego serwera MCP).
 - Generowanie audio modelem text-to-audio.
 - Uruchamianie wtyczek w osobnym procesie (izolacja awarii).
+- Modulatory: dowolny parametr, także wtyczki VST, zmienia się sam w rytm utworu (wzór: Bitwig).
 - Katalog brzmień: indeks wtyczek i presetów użytkownika z automatycznymi opisami, dostępny dla agenta i człowieka (pomysł do rozważenia).
 
 ## 6. Platformy
@@ -134,6 +135,9 @@ Dotyczy wbudowanych urządzeń, a we wtyczkach VST3 tych parametrów, o których
 - Nutę można skracać i wydłużać także od lewej strony.
 - Działa kopiowanie, wycinanie i wklejanie (Ctrl+C, X, V), duplikowanie (Ctrl+D) oraz przeciąganie kopii z klawiszem Ctrl.
 - Po wybraniu skali, na przykład a-moll, jej dźwięki są podświetlone. Można też ukryć pozostałe wiersze.
+- W tle widać przygaszone nuty z innych ścieżek. Można wybrać, z których, albo je wyłączyć (wzór: FL Studio).
+- Stempel akordów wstawia cały akord jednym kliknięciem. Typ akordu wybiera się z listy, a przy ustawionej tonacji podpowiadane są akordy do niej pasujące.
+- Narzędzie cięcia dzieli nutę lub kilka nut jednym pociągnięciem.
 
 ### 9.10. Graficzne panele wbudowanych instrumentów i efektów
 
@@ -143,7 +147,7 @@ obok grafiki.
 
 | Urządzenie | Co pokazuje panel |
 |---|---|
-| Equalizer | Krzywa z punktami do przeciągania, a za nią widmo dźwięku na żywo |
+| Equalizer | Krzywa z punktami do przeciągania, a za nią widmo dźwięku na żywo. Na tym samym wykresie widać widmo innej wybranej ścieżki i zaznaczone miejsca, w których obie się zagłuszają (wzór: FabFilter Pro-Q) |
 | Filtr | Krzywa filtra z punktem częstotliwości i rezonansu, widmo na żywo |
 | Kompresor | Krzywa kompresji z progiem do przeciągania i wykres ściszania na żywo |
 | Delay | Kolejne powtórzenia na osi czasu, z siatką rytmiczną przy synchronizacji z tempem |
@@ -187,6 +191,23 @@ Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypr�
 | Automatyka | Usuń punkt, wpisz wartość, wyczyść automatykę |
 | Sampel w przeglądarce | Odsłuchaj, dodaj do projektu, wczytaj do samplera, pokaż w folderze |
 
+### 9.14. Sekcje utworu
+
+- Nad osią czasu jest pasek z nazwanymi, kolorowymi sekcjami, na przykład zwrotka i refren.
+- Całą sekcję można przeciągnąć, skopiować, powtórzyć lub usunąć razem z klipami i automatyką na wszystkich ścieżkach. Pozostałe sekcje się przesuwają.
+- Kliknięcie sekcji przenosi do niej odtwarzanie, a sekcję można zapętlić.
+- Agent zna sekcje i może na nich działać, na przykład na prośbę „wycisz bas w drugim refrenie”.
+
+### 9.15. Tonacja i akordy utworu
+
+- Projekt pamięta tonację (na przykład a-moll). Może się ona zmieniać w trakcie utworu.
+- Pod sekcjami jest pasek akordów, który pokazuje, jaki akord obowiązuje w którym miejscu.
+- Akordy wpisuje użytkownik lub agent albo są rozpoznawane z istniejących klipów MIDI.
+- Z paska akordów można utworzyć klip MIDI.
+- Piano roll domyślnie podświetla dźwięki z tonacji projektu i wyróżnia dźwięki bieżącego akordu.
+- Zmiana tonacji lub akordu nie zmienia sama istniejących nut. Dopasowanie ich to osobne polecenie.
+- Agent korzysta z tych informacji przy komponowaniu, a w fazie 3 Pitch Editor ocenia względem nich fałsze.
+
 ## 10. Faza 3: Pitch Editor
 
 Cel: osoba, która słabo śpiewa, nagrywa wokal i razem z agentem AI szybko doprowadza go do użytku, nie wychodząc
@@ -200,14 +221,14 @@ bas, solówki), bez akordów.
 - **Szybka korekta.** Korekta całego klipu jednym poleceniem, z suwakiem siły.
 - **Zmiany zapisane w klipie.** Oryginalne nagranie pozostaje nietknięte, a zmiany można cofnąć lub porównać w A/B. Kopia klipu przenosi poprawki i można je w niej dalej zmieniać bez wpływu na pierwszy klip.
 - **Zgodność z projektem.** Po zmianie tempa lub tonacji utworu poprawiony wokal idzie za nią.
-- **Korekta znająca utwór.** Fałsz jest oceniany względem akordów i melodii ze ścieżek MIDI, a nie tylko względem skali.
+- **Korekta znająca utwór.** Fałsz jest oceniany względem tonacji i akordów utworu (9.15) oraz melodii ze ścieżek MIDI, a nie tylko względem skali.
 - **Melodia wzorcowa.** Użytkownik może wpisać melodię w MIDI i dociągnąć do niej wysokość nagrania, momenty przejść albo jedno i drugie.
 - **Praca z agentem.** Agent może wykonać każdą z tych zmian. Jego propozycje są oznaczone na nutach, a użytkownik odsłuchuje je przed i po i przyjmuje lub odrzuca.
 - **Audio na MIDI.** Z klipu audio powstaje nowa ścieżka MIDI z rozpoznanymi nutami, a oryginalny klip zostaje. Nuty zachowują położenie, długość i głośność; opcjonalnie są wyrównywane do siatki. Jeśli klip był poprawiany, ścieżka powstaje z poprawionych nut.
 
 ### 10.2. Krok 2: więcej z jednego głosu
 
-- **Składanie z kilku podejść.** Użytkownik nagrywa fragment kilka razy i wybiera najlepsze wersje fraz, a agent może wskazać najczystsze.
+- **Składanie z kilku podejść.** Każde podejście zapisuje się na osobnym pasku w obrębie tej samej ścieżki. Użytkownik zaznacza myszką najlepsze fragmenty, a program składa z nich jeden wokal i wygładza łączenia. Wszystkie podejścia zostają, więc wybór można zmienić. Agent może wskazać najczystsze fragmenty (wzór: Reaper).
 - **Chórki i dublowanie.** Z wokalu powstają nowe ścieżki, na przykład tercja wyżej w skali. Mogą iść za późniejszymi zmianami w głównym wokalu.
 
 ### 10.3. Sprawdzanie jakości
