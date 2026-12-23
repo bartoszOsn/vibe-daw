@@ -128,7 +128,8 @@ try {
   [System.IO.File]::WriteAllText($mcpConfig, ($config | ConvertTo-Json -Depth 6))
 
   $promptFile = Join-Path $Out "prompt.txt"
-  & node (Join-Path $here "prompt.mjs") $Name | Out-File -FilePath $promptFile -Encoding utf8
+  # T-088: --setup-dir fills in {{setupDir}} of prompts that refer to files of the prepared project (m4-versions).
+  & node (Join-Path $here "prompt.mjs") $Name --setup-dir (Join-Path $Out "setup") | Out-File -FilePath $promptFile -Encoding utf8
   if ($LASTEXITCODE -ne 0) { Write-Error "cannot read the prompt" }
 
   # --setting-sources user: no project/local settings (hooks, permissions); "--tools=" (one argument, because

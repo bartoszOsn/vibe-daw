@@ -5,8 +5,11 @@
 //   node tests/ai/prompt.mjs <scenario> --bridge   # plus instructions for an agent without native MCP,
 //                                                  # which calls the tools through tests/ai/mcp-call.mjs
 //                                                  # ($VIBE_ENGINE_URL and $VIBE_AI_CALL_LOG are inlined)
+//   node tests/ai/prompt.mjs <scenario> --setup-dir <dir>   # T-088: fills in {{setupDir}} (the folder of the
+//                                                  # prepared project, setup.mjs --dir), e.g. a requested export
+//                                                  # path; required by prompts that contain {{setupDir}}
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -22,6 +25,18 @@ function extractPrompt(markdown) {
   const prompt = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
   if (prompt === "") throw new Error('empty "## Prompt" section');
   return prompt;
+}
+
+/** T-088: `{{setupDir}}` followed by `/a/b` segments, replaced by the native absolute path (path.join). */
+const SETUP_DIR_PLACEHOLDER = /\{\{setupDir\}\}((?:\/[\w.-]+)*)/g;
+
+/** The prompt with {{setupDir}} filled in; throws if the prompt needs it and `setupDir` is not given. */
+function fillPrompt(prompt, setupDir) {
+  if (!prompt.includes("{{setupDir}}")) return prompt;
+  if (setupDir === undefined) throw new Error("this prompt needs --setup-dir <dir> (the setup.mjs --dir folder)");
+  return prompt.replace(SETUP_DIR_PLACEHOLDER, (_, rest) =>
+    join(resolve(setupDir), ...rest.split("/").filter(Boolean)),
+  );
 }
 
 /** `text` as one POSIX shell word (single-quoted unless it is plain). */
@@ -54,11 +69,11 @@ running mcp-call.mjs): solve the task from the request and the tool descriptions
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { bridge: { type: "boolean" } },
+    options: { bridge: { type: "boolean" }, "setup-dir": { type: "string" } },
   });
   const [name] = positionals;
   if (!name) {
-    process.stderr.write("Usage: node tests/ai/prompt.mjs <scenario> [--bridge]\n");
+    process.stderr.write("Usage: node tests/ai/prompt.mjs <scenario> [--bridge] [--setup-dir <dir>]\n");
     return 2;
   }
   const file = join(here, `${name}.md`);
@@ -66,7 +81,7 @@ function main() {
     process.stderr.write(`no scenario file ${file}\n`);
     return 2;
   }
-  const prompt = extractPrompt(readFileSync(file, "utf8"));
+  const prompt = fillPrompt(extractPrompt(readFileSync(file, "utf8")), values["setup-dir"]);
   process.stdout.write(`${prompt}\n${values.bridge ? `${bridgeNote()}\n` : ""}`);
   return 0;
 }

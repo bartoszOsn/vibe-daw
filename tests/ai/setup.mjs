@@ -13,10 +13,11 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { prepareM2Mix } from "./lib/m2MixProject.mjs";
 import { prepareM3Listen } from "./lib/m3ListenProject.mjs";
+import { prepareM4Versions } from "./lib/m4VersionsProject.mjs";
 import { McpStdioClient, resolveEngineUrl } from "./lib/mcpStdio.mjs";
 
 /** Scenario name (tests/ai/<name>.md) -> setup(client, dir). Scenarios not listed start from an empty project. */
-const SETUPS = { "m2-mix": prepareM2Mix, "m3-listen": prepareM3Listen };
+const SETUPS = { "m2-mix": prepareM2Mix, "m3-listen": prepareM3Listen, "m4-versions": prepareM4Versions };
 
 const USAGE = `Usage: node tests/ai/setup.mjs <scenario> --dir <dir> [--engine-url <ws-url>]
 Scenarios with a prepared project: ${Object.keys(SETUPS).join(", ")}`;

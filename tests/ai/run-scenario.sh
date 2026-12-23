@@ -88,7 +88,8 @@ SERVER_ENTRY="$(native_path "$server_entry")" ENGINE_URL="$url" node -e '
   } } };
   process.stdout.write(JSON.stringify(config, null, 2) + "\n");' >"$mcp_config"
 
-node "$here/prompt.mjs" "$name" >"$out/prompt.txt" || exit 2
+# T-088: --setup-dir fills in {{setupDir}} of prompts that refer to files of the prepared project (m4-versions).
+node "$here/prompt.mjs" "$name" --setup-dir "$(native_path "$out/setup")" >"$out/prompt.txt" || exit 2
 
 # --setting-sources user: no project/local settings (hooks, permissions) even if the cwd check above is
 # bypassed; --tools= (empty list, one argument so it also survives PowerShell 5.1): no built-in tools

@@ -7,6 +7,9 @@
 // ($FAKE_CLAUDE_M2=none: changes nothing, so the checker sees the unchanged prepared project).
 // T-068: for the m3-listen prompt it measures every track with analyze_audio and lowers the loudest one by 10 dB
 // ($FAKE_CLAUDE_M3=none: listens but changes nothing; =blind: lowers the same track without any analysis call).
+// T-088: for the m4-versions prompt it saves "before", adds a volume rise on Chords over beats 24-32, saves
+// "after", diffs both and exports the MP3 to the path in the prompt ($FAKE_CLAUDE_M4=no-after: does all but
+// saving "after"; =192: exports at 192 kbps).
 // Every tool call and result is written to the stream-json output like Claude Code does (assistant tool_use /
 // user tool_result events), so the checker can read the tool calls from the transcript.
 import { readFileSync } from "node:fs";
@@ -40,7 +43,9 @@ const scenario = prompt.includes("4-bar loop at 100 BPM")
     ? "m2-mix"
     : prompt.includes("Listen to the mix and fix the most obvious problem")
       ? "m3-listen"
-      : fail(`unexpected prompt: ${prompt}`);
+      : prompt.includes('Save the current state as a version named "before"')
+        ? "m4-versions"
+        : fail(`unexpected prompt: ${prompt}`);
 const config = JSON.parse(readFileSync(valueOf("--mcp-config") ?? fail("missing --mcp-config"), "utf8"));
 const server = config.mcpServers?.["vibe-daw"];
 if (!server || Object.keys(config.mcpServers).length !== 1) fail("config must contain only vibe-daw");
@@ -88,6 +93,26 @@ async function fixLoudestTrack(mode) {
   if (mode !== "none") await call("set_volume_mixer", { trackId: loudest.id, volumeDb: loudest.volumeDb - 10 });
 }
 
+/** m4-versions: before, a volume rise in the last 2 bars of the chorus, after, compare, export. */
+async function versionAndExport(mode) {
+  const exportPath = /^(\S+after\.mp3)$/m.exec(prompt)?.[1] ?? fail("no export path in the prompt");
+  const project = await call("get_project");
+  const chords = project.tracks.find((track) => track.name === "Chords") ?? fail("no Chords track");
+  const { version: before } = await call("save_version", { name: "before" });
+  await call("set_points_automation", {
+    trackId: chords.id,
+    target: "volume",
+    points: [
+      { beat: 24, value: chords.volumeDb },
+      { beat: 32, value: chords.volumeDb + 6 },
+    ],
+  });
+  const { version: after } =
+    mode === "no-after" ? { version: undefined } : await call("save_version", { name: "after" });
+  await call("diff_versions", { from: before.id, to: after?.id ?? "current" });
+  await call("export_audio", { path: exportPath, format: "mp3", bitrate: mode === "192" ? 192 : 320 });
+}
+
 /** m2-mix: the edits the prompt asks for, on the prepared project's "Chords" track. */
 async function mixChords() {
   const project = await call("get_project");
@@ -130,7 +155,10 @@ async function buildLoop() {
 }
 
 let answer;
-if (scenario === "m3-listen") {
+if (scenario === "m4-versions") {
+  await versionAndExport(process.env.FAKE_CLAUDE_M4 ?? "full");
+  answer = "Saved before and after, compared them and exported the MP3.";
+} else if (scenario === "m3-listen") {
   await fixLoudestTrack(process.env.FAKE_CLAUDE_M3 ?? "fix");
   answer = "Lowered the loudest track.";
 } else if (scenario === "m2-mix") {

@@ -1127,14 +1127,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Both exported files exist, decode and have the expected duration ±1 frame (Vitest)
 
 ### T-088: Real-AI scenario M4
-- Status: in_progress
+- Status: done
 - Depends: T-087, T-037
 - Attempts: 0/3
 - Milestone: M4
 - Description: Scenario: "save the current state as version 'before', make the chorus louder with an automation rise over the last 2 bars, save as 'after', compare both versions and export the 'after' version as MP3 320 kbps".
 - Acceptance:
-  - [ ] AC1: Checker asserts versions 'before' and 'after' exist, 'after' has rising volume automation in the last 2 bars, `version.diff` lists the automation change, and an MP3 at 320 kbps exists at the requested path (tester runs the scenario; transcript excerpt + checker output in report)
-  - [ ] AC2: Checker fails on a project without the 'after' version (unit test of the checker)
+  - [x] AC1: Checker asserts versions 'before' and 'after' exist, 'after' has rising volume automation in the last 2 bars, `version.diff` lists the automation change, and an MP3 at 320 kbps exists at the requested path (tester runs the scenario; transcript excerpt + checker output in report)
+  - [x] AC2: Checker fails on a project without the 'after' version (unit test of the checker)
 
 ### T-092: LAME (libmp3lame) build as a separate shared library
 - Status: done

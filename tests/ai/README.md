@@ -19,6 +19,9 @@ Code (subscription or API key) and its result is not deterministic.
 | `lib/m2MixChecker.mjs`                 | The checker rules of `m2-mix` (pure function, unit-tested).                                 |
 | `lib/m3ListenProject.mjs`              | The prepared project of `m3-listen` (one track too loud and muddy) and its baseline.        |
 | `lib/m3ListenChecker.mjs`              | The checker rules of `m3-listen` (pure function, unit-tested).                              |
+| `lib/m4VersionsProject.mjs`            | The prepared project of `m4-versions` (verse + chorus) and its checker's engine reads.      |
+| `lib/m4VersionsChecker.mjs`            | The checker rules of `m4-versions` (pure function, unit-tested).                            |
+| `lib/mp3Header.mjs`                    | MP3 frame header parser (bit rate, sample rate, duration) used by the m4-versions checker.  |
 | `lib/toolCalls.mjs`                    | Reads the agent's tool calls from a stream-json transcript or the bridge's call log.        |
 | `lib/mcpStdio.mjs`                     | Tiny dependency-free MCP stdio client used by the bridge and the checker.                   |
 
@@ -32,6 +35,11 @@ Scenarios:
 - `m3-listen` (M3, starts from a prepared project with four tracks, one of them about 10 dB too loud and muddy,
   see `m3-listen.md`) — "listen to the mix and fix the most obvious problem". The checker also reads the
   transcript: the agent must have called an analysis tool.
+- `m4-versions` (M4, starts from a prepared, saved project with a verse and a chorus, see `m4-versions.md`) —
+  "save the current state as version 'before', make the chorus louder with an automation rise over the last 2
+  bars, save as 'after', compare both versions and export the 'after' version as MP3 320 kbps". The prompt
+  names the export file `{{setupDir}}/exports/after.mp3`; the harness fills in `<out>/setup`
+  (`prompt.mjs --setup-dir`), and the checker reads the MP3 at that path.
 
 ## Prerequisites
 
@@ -52,6 +60,7 @@ Scenarios:
 tests/ai/run-scenario.sh m1-loop
 tests/ai/run-scenario.sh m2-mix
 tests/ai/run-scenario.sh m3-listen
+tests/ai/run-scenario.sh m4-versions
 # optional: CLAUDE_MODEL=sonnet, VIBE_AI_OUT=~/vibe-runs/run1, CLAUDE_BIN=/path/to/claude,
 #           extra arguments are passed to claude, e.g. tests/ai/run-scenario.sh m1-loop --max-turns 60
 ```
@@ -80,7 +89,7 @@ Exit code: `0` checker passed, `1` checker failed, `2` setup failure (or Claude 
 Output folder: by default a new temp folder `$TMPDIR/vibe-ai-<name>-<timestamp>-XXXXXX` (Windows:
 `%TEMP%\vibe-ai-<name>-<timestamp>-<random>`), printed at the start and end of the run; choose another with
 `VIBE_AI_OUT` / `-Out` (e.g. `tests/ai/out/run1`, git-ignored; the agent still runs from a temp folder). Files:
-`setup.txt`, `setup/` (prepared project files of m2-mix/m3-listen; m3-listen also `m3-listen-baseline.json`), `prompt.txt`, `mcp-config.json`,
+`setup.txt`, `setup/` (prepared project files of m2-mix/m3-listen/m4-versions; m3-listen and m4-versions also `<name>-baseline.json`, m4-versions the `exports/` folder with the agent's MP3), `prompt.txt`, `mcp-config.json`,
 `transcript.jsonl` (full stream-json transcript: every tool call and result), `answer.txt` (the agent's final
 message), `claude.stderr`, `state.json` (`get_project`, notes of every MIDI clip and parameters of every device; m3-listen also
 the re-analysis of every track, the baseline and the tool calls from the transcript), `check.txt`, `engine/engine.log`.
@@ -96,6 +105,7 @@ For a report, quote the tool calls from the transcript, e.g.
 powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m1-loop
 powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m2-mix
 powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m3-listen
+powershell -ExecutionPolicy Bypass -File tests\ai\run-scenario.ps1 m4-versions
 # options: -EngineBin <path to vibe-engine.exe> -Model sonnet -Out C:\temp\run1 -ClaudeBin <path>
 ```
 
@@ -141,7 +151,7 @@ dir=$(mktemp -d)                                        # engine state dir (pid,
 export VIBE_ENGINE_URL=$(tests/ai/engine.sh start "$dir")
 node tests/ai/setup.mjs m1-loop --dir "$dir/setup"     # prepared project (m2-mix, m3-listen); m1-loop: nothing to do
 export VIBE_AI_CALL_LOG="$dir/calls.jsonl"              # the bridge logs every tool call here (the transcript)
-node tests/ai/prompt.mjs m1-loop --bridge > "$dir/prompt.txt"
+node tests/ai/prompt.mjs m1-loop --bridge --setup-dir "$dir/setup" > "$dir/prompt.txt"   # --setup-dir: m4-versions
 #   -> give the text of prompt.txt to the agent (e.g. a Claude subagent with a Bash tool). The --bridge text
 #      contains absolute bridge commands with the engine URL inlined, because an agent's shell may not keep
 #      environment variables between commands. Tell the agent nothing else about the expected notes.
@@ -150,7 +160,7 @@ node tests/ai/prompt.mjs m1-loop --bridge > "$dir/prompt.txt"
 #      claude CLI are kept in mcp-server/test/fixtures/, not in tests/ai/.
 #   -> save the agent's transcript (tool calls + final answer) for the report.
 node tests/ai/check.mjs m1-loop --save "$dir/state.json" --transcript "$dir/calls.jsonl"   # PASS/FAIL per check, exit 0/1
-#   m3-listen also needs: --baseline "$dir/setup/m3-listen-baseline.json"
+#   m3-listen also needs: --baseline "$dir/setup/m3-listen-baseline.json" (m4-versions: m4-versions-baseline.json)
 tests/ai/engine.sh stop "$dir"
 ```
 
@@ -292,9 +302,69 @@ fake `claude`: listen and fix / listen only / fix blind). The fixtures were reco
    `grep -o '"name":"mcp__vibe-daw__[a-z_]*"' transcript.jsonl | sort | uniq -c`, or the `tool` fields of
    `calls.jsonl`), `answer.txt` (or the agent's final message) and `check.txt`.
 
+### Checker m4-versions
+
+Implemented in `lib/m4VersionsChecker.mjs` (keep this section in sync). The prepared project
+(`lib/m4VersionsProject.mjs`, built by `setup.mjs m4-versions`): 100 BPM, 4/4, loop off, 8 bars; MIDI tracks
+Drums (Sampler), Bass (Synth) and Chords (Synth), all -6 dB, each with a clip "Verse" (beats 0–16) and a clip
+"Chorus" (beats 16–32); no automation, no versions; saved as `<out>/setup/m4-versions.vibe`. The setup also
+creates `<out>/setup/exports/` and writes `<out>/setup/m4-versions-baseline.json` with `exportPath`
+(`<out>/setup/exports/after.mp3`, the path the prompt asks for). The chorus ends the song, so "its last 2 bars"
+are beats 24–32 either way.
+
+Engine reads (`collectM4Versions`, read-only): `list_versions`; `diff_versions` from "before" to "after" and from
+"after" to `current`; `get_automation` of every volume lane of the open project (tracks and master); the MP3 at
+the baseline's `exportPath` (`lib/mp3Header.mjs`: ID3v2 skipped, every MPEG frame header walked).
+
+- **Versions**: user-saved versions (not automatic ones) named `before` / `after`, case-insensitive and
+  trimmed, the last saved one if several.
+- **R1 versions**: both exist and "after" has the higher id (was saved later).
+- **R2 rise**: "after" has an enabled volume automation that rises by **≥ 1 dB** from beat 24 to beat 32 and
+  never falls in between (0.01 dB tolerance; values just after beat 24 and just before beat 32, points in
+  between; linear interpolation, curves ignored). The lane is the master's volume or the volume of a
+  non-return, unmuted track with an unmuted clip in beats 24–32. The points of "after" are read from the open
+  project, so `diff_versions after -> current` must list **no automation change**: the agent has to end on
+  "after" (it has to export that state anyway). Other differences (e.g. a fader move) are ignored.
+- **R3 diff**: `diff_versions before -> after` lists an `automationAdded`, or an `automationChanged` with
+  property `points`, of target `volume`, on a lane that passes R2 (if none passes, any such change). The detail
+  also reports whether the agent compared itself (successful `diff_versions` / `toggle_ab_version` calls in the
+  transcript); that is informational, not required.
+- **R4 MP3**: the file at `exportPath` exists, its first frame (after an ID3v2 tag) is MPEG-1 Layer III, every
+  audio frame (the LAME Info frame excluded) is **320 kbps**, 44.1 or 48 kHz, the frames reach the end of the
+  file (an ID3v1 tag is allowed) and the audio is at least as long as the song (19.2 s) minus 0.1 s.
+
+Tests (no AI needed): `mcp-server/test/aiM4Checker.test.ts` (rules on the recorded prepared project
+`mcp-server/test/fixtures/ai-m4-versions-initial.json`, which must fail every rule, and on the recorded
+`ai-m4-versions-pass.json` with one defect at a time: no "after" (AC2), no "before", wrong order, automatic
+versions, falling/flat/too small/dipping/early rises, disabled lane, muted/return track, master lane, automation
+changed after "after", diff without the change, 192 kbps, VBR, MPEG-2, too short, not an MP3; the MP3 parser on
+synthesized frames; the prompt) and `mcp-server/test/aiM4Scenario.integration.test.ts` (`setup.mjs` against a
+real engine; `check.mjs` failing on the prepared project and without "after", passing after the steps through
+the bridge, failing for a 192 kbps export, for automation changed after saving "after" and while switched to
+"before"; `run-scenario.sh m4-versions` end-to-end with the fake `claude`: all steps / no "after"). The fixtures
+were recorded with `node tests/ai/check.mjs m4-versions --baseline <baseline> [--transcript <bridge log>]
+--save <file>` after `setup.mjs m4-versions` and after the scripted steps; re-record them the same way if the
+project format changes.
+
+### Running m4-versions with a real AI (tester)
+
+1. Build the engine (with the LAME library, T-092) and `pnpm install` (see Prerequisites).
+2. `tests/ai/run-scenario.sh m4-versions` (Windows: `run-scenario.ps1 m4-versions`), optionally with
+   `VIBE_AI_OUT=tests/ai/out/m4-run1`. The prompt gets the export path, the checker the baseline and the
+   transcript automatically. Exit code 0 = the checker passed.
+3. Without a signed-in `claude`, use the bridge flow above with `m4-versions`: `setup.mjs m4-versions --dir
+"$dir/setup"`, then `VIBE_AI_CALL_LOG="$dir/calls.jsonl" node tests/ai/prompt.mjs m4-versions --bridge
+--setup-dir "$dir/setup" > "$dir/prompt.txt"` (set the log variable only for that command), give the
+   prompt to the agent, then
+   `node tests/ai/check.mjs m4-versions --transcript "$dir/calls.jsonl" --baseline "$dir/setup/m4-versions-baseline.json" --save "$dir/state.json"`.
+4. For the report quote the tool calls (`grep -o '"name":"mcp__vibe-daw__[a-z_]*"' transcript.jsonl | sort |
+uniq -c`, or the `tool` fields of `calls.jsonl`), `answer.txt` (or the agent's final message) and
+   `check.txt`.
+
 ## Adding a scenario
 
 1. Write `tests/ai/<name>.md` with a `## Prompt` section (a natural request: no tool names or note numbers).
+   `{{setupDir}}/a/b` in the prompt becomes the native path of `<setup dir>/a/b` (`prompt.mjs --setup-dir`).
 2. Add a pure checker in `lib/` and register it in `CHECKERS` in `check.mjs`.
 3. If the scenario starts from a prepared project, add a builder in `lib/` (MCP tools only) and register it in
    `SETUPS` in `setup.mjs`. A setup may write `<dir>/<name>-baseline.json`; the harness passes it as `--baseline`.
