@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.3 (2026-12-23): dodane fazy 2, 3 i 4 (sekcje 9, 10 i 11)
+Wersja: 1.4 (2026-12-23): dodane fazy 2, 3 i 4 (sekcje 9, 10 i 11)
 
 ## 1. Wizja
 
@@ -214,6 +214,22 @@ Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypr�
 - Po zatrzymaniu lub przewinięciu kontrolka pokazuje wartość z miejsca, w którym stoi odtwarzanie.
 - Ręczne poruszenie takiej kontrolki wstrzymuje jej automatykę, a znacznik zmienia wygląd. Jednym kliknięciem można ją przywrócić. Punkty automatyki zostają nietknięte.
 - Kliknięcie znacznika pokazuje odpowiednią linię automatyki na ścieżce.
+
+### 9.17. Osobne efekty dla każdego bębna
+
+**Zestaw perkusyjny** (wzór: Drum Rack w Abletonie)
+
+- Instrument złożony z padów. Każdy pad ma własne źródło dźwięku (sampel, bęben z syntezatora perkusyjnego 9.11 lub wtyczkę VST3) i własny łańcuch efektów, wbudowanych lub VST3.
+- Każdy pad ma własną głośność, panoramę, wyciszenie, solo i sendy.
+- Pady można połączyć w grupę, w której jeden ucina drugi, na przykład zamknięty hi-hat ucina otwarty.
+- Efekty na całej ścieżce nadal działają na cały zestaw.
+- W mikserze ścieżkę z zestawem można rozwinąć i zobaczyć osobny kanał dla każdego pada.
+- Istniejący sampler z kilkoma samplami i syntezator perkusyjny można jednym poleceniem zamienić w zestaw perkusyjny.
+
+**Wtyczki VST3 z wieloma wyjściami**
+
+- Jeśli wtyczka ma osobne wyjścia (na przykład stopa, werbel, hi-hat), pojawiają się one jako osobne kanały pod jej ścieżką, z własnymi efektami, głośnością i sendami.
+- Jeśli wtyczka wysyła wszystko jednym wyjściem, interfejs mówi wprost, że rozdzielenie nie jest dostępne.
 
 ## 10. Faza 3: Pitch Editor
 
