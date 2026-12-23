@@ -174,13 +174,13 @@ jobs:
         run: ccache --show-stats
 
       # Everything the test jobs need: executables, plugin bundles, the desktop app and the CTest files, but no object
-      # files, static libraries or debug databases.
+      # files, static libraries or debug databases. zstd in a pipe, because macOS tar treats a compress program differently.
       - name: Pack the build tree
         shell: bash
         run: |
-          tar --use-compress-program="zstd -T0 -3" -cf build-tree.tar.zst \
+          tar -cf - \
             --exclude='*.o' --exclude='*.obj' --exclude='*.a' --exclude='*.lib' --exclude='*.pdb' --exclude='*.ilk' \
-            "build/$PRESET"
+            "build/$PRESET" | zstd -T0 -3 -q -o build-tree.tar.zst
           ls -lh build-tree.tar.zst
       - name: Upload the build tree
         uses: actions/upload-artifact@v7
@@ -220,7 +220,7 @@ jobs:
           path: ${{ runner.temp }}/build-tree
       - name: Unpack the build tree
         shell: bash
-        run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
+        run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
       # The CTest files include Catch2's test discovery script from the dependency sources (saved by the build job).
       - name: Locate CPM source cache
@@ -285,7 +285,7 @@ jobs:
           path: ${{ runner.temp }}/build-tree
       - name: Unpack the build tree
         shell: bash
-        run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
+        run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
       # The CTest files include Catch2's test discovery script from the dependency sources (saved by the build job).
       - name: Locate CPM source cache
@@ -357,7 +357,7 @@ jobs:
           path: ${{ runner.temp }}/build-tree
       - name: Unpack the build tree
         shell: bash
-        run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
+        run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
       # T-105 AC3: the "Try it once in Claude Code" PowerShell command, run by Windows PowerShell 5.1 and
       # PowerShell 7 with a stub claude.cmd on PATH (the test fails on Windows if either shell is missing).
@@ -555,7 +555,7 @@ jobs:
           path: ${{ runner.temp }}/build-tree
       - name: Unpack the build tree
         shell: bash
-        run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
+        run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
@@ -610,7 +610,7 @@ jobs:
           path: ${{ runner.temp }}/build-tree
       - name: Unpack the build tree
         shell: bash
-        run: tar --use-compress-program=zstd -xf "$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/build-tree/build-tree.tar.zst"
+        run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile
