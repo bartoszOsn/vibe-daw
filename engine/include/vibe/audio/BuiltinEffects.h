@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/audio/AutomationState.h"
+#include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
@@ -57,6 +58,9 @@ struct EffectParameterSpec
     float centreValue = 0.0f;               ///< plain value at normalized 0.5 (logarithmic-like skew); 0 = linear
     int decimals = 1;                       ///< decimals in the display text
     std::span<const char* const> choices{}; ///< a discrete parameter: the names of minValue, minValue + 1, ...
+    /** T-126: reported to clients. choice / toggle exactly if there are choices (a toggle has two, off first);
+        frequency for audible frequencies, not for modulation rates. */
+    schema::ParameterType type = schema::ParameterType::continuous;
 };
 
 /** Base of the built-in effects: parameters from a spec table (see above). */
@@ -74,6 +78,9 @@ public:
     {
         return *parameters[index];
     }
+
+    /** The spec of one of this plugin's parameters, or nullptr. */
+    [[nodiscard]] const EffectParameterSpec* specOf (const tracktion::AutomatableParameter& parameter) const noexcept;
 
     /** Current plain value of a parameter (atomic; audio thread safe). */
     [[nodiscard]] float value (std::size_t index) const noexcept { return parameters[index]->getCurrentValue(); }

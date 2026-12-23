@@ -1,7 +1,9 @@
 #include "vibe/model/DeviceParameters.h"
 
 #include "vibe/audio/AutomationState.h"
+#include "vibe/audio/BuiltinEffects.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/ParameterText.h"
 
 // Tracktion declares ExternalAutomatableParameter (a hosted plugin's parameter) only in its plugins translation
 // unit; this header-only class is needed to map a parameter to the hosted plugin's own parameter (its index).
@@ -29,8 +31,9 @@ juce::String toJuce (std::string_view text)
 struct ParameterRef
 {
     tracktion::AutomatableParameter* parameter = nullptr;
-    juce::AudioProcessorParameter* hosted = nullptr; ///< VST3 only
-    const BuiltinParameterId* alias = nullptr;       ///< built-in device with readable ids (T-046), else nullptr
+    juce::AudioProcessorParameter* hosted = nullptr;  ///< VST3 only
+    const BuiltinParameterId* alias = nullptr;        ///< built-in device with readable ids (T-046), else nullptr
+    const audio::EffectParameterSpec* spec = nullptr; ///< built-in device with a spec table, else nullptr
 };
 
 std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
@@ -46,6 +49,7 @@ std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
         return result;
     }
 
+    const auto* effect = dynamic_cast<audio::BuiltinEffectPlugin*> (&plugin);
     auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
     juce::AudioPluginInstance* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
 
@@ -53,7 +57,8 @@ std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
     {
         if (external == nullptr)
         {
-            result.push_back (ParameterRef{parameter, nullptr});
+            result.push_back (
+                ParameterRef{parameter, nullptr, nullptr, effect != nullptr ? effect->specOf (*parameter) : nullptr});
             continue;
         }
 
@@ -208,6 +213,10 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
         result.defaultNormalized = std::clamp (ref.hosted->getDefaultValue(), 0.0f, 1.0f);
         if (ref.hosted->isDiscrete())
             result.steps = ref.hosted->getNumSteps();
+        auto kind = detail::hostedParameterType (*ref.hosted);
+        result.type = kind.type;
+        if (!kind.choices.empty())
+            result.choices = std::move (kind.choices);
     }
     else
     {
@@ -217,6 +226,11 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
             result.defaultNormalized = std::clamp (parameter.valueRange.convertTo0to1 (*defaultValue), 0.0f, 1.0f);
         if (parameter.isDiscrete())
             result.steps = parameter.getNumberOfStates();
+        result.type = ref.alias != nullptr  ? ref.alias->type
+                      : ref.spec != nullptr ? ref.spec->type
+                                            : schema::ParameterType::continuous;
+        if (ref.spec != nullptr && !ref.spec->choices.empty())
+            result.choices.emplace (ref.spec->choices.begin(), ref.spec->choices.end());
     }
 
     if (const auto plain = plainValuesOf (ref))
@@ -224,6 +238,14 @@ schema::DeviceParameter toSchema (const ParameterRef& ref)
         result.value_ = plain->value;
         result.minValue = plain->min;
         result.maxValue = plain->max;
+        if (ref.hosted == nullptr)
+        {
+            if (const auto defaultValue = parameter.getDefaultValue())
+                result.defaultValue = shortestDecimal (*defaultValue);
+        }
+        else if (const auto atDefault =
+                     detail::hostedPlainValues (*ref.hosted, static_cast<float> (*result.defaultNormalized)))
+            result.defaultValue = atDefault->value;
     }
     return result;
 }
@@ -395,6 +417,51 @@ std::optional<float> normalizedForPlainValue (tracktion::Plugin& plugin, std::st
     return detail::hostedNormalizedForPlainValue (*ref->hosted, plainValue);
 }
 
+std::optional<ParameterTextValue> parameterValueForText (tracktion::Plugin& plugin, std::string_view parameterId,
+                                                         std::string_view text)
+{
+    const auto ref = findParameter (plugin, parameterId);
+    if (!ref)
+        return std::nullopt;
+    const auto wanted = toJuce (text).trim();
+    const auto parameter = toSchema (*ref);
+
+    if (parameter.choices)
+    {
+        const auto index = detail::choiceIndexForText (*parameter.choices, wanted);
+        if (!index)
+            return std::nullopt;
+        const auto position = static_cast<double> (*index) / static_cast<double> (parameter.choices->size() - 1);
+        if (ref->hosted != nullptr)
+            return ParameterTextValue{std::nullopt, static_cast<float> (position)};
+        return ParameterTextValue{*parameter.minValue + position * (*parameter.maxValue - *parameter.minValue),
+                                  std::nullopt};
+    }
+
+    auto unit = juce::String::fromUTF8 (parameter.unit.c_str()).trim();
+    if (ref->hosted != nullptr)
+    {
+        if (!detail::fitsPluginString (wanted))
+            return std::nullopt;
+        if (const auto normalized = detail::hostedNormalizedForText (*ref->hosted, wanted))
+            return ParameterTextValue{std::nullopt, normalized};
+        const auto plain = plainValuesOf (*ref);
+        if (!plain)
+            return std::nullopt;
+        if (unit.isEmpty())
+            unit = plain->unit;
+    }
+
+    // Not checked against the range here: the caller reports a number out of range as such.
+    auto value = detail::numberInUnit (wanted, unit);
+    if (!value)
+        return std::nullopt;
+    for (const auto end : {*parameter.minValue, *parameter.maxValue})
+        if (std::abs (*value - end) <= 1e-9 * std::max (1.0, std::abs (end)))
+            value = end; // rounding of a unit conversion
+    return ParameterTextValue{value, std::nullopt};
+}
+
 bool setDeviceParameterValue (tracktion::Plugin& plugin, std::string_view parameterId, double plainValue,
                               ChangeMode mode)
 {
@@ -526,15 +593,6 @@ namespace
 std::optional<DisplayNumber> displayed (const juce::AudioProcessorParameter& parameter, float normalized)
 {
     return parseDisplayNumber (parameter.getText (normalized, 1024));
-}
-
-/** A plain value as text for a plugin's parser: fixed-point, no exponent, no trailing zeros ("-6", "0.25"). */
-juce::String plainText (double value)
-{
-    auto text = juce::String (value, 6);
-    if (text.containsChar ('.'))
-        text = text.trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
-    return text == "-0" ? juce::String ("0") : text;
 }
 } // namespace
 

@@ -17,6 +17,22 @@ std::string number (double value)
 {
     return juce::String (value).toStdString();
 }
+
+/** Why `text` is no value of the parameter, and what is (T-126). */
+std::string unreadableText (const schema::DeviceParameter& parameter, const std::string& text)
+{
+    const auto problem = "\"" + text + "\" is not a value of parameter \"" + parameter.name + "\"; ";
+    if (parameter.choices)
+    {
+        std::string choices;
+        for (const auto& choice : *parameter.choices)
+            choices += (choices.empty() ? "\"" : ", \"") + choice + "\"";
+        return problem + "its choices: " + choices;
+    }
+    return problem + "give a number with a decimal point" +
+           (parameter.unit.empty() ? std::string() : " and optionally a unit that converts to " + parameter.unit) +
+           ", within the parameter's range (its current text is \"" + parameter.text + "\"), or use normalized (0..1)";
+}
 } // namespace
 
 CommandFailure invalidParam (const std::string& path, const std::string& reason)
@@ -106,17 +122,29 @@ schema::DeviceParameter requireParameter (tracktion::Plugin& plugin, const std::
 }
 
 void setParameter (tracktion::Plugin& plugin, const std::string& parameterId, std::optional<double> value,
-                   std::optional<double> normalized, const std::string& pathPrefix,
-                   const std::function<std::optional<float>()>& undoFrom, model::ChangeMode mode)
+                   std::optional<double> normalized, const std::optional<std::string>& text,
+                   const std::string& pathPrefix, const std::function<std::optional<float>()>& undoFrom,
+                   model::ChangeMode mode)
 {
     const auto parameter = model::deviceParameter (plugin, parameterId);
     if (!parameter)
         throw std::runtime_error ("Parameter " + parameterId + " does not exist");
 
-    const auto valuePath = pathPrefix + ".value";
-    if (value.has_value() == normalized.has_value())
-        throw invalidParam (valuePath, "give exactly one of value (plain value in the parameter's unit) or normalized "
-                                       "(0..1)");
+    const auto valuePath = pathPrefix + (text ? ".text" : ".value");
+    if (int (value.has_value()) + int (normalized.has_value()) + int (text.has_value()) != 1)
+        throw invalidParam (pathPrefix + ".value",
+                            "give exactly one of value (plain value in the parameter's unit), normalized (0..1) or "
+                            "text (e.g. \"1.2 kHz\" or a choice)");
+
+    if (text)
+    {
+        const auto read = model::parameterValueForText (plugin, parameterId, *text);
+        if (!read)
+            throw invalidParam (valuePath, unreadableText (*parameter, *text));
+        value = read->value;
+        if (read->normalized)
+            normalized = static_cast<double> (*read->normalized);
+    }
 
     if (normalized)
     {

@@ -426,3 +426,47 @@ test("T-033 AC3 screenshot of audio and MIDI clips side by side", async ({ brows
   await test.info().attach("T-033 audio and MIDI clips 1280x720", { path, contentType: "image/png" });
   await context.close();
 });
+
+test("T-119 a project with looped clips is shown without errors", async ({ page, agent }) => {
+  const audioId = (await agent.call("track.create", { kind: "audio" })).track.id;
+  const midiId = (await agent.call("track.create", { kind: "midi" })).track.id;
+  const { clip: audio } = await agent.call("clip.importAudio", {
+    trackId: audioId,
+    filePath: testWav("loop.wav", { seconds: 2 }),
+    start: 0,
+  });
+  const { clip: midi } = await agent.call("clip.createMidi", { trackId: midiId, start: 0, length: 4 });
+  await agent.call("notes.add", {
+    clipId: midi.id,
+    notes: [
+      { pitch: 60, start: 0, length: 1 },
+      { pitch: 67, start: 2, length: 1 },
+    ],
+  });
+  await openUi(page);
+  const bodies = page.locator("[data-clip-id]");
+  await expect(bodies).toHaveCount(2);
+  await expect(page.getByTestId("clip-waveform")).toHaveCount(1);
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+
+  for (const clip of [audio, midi]) {
+    await agent.call("clip.setLoop", { clipId: clip.id, enabled: true });
+    await agent.call("clip.resize", { clipId: clip.id, length: 16 });
+  }
+  // Both clips have their new length; no waveform yet for a looped clip (T-120, T-158).
+  for (const clip of [audio, midi]) {
+    const box = page.locator(`[data-clip-id="${clip.id}"]`);
+    await expect(box).toBeVisible();
+    await expect.poll(async () => (await box.boundingBox())?.width ?? 0).toBeGreaterThan(3 * 4 * 8);
+  }
+  await expect(page.getByTestId("clip-waveform")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: join(screenshotDir, "t119-looped-clips.png") });
+
+  // Switched off, the waveform is back.
+  await agent.call("clip.setLoop", { clipId: audio.id, enabled: false });
+  await expect(page.getByTestId("clip-waveform")).toHaveCount(1);
+  expect(problems).toEqual([]);
+});

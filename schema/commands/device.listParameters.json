@@ -1,6 +1,6 @@
 {
   "name": "device.listParameters",
-  "description": "List a device's parameters with their current values: id, name, normalized value (0..1), display text, unit and, when the device shows the value as a number, the plain value and its range (minValue..maxValue). Built-in devices and VST3 plugins alike; a VST3 plugin whose file is missing has none. Read-only query. Fails with device_not_found for an unknown deviceId.",
+  "description": "List a device's parameters with their current values: id, name, type (continuous, choice, toggle or frequency), the choices of a choice or toggle, normalized value (0..1), display text, unit and, when the device shows the value as a number, the plain value and its range (minValue..maxValue) and default (defaultValue). Built-in devices and VST3 plugins alike; a VST3 plugin whose file is missing has none. Read-only query. Fails with device_not_found for an unknown deviceId.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

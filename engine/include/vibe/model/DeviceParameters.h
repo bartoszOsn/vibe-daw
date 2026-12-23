@@ -48,6 +48,10 @@ namespace vibe::model
     Message thread only.
 */
 
+/*  Types (T-126): DeviceParameter.type, choices and defaultValue. Built-in devices: from their spec tables
+    (audio::EffectParameterSpec, BuiltinParameterId), continuous where none is given. VST3: detail::hostedParameterType
+    (ParameterText.h), from the plugin's step count, display texts and units. */
+
 /** The device's reported parameters in the plugin's order. */
 [[nodiscard]] std::vector<schema::DeviceParameter> deviceParameters (tracktion::Plugin& plugin);
 
@@ -75,6 +79,19 @@ struct AutomatableDeviceParameter
     within its minValue..maxValue. */
 [[nodiscard]] std::optional<float> normalizedForPlainValue (tracktion::Plugin& plugin, std::string_view parameterId,
                                                             double plainValue);
+
+/** What a text given to device.setParameter means (T-126): exactly one of the two is set. */
+struct ParameterTextValue
+{
+    std::optional<double> value;     ///< a plain value in the parameter's unit, not yet checked against its range
+    std::optional<float> normalized; ///< 0..1
+};
+
+/** Reads a text as a value of the parameter: one of its choices (ignoring case), or a number with an optional unit
+    converted to the parameter's unit (ParameterText.h); for a VST3 parameter also any text the plugin displays and
+    can parse itself. nullopt if the text means no value of this parameter or the parameter does not exist. */
+[[nodiscard]] std::optional<ParameterTextValue>
+parameterValueForText (tracktion::Plugin& plugin, std::string_view parameterId, std::string_view text);
 
 /** Sets the parameter to `normalized` (clamped to 0..1), recording an undo action in the Edit's UndoManager (see
     above). Does nothing (records nothing) if the parameter already has this value. Returns false if the
