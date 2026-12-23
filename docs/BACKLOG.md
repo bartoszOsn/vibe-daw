@@ -1232,7 +1232,7 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [ ] AC2: A device-list rebuild during a recording either keeps recording or ends the take with a `project.changed` notification that says why (integration test on Linux)
 
 ### T-111: Remove the CRASH_TRACER lock inversion in the desktop app
-- Status: todo
+- Status: in_progress
 - Depends: T-106
 - Attempts: 0/3
 - Milestone: M4
@@ -1240,3 +1240,13 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
 - Acceptance:
   - [ ] AC1: With real-time worker threads enabled (desktop-app configuration on Linux), a test reproducing T-106's message-thread stall shows no gap above 50 ms during Edit load/destroy while playing (unit test)
   - [ ] AC2: No lock or allocation from CrashTracer remains on the audio thread (code check in review + test with the patched header)
+
+### T-112: macOS CI: recorded take does not match the test input
+- Status: in_progress
+- Depends: T-073
+- Attempts: 0/3
+- Milestone: M4
+- Description: Found in CI run 51190448062 (macOS, develop + T-110 + T-106): "T-073 ADR-104 a take survives the graph rebuilds caused by another track's input, arm and monitor changes" failed at tests/unit/RecordingTests.cpp:882 with correlation 0.008 at lag 0 (expected >= 0.99): the take holds something other than the test input (silence or another channel). macOS had not run the recording tests in CI before (its jobs were cancelled or failed earlier). Find the cause (macOS-only device/graph rebuild behaviour, T-110/T-106 interaction, or a test assumption) and fix it.
+- Acceptance:
+  - [ ] AC1: The T-073/T-074/T-110 recording tests pass 10 times in a row on the macOS CI job (CI evidence, ADR-017)
+  - [ ] AC2: Root cause documented in the report
