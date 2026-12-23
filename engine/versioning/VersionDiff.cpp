@@ -522,6 +522,17 @@ private:
         }
     }
 
+    /** T-119: "off" or "beats 0 to 4" (content beats; the place where the clip starts is added if it is not 0). */
+    static std::string loopText (const schema::Clip& clip)
+    {
+        if (!clip.loop)
+            return "off";
+        auto text = "beats " + number (clip.loop->start) + " to " + number (clip.loop->start + clip.loop->length);
+        if (clip.loop->offset > 0.0)
+            text += " (clip starts " + number (clip.loop->offset) + " beats into it)";
+        return text;
+    }
+
     void singleClipChanges (const schema::Clip& before, const schema::Clip& clip, const Channel& channel)
     {
         const auto label = "Clip " + quoted (clip.name);
@@ -593,6 +604,8 @@ private:
         numberChange ("fadeOut", "fade-out", before.fadeOut, clip.fadeOut, " beats");
         numberChange ("offset", "offset", before.offset, clip.offset, " beats");
         textChange ("audioFile", "audio file changed", before.audioFile, clip.audioFile);
+        if (const auto a = loopText (before), b = loopText (clip); a != b)
+            textChange ("loop", "loop changed from " + a + " to " + b, a, b);
 
         if (before.noteCount != clip.noteCount || before.notesHash != clip.notesHash)
         {

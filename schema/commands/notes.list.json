@@ -1,6 +1,6 @@
 {
   "name": "notes.list",
-  "description": "List all notes of a MIDI clip, ordered by start, then pitch, then id. Note times are in beats relative to the clip start; add the clip's start (project.get) for song position. Includes notes beyond the clip end (not played). Read-only query. Fails with clip_not_found for an unknown clipId. An audio clip id fails with invalid_params (data.path = \"params.clipId\").",
+  "description": "List all notes of a MIDI clip, ordered by start, then pitch, then id. Note times are in beats relative to the clip start; add the clip's start (project.get) for song position. Notes of a looped clip are listed once: a note at s inside the loop plays at clip.start - clip.loop.offset + (s - clip.loop.start) + k * clip.loop.length for every repeat k. Includes notes beyond the clip end (not played). Read-only query. Fails with clip_not_found for an unknown clipId. An audio clip id fails with invalid_params (data.path = \"params.clipId\").",
   "undoable": false,
   "mutates": false,
   "mcp": true,

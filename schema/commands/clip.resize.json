@@ -1,6 +1,6 @@
 {
   "name": "clip.resize",
-  "description": "Change the length of a clip by moving its end; the start and the notes stay where they are. Works on MIDI and audio clips. Notes that start at or after the new end are kept but not played (they play again if the clip is made longer). An audio clip cannot be made longer than the rest of its audio file after its offset (invalid_params, data.path = \"params.length\"); its fades shrink proportionally if they no longer fit. Fails with clip_not_found for an unknown id and with clip_overlap (data.clipId = the clip in the way) if the longer clip would overlap the next clip on the track. Setting the current length changes nothing and adds no undo step. Undoable.",
+  "description": "Change the length of a clip by moving its end; the start and the notes stay where they are. Works on MIDI and audio clips. A looped clip (clip.setLoop) of either kind can have any length: its content repeats up to the new end. Notes that start at or after the new end are kept but not played (they play again if the clip is made longer). An audio clip cannot be made longer than the rest of its audio file after its offset (invalid_params, data.path = \"params.length\") unless it is looped; its fades shrink proportionally if they no longer fit. Fails with clip_not_found for an unknown id and with clip_overlap (data.clipId = the clip in the way) if the longer clip would overlap the next clip on the track. Setting the current length changes nothing and adds no undo step. Undoable.",
   "undoable": true,
   "mutates": true,
   "mcp": true,

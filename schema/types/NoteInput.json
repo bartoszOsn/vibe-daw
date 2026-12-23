@@ -11,7 +11,7 @@
       "examples": [60]
     },
     "start": {
-      "description": "Start in beats (quarter notes) relative to the clip start: 0 = first beat of the clip, must be less than the clip length.",
+      "description": "Start in beats (quarter notes) relative to the clip start: 0 = first beat of the clip, must be less than the clip length (in a looped clip: less than loop.start + loop.length).",
       "type": "number",
       "minimum": 0,
       "examples": [0, 1.5]
