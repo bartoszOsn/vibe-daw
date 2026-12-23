@@ -228,7 +228,7 @@ bas, solówki), bez akordów.
 
 ### 10.2. Krok 2: więcej z jednego głosu
 
-- **Składanie z kilku podejść.** Użytkownik nagrywa fragment kilka razy i wybiera najlepsze wersje fraz, a agent może wskazać najczystsze.
+- **Składanie z kilku podejść.** Każde podejście zapisuje się na osobnym pasku w obrębie tej samej ścieżki. Użytkownik zaznacza myszką najlepsze fragmenty, a program składa z nich jeden wokal i wygładza łączenia. Wszystkie podejścia zostają, więc wybór można zmienić. Agent może wskazać najczystsze fragmenty (wzór: Reaper).
 - **Chórki i dublowanie.** Z wokalu powstają nowe ścieżki, na przykład tercja wyżej w skali. Mogą iść za późniejszymi zmianami w głównym wokalu.
 
 ### 10.3. Sprawdzanie jakości
