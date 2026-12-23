@@ -1,6 +1,8 @@
 # Decisions (ADR log)
 
-Format (skill `record-decision`): newest at the bottom. `PM approval` = yes / no (autonomous) / pending.
+ADR-001 to ADR-121. Newer decisions: one file per task in `docs/decisions/` (skill `record-decision`).
+
+Format: newest at the bottom. `PM approval` = yes / no (autonomous) / pending.
 
 ---
 

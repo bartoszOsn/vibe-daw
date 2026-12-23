@@ -35,8 +35,12 @@ if(VIBE_USE_CCACHE)
       # Share cached objects between checkouts (git worktrees of parallel tasks): paths below the checkout are hashed
       # relative to the build directory, and the build directory itself is not hashed. Without this every new worktree
       # compiles everything from scratch. An object may then name another worktree in its debug info (gdb only).
-      set(VIBE_COMPILER_LAUNCHER
-          "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}" CCACHE_NOHASHDIR=1 "${VIBE_CCACHE_PROGRAM}")
+      # One script instead of `cmake -E env ...`: JUCE's juceaide build cannot pass on a launcher with arguments.
+      set(VIBE_COMPILER_LAUNCHER "${CMAKE_BINARY_DIR}/ccache-launcher.sh")
+      file(WRITE "${VIBE_COMPILER_LAUNCHER}"
+           "#!/bin/sh\nCCACHE_BASEDIR='${CMAKE_SOURCE_DIR}' CCACHE_NOHASHDIR=1 exec '${VIBE_CCACHE_PROGRAM}' \"$@\"\n")
+      file(CHMOD "${VIBE_COMPILER_LAUNCHER}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE
+                                                         WORLD_READ WORLD_EXECUTE)
     endif()
     foreach(lang C CXX OBJC OBJCXX)
       if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER)

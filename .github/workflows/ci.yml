@@ -1,6 +1,6 @@
 name: CI
 
-# What runs when (ADR-122; the repository is public, so Actions minutes are free):
+# What runs when (docs/decisions/process-2026-12-23.md; the repository is public, so Actions minutes are free):
 # - push to develop or task/T-NNN, pull request: Linux + Windows. A task is merged only after its branch is green.
 # - pull request to main, nightly schedule on develop, manual dispatch: also macOS.
 # - nightly schedule, or a manual dispatch with `repeat`: also the 10x repeats of the timing-sensitive tests.
