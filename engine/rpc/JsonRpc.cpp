@@ -183,13 +183,15 @@ JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::Command
 }
 
 std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatcher, std::string_view cause,
-                                            std::uint64_t version) noexcept
+                                            std::uint64_t version,
+                                            const std::optional<schema::ProjectChangeReason>& reason) noexcept
 {
     try
     {
         schema::ProjectChangedParams params;
         params.cause = std::string (cause);
         params.version = static_cast<std::int64_t> (version);
+        params.reason = reason;
 
         if (dispatcher.context().project() != nullptr)
         {

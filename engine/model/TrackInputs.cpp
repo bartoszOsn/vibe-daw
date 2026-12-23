@@ -431,7 +431,9 @@ void TrackInputSync::apply()
         if (instance == nullptr || instance->owner.isTrackDevice())
             continue;
         if (instance->isRecording())
-            continue; // Tracktion refuses assignment changes while recording; caught up by a later update
+            continue; // Tracktion refuses assignment changes while recording; caught up by a later update. Also
+                      // Recorder (T-110): it takes an input that stops while the transport records for a device-list
+                      // rebuild, so nothing here may punch a recording input out during a take.
 
         auto& device = instance->owner;
         const auto it = wanted.find (&device);

@@ -15,8 +15,11 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Metronome.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Recording.h"
+#include "vibe/model/Transport.h"
+#include "vibe/rpc/JsonRpc.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -28,8 +31,10 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -155,18 +160,27 @@ struct RecordingRig
     }
 
     /** Tracktion rebuilds its device lists asynchronously after start-up (MIDI rescan with the test MIDI input); a
-        rebuild discards a recording in progress (Recording.h), so the tests start recording only after it. */
+        rebuild discards a recording in progress (Recording.h), so the tests start recording only after it. Settled
+        is Tracktion's own state (T-110), not a time: its MIDI update ran (the test MIDI input is listed) and asks for
+        no other one (it applied the stored default MIDI devices: when it picks a default itself it stores it and
+        updates again), and its pending wave device-list rebuild has run. */
     void settleDevices()
     {
         const auto id = vibe::audio::testMidiInputDeviceId().toStdString();
+        auto& devices = host.engine().getDeviceManager();
+        auto& storage = host.engine().getPropertyStorage();
         REQUIRE (waitFor (
             [&]
             {
                 const auto list = call (dispatcher, "midi.listInputs");
                 return std::any_of (list.at ("inputs").begin(), list.at ("inputs").end(),
-                                    [&] (const json& input) { return input.at ("id") == id; });
+                                    [&] (const json& input) { return input.at ("id") == id; }) &&
+                       devices.getDefaultMidiInDeviceID() ==
+                           storage.getProperty (tracktion::SettingID::defaultMidiInDevice).toString() &&
+                       devices.getDefaultMidiOutDeviceID() ==
+                           storage.getProperty (tracktion::SettingID::defaultMidiOutDevice).toString();
             }));
-        vibe::test::pumpMessageLoop (300);
+        devices.dispatchPendingUpdates();
     }
 
     static juce::File writeSource (const vibe::test::TempDir& dir, const juce::AudioBuffer<float>& signal)
@@ -355,12 +369,14 @@ std::int64_t markerStreamSample (const OutputCapture& capture)
 }
 
 /** Records 2 s on one track with a marker and checks AC1 (correlation and start error). */
-void checkRecordingAlignment (RecordingRig& rig)
+void checkRecordingAlignment (RecordingRig& rig, const std::function<void()>& beforeRecording = {})
 {
     constexpr double markerBeat = 4.0; // 2 s
     constexpr double startBeat = 2.0;  // 1 s
     const auto track = rig.armedTrack (json::array ({"Test In 1"}));
     rig.markerAt (markerBeat);
+    if (beforeRecording)
+        beforeRecording();
 
     OutputCapture capture (static_cast<int> (10 * sampleRate));
     const ScopedTap tap (rig.device(), capture);
@@ -405,6 +421,142 @@ TEST_CASE ("T-073 AC1 recording compensates the device input and output latency"
     REQUIRE (rig.device().getInputLatencyInSamples() == 240);
     REQUIRE (rig.device().getOutputLatencyInSamples() == 480);
     checkRecordingAlignment (rig);
+}
+
+namespace
+{
+/** Forwards to `capture` and, once stall() was called, keeps the audio thread asleep for `holdFor` after its next
+    block (outside the device's callback lock): no audio block runs meanwhile, as on a loaded machine. Test only. */
+class StallingTap final : public vibe::audio::OutputTap
+{
+public:
+    StallingTap (OutputCapture& captureTo, std::chrono::milliseconds holdFor)
+        : capture (captureTo)
+        , hold (holdFor)
+    {
+    }
+
+    void outputBlock (std::int64_t streamSample, const float* const* channels, int numChannels,
+                      int numSamples) noexcept override
+    {
+        capture.outputBlock (streamSample, channels, numChannels, numSamples);
+        if (requested.exchange (false))
+        {
+            stalling.store (true);
+            std::this_thread::sleep_for (hold);
+            stalling.store (false);
+        }
+    }
+
+    /** Returns once the audio thread sleeps. */
+    void stall()
+    {
+        requested.store (true);
+        while (!stalling.load())
+            std::this_thread::yield();
+    }
+
+private:
+    OutputCapture& capture;
+    std::chrono::milliseconds hold;
+    std::atomic<bool> requested{false};
+    std::atomic<bool> stalling{false};
+};
+} // namespace
+
+TEST_CASE ("T-110 a take is not a block early when no audio block runs while Tracktion starts recording",
+           "[recording][realtime][testdevices]")
+{
+    // Windows CI: "best lag -256 samples" (one block, correlation 1). Tracktion's performRecord() posts the start
+    // position to the play head and waits for one audio block (at most 100 ms); if that block does not apply it, the
+    // play head starts from its old stopped position and maps the first input block to it: the take is one block
+    // early. Here the audio thread runs no block for 150 ms from just before transport.setPosition; Tracktion's wait
+    // gives up first. PlaybackController::record() puts the play head at the record position itself first and waits
+    // (up to 200 ms) until the audio thread has applied it.
+    RecordingRig rig (240, 480);
+    constexpr double markerBeat = 4.0;
+    constexpr double startBeat = 2.0;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    rig.markerAt (markerBeat);
+    OutputCapture capture (static_cast<int> (10 * sampleRate));
+    StallingTap stalling (capture, std::chrono::milliseconds (150));
+    const ScopedTap tap (rig.device(), stalling);
+    {
+        stalling.stall();
+        call (rig.dispatcher, "transport.setPosition", {{"position", startBeat}});
+        REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+        // The deferred start (Recorder -> Tracktion's record()) runs while the audio thread is stalled.
+        auto& transport = rig.dispatcher.context().project()->edit().getTransport();
+        REQUIRE (waitFor ([&] { return transport.isRecording(); }, 0.1));
+    }
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 8.0; }));
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    const auto clipStart = clips[0].at ("start").get<double>();
+    INFO ("clip " << clips[0].dump());
+    CHECK (std::abs (clipStart - startBeat) * secondsPerBeat <= 0.001);
+    const auto recorded = readAll (rig.audioFileOf (clips[0]));
+    const auto marker = markerStreamSample (capture);
+    const auto expectedStart = marker + std::llround ((clipStart - markerBeat) * secondsPerBeat * sampleRate);
+    const auto result = align (recorded, rig.source, 0, expectedStart);
+    INFO ("best lag " << result.lag << " samples, correlation " << result.correlation);
+    CHECK (result.correlation >= 0.99);
+    CHECK (std::abs (result.lag) <= static_cast<int> (0.001 * sampleRate));
+}
+
+TEST_CASE ("T-110 the deferred record start returns only once the audio thread has started the play head",
+           "[recording][realtime][testdevices]")
+{
+    // Windows CI: a take (with a count-in) ended at once. performRecord() only posts the play; while the audio thread
+    // starts the play head it reports neither pending nor playing, and a transport timer running then (Tracktion's,
+    // or PlaybackController::keepPlaying(), which every transport.get also calls) took it for a stop and ended the
+    // take. Nothing on the message thread may run before the play head runs: checked by a message posted right
+    // behind the deferred start.
+    RecordingRig rig;
+    rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setMetronome", {{"countInBars", 1}});
+    for (int take = 0; take < 3; ++take)
+    {
+        call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+        REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+        std::optional<bool> runningRightAfter;
+        juce::MessageManager::callAsync (
+            [&]
+            {
+                auto* context = rig.dispatcher.context().project()->edit().getTransport().getCurrentPlaybackContext();
+                runningRightAfter = context != nullptr && context->isPlaying() && !context->isPlayPending();
+            });
+        REQUIRE (waitFor ([&] { return runningRightAfter.has_value(); }));
+        CHECK (*runningRightAfter);
+        CHECK (rig.transport().at ("recording").at ("active") == true);
+        call (rig.dispatcher, "transport.stop");
+    }
+}
+
+TEST_CASE ("T-110 a take is not a block early when the playback context was created a block behind the device",
+           "[recording][realtime][testdevices]")
+{
+    // Windows CI: "best lag -256 samples" (one block). Tracktion's DeviceManager::addContext reads the device stream
+    // time under its context lock, but the audio thread advances it after releasing that lock; a context created in
+    // between maps every input block one block early for its whole life. This puts the context in exactly that
+    // state (its next block's reference range starting at that block's stream time instead of one block later);
+    // the recording must still be aligned (Recorder: syncPlaybackContextToDevice before record()).
+    RecordingRig rig (240, 480);
+    checkRecordingAlignment (rig,
+                             [&]
+                             {
+                                 auto& edit = rig.dispatcher.context().project()->edit();
+                                 auto* context = edit.getTransport().getCurrentPlaybackContext();
+                                 REQUIRE (context != nullptr); // allocated for the armed input (TrackInputSync)
+                                 auto& devices = rig.host.engine().getDeviceManager();
+                                 const auto block = devices.getBlockSize() / devices.getSampleRate();
+                                 const juce::ScopedLock audioCallback (devices.deviceManager.getAudioCallbackLock());
+                                 const auto staleStreamTime = devices.getCurrentStreamTime() - block;
+                                 context->resyncToGlobalStreamTime ({staleStreamTime, staleStreamTime + block},
+                                                                    devices.getSampleRate());
+                             });
 }
 
 TEST_CASE ("T-073 AC2 two armed audio tracks record in one take into two clips", "[recording][realtime][testdevices]")
@@ -730,6 +882,44 @@ TEST_CASE ("T-073 ADR-104 a take survives the graph rebuilds caused by another t
     CHECK (match.correlation >= 0.99);
 }
 
+TEST_CASE ("T-110 a track armed during the take on another input records with Vibe's settings into the project",
+           "[recording][realtime][testdevices]")
+{
+    // Tracktion punches a track armed during the take in on its own. Its input device ("Test In 2" here) was not
+    // armed when the take started; it must still record like the others (32-bit float WAV in the project's audio
+    // folder), not with Tracktion's defaults (24-bit, "<working folder>/_<track>_Take_<n>.wav").
+    RecordingRig rig;
+    rig.armedTrack (json::array ({"Test In 1"}));
+    const auto other =
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    call (rig.dispatcher, "track.setInput", {{"trackId", other}, {"audioChannels", {"Test In 2"}}});
+    call (rig.dispatcher, "track.setMonitor", {{"trackId", other}, {"monitor", "off"}});
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
+    call (rig.dispatcher, "track.setArmed", {{"trackId", other}, {"armed", true}});
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 4.0; }));
+    const auto recording = rig.transport().at ("recording");
+    CHECK (std::find (recording.at ("trackIds").begin(), recording.at ("trackIds").end(), other) !=
+           recording.at ("trackIds").end());
+    call (rig.dispatcher, "transport.stop");
+
+    const auto punched = rig.clipsOf (other);
+    REQUIRE (punched.size() == 1);
+    const auto file = rig.audioFileOf (punched[0]);
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    REQUIRE (reader != nullptr);
+    CHECK (reader->bitsPerSample == 32);
+    CHECK (reader->usesFloatingPointData);
+    // Nothing of the take outside the project: no temporary recording file is left in the audio folder either.
+    const auto leftovers = file.getParentDirectory().findChildFiles (
+        juce::File::findFiles, false, juce::String (vibe::model::recordingFilePrefix) + "*");
+    CHECK (leftovers.isEmpty());
+}
+
 TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording][commands]")
 {
     vibe::test::TestEngine testEngine;
@@ -870,7 +1060,11 @@ TEST_CASE ("T-073 review 3 a take Tracktion ends on its own is one undo step of 
     const auto handles = tracktion::TransportControl::restartAllTransports (rig.host.engine(), false);
     vibe::test::pumpMessageLoop (50);
 
-    CHECK (rig.dispatcher.takeEngineChanges() == std::vector<std::string>{"transport.record"});
+    const auto changes = rig.dispatcher.takeEngineChanges();
+    REQUIRE (changes.size() == 1);
+    CHECK (changes[0].cause == "transport.record");
+    REQUIRE (changes[0].reason.has_value());
+    CHECK (changes[0].reason->code == vibe::schema::ProjectChangeReasonCode::recordingStopped); // T-110
     CHECK (rig.dispatcher.takeEngineChanges().empty());
     CHECK (rig.transport().at ("recording").at ("active") == false);
     REQUIRE (rig.clipsOf (track).size() == 1);
@@ -883,24 +1077,112 @@ TEST_CASE ("T-073 review 3 a take Tracktion ends on its own is one undo step of 
     CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "mixer.setVolume");
 }
 
+namespace
+{
+/** Makes the deferred start of `rig`'s next recording fail (T-110): right before Tracktion's record() runs, Tracktion's
+    inputs are disarmed behind the command layer's back, so Tracktion refuses to record (nothing armed). Done from the
+    Recorder's hook, not after transport.record returns: updates the message loop runs before the deferred start can
+    put the arm flags back first (TrackInputSync after a device change: Windows CI, T-110 attempt 2), and the take then
+    starts. Returns how often the hook ran and how many targets it disarmed. */
+struct FailingDeferredStart
+{
+    int runs = 0;
+    int disarmed = 0;
+};
+
+std::shared_ptr<FailingDeferredStart> failDeferredStart (RecordingRig& rig)
+{
+    auto result = std::make_shared<FailingDeferredStart>();
+    auto& project = *rig.dispatcher.context().project();
+    project.recorder().setBeforeDeferredRecordForTesting (
+        [result, &project]
+        {
+            ++result->runs;
+            for (auto* input : project.edit().getAllInputDevices())
+                for (const auto target : input->getTargets())
+                    if (input->isRecordingEnabled (target))
+                    {
+                        input->setRecordingEnabled (target, false);
+                        ++result->disarmed;
+                    }
+        });
+    return result;
+}
+} // namespace
+
 TEST_CASE ("T-073 review 7 a recording whose deferred start fails ends with active false and is announced",
            "[recording][realtime][testdevices]")
 {
     RecordingRig rig;
+    // What made the old version of this test start the take on Windows CI: a device change queued ahead of the
+    // deferred start makes TrackInputSync apply the tracks' arm flags again before it.
+    rig.host.engine().getDeviceManager().sendChangeMessage();
     const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto failing = failDeferredStart (rig);
     REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
-    // Before the message loop runs Tracktion's record(), Tracktion's inputs are disarmed behind the command layer's
-    // back: Tracktion then refuses to record (nothing armed).
-    auto& edit = rig.dispatcher.context().project()->edit();
-    for (auto* input : edit.getAllInputDevices())
-        for (const auto target : input->getTargets())
-            input->setRecordingEnabled (target, false);
-    vibe::test::pumpMessageLoop (100);
+    CHECK (failing->runs == 0); // deferred: from the message loop, after the command returned
 
-    CHECK (rig.transport().at ("recording").at ("active") == false);
+    // Until the deferred start has run (its state, not a time: a loaded machine can take longer than 100 ms).
+    CHECK (waitFor ([&] { return rig.transport().at ("recording").at ("active") == false; }));
+    CHECK (failing->runs == 1);
+    CHECK (failing->disarmed == 1);
     const auto changes = rig.dispatcher.takeEngineChanges();
-    CHECK (std::count (changes.begin(), changes.end(), "transport.record") == 1);
+    REQUIRE (changes.size() == 1);
+    CHECK (changes[0].cause == "transport.record");
+    REQUIRE (changes[0].reason.has_value());
+    CHECK (changes[0].reason->code == vibe::schema::ProjectChangeReasonCode::recordStartFailed); // T-110
     CHECK (rig.clipsOf (track).empty());
+}
+
+TEST_CASE ("T-110 re-review R1 a deferred start that fails after a count-in placement keeps the playhead",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    call (rig.dispatcher, "transport.setMetronome", {{"countInBars", 1}});
+    call (rig.dispatcher, "transport.setPosition", {{"position", 8.0}});
+    const auto failing = failDeferredStart (rig);
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+    CHECK (failing->runs == 0);
+
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("active") == false; }));
+    CHECK (failing->runs == 1);
+    CHECK (failing->disarmed == 1);
+    // The play head was put at the count-in start (beat 3.5) before Tracktion refused: it is back at beat 8 at once,
+    // and Tracktion's transport timer (which copies a stopped play head into the position) keeps beat 8.
+    auto& edit = rig.dispatcher.context().project()->edit();
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+    REQUIRE (context != nullptr);
+    const auto beat8 = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (8.0));
+    CHECK (std::abs ((context->getPosition() - beat8).inSeconds()) <= 1.0 / sampleRate);
+    vibe::test::pumpMessageLoop (300);
+    CHECK (std::abs (rig.transport().at ("position").get<double>() - 8.0) < 1e-6);
+    CHECK (std::abs ((context->getPosition() - beat8).inSeconds()) <= 1.0 / sampleRate);
+    const auto changes = rig.dispatcher.takeEngineChanges();
+    REQUIRE (changes.size() == 1);
+    REQUIRE (changes[0].reason.has_value());
+    CHECK (changes[0].reason->code == vibe::schema::ProjectChangeReasonCode::recordStartFailed);
+    CHECK (rig.clipsOf (track).empty());
+}
+
+TEST_CASE ("T-110 re-review R2 the record play-head start snaps to 0 before the count-in, as Tracktion does",
+           "[recording]")
+{
+    RecordingRig rig;
+    auto& edit = rig.dispatcher.context().project()->edit();
+    const auto nearZero = tracktion::TimePosition::fromSeconds (0.004);
+    // No count-in: the snap alone.
+    CHECK (vibe::model::recordPlayHeadStart (edit, nearZero) == tracktion::TimePosition());
+    CHECK (vibe::model::recordPlayHeadStart (edit, tracktion::TimePosition::fromSeconds (0.006)) ==
+           tracktion::TimePosition::fromSeconds (0.006));
+
+    call (rig.dispatcher, "transport.setMetronome", {{"countInBars", 1}});
+    const vibe::model::ScopedCountIn countIn (edit);
+    REQUIRE (edit.getNumCountInBeats() == 4);
+    // 4 + 0.5 beats before 0 (not before 4 ms): 120 BPM, 0.5 s per beat.
+    CHECK (std::abs (vibe::model::recordPlayHeadStart (edit, nearZero).inSeconds() - (-4.5 * secondsPerBeat)) < 1e-9);
+    CHECK (std::abs (vibe::model::recordPlayHeadStart (edit, tracktion::TimePosition::fromSeconds (4.0)).inSeconds() -
+                     (4.0 - 4.5 * secondsPerBeat)) < 1e-9);
 }
 
 TEST_CASE ("T-073 re-review R1 a recording Tracktion stops without a take of ours announces no change",
@@ -914,6 +1196,11 @@ TEST_CASE ("T-073 re-review R1 a recording Tracktion stops without a take of our
     // clip): its recordingStopped() calls (performStop() makes two) reach the recorder while no take is active.
     auto& project = *rig.dispatcher.context().project();
     auto& transport = project.edit().getTransport();
+    // Tracktion records with its own device settings here (no Recorder): keep its file out of the working folder
+    // (Tracktion's default mask names it "<working folder>/_<track>_Take_<n>.wav").
+    auto& devices = rig.host.engine().getDeviceManager();
+    for (int i = 0; i < devices.getNumWaveInDevices(); ++i)
+        devices.getWaveInDevice (i)->setFilenameMask (rig.files.file ("tracktion-only").getFullPathName());
     transport.record (false);
     vibe::test::pumpMessageLoop (50);
     REQUIRE (transport.isRecording());
@@ -1461,4 +1748,194 @@ TEST_CASE ("T-074 a MIDI take keeps only notes with a length that start inside t
     // A note may extend beyond the clip end (as for any MIDI clip; Tracktion already ends held notes there).
     REQUIRE (kept.size() == 2);
     CHECK (std::abs (kept[1].length - 2.0) < 1e-12);
+}
+
+// T-110: recording robust to Tracktion's device-list rebuilds.
+// AC2: a device-list rebuild during a recording ends the take with a project.changed that says why.
+// AC1 (Windows CI evidence) is the repeat step in .github/workflows/ci.yml; the cause it had there (a second, late
+// MIDI device-list update after start-up) is covered by the start-up test below.
+namespace
+{
+/** Collects the log lines written while it exists (Tracktion's TRACKTION_LOG) and passes them on to the logger
+    that was installed before (the test run's, which fails on JUCE assertions). */
+class ScopedLogCapture final : public juce::Logger
+{
+public:
+    ScopedLogCapture()
+        : previous (juce::Logger::getCurrentLogger())
+    {
+        juce::Logger::setCurrentLogger (this);
+    }
+    ~ScopedLogCapture() override { juce::Logger::setCurrentLogger (previous); }
+    ScopedLogCapture (const ScopedLogCapture&) = delete;
+    ScopedLogCapture& operator= (const ScopedLogCapture&) = delete;
+
+    [[nodiscard]] int count (const juce::String& line) const
+    {
+        const std::scoped_lock lock (mutex);
+        return static_cast<int> (std::count (lines.begin(), lines.end(), line));
+    }
+
+private:
+    void logMessage (const juce::String& message) override
+    {
+        {
+            const std::scoped_lock lock (mutex);
+            lines.push_back (message);
+        }
+        // Logger::writeToLog writes to the current logger (this): hand the line to the previous one around it.
+        juce::Logger::setCurrentLogger (previous);
+        juce::Logger::writeToLog (message);
+        juce::Logger::setCurrentLogger (this);
+    }
+
+    juce::Logger* previous = nullptr;
+    mutable std::mutex mutex;
+    std::vector<juce::String> lines;
+};
+
+constexpr const char* midiDeviceUpdateLog = "Updating MIDI I/O devices"; // DeviceManager::applyNewMidiDeviceList
+} // namespace
+
+TEST_CASE ("T-110 AC2 a device-list rebuild during a recording ends the take and project.changed says why",
+           "[recording][midi][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    call (rig.dispatcher, "mixer.setVolume", {{"trackId", audio}, {"volumeDb", -3.0}});
+    const auto history = call (rig.dispatcher, "edit.getHistory");
+    const auto dirty = call (rig.dispatcher, "project.get").at ("dirty");
+    recordAtLeast (rig, 1.0);
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (0, 0x90, 60, 100)}, true); // a held note: the MIDI take is not empty
+    waitDelivered (rig, delivered, 1);
+    REQUIRE (waitFor (
+        [&]
+        {
+            const auto progress = rig.dispatcher.context().project()->recorder().progress();
+            return progress && progress->takes.size() == 2 && progress->takes[1].notes &&
+                   !progress->takes[1].notes->empty();
+        }));
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+
+    // A MIDI device is plugged in: Tracktion rebuilds its device lists (DeviceManager::applyNewMidiDeviceList ->
+    // clearAllContextDevices), which discards the recordings in progress.
+    ScopedLogCapture log;
+    auto& devices = rig.host.engine().getDeviceManager();
+    REQUIRE (devices.createVirtualMidiDevice ("T-110 hotplug").wasOk());
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("active") == false; }));
+    vibe::test::pumpMessageLoop (50);
+    CHECK (log.count (midiDeviceUpdateLog) >= 1); // the rebuild really happened
+
+    // One project.changed, cause transport.record, that says why.
+    const auto changes = rig.dispatcher.takeEngineChanges();
+    REQUIRE (changes.size() == 1);
+    CHECK (changes[0].cause == "transport.record");
+    REQUIRE (changes[0].reason.has_value());
+    CHECK (changes[0].reason->code == vibe::schema::ProjectChangeReasonCode::devicesChanged);
+    const auto notification = json::parse (
+        vibe::rpc::makeProjectChangedNotification (rig.dispatcher, changes[0].cause, 7, changes[0].reason));
+    INFO (notification.dump());
+    CHECK (notification.at ("method") == "project.changed");
+    CHECK (notification.at ("params").at ("cause") == "transport.record");
+    CHECK (notification.at ("params").at ("reason").at ("code") == "devicesChanged");
+    const auto message = notification.at ("params").at ("reason").at ("message").get<std::string>();
+    CHECK (message.find ("device") != std::string::npos);
+    CHECK (message.find ("nothing of it was kept") != std::string::npos);
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+
+    // The take ended cleanly: nothing half-made (no clip, not even an empty MIDI take; no undo step), no recorded
+    // file left behind. (Playback itself may go on: PlaybackController restarts a transport Tracktion stopped.)
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    CHECK (rig.clipsOf (audio).empty());
+    CHECK (rig.clipsOf (midi).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory") == history);
+    CHECK (call (rig.dispatcher, "project.get").at ("dirty") == dirty);
+    const auto audioFolder = rig.dispatcher.context().project()->audioRoot().getChildFile ("audio");
+    CHECK (audioFolder.findChildFiles (juce::File::findFiles, false, "recording*").isEmpty());
+
+    // Recording again works (the rebuild is over) and keeps its take.
+    const auto stopped = rig.recordFor (0.0, 1.0);
+    CHECK (stopped.at ("recording").at ("active") == false);
+    CHECK (rig.clipsOf (audio).size() == 1);
+    CHECK (rig.clipsOf (midi).size() == 1);
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+}
+
+TEST_CASE ("T-110 review 1 a take a rebuild discarded just before a command stops it keeps nothing and says why",
+           "[recording][midi][realtime][testdevices]")
+{
+    // A rebuild first releases the inputs (EditPlaybackContext::clearNodes: their recordings are discarded);
+    // Tracktion's transport timer stops the transport a tick later. A command that finishes the take in between (here
+    // transport.stop) must not make clips (not even an empty MIDI take) and must report devicesChanged.
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    const auto history = call (rig.dispatcher, "edit.getHistory");
+    recordAtLeast (rig, 1.0);
+    CHECK (rig.dispatcher.takeEngineChanges().empty());
+
+    auto* context = rig.dispatcher.context().project()->edit().getTransport().getCurrentPlaybackContext();
+    REQUIRE (context != nullptr);
+    context->clearNodes(); // what DeviceManager::clearAllContextDevices does first
+    const auto stopped = call (rig.dispatcher, "transport.stop"); // before any timer runs
+    CHECK (stopped.at ("recording").at ("active") == false);
+
+    const auto changes = rig.dispatcher.takeEngineChanges();
+    REQUIRE (changes.size() == 1);
+    REQUIRE (changes[0].reason.has_value());
+    CHECK (changes[0].reason->code == vibe::schema::ProjectChangeReasonCode::devicesChanged);
+    CHECK (rig.clipsOf (audio).empty());
+    CHECK (rig.clipsOf (midi).empty());
+    CHECK (call (rig.dispatcher, "edit.getHistory") == history);
+}
+
+TEST_CASE ("T-110 Tracktion's periodic MIDI device scan pauses during a take and resumes after it",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    rig.armedTrack (json::array ({"Test In 1"}));
+    auto& devices = rig.host.engine().getDeviceManager();
+    auto& storage = rig.host.engine().getPropertyStorage();
+    const auto interval = devices.getMidiDeviceScanIntervalSeconds();
+    REQUIRE (interval > 0);
+
+    recordAtLeast (rig, 0.5);
+    // A MIDI hotplug found by the scan would rebuild the device lists and discard the take: no scan while recording.
+    CHECK (devices.getMidiDeviceScanIntervalSeconds() == 0);
+    // Only the running scan pauses: the stored setting stays (also if the engine crashed now).
+    CHECK (static_cast<int> (storage.getProperty (tracktion::SettingID::midiScanIntervalSeconds)) == interval);
+
+    call (rig.dispatcher, "transport.stop");
+    CHECK (devices.getMidiDeviceScanIntervalSeconds() == interval);
+
+    // Also when Tracktion ends the take on its own.
+    recordAtLeast (rig, 0.5);
+    CHECK (devices.getMidiDeviceScanIntervalSeconds() == 0);
+    const auto handles = tracktion::TransportControl::restartAllTransports (rig.host.engine(), false);
+    vibe::test::pumpMessageLoop (50);
+    REQUIRE (rig.transport().at ("recording").at ("active") == false);
+    CHECK (devices.getMidiDeviceScanIntervalSeconds() == interval);
+}
+
+TEST_CASE ("T-110 start-up makes one MIDI device-list update and leaves the MIDI outputs disabled",
+           "[recording][realtime][testdevices]")
+{
+    // Every MIDI device-list update discards a recording in progress. Tracktion used to update a second time, late,
+    // after start-up: when it picked a default MIDI input (all platforms) and when a MIDI output failed to open
+    // (Windows CI: "Microsoft GS Wavetable Synth"), so a recording started right after start-up could be lost.
+    ScopedLogCapture log;
+    RecordingRig rig;
+    auto& devices = rig.host.engine().getDeviceManager();
+    vibe::test::pumpMessageLoop (500); // a second update would follow the first within a few ms
+    CHECK (log.count (midiDeviceUpdateLog) == 1);
+    for (int i = 0; i < devices.getNumMidiOutDevices(); ++i)
+    {
+        auto* output = devices.getMidiOutDevice (i);
+        REQUIRE (output != nullptr);
+        INFO (output->getName());
+        CHECK_FALSE (output->isEnabled());
+    }
+    CHECK (devices.getDefaultMidiInDeviceID() == "all_midi_in");
 }

@@ -49,8 +49,9 @@ share a name with a command.
 `project.changed` is sent after every successful command with `mutates: true`, whichever client sent it
 (and also for JSON-RPC notifications, which get no response). Params: `cause` (the command name),
 `version` (counter, +1 per change since engine start, so a client can detect gaps) and `project` (the
-`project.get` snapshot after the change; absent when no project is open). A finer-grained diff may be
-added later as an additional optional field.
+`project.get` snapshot after the change; absent when no project is open) and, only when the engine changed the
+project on its own between commands (T-110), `reason` (`{code, message}`, e.g. `devicesChanged` when a device-list
+rebuild discarded a recording). A finer-grained diff may be added later as an additional optional field.
 
 `mixer.meters` (T-050) is sent to every client about 20 times per second while the transport plays (never
 while stopped); its params are the `mixer.getMeters` result (`MixerMeters`: a post-fader meter per track and

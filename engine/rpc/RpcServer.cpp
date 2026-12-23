@@ -140,7 +140,7 @@ void RpcServer::timerCallback()
             std::chrono::steady_clock::now(), std::chrono::milliseconds (options.gestureIdleTimeoutMilliseconds)));
 
     // T-073: a take Tracktion ended on its own, or a recording that could not start (one project.changed each).
-    broadcastClosedGestures (dispatcher.takeEngineChanges());
+    broadcastEngineChanges (dispatcher.takeEngineChanges());
 
     if (transport->clientCount() == 0)
         return;
@@ -219,6 +219,19 @@ void RpcServer::processQueue()
     }
 
     processing = false;
+}
+
+void RpcServer::broadcastEngineChanges (const std::vector<commands::EngineChange>& changes)
+{
+    for (const auto& change : changes)
+    {
+        if (transport == nullptr)
+            return;
+        ++version;
+        if (auto notification = makeProjectChangedNotification (dispatcher, change.cause, version, change.reason);
+            !notification.empty())
+            transport->broadcast (std::move (notification));
+    }
 }
 
 void RpcServer::broadcastClosedGestures (const std::vector<std::string>& causes)

@@ -4,6 +4,8 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <functional>
+
 namespace vibe::model
 {
 /**
@@ -49,6 +51,27 @@ inline constexpr double minLoopLengthBeats = 0.25;
 /** Current playhead position in Edit time: the live play-head position while playing, else the transport's
     stored position. */
 [[nodiscard]] tracktion::TimePosition playheadTime (tracktion::Edit& edit);
+
+/** T-110: puts the playback context of `edit` (if any) in step with the audio device's stream time, as Tracktion means
+    to when it creates a context (DeviceManager::addContext: the reference sample range of the next block starts
+    one block after that block's device stream time; the input of a block is mapped to the timeline through it, so
+    recordings and recorded MIDI are placed by it).
+
+    Tracktion reads the stream time for that under its context lock, but the audio thread advances the stream time
+    after releasing that lock. A context created while the audio thread is between the two (likely when the message
+    thread waited for the lock, i.e. on a loaded machine) runs one block behind for its whole life: every take is
+    then recorded one block early. This redoes the sync while holding the audio device's callback lock, so the
+    audio thread is between blocks. It changes nothing for a context that is in step. Holds the callback lock only
+    for a few assignments (no allocation, no waiting); Tracktion locks it the same way (DeviceManager::updateNumCPUs).
+    Message thread. */
+void syncPlaybackContextToDevice (tracktion::Edit& edit);
+
+/** T-110: where TransportControl::performRecord() starts the play head of `edit` for a recording from `position` while
+    stopped (loop and punch in/out off, as the Recorder records): `position`, snapped to 0 within 5 ms of it, and then,
+    while Tracktion counts in (Edit::getNumCountInBeats(), set by ScopedCountIn), numCountInBeats + 0.5 beats before
+    that. */
+[[nodiscard]] tracktion::TimePosition recordPlayHeadStart (const tracktion::Edit& edit,
+                                                           tracktion::TimePosition position);
 
 /** T-104: where uninterrupted playback of `edit` started at `from` is `elapsed` later. Loop off: `from + elapsed`.
     Loop on: playback from a position inside the loop [start, end) wraps back to the loop start at the loop end, like
@@ -137,6 +160,9 @@ public:
         keepPlaying() gives up and clears the play request. At the timer interval of 20 ms this is ~200 ms. */
     static constexpr int maxConsecutiveRestarts = 10;
 
+    /** Longest record() waits for the audio thread (each of its two waits; see record()). */
+    static constexpr int maxAudioThreadWaitMs = 200;
+
     /**
         RAII: stops playback (clearing the play request, see stop()) and keeps the controller from starting or
         restarting the transport while it exists. play() is ignored meanwhile. Playback does not resume when
@@ -173,7 +199,21 @@ public:
 
     /** T-073: starts recording (tracktion::TransportControl::record; from the playhead after Tracktion's count-in when
         stopped, at once when playing) and keeps the transport running like play(). Ignored while suspended. Use
-        model::Recorder (Recording.h), which prepares the inputs and the count-in. */
+        model::Recorder (Recording.h), which prepares the inputs and the count-in.
+
+        T-110: two races in Tracktion's record start depend on when the audio thread runs (Windows CI, loaded):
+        - performRecord() posts the start position to the play head and waits for one audio block, but that block may
+          have started before the post; the play head then starts from its old stopped position and maps the first
+          input block to it, which puts the take one block early. Before record(), the play head is put where
+          performRecord() starts it and the audio thread is waited for until it is there (placePlayHeadForRecord).
+        - performRecord() only posts the play (the audio thread starts the play head at its next block); while the
+          audio thread does that, the play head reports neither pending nor playing, and a transport timer (Tracktion's
+          or keepPlaying()) running then takes it as stopped and ends the take. record() returns only after the audio
+          thread has started the play head (waitForPostedPlay), so no timer runs in between.
+        Both waits are bounded (maxAudioThreadWaitMs) and need no lock. If Tracktion refuses to record after the play
+        head was placed (e.g. no input is armed any more), the play head goes back to the transport position, so
+        Tracktion's transport timer (which copies the stopped play head into the position) does not move the
+        playhead to the count-in start. */
     void record();
 
     /** Stops playback; the playhead stays where playback stopped. */
@@ -197,6 +237,15 @@ private:
     void endPlayRequest();
     /** After starting the transport: undoes Tracktion's jump to the loop start for a `position` in the loop. */
     void keepLoopPosition (tracktion::TimePosition position);
+    /** record(), stopped: moves the play head (not the stored position) to where Tracktion will start it. False if
+        there is no play head to move. */
+    bool placePlayHeadForRecord();
+    /** Posts `position` to the play head (not the stored position) and waits until the audio thread applied it. */
+    void movePlayHeadTo (tracktion::TimePosition position);
+    /** record(): until the audio thread has started the play head Tracktion posted. */
+    void waitForPostedPlay();
+    /** Polls `done` until it is true or maxAudioThreadWaitMs passed (nothing without an audio device). */
+    void waitForAudioThread (const std::function<bool()>& done) const;
 
     tracktion::Edit& edit;
     bool playRequested = false;

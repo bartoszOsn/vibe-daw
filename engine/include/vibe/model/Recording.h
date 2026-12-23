@@ -5,6 +5,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,7 +25,8 @@ class Project;
     inserts a clip per recorded file. The Recorder then makes those clips Vibe clips:
 
     - Files: Tracktion writes `<audioRoot>/audio/recording_<n>.wav` (the WaveInputDevice's filename mask, set before
-      every recording; 32-bit float WAV at the device sample rate). When the take is finished, each file is hashed and
+      every recording on every input device, also those of tracks armed only during the take (T-110); 32-bit float
+      WAV at the device sample rate). When the take is finished, each file is hashed and
       moved into the project's audio store under its store name (`audio/<sha256>.wav`, AudioFiles.h), so a recorded
       file is handled exactly like an imported one: copied by project.save and autosave, kept for undo, never
       rewritten. A temporary file never becomes a clip source.
@@ -55,13 +57,26 @@ class Project;
 
     A take ends only through finishTake() in normal operation: the dispatcher calls it before every command that would
     make Tracktion end the recording (commands::commandEndsRecording) and when it is destroyed (clean engine shutdown,
-    so the final autosave holds the take). If Tracktion ends the take on its own between commands (it stops the
-    transport, e.g. TransportControl::restartAllTransports -> stopIfRecording when the device lists are rebuilt on a
-    hotplug), the Recorder opens an undo transaction named transport.record before Tracktion inserts its clips
-    (recordingAboutToStop), converts them the same way, marks the step (SavePoint::stepAdded) and reports the change
-    through takeUnannouncedChange(), which the dispatcher turns into a project.changed (cause transport.record). If
-    that happens inside a running command (a command missing from commandEndsRecording), the clips go into that
-    command's undo step instead. A deferred start that fails (see start()) is reported the same way.
+    so the final autosave holds the take). If Tracktion stops the transport on its own between commands (e.g.
+    TransportControl::restartAllTransports -> stopIfRecording), the Recorder opens an undo transaction named
+    transport.record before Tracktion inserts its clips (recordingAboutToStop), converts them the same way, marks the
+    step (SavePoint::stepAdded) and reports the change through takeUnannouncedChange(), which the dispatcher turns into
+    a project.changed (cause transport.record, reason recordingStopped). If that happens inside a running command (a
+    command missing from commandEndsRecording), the clips go into that command's undo step instead. A deferred start
+    that fails (see start()) is reported the same way (reason recordStartFailed).
+
+    Device-list rebuilds (T-110): when Tracktion rebuilds its MIDI or wave device lists (DeviceManager::
+    applyNewMidiDeviceList / handleAsyncUpdate: a device plugged in, removed, enabled or disabled, or a MIDI output that
+    fails to open and is disabled again), it releases every playback context's input instances
+    (DeviceManager::clearAllContextDevices -> EditPlaybackContext::clearNodes), which stops their recordings with
+    discardRecordings = true (the recorded files are deleted, no clip is made) while the transport still records, and
+    stops the play head; the transport timer then stops the transport (recordingStopped). Nothing of the take can be
+    kept. The Recorder notices the inputs stopping while the transport still records (recordingAboutToStop), makes no
+    clip for it (not even an empty MIDI take), and reports it with reason devicesChanged, so clients learn that the
+    take was lost and why. To make that rare, the Recorder pauses Tracktion's periodic MIDI hardware scan while a take
+    runs (pauseMidiDeviceScan; Tracktion rebuilds on every MIDI hotplug the scan finds) and rescans right after it, and
+    the EngineHost keeps Tracktion's MIDI outputs disabled (Vibe uses none; on Windows a failing
+    "Microsoft GS Wavetable Synth" open made Tracktion rebuild once more, late, after start-up).
 
     Known limitation: with device input/output latency the clip ends that latency before the stop position (the last
     input + output latency of audio is never captured; Tracktion cuts the clip to the file length).
@@ -115,6 +130,12 @@ public:
         split. Posting record() behind those updates (the message queue is FIFO) keeps the take in one piece. */
     [[nodiscard]] std::optional<RecordStartFailure> start();
 
+    /** Tests only: `hook` runs in the deferred start (see start()) right before Tracktion's record(), after the
+        inputs were prepared, on the message thread. Lets a test make that record() fail at a known point: anything a
+        test changes behind the command layer's back before the deferred start runs can be put back by updates the
+        message loop runs first (e.g. TrackInputSync re-applying the arm flags after a device change). */
+    void setBeforeDeferredRecordForTesting (std::function<void()> hook) { beforeDeferredRecord = std::move (hook); }
+
     /** True from start() until the take is finished (including the count-in). */
     [[nodiscard]] bool isActive() const;
 
@@ -131,10 +152,14 @@ public:
     /** True if the recording track ids include `trackId` (also during the count-in / before Tracktion started). */
     [[nodiscard]] bool isRecordingTrack (const std::string& trackId) const;
 
-    /** True (once) if the recording ended between commands without finishTake(): Tracktion ended the take on its
-        own (its clips are one undo step transport.record of their own) or the deferred start failed (nothing was
-        recorded). The dispatcher announces it as project.changed (CommandDispatcher::takeEngineChanges). */
-    [[nodiscard]] bool takeUnannouncedChange() noexcept { return std::exchange (unannouncedChange, false); }
+    /** Why (once) the recording ended between commands without finishTake(): Tracktion ended the take on its own
+        (recordingStopped: its clips are one undo step transport.record of their own; devicesChanged: a device-list
+        rebuild discarded it) or the deferred start failed (recordStartFailed: nothing was recorded). Nothing if no
+        such change happened. The dispatcher announces it as project.changed (CommandDispatcher::takeEngineChanges). */
+    [[nodiscard]] std::optional<schema::ProjectChangeReason> takeUnannouncedChange() noexcept
+    {
+        return std::exchange (unannouncedChange, std::nullopt);
+    }
 
     /** The dispatcher brackets every command with these: a take Tracktion ends inside a command stays in that
         command's undo transaction (no transaction of its own is opened). */
@@ -177,6 +202,8 @@ private:
     void recordingStopped (tracktion::SyncPoint, bool discardRecordings) override;
     void recordingAboutToStart (tracktion::InputDeviceInstance&, tracktion::EditItemID targetID) override;
     void recordingAboutToStop (tracktion::InputDeviceInstance&, tracktion::EditItemID targetID) override;
+    /** Puts a newly allocated playback context in step with the device stream time (syncPlaybackContextToDevice). */
+    void playbackContextChanged() override;
     /** The deferred Tracktion record() (see start()). */
     void handleAsyncUpdate() override;
     /** Drains the MIDI takes' FIFOs while recording. */
@@ -184,6 +211,8 @@ private:
 
     /** Converts the clips Tracktion inserted (see the class comment). */
     void adoptRecordedClips();
+    /** A take a device-list rebuild discarded: drops the clips Tracktion reported (removes any still in the Edit). */
+    void discardRecordedClips();
     void adoptAudioClip (tracktion::WaveAudioClip& clip);
     void adoptMidiClip (tracktion::MidiClip& clip);
     /** An empty MIDI clip for each MIDI take Tracktion made no clip of (no message recorded). */
@@ -191,6 +220,12 @@ private:
     void drainMidiNotes();
     [[nodiscard]] std::vector<schema::RecordedNote> notesSoFar (const Take& take, tracktion::TimePosition now) const;
     void prepareInputs();
+    /** Stops Tracktion's periodic MIDI hardware scan for the take (see the class comment); resumeMidiDeviceScan()
+        restores the interval and rescans at once. */
+    void pauseMidiDeviceScan();
+    void resumeMidiDeviceScan();
+    /** Ends the take Tracktion stopped on its own (recordingStopped) and sets unannouncedChange. */
+    void takeEndedByEngine();
     [[nodiscard]] double startBeat() const;
     [[nodiscard]] double currentBeat() const;
 
@@ -198,9 +233,15 @@ private:
     bool active = false;
     bool startPending = false; ///< start() returned, Tracktion's record() not called yet
     bool finishing = false;
-    bool ownTransaction = false;    ///< Tracktion ends the take on its own: its transport.record transaction is open
-    bool unannouncedChange = false; ///< see takeUnannouncedChange()
-    int runningCommands = 0;        ///< see commandStarted()
+    bool ownTransaction = false; ///< Tracktion ends the take on its own: its transport.record transaction is open
+    /** Tracktion stopped the inputs' recordings while its transport still recorded (a device-list rebuild discarded
+        the take, see the class comment). */
+    bool discardedByEngine = false;
+    std::function<void()> beforeDeferredRecord; ///< setBeforeDeferredRecordForTesting()
+    /** Tracktion's MIDI scan interval before pauseMidiDeviceScan(), nothing while not paused. */
+    std::optional<int> pausedMidiScanInterval;
+    std::optional<schema::ProjectChangeReason> unannouncedChange; ///< see takeUnannouncedChange()
+    int runningCommands = 0;                                      ///< see commandStarted()
     tracktion::TimePosition startTime;
     /** Added to the Edit times of the live notes (see midiRecordingAdjustment in Recording.cpp). */
     tracktion::TimeDuration liveNoteAdjustment;

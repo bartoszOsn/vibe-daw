@@ -5,7 +5,7 @@
     "type": "object",
     "properties": {
       "cause": {
-        "description": "Name of the command that changed the project, e.g. project.new or edit.undo; transport.record also when the engine ended a recording by itself or could not start it (see transport.record).",
+        "description": "Name of the command that changed the project, e.g. project.new or edit.undo; transport.record also when the engine ended a recording by itself or could not start it (see transport.record and reason).",
         "type": "string"
       },
       "version": {
@@ -16,6 +16,10 @@
       "project": {
         "description": "Snapshot of the project after the change (same as the project.get result); absent if no project is open.",
         "$ref": "../types/Project.json"
+      },
+      "reason": {
+        "description": "Only when the engine changed the project on its own, between commands (cause transport.record): why, e.g. a device-list rebuild that discarded the take in progress.",
+        "$ref": "../types/ProjectChangeReason.json"
       }
     },
     "required": ["cause", "version"],

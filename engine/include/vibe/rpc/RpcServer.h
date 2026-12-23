@@ -68,7 +68,7 @@ struct RpcServerOptions
       client is connected, a `transport.recordingProgress` notification is sent every meterIntervalMilliseconds,
       before mixer.meters, under the same conditions. A change the engine made on its own between commands
       (CommandDispatcher::takeEngineChanges: a take Tracktion ended by itself, a recording that could not start) is
-      broadcast from the same timer as project.changed with cause transport.record.
+      broadcast from the same timer as project.changed with cause transport.record and a reason (T-110).
     - Live control gestures (T-101): commands run with the client id as CommandContext::caller(). When a client
       disconnects, its open gestures are closed (in order after its queued requests), and gestures idle for
       gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
@@ -127,6 +127,8 @@ private:
     void processQueue();
     /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
     void broadcastClosedGestures (const std::vector<std::string>& causes);
+    /** Broadcasts one project.changed (with its reason) per change the engine made on its own (T-073, T-110). */
+    void broadcastEngineChanges (const std::vector<commands::EngineChange>& changes);
 
     commands::CommandDispatcher& dispatcher;
     RpcServerOptions options;

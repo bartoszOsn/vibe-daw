@@ -6,8 +6,11 @@
 #include "vibe/model/Metronome.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <functional>
 #include <optional>
+#include <thread>
 #include <utility>
 
 namespace vibe::model
@@ -55,6 +58,18 @@ void changeTempoMapKeepingBeats (tracktion::Edit& edit, Change&& change)
 }
 } // namespace
 
+tracktion::TimePosition recordPlayHeadStart (const tracktion::Edit& edit, tracktion::TimePosition position)
+{
+    // As TransportControl::performRecord(): the snap to 0 first, then the count-in (re-review R2).
+    auto start = position;
+    if (tracktion::abs (start - tracktion::TimePosition()) < tracktion::TimeDuration::fromSeconds (0.005))
+        start = tracktion::TimePosition();
+    if (const auto countIn = edit.getNumCountInBeats(); countIn > 0)
+        start = edit.tempoSequence.toTime (edit.tempoSequence.toBeats (start) -
+                                           tracktion::BeatDuration::fromBeats (countIn + 0.5));
+    return start;
+}
+
 tracktion::TimePosition playheadTime (tracktion::Edit& edit)
 {
     auto& transport = edit.getTransport();
@@ -63,6 +78,23 @@ tracktion::TimePosition playheadTime (tracktion::Edit& edit)
             return context->getPosition();
 
     return transport.getPosition();
+}
+
+void syncPlaybackContextToDevice (tracktion::Edit& edit)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+    auto& devices = edit.engine.getDeviceManager();
+    const auto sampleRate = devices.getSampleRate();
+    const auto blockSize = devices.getBlockSize();
+    if (context == nullptr || devices.deviceManager.getCurrentAudioDevice() == nullptr || sampleRate <= 0.0 ||
+        blockSize <= 0)
+        return;
+
+    // The audio thread runs Tracktion's whole callback (which advances the stream time at its end) under this lock.
+    const juce::ScopedLock audioCallback (devices.deviceManager.getAudioCallbackLock());
+    const double streamTime = devices.getCurrentStreamTime(); // where the next block starts
+    context->resyncToGlobalStreamTime ({streamTime, streamTime + blockSize / sampleRate}, sampleRate);
 }
 
 tracktion::TimePosition continuedPlayheadTime (tracktion::Edit& edit, tracktion::TimePosition from,
@@ -338,13 +370,68 @@ void PlaybackController::record()
     playRequested = true;
     failedRestarts = 0;
     auto& transport = edit.getTransport();
+    const bool placed = !transport.isPlaying() && placePlayHeadForRecord();
     transport.record (false);
     if (!transport.isRecording() && !transport.isPlaying())
     {
-        endPlayRequest(); // Tracktion refused
+        // Tracktion refused before it touched the play head: undo the placement (re-review R1).
+        if (placed)
+            movePlayHeadTo (transport.getPosition());
+        endPlayRequest();
         return;
     }
+    waitForPostedPlay();
     startTimer (keepPlayingIntervalMs);
+}
+
+bool PlaybackController::placePlayHeadForRecord()
+{
+    auto& transport = edit.getTransport();
+    auto* context = transport.getCurrentPlaybackContext();
+    if (context == nullptr || context->getNodePlayHead() == nullptr)
+        return false;
+    // Only the play head: the transport's stored position stays the record position (performRecord reads it).
+    movePlayHeadTo (recordPlayHeadStart (edit, transport.getPosition()));
+    return true;
+}
+
+void PlaybackController::movePlayHeadTo (tracktion::TimePosition position)
+{
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+    if (context == nullptr || context->getNodePlayHead() == nullptr)
+        return;
+    context->postPosition (position, std::nullopt);
+    const auto sampleRate = edit.engine.getDeviceManager().getSampleRate();
+    const auto oneSample = sampleRate > 0.0 ? 1.0 / sampleRate : 0.0;
+    waitForAudioThread (
+        [&]
+        {
+            return !context->getPendingPositionChange().has_value() &&
+                   std::abs ((context->getPosition() - position).inSeconds()) <= oneSample;
+        });
+}
+
+void PlaybackController::waitForPostedPlay()
+{
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+    if (context == nullptr)
+        return;
+    // Until the audio thread has started the play head (EditPlaybackContext: it clears the pending flag, then starts
+    // the play head): in between, neither says "playing".
+    waitForAudioThread ([&] { return !context->isPlayPending() && context->isPlaying(); });
+}
+
+void PlaybackController::waitForAudioThread (const std::function<bool()>& done) const
+{
+    // Bounded like Tracktion's own EditPlaybackContext::blockUntilSyncPointChange(): without audio blocks (no
+    // device, a stalled device) this gives up and Tracktion's behaviour is unchanged. That includes Tracktion's
+    // DeviceManager being suspended right after a device (re)start until its prepareToStart runs on the message
+    // thread (no block reaches the contexts): the waits then take their full time, which is bounded (re-review R3).
+    if (edit.engine.getDeviceManager().deviceManager.getCurrentAudioDevice() == nullptr)
+        return;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (maxAudioThreadWaitMs);
+    while (!done() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::microseconds (100));
 }
 
 void PlaybackController::playFrom (tracktion::TimePosition position)

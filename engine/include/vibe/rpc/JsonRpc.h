@@ -95,11 +95,13 @@ struct JsonRpcOutcome
 
 /**
     Builds the `project.changed` notification (schema/notifications/project.changed.json) after `cause`
-    changed the project: `version` and, if a project is open, the `project.get` snapshot. Never throws;
-    returns an empty string only if serialization fails. Message thread only.
+    changed the project: `version`, `reason` if the engine changed it on its own (T-110) and, if a project is open,
+    the `project.get` snapshot. Never throws; returns an empty string only if serialization fails. Message thread
+    only.
 */
-[[nodiscard]] std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatcher,
-                                                          std::string_view cause, std::uint64_t version) noexcept;
+[[nodiscard]] std::string
+makeProjectChangedNotification (commands::CommandDispatcher& dispatcher, std::string_view cause, std::uint64_t version,
+                                const std::optional<schema::ProjectChangeReason>& reason = std::nullopt) noexcept;
 
 /**
     Builds the `mixer.meters` notification (schema/notifications/mixer.meters.json, T-050) with the current meters of

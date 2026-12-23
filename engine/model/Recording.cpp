@@ -63,6 +63,25 @@ tracktion::TimeDuration midiRecordingAdjustment (tracktion::Engine& engine)
                : tracktion::TimeDuration();
 }
 
+schema::ProjectChangeReason changeReason (schema::ProjectChangeReasonCode code)
+{
+    switch (code)
+    {
+    case schema::ProjectChangeReasonCode::devicesChanged:
+        return {code, "The recording ended: the audio engine rebuilt its device lists during the take (an audio or "
+                      "MIDI device was plugged in, removed or failed to open), which discards the take in progress, "
+                      "so nothing of it was kept. Record again."};
+    case schema::ProjectChangeReasonCode::recordingStopped:
+        return {code, "The recording ended: the audio engine stopped the transport during the take. What was "
+                      "recorded so far was kept as one undo step (transport.record)."};
+    case schema::ProjectChangeReasonCode::recordStartFailed:
+        break;
+    }
+    return {schema::ProjectChangeReasonCode::recordStartFailed,
+            "The recording could not start: the audio engine refused to record (e.g. the audio device stopped). "
+            "Nothing was recorded."};
+}
+
 double beatsAt (tracktion::Edit& edit, tracktion::TimePosition time)
 {
     return roundBeats (edit.tempoSequence.toBeats (time).inBeats());
@@ -93,6 +112,7 @@ Recorder::~Recorder()
 {
     stopTimer();
     cancelPendingUpdate();
+    resumeMidiDeviceScan();
     auto& transport = project.edit().getTransport();
     transport.removeListener (this);
     // The dispatcher finishes a take before the project goes (commands, ~CommandDispatcher); this is only reachable
@@ -142,6 +162,7 @@ std::optional<RecordStartFailure> Recorder::start()
 
     recorded.clear();
     stopTime.reset();
+    discardedByEngine = false;
     startTime = playheadTime (edit);
     takes.clear();
     for (auto* track : arrangementTracks (edit))
@@ -165,8 +186,13 @@ void Recorder::handleAsyncUpdate()
     auto& transport = edit.getTransport();
     prepareInputs(); // now: the project may have been saved (its audio folder moved) since start()
     takes.clear();   // filled again by recordingAboutToStart()
+    pauseMidiDeviceScan();
+    // The take is placed through the context's stream-time mapping: make sure it is not a block off (T-110).
+    syncPlaybackContextToDevice (edit);
     {
         const ScopedCountIn countIn (edit); // ADR-100: Tracktion's count-in mode only around record()
+        if (beforeDeferredRecord)
+            beforeDeferredRecord();
         project.playback().record();
     }
 
@@ -177,7 +203,9 @@ void Recorder::handleAsyncUpdate()
         active = false;
         takes.clear();
         project.playback().stop();
-        unannouncedChange = true; // clients learn that recording.active is false (transport.record schema)
+        resumeMidiDeviceScan();
+        // Clients learn that recording.active is false (transport.record schema).
+        unannouncedChange = changeReason (schema::ProjectChangeReasonCode::recordStartFailed);
         return;
     }
 
@@ -209,15 +237,23 @@ void Recorder::prepareInputs()
     const auto audioFolder = project.audioRoot().getChildFile (projectFiles::audioFolderName);
     if (const auto created = audioFolder.createDirectory(); created.failed())
         juce::Logger::writeToLog ("Vibe DAW: cannot create the audio folder " + audioFolder.getFullPathName());
-    for (auto* track : arrangementTracks (edit))
-        if (isTrackArmed (*track))
-        {
-            auto* device = findInputDevice (*track);
-            if (auto* wave = dynamic_cast<tracktion::WaveInputDevice*> (device))
-                prepareWaveInput (*wave, audioFolder);
-            else if (auto* midi = dynamic_cast<tracktion::MidiInputDevice*> (device))
-                prepareMidiInput (*midi, midiRecordingAdjustment (edit.engine));
-        }
+    // Every input device, not only those of the tracks armed now: a track armed during the take is punched in by
+    // Tracktion on its own (T-110: an unprepared device recorded with Tracktion's defaults, 24-bit, into a file named
+    // after Tracktion's default mask in the process's working folder).
+    auto& devices = edit.engine.getDeviceManager();
+    for (int i = 0; i < devices.getNumWaveInDevices(); ++i)
+        if (auto* wave = devices.getWaveInDevice (i))
+            prepareWaveInput (*wave, audioFolder);
+    const auto midiAdjustment = midiRecordingAdjustment (edit.engine);
+    for (const auto& midi : devices.getMidiInDevices())
+        if (midi != nullptr)
+            prepareMidiInput (*midi, midiAdjustment);
+}
+
+void Recorder::playbackContextChanged()
+{
+    // Also a context Tracktion creates itself (e.g. TransportControl::performRecord, restartAllTransports).
+    syncPlaybackContextToDevice (project.edit());
 }
 
 void Recorder::recordingAboutToStart (tracktion::InputDeviceInstance& instance, tracktion::EditItemID targetID)
@@ -240,6 +276,10 @@ void Recorder::recordingAboutToStart (tracktion::InputDeviceInstance& instance, 
 
 void Recorder::recordingAboutToStop (tracktion::InputDeviceInstance&, tracktion::EditItemID)
 {
+    // An input stops while the transport still records: Tracktion releases the inputs for a device-list rebuild and
+    // discards their recordings (see the header); the Recorder never punches a track out during a take.
+    if (active && !finishing && project.edit().getTransport().isRecording())
+        discardedByEngine = true;
     // Before Tracktion inserts the clips of a take it ends on its own (the transport stopped: not a single input
     // punched out while the take goes on): they go into a transport.record step of their own (see the header).
     if (finishing || !active || ownTransaction || runningCommands > 0 || project.edit().getTransport().isRecording())
@@ -270,7 +310,17 @@ void Recorder::finishTake()
         project.playback().stop();
     }
     active = false;
-    adoptRecordedClips();
+    resumeMidiDeviceScan();
+    // A device-list rebuild discarded the take just before this stop (between Tracktion's clearNodes and its
+    // transport timer, T-110 review): nothing of it is kept, not even an empty MIDI take, and clients learn why.
+    if (std::exchange (discardedByEngine, false))
+    {
+        discardRecordedClips();
+        stopTime.reset();
+        unannouncedChange = changeReason (schema::ProjectChangeReasonCode::devicesChanged);
+    }
+    else
+        adoptRecordedClips();
     project.inputs().apply(); // input changes Tracktion refused while recording
 }
 
@@ -292,18 +342,84 @@ void Recorder::recordingStopped (tracktion::SyncPoint syncPoint, bool discardRec
     stopTime = discardRecordings ? std::nullopt : std::optional (syncPoint.unloopedTime);
     if (finishing)
         return; // finishTake() continues
+    takeEndedByEngine();
+}
+
+void Recorder::takeEndedByEngine()
+{
     // Tracktion ended the recording on its own (see the class comment).
     stopTimer();
     active = false;
-    adoptRecordedClips();
+    resumeMidiDeviceScan();
+    const bool discarded = std::exchange (discardedByEngine, false);
+    if (discarded)
+        discardRecordedClips(); // Tracktion deleted the files and made no clip: no take to adopt, not even an empty one
+    else
+        adoptRecordedClips();
     const bool ownStep = std::exchange (ownTransaction, false);
-    if (runningCommands > 0)
+    // A discarded take is announced even inside a running command: that command's project.changed cannot say why.
+    if (runningCommands > 0 && !discarded)
         return; // the running command's undo step and project.changed cover it
-    project.inputs().apply();
-    project.settlePendingChanges();
-    if (ownStep && project.undoManager().getNumActionsInCurrentTransaction() > 0)
-        project.savePoint().stepAdded();
-    unannouncedChange = true;
+    if (runningCommands == 0)
+    {
+        project.inputs().apply();
+        project.settlePendingChanges();
+        if (ownStep && project.undoManager().getNumActionsInCurrentTransaction() > 0)
+            project.savePoint().stepAdded();
+    }
+    unannouncedChange = changeReason (discarded ? schema::ProjectChangeReasonCode::devicesChanged
+                                                : schema::ProjectChangeReasonCode::recordingStopped);
+}
+
+void Recorder::pauseMidiDeviceScan()
+{
+    auto& devices = project.edit().engine.getDeviceManager();
+    const auto interval = devices.getMidiDeviceScanIntervalSeconds();
+    if (pausedMidiScanInterval.has_value() || interval == 0)
+        return;
+    pausedMidiScanInterval = interval;
+    devices.setMidiDeviceScanIntervalSeconds (0); // stops Tracktion's MIDI check timer (and a rescan it had pending)
+    // Tracktion also stores the interval: the stored setting stays (only this engine's scan pauses, also if it
+    // crashes).
+    project.edit().engine.getPropertyStorage().setProperty (tracktion::SettingID::midiScanIntervalSeconds, interval);
+}
+
+void Recorder::resumeMidiDeviceScan()
+{
+    if (!pausedMidiScanInterval.has_value())
+        return;
+    const auto interval = *std::exchange (pausedMidiScanInterval, std::nullopt);
+    auto& engine = project.edit().engine;
+    // The stored interval, unless Tracktion changed it meanwhile (it turns the scan off when scanning is slow).
+    const int stored =
+        engine.getPropertyStorage().getProperty (tracktion::SettingID::midiScanIntervalSeconds, interval);
+    engine.getDeviceManager().setMidiDeviceScanIntervalSeconds (stored);
+    engine.getDeviceManager().rescanMidiDeviceList(); // devices plugged in or out during the take (5 ms from now)
+}
+
+void Recorder::discardRecordedClips()
+{
+    // Normally empty: a rebuild discards every recording. Only a clip Tracktion made before it in the same take (an
+    // input stopped without discarding, which TrackInputSync never does during a take) would be left: it would be a
+    // raw Tracktion clip on a temporary file, outside the take's conversion, so it goes too.
+    auto clips = std::move (recorded);
+    recorded.clear();
+    auto& edit = project.edit();
+    for (auto& entry : clips)
+    {
+        if (entry.clip == nullptr || !entry.clip->getParent())
+            continue;
+        jassertfalse; // not reachable today (see above)
+        juce::File file;
+        if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (entry.clip.get()))
+            file = wave->getOriginalFile();
+        entry.clip->removeFromParent();
+        if (file != juce::File())
+        {
+            edit.engine.getAudioFileManager().releaseFile (tracktion::AudioFile (edit.engine, file));
+            file.deleteFile();
+        }
+    }
 }
 
 void Recorder::adoptRecordedClips()
@@ -369,7 +485,7 @@ std::vector<schema::NoteInput> notesInsideTake (std::vector<schema::NoteInput> n
 void Recorder::addEmptyMidiTakes (const std::vector<tracktion::EditItemID>& tracksWithClips)
 {
     if (!stopTime)
-        return; // discarded
+        return; // discarded (transport.stop with discardRecordings; a device-list rebuild: takeEndedByEngine)
     auto& edit = project.edit();
     for (const auto& take : takes)
     {

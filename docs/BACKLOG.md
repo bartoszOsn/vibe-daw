@@ -1222,14 +1222,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Linux timings for the same cases do not get worse (unit test output in the report)
 
 ### T-110: Windows CI: recording ended early by a MIDI device-list rebuild
-- Status: in_progress
+- Status: done
 - Depends: T-073
 - Attempts: 2/3
 - Milestone: M4
 - Description: Found in CI run 51070224316 attempt 2 (Windows): "T-073 review 6 edit.undo during a recording removes the take" failed because `transport.get.recording` had no `currentBeat`: the take had already ended. The log shows Tracktion "Updating MIDI I/O devices" (it failed to open "Microsoft GS Wavetable Synth" output) after the rig settled, i.e. a late device-list rebuild stopped the recording (ADR-105 known limitation). Make recording robust to Tracktion's device-list rebuilds on Windows (e.g. don't open unused MIDI outputs, settle on Tracktion's own device-change state, or restart/continue the take), not only the test's settle wait.
 - Acceptance:
-  - [ ] AC1: The T-073/T-074 recording tests pass 10 times in a row on the Windows CI job (CI evidence, ADR-017)
-  - [ ] AC2: A device-list rebuild during a recording either keeps recording or ends the take with a `project.changed` notification that says why (integration test on Linux)
+  - [x] AC1: The T-073/T-074 recording tests pass 10 times in a row on the Windows CI job (CI evidence, ADR-017)
+  - [x] AC2: A device-list rebuild during a recording either keeps recording or ends the take with a `project.changed` notification that says why (integration test on Linux)
 
 ### T-111: Remove the CRASH_TRACER lock inversion in the desktop app
 - Status: in_progress

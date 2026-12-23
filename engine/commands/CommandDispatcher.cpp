@@ -501,15 +501,18 @@ bool CommandDispatcher::finishRecording()
 void CommandDispatcher::collectEngineChanges()
 {
     auto* const project = commandContext.project();
-    if (project == nullptr || !project->recorder().takeUnannouncedChange())
+    if (project == nullptr)
         return;
-    engineChanges.emplace_back (schema::commands::TransportRecord::name);
+    auto reason = project->recorder().takeUnannouncedChange();
+    if (!reason)
+        return;
+    engineChanges.push_back ({std::string (schema::commands::TransportRecord::name), std::move (reason)});
     fingerprintAfterLastCommand = undoFingerprint();
     commandContext.autosave().noteCommand (project, commandContext.projectGeneration(),
                                            std::chrono::steady_clock::now());
 }
 
-std::vector<std::string> CommandDispatcher::takeEngineChanges()
+std::vector<EngineChange> CommandDispatcher::takeEngineChanges()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     if (!commandRunning)

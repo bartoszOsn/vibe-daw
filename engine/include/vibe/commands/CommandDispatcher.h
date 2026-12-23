@@ -152,6 +152,13 @@ struct CommandSpec
     bool mutates = false;
 };
 
+/** T-073/T-110: a change the engine made to the project on its own, between commands (one project.changed each). */
+struct EngineChange
+{
+    std::string cause;                                 ///< project.changed cause, e.g. transport.record
+    std::optional<schema::ProjectChangeReason> reason; ///< project.changed reason
+};
+
 /**
     Executes commands by name: the single entry point for every state change and query
     (UI and MCP via RPC, tests directly). See docs/ARCHITECTURE.md §3.
@@ -255,12 +262,13 @@ public:
                                                 std::chrono::milliseconds idle = gestureIdleTimeout);
 
     /**
-        T-073: changes the engine made on its own between commands since the last call, one project.changed cause
-        each: a take Tracktion ended by itself (e.g. the device lists were rebuilt on a hotplug; one undo step
-        transport.record of its own) or a recording whose deferred start failed (recording.active became false).
-        See model::Recorder::takeUnannouncedChange. The RPC server calls it from its timer and broadcasts them.
+        T-073: changes the engine made on its own between commands since the last call, one project.changed each
+        (cause and, T-110, reason): a take Tracktion ended by itself (reason recordingStopped: one undo step
+        transport.record of its own; devicesChanged: a device-list rebuild discarded it) or a recording whose
+        deferred start failed (recordStartFailed: recording.active became false). See
+        model::Recorder::takeUnannouncedChange. The RPC server calls it from its timer and broadcasts them.
     */
-    std::vector<std::string> takeEngineChanges();
+    std::vector<EngineChange> takeEngineChanges();
 
 private:
     struct Entry
@@ -312,7 +320,7 @@ private:
     std::map<std::string, Entry, std::less<>> handlers;
     UndoFingerprint fingerprintAfterLastCommand;
     bool commandRunning = false;                // T-086: no autosave inside a command
-    std::vector<std::string> engineChanges;     // T-073: see takeEngineChanges()
+    std::vector<EngineChange> engineChanges;    // T-073: see takeEngineChanges()
     std::unique_ptr<juce::Timer> autosaveTimer; // T-086
 };
 } // namespace vibe::commands

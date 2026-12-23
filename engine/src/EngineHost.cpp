@@ -11,6 +11,7 @@
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Metronome.h"
+#include "vibe/model/TrackInputs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +31,37 @@ namespace vibe
 {
 namespace
 {
+/** T-110: makes Tracktion's start-up MIDI device-list update a single one. Every MIDI device-list update rebuilds
+    the playback contexts' devices, which discards a recording in progress (model/Recording.h), and the first one
+    used to ask for more:
+    - Vibe sends nothing to MIDI outputs (no MIDI output feature), so Tracktion's MIDI outputs stay disabled (never
+      opened). Tracktion enables every new MIDI output and opens it in each update; an output that fails to open (on
+      Windows CI the "Microsoft GS Wavetable Synth") is disabled again, which makes Tracktion update once more. It
+      keeps the enabled state per output name in its settings (MidiOutputDevice::loadProps): stored here as disabled
+      for every output present now, before the first update creates them; Tracktion is also stopped from enabling a
+      default output (hasEnabledMidiDefaultDevs) and from picking a default output.
+    - Tracktion picks a default MIDI input when the stored one is missing (DeviceManager::checkDefaultDevicesAreValid),
+      which stores it and updates once more (setDefaultMidiInDevice). Vibe does not use Tracktion's default MIDI input
+      (tracks name their input), so it is stored as "All MIDI Ins", which always exists and which Vibe never disables.
+    A MIDI output plugged in later is still enabled by Tracktion (its own device-list update happens anyway). */
+void prepareMidiDeviceSettings (tracktion::Engine& engine)
+{
+    auto& storage = engine.getPropertyStorage();
+    for (const auto& info : juce::MidiOutput::getAvailableDevices())
+    {
+        auto settings = storage.getXmlPropertyItem (tracktion::SettingID::midiout, info.name);
+        if (settings == nullptr)
+            settings = std::make_unique<juce::XmlElement> ("SETTINGS");
+        else if (!settings->getBoolAttribute ("enabled", true))
+            continue;
+        settings->setAttribute ("enabled", false);
+        storage.setXmlPropertyItem (tracktion::SettingID::midiout, info.name, *settings);
+    }
+    storage.setProperty (tracktion::SettingID::hasEnabledMidiDefaultDevs, true);
+    storage.setProperty (tracktion::SettingID::defaultMidiOutDevice, juce::String());
+    storage.setProperty (tracktion::SettingID::defaultMidiInDevice, juce::String (model::allMidiInputsId));
+}
+
 /** Never opens an audio/MIDI device on its own; device setup is explicit (EngineHost). System audio device types
     are offered only to AudioDeviceMode::system; otherwise the engine never touches audio hardware. A beat is
     always a quarter note. */
@@ -284,6 +316,8 @@ void EngineHost::initialiseDeviceManager()
         audioDeviceManager.addAudioDeviceType (
             std::make_unique<audio::NullRealtimeAudioIODeviceType> (testDeviceSet->deviceOptions()));
 
+    prepareMidiDeviceSettings (*trackEngine); // T-110: before initialise() creates Tracktion's MIDI devices
+
     // No inputs except the test device's (T-069), stereo output. Opens the stored (or a default) device; the caller
     // then selects the device explicitly, so stored device settings never decide which device is used.
     trackDeviceManager.initialise (testDeviceSet != nullptr ? audio::testInputChannels : 0, 2);
@@ -296,7 +330,7 @@ void EngineHost::initialiseDeviceManager()
     // track.create while playing stopped the transport twice (PlaybackController restarted it; ~30 ms gaps on
     // Linux, ~200 ms on Windows CI). Re-arming the 5 ms rescan here lets the update settle during the first
     // message-loop iterations after start-up, before anything can play; later rescans that find the same devices
-    // return early and leave playback alone.
+    // return early and leave playback alone. With prepareMidiDeviceSettings() it is one update (T-110).
     trackDeviceManager.rescanMidiDeviceList();
 
     // T-070: device selection commands work on the device manager initialised here.
