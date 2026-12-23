@@ -154,7 +154,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "automation":[{"target":"volume","enabled":false,"pointCount":2,"pointsHash":"0123456789abcdef"}]},
         {"id":"t2","name":"Vocals","kind":"audio","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
-        "fadeOut":0.5,"offset":0.25}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,
+        "fadeOut":0.5,"offset":0.25,"loop":{"start":0.0,"length":1.5,"offset":0.25}}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,
         "input":{"audioChannels":["In 1","In 2"],"available":true},"monitor":"in","armed":true,"sends":[],"automation":[]},
         {"id":"t3","name":"Reverb","kind":"return","clips":[],"devices":[],"volumeDb":0.0,"pan":0.0,"muted":false,
         "soloed":false,"monitor":"auto","armed":false,"sends":[],"automation":[]}],
