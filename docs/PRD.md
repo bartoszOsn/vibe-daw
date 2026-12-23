@@ -164,6 +164,29 @@ Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypr�
 - Kilka gotowych zestawów na start.
 - Agent może ustawić każdy parametr i odsłuchać efekt.
 
+### 9.12. Praca na wielu ścieżkach naraz
+
+- Kilka ścieżek można zaznaczyć jednocześnie: Ctrl dodaje lub odejmuje jedną, Shift zaznacza zakres.
+- Zmiana głośności lub panoramy jednej zaznaczonej ścieżki przesuwa pozostałe o tyle samo, więc proporcje między nimi zostają. Wyciszenie, solo i uzbrojenie do nagrywania działają na wszystkie zaznaczone.
+- Zmiana kolejności, usuwanie, duplikowanie i grupowanie działają na wszystkie zaznaczone ścieżki.
+- Każda taka operacja to jeden krok cofania.
+
+### 9.13. Menu pod prawym przyciskiem myszy
+
+- Menu przeglądarki (np. „Inspect”) i DevTools są niedostępne w aplikacji desktopowej.
+- Własne menu pojawia się tam, gdzie są działania do wykonania. Przy działaniach widać skróty klawiszowe, a menu działa na całe zaznaczenie. Pola tekstowe mają menu z wycinaniem, kopiowaniem i wklejaniem.
+
+| Miejsce | Przykładowe działania |
+|---|---|
+| Ścieżka | Zmień nazwę, duplikuj, usuń, zmień kolor, grupuj, wstaw ścieżkę audio lub MIDI |
+| Klip | Wytnij, kopiuj, duplikuj, usuń, podziel, połącz, zapętl, zmień nazwę i kolor, wycisz; dla audio także warp |
+| Puste miejsce na osi czasu | Wklej, wstaw klip MIDI, importuj audio |
+| Nuty w piano rollu | Wytnij, kopiuj, wklej, duplikuj, usuń, kwantyzuj, wycisz |
+| Urządzenie | Włącz lub wyłącz, duplikuj, usuń, presety, otwórz okno wtyczki |
+| Parametr i suwak miksera | Przywróć wartość domyślną, wpisz wartość, pokaż automatykę |
+| Automatyka | Usuń punkt, wpisz wartość, wyczyść automatykę |
+| Sampel w przeglądarce | Odsłuchaj, dodaj do projektu, wczytaj do samplera, pokaż w folderze |
+
 ## 10. Faza 3: Pitch Editor
 
 Cel: osoba, która słabo śpiewa, nagrywa wokal i razem z agentem AI szybko doprowadza go do użytku, nie wychodząc
