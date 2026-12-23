@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.4 (2026-12-23): dodane fazy 2, 3 i 4 (sekcje 9, 10 i 11)
+Wersja: 1.5 (2026-12-23): dodane fazy 2, 3 i 4 (sekcje 9, 10 i 11)
 
 ## 1. Wizja
 
@@ -137,6 +137,13 @@ Dotyczy wbudowanych urządzeń, a we wtyczkach VST3 tych parametrów, o których
 - W tle widać przygaszone nuty z innych ścieżek. Można wybrać, z których, albo je wyłączyć (wzór: FL Studio).
 - Stempel akordów wstawia cały akord jednym kliknięciem. Typ akordu wybiera się z listy, a przy ustawionej tonacji podpowiadane są akordy do niej pasujące.
 - Narzędzie cięcia dzieli nutę lub kilka nut jednym pociągnięciem.
+- **Humanize.** Obok Quantize jest polecenie, które sprawia, że zaznaczone nuty (lub cały klip) brzmią jak zagrane przez człowieka:
+  - Odchylenia czasu są ze sobą powiązane, jak u muzyka, który przez chwilę lekko się spóźnia, a potem wraca do rytmu. Nie są to niezależne losowe przesunięcia.
+  - Siła uderzenia zależy od miejsca w takcie: mocne części taktu są akcentowane, a szybkie powtórzenia nierówne.
+  - Dźwięki akordu nie zaczynają się idealnie razem, a długości nut lekko się różnią.
+  - Użytkownik ustawia siłę efektu i osobno wpływ na czas, głośność i długość. Wybiera charakter: perkusja, klawisze, bas lub ogólny.
+  - Efekt można odsłuchać przed zatwierdzeniem i wylosować inny wariant. Wynik zapisuje się w nutach, więc brzmi za każdym razem tak samo.
+  - Groove można też pobrać z innego klipu, na przykład z partii zagranej na żywo, i nałożyć na zaznaczone nuty.
 
 ### 9.10. Graficzne panele wbudowanych instrumentów i efektów
 
@@ -184,7 +191,7 @@ Trzeci wbudowany instrument, który tworzy bębny syntezą, bez sampli. Po wypr�
 | Ścieżka | Zmień nazwę, duplikuj, usuń, zmień kolor, grupuj, wstaw ścieżkę audio lub MIDI |
 | Klip | Wytnij, kopiuj, duplikuj, usuń, podziel, połącz, zapętl, zmień nazwę i kolor, wycisz; dla audio także warp |
 | Puste miejsce na osi czasu | Wklej, wstaw klip MIDI, importuj audio |
-| Nuty w piano rollu | Wytnij, kopiuj, wklej, duplikuj, usuń, kwantyzuj, wycisz |
+| Nuty w piano rollu | Wytnij, kopiuj, wklej, duplikuj, usuń, kwantyzuj, humanizuj, wycisz |
 | Urządzenie | Włącz lub wyłącz, duplikuj, usuń, presety, otwórz okno wtyczki |
 | Parametr i suwak miksera | Przywróć wartość domyślną, wpisz wartość, pokaż automatykę |
 | Automatyka | Usuń punkt, wpisz wartość, wyczyść automatykę |
