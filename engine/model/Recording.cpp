@@ -10,6 +10,9 @@
 #include "vibe/model/Transport.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <string>
 #include <tuple>
 
 namespace vibe::model
@@ -100,7 +103,137 @@ juce::String takeName (tracktion::AudioTrack& track)
         name = name.substring (name.length() - maxClipNameLength);
     return clipNameProblem (name) ? juce::String ("Take ") + juce::String (highest + 1) : name;
 }
+/** Where the parts of a WAV file are (T-108). */
+struct WavLayout
+{
+    std::int64_t dataSizeOffset = 0; ///< of the data chunk's size field
+    std::int64_t dataStart = 0;      ///< first byte of the samples
+    std::int64_t fileSize = 0;
+    std::uint32_t riffSize = 0; ///< as the header says
+    std::uint32_t dataSize = 0; ///< as the header says
+    int blockAlign = 0;         ///< bytes per frame
+    double sampleRate = 0.0;
+
+    /** Bytes of complete frames on disk. */
+    [[nodiscard]] std::int64_t completeDataBytes() const
+    {
+        return std::max<std::int64_t> (0, fileSize - dataStart) / blockAlign * blockAlign;
+    }
+};
+
+/** The chunk layout of a RIFF/WAVE file up to its data chunk (JUCE's writer puts the data chunk last). */
+std::optional<WavLayout> readWavLayout (const juce::File& file)
+{
+    juce::FileInputStream in (file);
+    if (!in.openedOk())
+        return std::nullopt;
+    const auto readId = [&in]
+    {
+        char id[4] = {};
+        return in.read (id, 4) == 4 ? std::string (id, 4) : std::string{};
+    };
+    WavLayout layout;
+    layout.fileSize = in.getTotalLength();
+    if (readId() != "RIFF")
+        return std::nullopt;
+    layout.riffSize = static_cast<std::uint32_t> (in.readInt());
+    if (readId() != "WAVE")
+        return std::nullopt;
+    while (in.getPosition() + 8 <= layout.fileSize)
+    {
+        const auto id = readId();
+        const auto size = static_cast<std::uint32_t> (in.readInt());
+        const auto start = in.getPosition();
+        if (id == "fmt ")
+        {
+            if (size < 16)
+                return std::nullopt;
+            in.readShort(); // format tag
+            in.readShort(); // channels
+            layout.sampleRate = static_cast<double> (static_cast<std::uint32_t> (in.readInt()));
+            in.readInt(); // bytes per second
+            layout.blockAlign = static_cast<std::uint16_t> (in.readShort());
+        }
+        else if (id == "data")
+        {
+            if (layout.blockAlign <= 0 || layout.sampleRate <= 0.0)
+                return std::nullopt;
+            layout.dataSizeOffset = start - 4;
+            layout.dataStart = start;
+            layout.dataSize = size;
+            return layout;
+        }
+        const auto next = start + static_cast<std::int64_t> (size) + (size & 1u);
+        if (next > layout.fileSize || !in.setPosition (next))
+            break;
+    }
+    return std::nullopt;
+}
 } // namespace
+
+bool isRecordingFile (const juce::File& file)
+{
+    const auto name = file.getFileName();
+    const auto prefix = juce::String (recordingFilePrefix) + "_";
+    return file.getParentDirectory().getFileName() == projectFiles::audioFolderName && name.startsWith (prefix) &&
+           name.endsWithIgnoreCase (".wav") &&
+           name.substring (prefix.length(), name.length() - 4).containsOnly ("0123456789") &&
+           name.length() > prefix.length() + 4;
+}
+
+std::optional<double> partialRecordingSeconds (const juce::File& file)
+{
+    const auto layout = readWavLayout (file);
+    if (!layout)
+        return std::nullopt;
+    return static_cast<double> (layout->completeDataBytes() / layout->blockAlign) / layout->sampleRate;
+}
+
+bool finishPartialRecording (const juce::File& file)
+{
+    const auto layout = readWavLayout (file);
+    if (!layout)
+        return false;
+    const auto dataBytes = layout->completeDataBytes();
+    const auto riffSize = layout->dataStart + dataBytes - 8;
+    if (riffSize > std::numeric_limits<std::uint32_t>::max())
+        return false; // more than 4 GB: would need RF64 (a take of several hours)
+    if (layout->dataSize == dataBytes && layout->riffSize == riffSize &&
+        layout->fileSize == layout->dataStart + dataBytes)
+        return true; // complete already
+
+    juce::FileOutputStream out (file); // positioned at the end; nothing is truncated on opening
+    if (!out.openedOk() || !out.setPosition (4) || !out.writeInt (static_cast<int> (riffSize)) ||
+        !out.setPosition (layout->dataSizeOffset) || !out.writeInt (static_cast<int> (dataBytes)))
+        return false;
+    out.flush();
+    if (!out.setPosition (layout->dataStart + dataBytes) || out.truncate().failed())
+        return false;
+    out.flush();
+    return !out.getStatus().failed();
+}
+
+std::optional<std::string> insertRecoveredTake (Project& project, std::string_view trackId,
+                                                tracktion::TimePosition start, const juce::File& file)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto* track = findTrack (project.edit(), trackId);
+    if (track == nullptr)
+        return "the recorded track is not in the recovered project";
+    if (!file.existsAsFile())
+        return "the recorded file is gone: " + file.getFullPathName().toStdString();
+    if (!finishPartialRecording (file))
+        return "the recorded file is no WAV file that can be repaired: " + file.getFullPathName().toStdString();
+    auto stored = storeRecordedAudioFile (project, file);
+    if (const auto* problem = std::get_if<AudioFileFailure> (&stored))
+        return problem->message;
+    const auto& audio = std::get<StoredAudioFile> (stored);
+    const tracktion::TimeRange range (start,
+                                      start + tracktion::TimeDuration::fromSeconds (audio.info.lengthInSeconds()));
+    if (insertRecordedAudioClip (*track, takeName (*track), audio, range) == nullptr)
+        return "Tracktion did not insert the clip";
+    return std::nullopt;
+}
 
 Recorder::Recorder (Project& owner)
     : project (owner)
@@ -193,6 +326,7 @@ void Recorder::handleAsyncUpdate()
         const ScopedCountIn countIn (edit); // ADR-100: Tracktion's count-in mode only around record()
         if (beforeDeferredRecord)
             beforeDeferredRecord();
+        const juce::ScopedValueSetter<bool> starting (inDeferredRecord, true);
         project.playback().record();
     }
 
@@ -219,6 +353,7 @@ void Recorder::handleAsyncUpdate()
                          tracktion::TimeDuration::fromSamples (context->getLatencySamples(),
                                                                edit.engine.getDeviceManager().getSampleRate());
     startTimerHz (50);
+    notifyTakesChanged(); // T-108: crash recovery records the take's files
 }
 
 void Recorder::timerCallback()
@@ -264,14 +399,23 @@ void Recorder::recordingAboutToStart (tracktion::InputDeviceInstance& instance, 
         if (take.trackId == targetID)
             return;
     const bool midi = instance.owner.isMidi();
-    // Tracktion has stored the MIDI recording context before it calls this, so its live-note FIFO exists.
-    takes.push_back ({targetID, punchIn, midi, midi ? instance.getRecordingNotes (targetID) : nullptr, {}});
+    // Tracktion has stored the recording context before it calls this, so its live-note FIFO (MIDI) and its file
+    // (audio) exist.
+    takes.push_back ({targetID,
+                      punchIn,
+                      midi,
+                      midi ? instance.getRecordingNotes (targetID) : nullptr,
+                      {},
+                      {},
+                      midi ? juce::File{} : instance.getRecordingFile (targetID)});
     std::vector<Take> ordered;
     for (auto* track : arrangementTracks (project.edit()))
         for (auto& take : takes)
             if (take.trackId == track->itemID)
                 ordered.push_back (std::move (take));
     takes = std::move (ordered);
+    if (!inDeferredRecord && active)
+        notifyTakesChanged(); // a punch-in during the take (the take start reports its own)
 }
 
 void Recorder::recordingAboutToStop (tracktion::InputDeviceInstance&, tracktion::EditItemID)
@@ -322,6 +466,7 @@ void Recorder::finishTake()
     else
         adoptRecordedClips();
     project.inputs().apply(); // input changes Tracktion refused while recording
+    notifyTakesChanged();     // T-108: the files are clips (or gone) now
 }
 
 void Recorder::recordingFinished (tracktion::InputDeviceInstance&, tracktion::EditItemID targetID,
@@ -356,6 +501,7 @@ void Recorder::takeEndedByEngine()
         discardRecordedClips(); // Tracktion deleted the files and made no clip: no take to adopt, not even an empty one
     else
         adoptRecordedClips();
+    notifyTakesChanged(); // T-108: the files are clips (or gone) now
     const bool ownStep = std::exchange (ownTransaction, false);
     // A discarded take is announced even inside a running command: that command's project.changed cannot say why.
     if (runningCommands > 0 && !discarded)
@@ -596,6 +742,24 @@ double Recorder::startBeat() const
 double Recorder::currentBeat() const
 {
     return beatsAt (project.edit(), playheadTime (project.edit()));
+}
+
+std::vector<TakeInProgress> Recorder::audioTakesInProgress() const
+{
+    std::vector<TakeInProgress> result;
+    if (!active || startPending)
+        return result;
+    auto& edit = project.edit();
+    for (const auto& take : takes)
+    {
+        if (take.midi || take.file == juce::File{})
+            continue;
+        auto* track = tracktion::findAudioTrackForID (edit, take.trackId);
+        result.push_back ({take.trackId.toString().toStdString(),
+                           track != nullptr ? track->getName().toStdString() : std::string{}, take.start,
+                           edit.tempoSequence.toBeats (take.start).inBeats(), take.file});
+    }
+    return result;
 }
 
 bool Recorder::isRecordingTrack (const std::string& trackId) const

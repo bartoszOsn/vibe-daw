@@ -14,11 +14,15 @@ is the clean shutdown path on every platform, Windows included.
 T-074 AC4: a note injected on the test MIDI input appears in a transport.recordingProgress notification within 200 ms
 while recording.
 
+T-108: SIGKILL during a recording: recovery.list offers the partial take, recovery.restore makes it a clip with the
+recorded audio, recovery.discard deletes its file, nothing deletes it before (CrashDuringRecordingTests).
+
 Usage: test_recording.py <path-to-vibe-engine> [unittest args]
 """
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import struct
@@ -317,6 +321,196 @@ class ShutdownDuringRecordingTests(unittest.TestCase):
     def test_stdin_eof_during_recording_of_a_never_saved_project_keeps_the_take_recoverable(self) -> None:
         track = self.record_then_shut_down(None, "stdin")
         self.restore(track, None)
+
+
+def kill(engine: Engine) -> None:
+    """SIGKILL (Windows: TerminateProcess): no destructor, no final autosave, the WAV writer never closes its file."""
+    engine.proc.kill()
+    engine.proc.wait(timeout=30)
+    engine.stop()
+
+
+def float_wav(path: Path) -> tuple[int, int, list[float]]:
+    """(sample rate, channels, samples) of a 32-bit float WAV (Python's wave module reads PCM only)."""
+    data = path.read_bytes()
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE", path
+    position, rate, channels, samples = 12, 0, 0, None
+    while position + 8 <= len(data):
+        chunk, size = data[position : position + 4], struct.unpack("<I", data[position + 4 : position + 8])[0]
+        body = data[position + 8 : position + 8 + size]
+        if chunk == b"fmt ":
+            channels, rate = struct.unpack("<HI", body[2:8])
+            assert struct.unpack("<H", body[14:16])[0] == 32, "not 32-bit"
+        elif chunk == b"data":
+            assert len(body) == size, f"data chunk claims {size} bytes, has {len(body)}"
+            samples = list(struct.unpack(f"<{size // 4}f", body[: size // 4 * 4]))
+        position += 8 + size + (size & 1)
+    assert samples is not None and rate > 0, path
+    return rate, channels, samples
+
+
+def wav_header_data_size(path: Path) -> int | None:
+    """The data chunk size the header of a (possibly unfinished) WAV file claims."""
+    data = path.read_bytes()
+    position = 12
+    while position + 8 <= len(data):
+        chunk, size = data[position : position + 4], struct.unpack("<I", data[position + 4 : position + 8])[0]
+        if chunk == b"data":
+            return size
+        position += 8 + size + (size & 1)
+    return None
+
+
+class CrashDuringRecordingTests(unittest.TestCase):
+    """T-108: a crash (SIGKILL) during an audio take keeps the partial recording: the next start offers it through
+    recovery.list (partialRecordings), recovery.restore turns it into a take clip with the audio recorded until the
+    crash, recovery.discard deletes the file, and nothing deletes it before one of them is chosen."""
+
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="vibe-t108-")
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.wav = self.root / "input.wav"
+        write_wav(self.wav)
+
+    def start(self) -> tuple[Engine, WebSocketClient]:
+        engine = Engine(["--test-devices", "--test-audio-input", str(self.wav)], home=str(self.home))
+        self.addCleanup(engine.stop)
+        client = engine.connect()
+        self.addCleanup(client.close)
+        settle_devices(client)
+        return engine, client
+
+    call = staticmethod(ShutdownDuringRecordingTests.call)
+
+    def record_then_kill(self, save_to: Path | None, beats: float = 3.0) -> tuple[str, float]:
+        """Records the left test input on an audio track "Voice" (default autosave settings: the take start writes
+        the recovery copy, not the 2 min interval) and kills the engine `beats` into the take."""
+        engine, client = self.start()
+        self.call(client, "project.new", {"tempoBpm": 120})
+        self.call(client, "transport.setPosition", {"position": 4})
+        track = self.call(client, "track.create", {"kind": "audio", "name": "Voice"})["track"]["id"]
+        self.call(client, "track.setInput", {"trackId": track, "audioChannels": ["Test In 1"]})
+        self.call(client, "track.setArmed", {"trackId": track, "armed": True})
+        if save_to is not None:
+            self.call(client, "project.save", {"path": str(save_to)})
+            self.assertFalse(self.call(client, "project.get")["dirty"])
+        started = self.call(client, "transport.record")["recording"]
+        self.assertTrue(started["active"])
+        deadline = time.monotonic() + 15
+        while True:
+            recording = self.call(client, "transport.get")["recording"]
+            self.assertTrue(recording["active"], "the recording ended on its own:\n" + "".join(engine.output))
+            if recording["currentBeat"] >= started["startBeat"] + beats:
+                break
+            self.assertLess(time.monotonic(), deadline, "the recording does not advance")
+            time.sleep(0.05)
+        kill(engine)
+        return track, started["startBeat"]
+
+    def partial_files(self) -> list[Path]:
+        """The partial recordings the crashed session's takes.json lists (wherever the project's audio was)."""
+        files = []
+        for takes in self.home.rglob("takes.json"):
+            files += [Path(take["file"]) for take in json.loads(takes.read_text())["takes"]]
+        return files
+
+    def offered(self, client: WebSocketClient, track: str, start: float) -> dict:
+        entries = self.call(client, "recovery.list")["entries"]
+        self.assertEqual(len(entries), 1, entries)
+        takes = entries[0].get("partialRecordings")
+        self.assertIsNotNone(takes, entries[0])
+        self.assertEqual(len(takes), 1, takes)
+        self.assertEqual((takes[0]["trackId"], takes[0]["trackName"], takes[0]["start"]), (track, "Voice", start))
+        self.assertGreaterEqual(takes[0]["lengthSeconds"], 1.0, takes)  # 3 beats at 120 BPM = 1.5 s, minus buffers
+        return entries[0]
+
+    def check_restore(self, save_to: Path | None) -> None:
+        track, start = self.record_then_kill(save_to)
+        partials = self.partial_files()
+        self.assertEqual(len(partials), 1, partials)
+        partial = partials[0]
+        self.assertTrue(partial.is_file(), partial)
+        if save_to is not None:
+            self.assertEqual(partial.parent, save_to / "audio")
+        claimed = wav_header_data_size(partial)
+        print(f"T-108: partial file {partial.stat().st_size} bytes, its header claims {claimed} data bytes")
+
+        engine, client = self.start()
+        entry = self.offered(client, track, start)
+        self.assertEqual(entry.get("projectPath"), None if save_to is None else str(save_to))
+        recorded_seconds = entry["partialRecordings"][0]["lengthSeconds"]
+        project = self.call(client, "recovery.restore", {"id": entry["id"]})["project"]
+        self.assertTrue(project["dirty"])
+        clips = next(t for t in project["tracks"] if t["id"] == track)["clips"]
+        self.assertEqual(len(clips), 1, clips)
+        clip = clips[0]
+        self.assertEqual((clip["kind"], clip["name"], clip["start"]), ("audio", "Voice Take 1", start))
+        self.assertAlmostEqual(clip["length"], recorded_seconds * 2, delta=0.01)  # 120 BPM: 2 beats per second
+        self.assertFalse(self.call(client, "edit.getHistory")["canUndo"], "the recovered take is no undo step")
+        self.assertFalse(partial.exists(), "the partial file moved into the audio store")
+        self.assertEqual(self.call(client, "recovery.list")["entries"], [])
+
+        # The recorded audio: the left test input, a 440 Hz sine at -6 dBFS, for the whole clip.
+        # A never-saved project's store is a temporary folder; the copy the restore wrote has the file in its entry.
+        if save_to is not None:
+            stored = save_to / clip["audioFile"]
+        else:
+            copies = [f for f in self.home.rglob(Path(clip["audioFile"]).name) if "Recovery" in f.parts]
+            self.assertEqual(len(copies), 1, list(self.home.rglob(Path(clip["audioFile"]).name)))
+            stored = copies[0]
+        rate, channels, samples = float_wav(stored)
+        self.assertEqual(channels, 1)
+        self.assertAlmostEqual(len(samples) / rate, recorded_seconds, delta=0.002)
+        tail = samples[len(samples) // 2 :]
+        self.assertAlmostEqual(max(abs(v) for v in tail), 0.5, delta=0.02)
+
+        # A crash right after the restore loses nothing: the restore wrote a copy that holds the take.
+        kill(engine)
+        engine, client = self.start()
+        entries = self.call(client, "recovery.list")["entries"]
+        self.assertEqual(len(entries), 1, entries)
+        self.assertNotIn("partialRecordings", entries[0])
+        again = self.call(client, "recovery.restore", {"id": entries[0]["id"]})["project"]
+        clips_again = next(t for t in again["tracks"] if t["id"] == track)["clips"]
+        self.assertEqual([(c["name"], c["start"], c["audioFile"]) for c in clips_again],
+                         [(clip["name"], clip["start"], clip["audioFile"])])
+        engine.stop()
+
+    def test_t108_ac1_sigkill_during_recording_of_a_saved_project_offers_and_restores_the_take(self) -> None:
+        self.check_restore(self.root / "Song.vibe")
+
+    def test_t108_ac1_sigkill_during_recording_of_a_never_saved_project_offers_and_restores_the_take(self) -> None:
+        self.check_restore(None)
+
+    def check_discard(self, save_to: Path | None) -> None:
+        track, start = self.record_then_kill(save_to)
+        partials = self.partial_files()
+        self.assertEqual(len(partials), 1, partials)
+        partial = partials[0]
+
+        # No decision yet ("Later", twice; each start runs the recovery clean-up): everything stays.
+        for _ in range(2):
+            engine, client = self.start()
+            self.offered(client, track, start)
+            engine.stop()
+            self.assertTrue(partial.is_file(), "the partial file was deleted without a decision")
+
+        engine, client = self.start()
+        entry = self.offered(client, track, start)
+        self.assertEqual(self.call(client, "recovery.discard", {"id": entry["id"]})["discardedId"], entry["id"])
+        self.assertFalse(partial.exists(), "recovery.discard keeps the partial file")
+        self.assertEqual(self.call(client, "recovery.list")["entries"], [])
+        self.assertEqual(list(self.home.rglob("takes.json")), [])
+        engine.stop()
+
+    def test_t108_ac2_discard_deletes_the_partial_file_of_a_saved_project_and_nothing_before(self) -> None:
+        self.check_discard(self.root / "Song.vibe")
+
+    def test_t108_ac2_discard_deletes_the_partial_file_of_a_never_saved_project_and_nothing_before(self) -> None:
+        self.check_discard(None)
 
 
 def main() -> int:

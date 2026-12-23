@@ -295,6 +295,17 @@ add_test(NAME "T-073 stdin EOF during a recording keeps the take recoverable (RP
                  $<TARGET_FILE:vibe-engine> -k test_stdin_eof_during_recording)
 set_tests_properties("T-073 stdin EOF during a recording keeps the take recoverable (RPC integration)"
                      PROPERTIES TIMEOUT 180)
+# T-108: SIGKILL during a recording keeps the partial take (recovery.list / restore / discard).
+add_test(NAME "T-108 AC1 a partial recording is offered and restored after SIGKILL (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
+                 $<TARGET_FILE:vibe-engine> -k test_t108_ac1)
+set_tests_properties("T-108 AC1 a partial recording is offered and restored after SIGKILL (RPC integration)"
+                     PROPERTIES TIMEOUT 240)
+add_test(NAME "T-108 AC2 discarding a partial recording deletes its file, nothing before (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
+                 $<TARGET_FILE:vibe-engine> -k test_t108_ac2)
+set_tests_properties("T-108 AC2 discarding a partial recording deletes its file, nothing before (RPC integration)"
+                     PROPERTIES TIMEOUT 240)
 # T-045: replaces the global operator new/delete of vibe-tests to count audio-callback allocations.
 target_sources(vibe-tests PRIVATE support/AllocationCounter.cpp)
 

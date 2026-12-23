@@ -1,6 +1,6 @@
 {
   "name": "recovery.restore",
-  "description": "Open recovered work (an entry of recovery.list), replacing the open project like project.open. If the open project has unsaved changes, this fails with invalid_params (data.path \"params.discardCurrent\") unless discardCurrent is true: ask the user first (save it with project.save, or discard). The restored project has unsaved changes (dirty) and counts as not stored in any version; for a project that had been saved it belongs to its project folder again, so project.save without a path writes it there, except when the entry has projectFileNewer: then the project file was saved after the copy was made, and the copy opens as a never-saved project (no path; save it with project.save and a new path), so the newer file is never overwritten. The project file itself is not changed until project.save. The undo history starts empty. The recovery copy stays until the project is saved (or recovery.discard), so a new crash before saving loses nothing. Fails with not_found (data.id) for an unknown id and with invalid_project if the copy cannot be read; the open project then stays open.",
+  "description": "Open recovered work (an entry of recovery.list), replacing the open project like project.open. If the open project has unsaved changes, this fails with invalid_params (data.path \"params.discardCurrent\") unless discardCurrent is true: ask the user first (save it with project.save, or discard). The restored project has unsaved changes (dirty) and counts as not stored in any version; for a project that had been saved it belongs to its project folder again, so project.save without a path writes it there, except when the entry has projectFileNewer: then the project file was saved after the copy was made, and the copy opens as a never-saved project (no path; save it with project.save and a new path), so the newer file is never overwritten. The project file itself is not changed until project.save. The undo history starts empty. Partial recordings of the entry become take clips; any that cannot are listed in unrecoveredRecordings. The recovery copy stays until the project is saved (or recovery.discard), so a new crash before saving loses nothing. Fails with not_found (data.id) for an unknown id and with invalid_project if the copy cannot be read; the open project then stays open.",
   "undoable": false,
   "mutates": true,
   "mcp": true,
@@ -22,7 +22,16 @@
   "result": {
     "type": "object",
     "properties": {
-      "project": { "$ref": "../types/Project.json" }
+      "project": {
+        "$ref": "../types/Project.json"
+      },
+      "unrecoveredRecordings": {
+        "description": "Partial recordings of the entry (RecoveryEntry.partialRecordings) that could not be added as take clips (T-108). Absent if every partial recording was recovered. Tell the user which recordings were lost.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/UnrecoveredRecording.json"
+        }
+      }
     },
     "required": ["project"],
     "additionalProperties": false

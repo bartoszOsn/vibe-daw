@@ -1,0 +1,27 @@
+{
+  "title": "PartialRecording",
+  "description": "An audio take that was being recorded when the engine stopped (crash, kill) (T-108). recovery.restore adds it as a take clip \"<track> Take <n>\" with the audio recorded until then, at its start on its track; recovery.discard deletes its file. MIDI takes in progress are not recoverable (their notes are not on disk until the take ends).",
+  "type": "object",
+  "properties": {
+    "trackId": {
+      "description": "The recorded track (in the recovered project).",
+      "type": "string"
+    },
+    "trackName": {
+      "description": "The track's name when the take started.",
+      "type": "string"
+    },
+    "start": {
+      "description": "Start of the take on the timeline in beats.",
+      "type": "number",
+      "minimum": 0
+    },
+    "lengthSeconds": {
+      "description": "Length of the audio recorded until the engine stopped, in seconds (what was on disk). Absent if the file cannot be read (e.g. the engine stopped before the first audio was written to disk): then recovery.restore cannot recover the take (it reports it in unrecoveredRecordings) and the user should be told the recording is unreadable.",
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": ["trackId", "trackName", "start"],
+  "additionalProperties": false
+}

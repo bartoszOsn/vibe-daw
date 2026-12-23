@@ -7,6 +7,7 @@
 //      after transport.stop; the notification rate is tested over RPC (tests/rpc/test_recording.py).
 // Also: count-in, overwrite of existing clips, refusals, commands that finish the take first, and (ADR-104) a take
 // surviving the graph rebuild caused by another track's input/arm/monitor change.
+// T-108: partial recordings left by a crash (WAV repair; the crash itself is tested over RPC).
 // T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
 // T-107 x T-073: the same with an open value (fader) gesture.
 
@@ -16,6 +17,7 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/AudioFiles.h"
 #include "vibe/model/Metronome.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Recording.h"
@@ -2005,4 +2007,205 @@ TEST_CASE ("T-110 start-up makes one MIDI device-list update and leaves the MIDI
         CHECK_FALSE (output->isEnabled());
     }
     CHECK (devices.getDefaultMidiInDeviceID() == "all_midi_in");
+}
+
+namespace
+{
+/** A 32-bit float mono WAV of `frames` frames (value i / frames) written by JUCE's WAV writer with Tracktion's
+    recording metadata (a bext chunk before the data chunk). */
+juce::File writeFloatWav (const juce::File& file, int frames)
+{
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    juce::WavAudioFormat wav;
+    juce::StringPairArray metadata;
+    metadata.set (juce::WavAudioFormat::bwavTimeReference, "48000");
+    auto stream = std::make_unique<juce::FileOutputStream> (file);
+    std::unique_ptr<juce::AudioFormatWriter> writer (
+        wav.createWriterFor (stream.get(), sampleRate, 1, 32, metadata, 0));
+    REQUIRE (writer != nullptr);
+    juce::ignoreUnused (stream.release()); // owned by the writer now
+    juce::AudioBuffer<float> buffer (1, frames);
+    for (int i = 0; i < frames; ++i)
+        buffer.setSample (0, i, static_cast<float> (i) / static_cast<float> (frames));
+    REQUIRE (writer->writeFromAudioSampleBuffer (buffer, 0, frames));
+    writer.reset(); // closes the file: a complete header
+    return file;
+}
+
+/** Overwrites the RIFF and data sizes with what JUCE's writer puts there when it opens the file (no samples yet)
+    and appends `extraBytes` of a frame that was being written: the file as a crash leaves it. */
+void makeUnfinished (const juce::File& file, int extraBytes)
+{
+    juce::MemoryBlock bytes;
+    REQUIRE (file.loadFileAsData (bytes));
+    auto* data = static_cast<char*> (bytes.getData());
+    const auto size = static_cast<std::int64_t> (bytes.getSize());
+    std::int64_t position = 12;
+    std::int64_t dataSizeAt = -1;
+    while (position + 8 <= size)
+    {
+        std::uint32_t chunkSize = 0;
+        std::memcpy (&chunkSize, data + position + 4, 4);
+        if (std::memcmp (data + position, "data", 4) == 0)
+        {
+            dataSizeAt = position + 4;
+            break;
+        }
+        position += 8 + chunkSize + (chunkSize & 1u);
+    }
+    REQUIRE (dataSizeAt > 0);
+    const std::uint32_t riffSize = static_cast<std::uint32_t> (dataSizeAt + 4 - 8);
+    const std::uint32_t zero = 0;
+    std::memcpy (data + 4, &riffSize, 4);
+    std::memcpy (data + dataSizeAt, &zero, 4);
+    bytes.append ("\x01\x02\x03", static_cast<size_t> (extraBytes));
+    REQUIRE (file.replaceWithData (bytes.getData(), bytes.getSize()));
+}
+} // namespace
+
+TEST_CASE ("T-108 AC1 a partial recording's WAV header is repaired to the complete frames on disk", "[recording]")
+{
+    const juce::TemporaryFile folder;
+    const auto file = writeFloatWav (folder.getFile().getChildFile ("audio").getChildFile ("recording_1.wav"), 4800);
+    makeUnfinished (file, 3);
+    {
+        // JUCE (and so Tracktion) reads the unfinished file as empty.
+        const auto reader = vibe::model::createAudioFileReader (file);
+        REQUIRE ((reader == nullptr || reader->lengthInSamples == 0));
+    }
+
+    const auto unfinishedSize = file.getSize();
+    const auto seconds = vibe::model::partialRecordingSeconds (file);
+    REQUIRE (seconds.has_value());
+    CHECK (std::abs (*seconds - 0.1) < 1e-12);
+    CHECK (file.getSize() == unfinishedSize); // reading changed nothing
+
+    REQUIRE (vibe::model::finishPartialRecording (file));
+    CHECK (file.getSize() == unfinishedSize - 3); // the partial frame is cut off
+    const auto reader = vibe::model::createAudioFileReader (file);
+    REQUIRE (reader != nullptr);
+    CHECK (reader->lengthInSamples == 4800);
+    juce::AudioBuffer<float> read (1, 4800);
+    REQUIRE (reader->read (&read, 0, 4800, 0, true, false));
+    CHECK (std::abs (read.getSample (0, 2400) - 0.5f) < 1e-7f); // float samples: bit exact
+    CHECK (std::abs (read.getSample (0, 4799) - 4799.0f / 4800.0f) < 1e-7f);
+
+    // Complete files stay as they are.
+    const auto before = file.getSize();
+    REQUIRE (vibe::model::finishPartialRecording (file));
+    CHECK (file.getSize() == before);
+}
+
+TEST_CASE ("T-108 AC2 only files named like a recording in progress count as partial recordings", "[recording]")
+{
+    const juce::File audio = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("audio");
+    CHECK (vibe::model::isRecordingFile (audio.getChildFile ("recording_1.wav")));
+    CHECK (vibe::model::isRecordingFile (audio.getChildFile ("recording_12.wav")));
+    CHECK_FALSE (vibe::model::isRecordingFile (audio.getChildFile ("recording_.wav")));
+    CHECK_FALSE (vibe::model::isRecordingFile (audio.getChildFile ("recording_1.flac")));
+    CHECK_FALSE (vibe::model::isRecordingFile (audio.getChildFile ("song.wav")));
+    CHECK_FALSE (vibe::model::isRecordingFile (audio.getChildFile ("recording_1x.wav")));
+    CHECK_FALSE (vibe::model::isRecordingFile (audio.getSiblingFile ("other").getChildFile ("recording_1.wav")));
+    CHECK_FALSE (vibe::model::partialRecordingSeconds (audio.getChildFile ("recording_404.wav")).has_value());
+}
+
+namespace
+{
+/** T-108: every takes.json below `stateDir` (the Recovery root), as JSON. */
+std::vector<json> takesFiles (const vibe::test::TempDir& stateDir)
+{
+    std::vector<json> result;
+    for (const auto& file : stateDir.path().findChildFiles (juce::File::findFiles, true, "takes.json"))
+        result.push_back (json::parse (file.loadFileAsString().toStdString()));
+    return result;
+}
+
+/** T-108: the track ids takes.json lists (empty if there is none). */
+std::vector<std::string> takesJsonTracks (const vibe::test::TempDir& stateDir)
+{
+    std::vector<std::string> ids;
+    for (const auto& takes : takesFiles (stateDir))
+        for (const auto& take : takes.at ("takes"))
+            ids.push_back (take.at ("trackId").get<std::string>());
+    return ids;
+}
+} // namespace
+
+TEST_CASE ("T-108 review 5 a track armed during the take is added to takes.json, which a normal stop drops",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    vibe::test::TempDir stateDir;
+    rig.dispatcher.enableAutosave (stateDir.path());
+    const auto first = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto other =
+        call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    call (rig.dispatcher, "track.setInput", {{"trackId", other}, {"audioChannels", {"Test In 2"}}});
+    call (rig.dispatcher, "track.setMonitor", {{"trackId", other}, {"monitor", "off"}});
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    REQUIRE (call (rig.dispatcher, "transport.record").at ("recording").at ("active") == true);
+    REQUIRE (waitFor ([&] { return takesJsonTracks (stateDir) == std::vector<std::string>{first}; }));
+
+    // A punch-in during the take (Tracktion's recordingAboutToStart outside its deferred record()).
+    call (rig.dispatcher, "track.setArmed", {{"trackId", other}, {"armed", true}});
+    REQUIRE (waitFor ([&] { return takesJsonTracks (stateDir) == std::vector<std::string>{first, other}; }));
+    const auto takes = takesFiles (stateDir).at (0).at ("takes");
+    for (const auto& take : takes)
+    {
+        const juce::File file (juce::String (take.at ("file").get<std::string>()));
+        CHECK (vibe::model::isRecordingFile (file));
+        CHECK (file.existsAsFile());
+    }
+
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 2.0; }));
+    call (rig.dispatcher, "transport.stop");
+    // The copy written right after the stop holds the take: takes.json is gone, the session's copy stays.
+    CHECK (takesFiles (stateDir).empty());
+    CHECK (rig.dispatcher.context().autosave().sessionId().has_value());
+    CHECK (rig.clipsOf (first).size() == 1);
+    CHECK (rig.clipsOf (other).size() == 1);
+}
+
+TEST_CASE ("T-108 review 5 takes.json is dropped after a device-list rebuild discards the take",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    vibe::test::TempDir stateDir;
+    rig.dispatcher.enableAutosave (stateDir.path());
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    recordAtLeast (rig, 1.0);
+    REQUIRE (takesJsonTracks (stateDir) == std::vector<std::string>{audio});
+
+    auto& devices = rig.host.engine().getDeviceManager();
+    REQUIRE (devices.createVirtualMidiDevice ("T-108 hotplug").wasOk());
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("active") == false; }));
+    vibe::test::pumpMessageLoop (50);
+    const auto changes = rig.dispatcher.takeEngineChanges();
+    REQUIRE (changes.size() == 1);
+    REQUIRE (changes[0].reason.has_value());
+    CHECK (changes[0].reason->code == vibe::schema::ProjectChangeReasonCode::devicesChanged);
+
+    // The next tick writes the copy without the take (nothing of it was kept) and drops takes.json.
+    rig.dispatcher.runAutosave (Clock::now());
+    CHECK (takesFiles (stateDir).empty());
+    CHECK (rig.clipsOf (audio).empty());
+}
+
+TEST_CASE ("T-108 review 5 with autosave off a take writes no takes.json", "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    vibe::test::TempDir stateDir;
+    rig.dispatcher.enableAutosave (stateDir.path());
+    call (rig.dispatcher, "settings.set", {{"autosave", {{"enabled", false}}}});
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    recordAtLeast (rig, 1.0);
+    vibe::test::pumpMessageLoop (50);
+    CHECK (takesFiles (stateDir).empty());
+    CHECK_FALSE (rig.dispatcher.context().autosave().sessionId().has_value());
+    call (rig.dispatcher, "transport.stop");
+    rig.dispatcher.runAutosave (Clock::now());
+    CHECK (takesFiles (stateDir).empty());
+    CHECK (rig.clipsOf (audio).size() == 1);
 }

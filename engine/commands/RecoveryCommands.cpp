@@ -1,6 +1,9 @@
 #include "RecoveryCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Clips.h"
+
+#include <cmath>
 
 namespace vibe::commands
 {
@@ -27,6 +30,21 @@ schema::RecoveryEntry toSchema (const recovery::RecoveryEntry& entry)
         result.projectPath = entry.projectFolder->getFullPathName().toStdString();
     result.projectFileNewer = entry.projectFileNewer;
     result.trackCount = entry.trackCount;
+    if (!entry.partialTakes.empty())
+    {
+        std::vector<schema::PartialRecording> takes;
+        for (const auto& take : entry.partialTakes)
+        {
+            schema::PartialRecording out;
+            out.trackId = take.trackId;
+            out.trackName = take.trackName;
+            out.start = model::roundBeats (take.startBeat);
+            if (take.lengthSeconds) // absent: the file cannot be read (restore cannot recover it)
+                out.lengthSeconds = std::round (*take.lengthSeconds * 1000.0) / 1000.0;
+            takes.push_back (std::move (out));
+        }
+        result.partialRecordings = std::move (takes);
+    }
     return result;
 }
 
@@ -90,7 +108,8 @@ void registerRecoveryCommands (CommandDispatcher& dispatcher)
                     "to replace it and lose them",
                     nlohmann::json{{"path", "params.discardCurrent"}, {"id", params.id}});
 
-            auto loaded = context.autosave().load (context.engine(), entry);
+            std::vector<recovery::UnrecoveredTake> unrecovered;
+            auto loaded = context.autosave().load (context.engine(), entry, &unrecovered);
             if (const auto* problem = std::get_if<model::ProjectFileFailure> (&loaded))
                 throw CommandFailure (problem->error == model::ProjectFileError::ioError ? ErrorCode::ioError
                                                                                          : ErrorCode::invalidProject,
@@ -101,7 +120,25 @@ void registerRecoveryCommands (CommandDispatcher& dispatcher)
             if (!context.autosave().adopt (entry, context.projectGeneration()))
                 juce::Logger::writeToLog ("Vibe DAW: recovery.restore: another engine took recovery entry " +
                                           juce::String (entry.id));
-            return schema::RecoveryRestoreResult{context.requireProject().snapshot()};
+            else if (!entry.partialTakes.empty())
+                // T-108: the recovered takes' files are in the store now: a new crash must not lose them.
+                context.autosave().restoredWithTakes (unrecovered); // the unrecovered ones stay in takes.json
+            schema::RecoveryRestoreResult result{context.requireProject().snapshot()};
+            if (!unrecovered.empty())
+            {
+                std::vector<schema::UnrecoveredRecording> lost;
+                for (const auto& item : unrecovered)
+                {
+                    schema::UnrecoveredRecording out;
+                    out.trackId = item.take.trackId;
+                    out.trackName = item.take.trackName;
+                    out.start = model::roundBeats (item.take.startBeat);
+                    out.problem = item.problem;
+                    lost.push_back (std::move (out));
+                }
+                result.unrecoveredRecordings = std::move (lost);
+            }
+            return result;
         },
         ProjectRequirement::none);
 

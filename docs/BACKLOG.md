@@ -1202,14 +1202,14 @@ from `mcp: true`; UI tasks only call existing commands and are verified with Pla
   - [x] AC2: Without interleaving each gesture is still exactly one undo step; existing T-101 tests pass unchanged or with a documented reason (Catch2)
 
 ### T-108: Keep partial recordings after a crash
-- Status: in_progress
+- Status: done
 - Depends: T-073
 - Attempts: 0/3
 - Milestone: M4
 - Description: Found in T-073 review: after a crash (SIGKILL) mid-take the partial `audio/recording_<n>.wav` stays unreferenced, is never offered by recovery and never cleaned up. Offer it in the recovery dialog/`recovery.list` (as a clip on the armed track at the take's start, if that can be known, or as a loose file), or at least keep and list it; clean up only after the user decided.
 - Acceptance:
-  - [ ] AC1: After SIGKILL during a recording, the next start offers the partial take via `recovery.list` and restoring it gives a clip with the recorded audio (RPC integration)
-  - [ ] AC2: A discarded offer deletes the partial file; nothing is deleted without a decision (RPC integration)
+  - [x] AC1: After SIGKILL during a recording, the next start offers the partial take via `recovery.list` and restoring it gives a clip with the recorded audio (RPC integration)
+  - [x] AC2: A discarded offer deletes the partial file; nothing is deleted without a decision (RPC integration)
 
 ### T-109: Flaky spectrogram timing test on Windows CI
 - Status: done

@@ -1,6 +1,9 @@
 #include "vibe/recovery/Autosave.h"
 
+#include "vibe/Paths.h"
 #include "vibe/model/AudioFiles.h"
+#include "vibe/model/ProjectFile.h"
+#include "vibe/model/Recording.h"
 #include "vibe/versioning/ProjectVersions.h"
 
 #include <juce_cryptography/juce_cryptography.h>
@@ -195,6 +198,104 @@ int intField (const nlohmann::json& json, const char* key, int fallback, int min
     return value < minimum || value > maximum ? fallback : static_cast<int> (value);
 }
 
+/** T-108: the folder `folder` resolves to (symbolic links and `..` resolved), or nothing if it does not exist. */
+std::optional<std::filesystem::path> canonicalFolder (const juce::File& folder)
+{
+    std::error_code error;
+    auto path = std::filesystem::canonical (toPath (folder), error);
+    if (error || !std::filesystem::is_directory (path, error) || error)
+        return std::nullopt;
+    return path;
+}
+
+/** T-108: true if a takes.json path `file` may name a partial take of an entry of `projectFolder` (see the class
+    comment): an existing regular file (no symbolic link) named like a recording in progress, directly in
+    `<projectFolder>/audio` or in `<temporary directory>/vibe-unsaved-<...>/audio`, compared
+    after resolving symbolic links. */
+bool isPartialTakePath (const juce::File& file, const std::optional<juce::File>& projectFolder)
+{
+    if (!model::isRecordingFile (file) || file.isSymbolicLink() || !file.existsAsFile())
+        return false;
+    std::error_code error;
+    if (std::filesystem::is_symlink (std::filesystem::symlink_status (toPath (file), error)) || error)
+        return false;
+    const auto parent = canonicalFolder (file.getParentDirectory());
+    if (!parent)
+        return false;
+    if (projectFolder)
+        if (const auto audio = canonicalFolder (projectFolder->getChildFile (model::projectFiles::audioFolderName));
+            audio && *audio == *parent)
+            return true;
+    // A never-saved project's staging folder (model::Project), also for a project saved during the take.
+    const auto staging = parent->parent_path();
+    const auto temporary = canonicalFolder (vibe::temporaryDirectory());
+    return temporary && parent->filename() == model::projectFiles::audioFolderName &&
+           staging.filename().string().starts_with ("vibe-unsaved-") && staging.parent_path() == *temporary;
+}
+
+/** T-108: true if `path` has a `.` or `..` component (juce::File would resolve it; takes.json never has one). */
+bool hasDotComponent (const std::string& path)
+{
+    const auto parts =
+        juce::StringArray::fromTokens (juce::String::fromUTF8 (path.c_str()).replaceCharacter ('\\', '/'), "/", "");
+    return parts.contains (".") || parts.contains ("..");
+}
+
+/** T-108: the takes of `takes.json` in `entryFolder` whose files are partial recordings that still exist in an
+    allowed folder (isPartialTakePath; nothing if there is no such file or it is unreadable). */
+std::vector<PartialTake> readPartialTakes (const juce::File& entryFolder,
+                                           const std::optional<juce::File>& projectFolder)
+{
+    std::vector<PartialTake> takes;
+    const auto json = readJsonObject (entryFolder.getChildFile (recoveryFiles::takesFileName));
+    if (!json || stringField (*json, "format") != recoveryFiles::takesFormatName)
+        return takes;
+    const auto list = json->find ("takes");
+    if (list == json->end() || !list->is_array())
+        return takes;
+    for (const auto& item : *list)
+    {
+        if (!item.is_object())
+            continue;
+        const auto trackId = stringField (item, "trackId");
+        const auto path = stringField (item, "file");
+        const auto start = item.find ("startSeconds");
+        const auto beat = item.find ("startBeat");
+        if (!trackId || !path || start == item.end() || !start->is_number() || beat == item.end() ||
+            !beat->is_number() || !juce::File::isAbsolutePath (juce::String::fromUTF8 (path->c_str())) ||
+            hasDotComponent (*path))
+            continue;
+        const juce::File file (juce::String::fromUTF8 (path->c_str()));
+        // Only recordings in progress of this entry's project: takes.json can never make recovery touch another file.
+        if (!isPartialTakePath (file, projectFolder))
+            continue;
+        PartialTake take;
+        take.trackId = *trackId;
+        take.trackName = stringField (item, "trackName").value_or ("");
+        take.startSeconds = std::max (0.0, start->get<double>());
+        take.startBeat = std::max (0.0, beat->get<double>());
+        take.file = file;
+        take.lengthSeconds = model::partialRecordingSeconds (file);
+        takes.push_back (std::move (take));
+    }
+    return takes;
+}
+
+std::string takesJson (const std::vector<PartialTake>& takes)
+{
+    auto list = nlohmann::json::array();
+    for (const auto& take : takes)
+        list.push_back ({{"trackId", take.trackId},
+                         {"trackName", take.trackName},
+                         {"startSeconds", take.startSeconds},
+                         {"startBeat", take.startBeat},
+                         {"file", take.file.getFullPathName().toStdString()}});
+    const nlohmann::json json{{"format", recoveryFiles::takesFormatName},
+                              {"formatVersion", recoveryFiles::formatVersion},
+                              {"takes", std::move (list)}};
+    return json.dump (2) + "\n";
+}
+
 AutosaveSettings settingsFromJson (const nlohmann::json& json)
 {
     AutosaveSettings settings;
@@ -302,6 +403,9 @@ void AutosaveManager::startOver (std::uint64_t generation)
     knownGeneration = generation;
     pendingSince.reset();
     commandsSinceCopy = 0;
+    liveTakes.clear();
+    keptTakes.clear();
+    copyDue = false;
 }
 
 void AutosaveManager::removeSession()
@@ -325,8 +429,9 @@ void AutosaveManager::noteCommand (model::Project* project, std::uint64_t genera
 
     if (!project->savePoint().isDirty())
     {
-        startOver (generation); // saved (or back at the saved state): nothing to recover
-        return;
+        if (liveTakes.empty())
+            startOver (generation); // saved (or back at the saved state): nothing to recover
+        return;                     // T-108: unless a take is being recorded
     }
 
     if (!pendingSince)
@@ -345,17 +450,21 @@ AutosaveOutcome AutosaveManager::tick (model::Project* project, std::uint64_t ge
 
     if (!project->savePoint().isDirty())
     {
+        if (!liveTakes.empty())
+            return AutosaveOutcome::idle; // T-108: the take's copy stays while it is recorded
         const bool hadSession = session != nullptr;
         startOver (generation);
         return hadSession ? AutosaveOutcome::removed : AutosaveOutcome::idle;
     }
 
-    if (!currentSettings.enabled || !pendingSince)
+    if (!currentSettings.enabled || (!pendingSince && !copyDue))
         return AutosaveOutcome::idle;
 
     const bool dueByCommands = currentSettings.afterCommands > 0 && commandsSinceCopy >= currentSettings.afterCommands;
-    const bool dueByTime = now - *pendingSince >= std::chrono::seconds (currentSettings.intervalSeconds);
-    if (!dueByCommands && !dueByTime)
+    const bool dueByTime =
+        pendingSince && now - *pendingSince >= std::chrono::seconds (currentSettings.intervalSeconds);
+    // T-108: a finished take is recovered from the store only once a copy refers to it: write one at once.
+    if (!dueByCommands && !dueByTime && !copyDue)
         return AutosaveOutcome::idle;
 
     // A live gesture's state is no undo step's state and changes ~30 times a second: wait until it ends.
@@ -382,7 +491,7 @@ void AutosaveManager::shutdown (model::Project* project, std::uint64_t generatio
         return;
     if (generation != knownGeneration)
         startOver (generation);
-    if (!project->savePoint().isDirty())
+    if (!project->savePoint().isDirty() && liveTakes.empty())
     {
         startOver (generation);
         return;
@@ -394,6 +503,68 @@ void AutosaveManager::shutdown (model::Project* project, std::uint64_t generatio
         juce::Logger::writeToLog ("Vibe DAW: final autosave failed: " + juce::String (*problem));
     pendingSince.reset();
     commandsSinceCopy = 0;
+}
+
+bool AutosaveManager::takesChanged (model::Project* project, std::uint64_t generation)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (!isEnabled())
+        return false;
+    if (generation != knownGeneration)
+        startOver (generation);
+
+    std::vector<PartialTake> takes;
+    if (project != nullptr)
+        for (const auto& take : project->recorder().audioTakesInProgress())
+            takes.push_back ({take.trackId, take.trackName, take.start.inSeconds(), take.startBeat, take.file, {}});
+    if (takes.empty())
+    {
+        if (!liveTakes.empty())
+        {
+            liveTakes.clear();
+            copyDue = true; // the next tick() writes a copy that holds the take (or removes a clean session)
+        }
+        return false;
+    }
+
+    liveTakes = std::move (takes);
+    if (!currentSettings.enabled || project == nullptr)
+        return false;
+    // Now, not at the next interval: a crash during the first seconds of a take must not orphan its file either.
+    // Known cost (accepted, see the class comment): synchronous on the message thread; for a never-saved project's
+    // first copy write() copies its whole audio store first. The recording thread is not affected.
+    if (const auto problem = write (*project, generation))
+    {
+        juce::Logger::writeToLog ("Vibe DAW: autosave at the take start failed: " + juce::String (*problem));
+        return false;
+    }
+    pendingSince.reset(); // the copy holds every change so far
+    commandsSinceCopy = 0;
+    return true;
+}
+
+void AutosaveManager::restoredWithTakes (const std::vector<UnrecoveredTake>& unrecovered)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (!isEnabled() || session == nullptr)
+        return;
+    liveTakes.clear();
+    keptTakes.clear();
+    for (const auto& item : unrecovered)
+        if (item.take.file.existsAsFile())
+            keptTakes.push_back (item.take); // offered again (and discardable) if this session stops unsaved
+    if (currentSettings.enabled)
+    {
+        copyDue = true; // the dispatcher runs tick() right after recovery.restore
+        return;
+    }
+    // No copy will be written: takes.json must still lose the recovered takes, their files are in the store now (and
+    // their names may be used again by a later recording).
+    const auto takesFile = session->entryFolder.getChildFile (recoveryFiles::takesFileName);
+    if (keptTakes.empty())
+        takesFile.deleteFile();
+    else if (!writeTextAtomically (takesFile, takesJson (keptTakes)))
+        juce::Logger::writeToLog ("Vibe DAW: cannot write " + takesFile.getFullPathName());
 }
 
 void AutosaveManager::projectFileRead (const juce::File& folder)
@@ -522,6 +693,20 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
     }
     if (crashPointForTests && crashPointForTests (WriteStep::entryWritten))
         return "simulated crash after writing recovery.json";
+    // T-108: the takes in progress (after recovery.json: an entry with takes is always a complete entry).
+    // The unrecovered takes of a restored entry (keptTakes) stay listed too.
+    const auto takesFile = session->entryFolder.getChildFile (recoveryFiles::takesFileName);
+    auto takes = liveTakes;
+    takes.insert (takes.end(), keptTakes.begin(), keptTakes.end());
+    if (!takes.empty())
+    {
+        if (!writeTextAtomically (takesFile, takesJson (takes)))
+            return "cannot write " + takesFile.getFullPathName().toStdString();
+    }
+    else if (takesFile.exists() && !takesFile.deleteFile())
+        return "cannot delete " + takesFile.getFullPathName().toStdString();
+    if (liveTakes.empty())
+        copyDue = false; // this copy holds the finished take
     session->editFile = editFile;
     if (moved)
         deleteCopy (previousCopy, session->entryFolder);
@@ -563,6 +748,7 @@ AutosaveManager::Inspected AutosaveManager::inspectEntry (const juce::File& entr
             // folder and the project copy is gone): offer it as never-saved work, never as the folder's project.
             entry.projectFolder.reset();
             entry.editFile = unsavedCopy;
+            entry.partialTakes = readPartialTakes (entryFolder, std::get<juce::File> (folder));
             return {std::move (entry), false};
         }
         if (!entry.editFile.existsAsFile())
@@ -583,6 +769,7 @@ AutosaveManager::Inspected AutosaveManager::inspectEntry (const juce::File& entr
         if (!entry.editFile.existsAsFile())
             return {std::nullopt, true};
     }
+    entry.partialTakes = readPartialTakes (entryFolder, entry.projectFolder);
     return {std::move (entry), false};
 }
 
@@ -670,7 +857,8 @@ std::optional<RecoveryEntry> AutosaveManager::find (std::string_view id) const
 }
 
 std::variant<std::unique_ptr<model::Project>, model::ProjectFileFailure>
-AutosaveManager::load (tracktion::Engine& engine, const RecoveryEntry& entry) const
+AutosaveManager::load (tracktion::Engine& engine, const RecoveryEntry& entry,
+                       std::vector<UnrecoveredTake>* unrecovered) const
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     auto loaded =
@@ -722,6 +910,23 @@ AutosaveManager::load (tracktion::Engine& engine, const RecoveryEntry& entry) co
         project.setFolder (juce::File{});
     }
 
+    // T-108: the takes being recorded when the engine stopped, now that the project has its final audio root. Their
+    // insertion is no undo step: the history starts empty.
+    for (const auto& take : entry.partialTakes)
+        if (const auto problem = model::insertRecoveredTake (
+                project, take.trackId, tracktion::TimePosition::fromSeconds (take.startSeconds), take.file))
+        {
+            juce::Logger::writeToLog ("Vibe DAW: a partial recording could not be recovered (" +
+                                      take.file.getFullPathName() + "): " + juce::String (*problem));
+            if (unrecovered != nullptr)
+                unrecovered->push_back ({take, *problem});
+        }
+    if (!entry.partialTakes.empty())
+    {
+        project.settlePendingChanges();
+        project.undoManager().clearUndoHistory();
+    }
+
     // Recovered work is unsaved and stored in no version (ADR-089), whatever head.json says about the project file.
     project.savePoint().markUnsaved();
     project.savePoint().markUnversioned();
@@ -749,8 +954,11 @@ bool AutosaveManager::discard (const RecoveryEntry& entry) const
     auto lock = takeLock (entry.id);
     if (lock == nullptr)
         return false; // another engine has taken it over
+    bool takesDeleted = true;
+    for (const auto& take : entry.partialTakes) // T-108: the user's decision; inspectEntry checked the names
+        takesDeleted = take.file.deleteFile() && takesDeleted;
     deleteCopy (entry.editFile, entry.entryFolder);
-    const bool deleted = entry.entryFolder.deleteRecursively() && !entry.editFile.existsAsFile();
+    const bool deleted = takesDeleted && entry.entryFolder.deleteRecursively() && !entry.editFile.existsAsFile();
     releaseLock (lock, entry.id);
     return deleted;
 }

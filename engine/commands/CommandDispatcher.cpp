@@ -172,6 +172,8 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
     openProject = std::move (newProject);
     ++generation;                   // T-086
     parameterGestureStarts.clear(); // device ids belong to the old project
+    if (openProject != nullptr && takesChangedHandler)
+        openProject->recorder().setTakesChangedCallback (takesChangedHandler); // T-108
 }
 
 void CommandContext::noteParameterGestureStart (const std::string& deviceId, const std::string& parameterId,
@@ -195,6 +197,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     : commandContext (engine)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
+    commandContext.setTakesChangedHandler ([this] { noteTakesChanged(); }); // T-108
     registerCoreCommands (*this);
     registerProjectFileCommands (*this);
     registerTrackCommands (*this);
@@ -371,7 +374,34 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
     if (result.ok() && entry.spec.mutates)
         commandContext.autosave().noteCommand (commandContext.project(), commandContext.projectGeneration(),
                                                std::chrono::steady_clock::now());
+    // T-108: a take the command ended (or started) is recorded for crash recovery right away.
+    if (!commandRunning)
+    {
+        if (takesChangedPending)
+            applyTakesChanged();
+        if (commandContext.autosave().copyDueNow())
+            runAutosave();
+    }
     return result;
+}
+
+void CommandDispatcher::noteTakesChanged()
+{
+    if (commandRunning)
+    {
+        takesChangedPending = true;
+        return;
+    }
+    applyTakesChanged();
+}
+
+void CommandDispatcher::applyTakesChanged()
+{
+    takesChangedPending = false;
+    // Like runAutosave: only a written copy (its flush reverts its own transaction) may move the between-commands
+    // fingerprint; anything else must still trip the check in run().
+    if (commandContext.autosave().takesChanged (commandContext.project(), commandContext.projectGeneration()))
+        fingerprintAfterLastCommand = undoFingerprint();
 }
 
 namespace
@@ -405,6 +435,8 @@ recovery::AutosaveOutcome CommandDispatcher::runAutosave (std::chrono::steady_cl
     JUCE_ASSERT_MESSAGE_THREAD;
     if (commandRunning)
         return recovery::AutosaveOutcome::idle;
+    if (takesChangedPending)
+        applyTakesChanged(); // T-108: noted during a command (e.g. a take started inside a nested message loop)
     const auto outcome = commandContext.autosave().tick (commandContext.project(), commandContext.projectGeneration(),
                                                          commandContext.gestures().size() > 0, now);
     // The snapshot (flushedEditXml) reverts its own transaction; keep the between-commands check exact anyway.

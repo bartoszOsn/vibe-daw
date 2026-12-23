@@ -27,6 +27,11 @@
       "description": "Number of tracks in the recovered project (without the master).",
       "type": "integer",
       "minimum": 0
+    },
+    "partialRecordings": {
+      "description": "Audio takes that were being recorded when the engine stopped (T-108): recovery.restore adds each as a take clip with the audio recorded until then (the project otherwise as it was when the take started or later); recovery.discard deletes their files. Absent if there are none. Tell the user, e.g. \"includes a partial recording on <trackName> (<lengthSeconds> s)\".",
+      "type": "array",
+      "items": { "$ref": "../types/PartialRecording.json" }
     }
   },
   "required": ["id", "savedAt", "name", "projectFileNewer", "trackCount"],

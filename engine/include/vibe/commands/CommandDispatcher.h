@@ -44,6 +44,10 @@ public:
     /** Replaces (and destroys) the open project. */
     void setProject (std::unique_ptr<model::Project> newProject);
 
+    /** T-108: given to every project set from now on as its recorder's takes-changed callback
+        (model::Recorder::setTakesChangedCallback); the CommandDispatcher sets it. */
+    void setTakesChangedHandler (std::function<void()> handler) { takesChangedHandler = std::move (handler); }
+
     /** T-086: counts project replacements (setProject), so autosave can tell a new project from the old one. */
     [[nodiscard]] std::uint64_t projectGeneration() const noexcept { return generation; }
 
@@ -131,6 +135,7 @@ private:
     GestureRegistry openGestures;
     GestureOwner currentCaller = 0;
     std::uint64_t generation = 0;
+    std::function<void()> takesChangedHandler; // T-108
     recovery::AutosaveManager autosaveManager;
 };
 
@@ -295,6 +300,11 @@ private:
     bool finishRecording();
     /** T-073: takes a change the recorder made between commands into engineChanges (and the autosave count). */
     void collectEngineChanges();
+    /** T-108: the recorder's audio takes in progress changed (model::Recorder::setTakesChangedCallback): tells
+        autosave now, or after the running command (it writes a recovery copy, which needs a fresh undo transaction). */
+    void noteTakesChanged();
+    /** T-108: passes a noted takes change to autosave (between commands only). */
+    void applyTakesChanged();
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
                               const std::function<void()>& rollBackOnFailure);
     /** edit.batch (T-028): runs undoable commands in the caller's undo transaction, all-or-nothing. */
@@ -321,6 +331,7 @@ private:
     std::map<std::string, Entry, std::less<>> handlers;
     UndoFingerprint fingerprintAfterLastCommand;
     bool commandRunning = false;                // T-086: no autosave inside a command
+    bool takesChangedPending = false;           // T-108: see noteTakesChanged()
     std::vector<EngineChange> engineChanges;    // T-073: see takeEngineChanges()
     std::unique_ptr<juce::Timer> autosaveTimer; // T-086
 };

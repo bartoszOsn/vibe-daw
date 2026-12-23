@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -54,6 +55,11 @@ class Project;
       (TrackInputSync leaves recording inputs alone); it records until the take ends.
     - Undo: finishing a take changes the Edit through its UndoManager; the caller opens the transaction
       (CommandDispatcher: one step named transport.record), so one undo removes all clips of the take.
+    - Crash recovery (T-108): when an audio take starts (and when a track is punched in), the Recorder reports its
+      files (audioTakesInProgress, setTakesChangedCallback); autosave records them next to a recovery copy of the
+      project (recovery::AutosaveManager::takesChanged), so after a crash the partial files are offered by
+      recovery.list and recovery.restore turns them into takes (insertRecoveredTake). Nothing of this runs on the
+      audio thread. MIDI takes in progress exist only in memory (Tracktion's recording context) and are lost.
 
     A take ends only through finishTake() in normal operation: the dispatcher calls it before every command that would
     make Tracktion end the recording (commands::commandEndsRecording) and when it is destroyed (clean engine shutdown,
@@ -104,6 +110,36 @@ inline constexpr const char* recordingFilePrefix = "recording";
 /** Bit depth of recorded WAV files (32 = IEEE float). */
 inline constexpr int recordingBitDepth = 32;
 
+/** T-108: an audio take in progress, as crash recovery records it (recovery::AutosaveManager::takesChanged). */
+struct TakeInProgress
+{
+    std::string trackId;
+    std::string trackName;
+    tracktion::TimePosition start; ///< the track's punch-in time
+    double startBeat = 0.0;        ///< `start` in beats (tempo map of the Edit at the take start)
+    juce::File file;               ///< the WAV file Tracktion writes the take into
+};
+
+/** T-108: true if `file` has the name of a recording in progress (`audio/recording_<n>.wav`, see Recording.h): the
+    only files crash recovery ever adopts or deletes as partial takes. */
+[[nodiscard]] bool isRecordingFile (const juce::File& file);
+
+/** T-108: the length in seconds of the audio a partial recording (a WAV file Tracktion was writing when the engine
+    died) holds, counted from its file size (Tracktion's writer updates the header sizes only when it closes the
+    file), or nothing if it is no WAV file with a fmt and a data chunk. Reads only. */
+[[nodiscard]] std::optional<double> partialRecordingSeconds (const juce::File& file);
+
+/** T-108: makes a partial recording a valid WAV file: sets the RIFF and data chunk sizes to the complete frames on
+    disk and cuts off a partial last frame. False if it is no WAV file it can repair. */
+[[nodiscard]] bool finishPartialRecording (const juce::File& file);
+
+/** T-108: crash recovery: turns the partial recording `file` of the track `trackId`, started at `start`, into a take
+    clip "<track> Take <n>" like a finished take (the file is repaired, moved into the project's audio store and the
+    clip covers the recorded audio from `start`, replacing what the track has there). Changes the Edit through its
+    UndoManager. Returns why it failed (the file then stays where it is). */
+[[nodiscard]] std::optional<std::string> insertRecoveredTake (Project& project, std::string_view trackId,
+                                                              tracktion::TimePosition start, const juce::File& file);
+
 /** The notes of a recorded MIDI take (beats from the clip start) that its Vibe clip of `clipLengthBeats` keeps: notes
     with a positive length that start inside the clip. Tracktion keeps note-ons stamped up to 0.5 s after the take
     end (MidiInputDeviceInstanceBase::applyRecording's maxEndPos), which can only happen if the message thread lags
@@ -148,6 +184,15 @@ public:
 
     /** The transport.recordingProgress notification; nothing while not recording. */
     [[nodiscard]] std::optional<schema::TransportRecordingProgressParams> progress();
+
+    /** T-108: the audio takes Tracktion is writing now (nothing before its deferred record() ran, MIDI takes never:
+        their notes are not on disk until the take ends). */
+    [[nodiscard]] std::vector<TakeInProgress> audioTakesInProgress() const;
+
+    /** T-108: `callback` runs (message thread) whenever audioTakesInProgress() changes: a take started (after
+        Tracktion's deferred record()), a track was punched in, or the take ended (also inside a command, from
+        finishTake()). The CommandDispatcher uses it to keep crash recovery's record of the take up to date. */
+    void setTakesChangedCallback (std::function<void()> callback) { takesChanged = std::move (callback); }
 
     /** True if the recording track ids include `trackId` (also during the count-in / before Tracktion started). */
     [[nodiscard]] bool isRecordingTrack (const std::string& trackId) const;
@@ -195,7 +240,14 @@ private:
         std::shared_ptr<NoteFifo> fifo; ///< Tracktion's live notes of the take (MIDI only)
         std::vector<LiveNote> notes;
         std::vector<std::size_t> held; ///< indices into notes of the notes still held, oldest first
+        juce::File file;               ///< the file Tracktion records into (audio only; T-108)
     };
+
+    void notifyTakesChanged() const
+    {
+        if (takesChanged)
+            takesChanged();
+    }
 
     void recordingFinished (tracktion::InputDeviceInstance&, tracktion::EditItemID targetID,
                             const juce::ReferenceCountedArray<tracktion::Clip>& clips) override;
@@ -238,6 +290,8 @@ private:
         the take, see the class comment). */
     bool discardedByEngine = false;
     std::function<void()> beforeDeferredRecord; ///< setBeforeDeferredRecordForTesting()
+    std::function<void()> takesChanged;         ///< setTakesChangedCallback()
+    bool inDeferredRecord = false;              ///< Tracktion's record() runs (its punch-ins are the take start)
     /** Tracktion's MIDI scan interval before pauseMidiDeviceScan(), nothing while not paused. */
     std::optional<int> pausedMidiScanInterval;
     std::optional<schema::ProjectChangeReason> unannouncedChange; ///< see takeUnannouncedChange()

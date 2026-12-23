@@ -95,6 +95,30 @@ namespace vibe::recovery
     one state folder within microseconds; detecting it (re-checking the inode after locking) is not possible through
     juce::InterProcessLock.
 
+    Partial recordings (T-108): when an audio take starts (and when a track is punched in), takesChanged() writes a
+    copy at once (the project as it is at the take start, so the recorded tracks are in it, also for a project
+    without unsaved changes) and `takes.json` in the entry folder (after recovery.json) with each take's track,
+    start and the absolute path of the WAV file Tracktion records into (`<audio root>/audio/recording_<n>.wav`;
+    for a never-saved project that is its staging folder in the system temp folder, which the system may clean up).
+    While a take runs, the session is kept even if the project has no unsaved changes. After the take ended, the next
+    tick() writes a copy at once (the take is in it) and the next written copy drops takes.json. A crashed session's
+    entry lists its partial takes whose files still exist (RecoveryEntry::partialTakes); load() repairs each file
+    (finishes its WAV header), stores it and adds it as a take clip at its start, and recovery.restore then writes a
+    copy right after it (restoredWithTakes), so the recovered takes are never only in memory. A take load() cannot
+    turn into a clip (no readable WAV header yet, more than 4 GB, its track missing) is reported (recovery.restore's
+    unrecoveredRecordings) and stays in the adopted session's takes.json (its file stays where it is), so it is
+    offered again, and can be discarded, if this session stops before the project is saved. discard() deletes the
+    partial files with the entry. Clean-up never deletes a partial file: only the user's decision (restore or
+    discard) does. A takes.json path is accepted only for a file named like a recording in progress, directly in the
+    entry's project `audio/` folder or in the `audio/` folder of a `vibe-unsaved-*` staging folder in
+    vibe::temporaryDirectory() (a never-saved project, or one saved during the take), after resolving symbolic links
+    and `..` (a symbolic link itself is refused), so a stale or edited takes.json can never make recovery move or
+    delete another file. MIDI takes in progress are not on disk and are not recovered. With autosave off nothing is
+    recorded.
+    Known cost: the take-start copy is written synchronously on the message thread (for a never-saved project's first
+    copy that includes copying its audio store), so the UI may stall briefly when a take starts; the recording
+    thread is not affected.
+
     Threading: message thread only.
 */
 namespace recoveryFiles
@@ -104,6 +128,9 @@ inline constexpr const char* rootFolderName = "Recovery";
 /** Folder of the recovery copies inside a project folder. */
 inline constexpr const char* projectFolderName = "recovery";
 inline constexpr const char* entryFileName = "recovery.json";
+/** T-108: the takes in progress of a session, next to recovery.json. */
+inline constexpr const char* takesFileName = "takes.json";
+inline constexpr const char* takesFormatName = "vibe-recovery-takes";
 inline constexpr const char* editFileName = "project.tracktionedit";
 inline constexpr const char* editFileExtension = ".tracktionedit";
 /** Engine settings file inside the engine's state folder. */
@@ -128,6 +155,26 @@ struct AutosaveSettings
     bool operator== (const AutosaveSettings&) const = default;
 };
 
+/** T-108: an audio take that was being recorded when the engine stopped (schema PartialRecording plus its file). */
+struct PartialTake
+{
+    std::string trackId;
+    std::string trackName;
+    double startSeconds = 0.0;
+    double startBeat = 0.0;
+    juce::File file;
+    /** Of the audio on disk (listing); nothing if the file is no WAV file that can be read (e.g. the engine died
+        before the writer's first flush). */
+    std::optional<double> lengthSeconds;
+};
+
+/** T-108: a partial take load() could not turn into a take clip (its file stays where it is). */
+struct UnrecoveredTake
+{
+    PartialTake take;
+    std::string problem;
+};
+
 /** Recoverable work (schema RecoveryEntry plus its files). */
 struct RecoveryEntry
 {
@@ -146,6 +193,8 @@ struct RecoveryEntry
     juce::File entryFolder;
     /** The recovery copy of the Edit. */
     juce::File editFile;
+    /** T-108: partial recordings of the session whose files exist. */
+    std::vector<PartialTake> partialTakes;
 };
 
 /** What one tick() did. */
@@ -193,6 +242,22 @@ public:
         not hold (autosave on). Call between commands only. */
     void shutdown (model::Project* project, std::uint64_t generation);
 
+    /** T-108: the open project's recorder reports a change of its audio takes in progress (model::Recorder::
+        audioTakesInProgress): a take started or a track was punched in (a copy and takes.json are written now, see
+        the class comment), or the take ended (the next tick() writes a copy). Call between commands only. */
+    /** Returns true if it wrote a copy (the copy's flush reverts its own undo transaction). */
+    bool takesChanged (model::Project* project, std::uint64_t generation);
+
+    /** T-108: recovery.restore restored the open project from an entry with partial takes, now adopted: the next
+        tick() writes a copy at once (it holds the recovered takes) and drops takes.json (its files are in the store
+        now), except the takes in `unrecovered` (load() could not recover them): they stay in takes.json. Call
+        inside the command; the dispatcher runs tick() right after it (copyDueNow). */
+    void restoredWithTakes (const std::vector<UnrecoveredTake>& unrecovered);
+
+    /** T-108: a copy is due at once (a take ended, or partial takes were restored): the dispatcher runs tick()
+        right after the command. */
+    [[nodiscard]] bool copyDueNow() const noexcept { return copyDue; }
+
     /** project.open read the project file in `folder`: records its hash as the base of later copies (see the class
         comment). */
     void projectFileRead (const juce::File& folder);
@@ -210,16 +275,19 @@ public:
     /** The listed entry with this id, or nothing (unknown, malformed, held by a running engine or this one). */
     [[nodiscard]] std::optional<RecoveryEntry> find (std::string_view id) const;
 
-    /** Loads `entry` as a new Project (see the class comment): dirty, unversioned, empty undo history. */
+    /** Loads `entry` as a new Project (see the class comment): dirty, unversioned, empty undo history; its partial
+        takes become take clips; the ones that cannot are added to `unrecovered` (if given). */
     [[nodiscard]] std::variant<std::unique_ptr<model::Project>, model::ProjectFileFailure>
-    load (tracktion::Engine& engine, const RecoveryEntry& entry) const;
+    load (tracktion::Engine& engine, const RecoveryEntry& entry,
+          std::vector<UnrecoveredTake>* unrecovered = nullptr) const;
 
     /** Makes `entry` the session of the project with `generation` (after recovery.restore replaced the project);
         for a saved project restored into its folder its recorded hash becomes the base of later copies. False if its
         lock cannot be taken (another engine took it). */
     bool adopt (const RecoveryEntry& entry, std::uint64_t generation);
 
-    /** Deletes the entry's files (and its lock file). False if they could not all be deleted. */
+    /** Deletes the entry's files, its partial recordings (T-108) and its lock file. False if they could not all be
+        deleted. */
     bool discard (const RecoveryEntry& entry) const;
 
     /** The current session's id (tests). */
@@ -266,6 +334,14 @@ private:
     std::uint64_t knownGeneration = 0;
     std::optional<Clock::time_point> pendingSince;
     int commandsSinceCopy = 0;
+    /** T-108: the open project's audio takes in progress (written to takes.json with every copy). */
+    std::vector<PartialTake> liveTakes;
+    /** T-108: partial takes of the restored entry that could not be recovered: kept in takes.json (restoredWithTakes).
+     */
+    std::vector<PartialTake> keptTakes;
+    /** T-108: a take ended (or partial takes were restored) since the last copy: the next tick() writes one at
+        once. */
+    bool copyDue = false;
 };
 
 /** The folder for Recovery/ when the engine's settings are in `prefsFolder`: `prefsFolder` itself, except on Windows

@@ -4,7 +4,9 @@
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "vibe/Paths.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/recovery/Autosave.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1087,4 +1089,226 @@ TEST_CASE ("T-086 Recovery/ can live outside the settings folder (Windows: local
     CHECK (localDir.file ("Recovery").getNumberOfChildFiles (juce::File::findDirectories) == 1);
     Session restarted (testEngine.engine(), stateDir, localDir.path());
     CHECK (call (*restarted, "recovery.list").at ("entries").size() == 1);
+}
+
+namespace
+{
+/** T-108: a dead session's entry for the project saved in `folder` with one audio track (its id returned), whose
+    takes.json lists `takes` (trackId, file) as recordings in progress. */
+std::string leaveEntryWithTakes (tracktion::Engine& engine, const vibe::test::TempDir& stateDir,
+                                 const juce::File& folder,
+                                 const std::vector<std::pair<std::string, std::string>>& takes)
+{
+    std::string track;
+    {
+        Session crashed (engine, stateDir);
+        auto& dispatcher = *crashed;
+        call (dispatcher, "project.new");
+        call (dispatcher, "project.save", {{"path", pathOf (folder)}});
+        track = trackId (call (dispatcher, "track.create", {{"kind", "audio"}, {"name", "Voice"}}));
+        REQUIRE (dispatcher.runAutosave (Clock::now() + 121s) == AutosaveOutcome::written);
+    }
+    const auto entries = recoveryRoot (stateDir).findChildFiles (juce::File::findDirectories, false);
+    REQUIRE (entries.size() == 1);
+    auto list = json::array();
+    for (const auto& [id, file] : takes)
+        list.push_back ({{"trackId", id.empty() ? track : id},
+                         {"trackName", "Voice"},
+                         {"startSeconds", 1.0},
+                         {"startBeat", 2.0},
+                         {"file", file}});
+    const json takesJson{{"format", vibe::recovery::recoveryFiles::takesFormatName},
+                         {"formatVersion", vibe::recovery::recoveryFiles::formatVersion},
+                         {"takes", list}};
+    REQUIRE (entries[0].getChildFile (vibe::recovery::recoveryFiles::takesFileName).replaceWithText (takesJson.dump()));
+    return track;
+}
+
+/** A file that is no WAV file (what a crash before the writer's first flush may leave). */
+juce::File writeGarbage (const juce::File& file)
+{
+    REQUIRE (file.getParentDirectory().createDirectory().wasOk());
+    REQUIRE (file.replaceWithText ("not a wav file"));
+    return file;
+}
+
+/** Removes a folder when it goes out of scope. */
+struct ScopedFolder
+{
+    explicit ScopedFolder (juce::File f)
+        : folder (std::move (f))
+    {
+        REQUIRE (folder.createDirectory().wasOk());
+    }
+    ~ScopedFolder() { folder.deleteRecursively(); }
+    ScopedFolder (const ScopedFolder&) = delete;
+    ScopedFolder& operator= (const ScopedFolder&) = delete;
+    juce::File folder;
+};
+} // namespace
+
+TEST_CASE ("T-108 review 2 takes.json is trusted only for recordings in the entry's audio folders", "[autosave]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    vibe::test::TempDir stateDir;
+    const auto folder = dir.file ("Song.vibe");
+    const auto audio = folder.getChildFile ("audio");
+    const auto other = dir.file ("Other.vibe").getChildFile ("audio");
+    const ScopedFolder staging (
+        vibe::temporaryDirectory().getChildFile ("vibe-unsaved-t108-" + juce::Uuid().toString()));
+    const ScopedFolder nested (vibe::temporaryDirectory().getChildFile ("t108-" + juce::Uuid().toString()));
+
+    // Allowed: the project's audio folder and a staging folder's audio folder.
+    const auto own = audio.getChildFile ("recording_1.wav");
+    const auto staged = staging.folder.getChildFile ("audio").getChildFile ("recording_2.wav");
+    // Refused: another project's recording, traversal, symbolic links, a staging folder not directly in temp.
+    const auto foreign = other.getChildFile ("recording_3.wav");
+    // (juce::File would resolve the `..`: takes.json holds the raw path.)
+    const auto traversal = pathOf (other) + "/../../Song.vibe/audio/recording_4.wav";
+    const auto linkTarget = other.getChildFile ("recording_5.wav");
+    const auto linkFile = audio.getChildFile ("recording_6.wav");
+    const auto linkedFolder = dir.file ("Linked.vibe").getChildFile ("audio");
+    const auto viaLinkedFolder = linkedFolder.getChildFile ("recording_7.wav"); // Linked.vibe/audio -> Other/audio
+    const auto deepStaging =
+        nested.folder.getChildFile ("vibe-unsaved-x").getChildFile ("audio").getChildFile ("recording_8.wav");
+
+    const auto track = leaveEntryWithTakes (testEngine.engine(), stateDir, folder,
+                                            {{"", pathOf (own)},
+                                             {"", pathOf (staged)},
+                                             {"", pathOf (foreign)},
+                                             {"", traversal},
+                                             {"", pathOf (linkFile)},
+                                             {"", pathOf (viaLinkedFolder)},
+                                             {"", pathOf (deepStaging)}});
+    for (const auto& file : {own, staged, foreign, linkTarget, deepStaging})
+    {
+        REQUIRE (file.getParentDirectory().createDirectory().wasOk());
+        REQUIRE (vibe::test::writeSineWav (file, 0.5));
+    }
+    REQUIRE (vibe::test::writeSineWav (audio.getChildFile ("recording_4.wav"), 0.5)); // the traversal's target
+    REQUIRE (vibe::test::writeSineWav (other.getChildFile ("recording_7.wav"), 0.5));
+    std::error_code error;
+    std::filesystem::create_symlink (linkTarget.getFullPathName().toStdString(),
+                                     linkFile.getFullPathName().toStdString(), error);
+    REQUIRE_FALSE (error);
+    REQUIRE (linkedFolder.getParentDirectory().createDirectory().wasOk());
+    std::filesystem::create_directory_symlink (other.getFullPathName().toStdString(),
+                                               linkedFolder.getFullPathName().toStdString(), error);
+    REQUIRE_FALSE (error);
+
+    Session restarted (testEngine.engine(), stateDir);
+    auto& dispatcher = *restarted;
+    const auto entry = onlyEntry (dispatcher);
+    INFO (entry.dump());
+    REQUIRE (entry.contains ("partialRecordings"));
+    CHECK (entry.at ("partialRecordings").size() == 2);
+    for (const auto& take : entry.at ("partialRecordings"))
+        CHECK (take.at ("trackId") == track);
+
+    // Discard deletes the two accepted files only.
+    call (dispatcher, "recovery.discard", {{"id", entry.at ("id")}});
+    CHECK_FALSE (own.existsAsFile());
+    CHECK_FALSE (staged.existsAsFile());
+    CHECK (foreign.existsAsFile());
+    CHECK (audio.getChildFile ("recording_4.wav").existsAsFile());
+    CHECK (linkTarget.existsAsFile());
+    CHECK (linkFile.isSymbolicLink());
+    CHECK (other.getChildFile ("recording_7.wav").existsAsFile());
+    CHECK (deepStaging.existsAsFile());
+}
+
+TEST_CASE ("T-108 review 1 partial takes that cannot be recovered are reported and kept in the restored session",
+           "[autosave]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    vibe::test::TempDir stateDir;
+    const auto folder = dir.file ("Song.vibe");
+    const auto audio = folder.getChildFile ("audio");
+    const auto good = audio.getChildFile ("recording_1.wav");
+    const auto unreadable = audio.getChildFile ("recording_2.wav");
+    const auto trackless = audio.getChildFile ("recording_3.wav");
+    leaveEntryWithTakes (testEngine.engine(), stateDir, folder,
+                         {{"", pathOf (good)}, {"", pathOf (unreadable)}, {"gone", pathOf (trackless)}});
+    REQUIRE (vibe::test::writeSineWav (good, 0.5));
+    writeGarbage (unreadable);
+    REQUIRE (vibe::test::writeSineWav (trackless, 0.25));
+
+    std::string id;
+    {
+        Session restarted (testEngine.engine(), stateDir);
+        auto& dispatcher = *restarted;
+        const auto entry = onlyEntry (dispatcher);
+        INFO (entry.dump());
+        id = entry.at ("id").get<std::string>();
+        const auto& takes = entry.at ("partialRecordings");
+        REQUIRE (takes.size() == 3);
+        CHECK (takes[0].at ("lengthSeconds") == 0.5);
+        CHECK_FALSE (takes[1].contains ("lengthSeconds")); // unreadable: no "(0.0 s)"
+        CHECK (takes[2].at ("lengthSeconds") == 0.25);
+
+        const auto restored = call (dispatcher, "recovery.restore", {{"id", id}});
+        INFO (restored.dump());
+        REQUIRE (restored.contains ("unrecoveredRecordings"));
+        const auto& lost = restored.at ("unrecoveredRecordings");
+        REQUIRE (lost.size() == 2);
+        CHECK (lost[0].at ("trackName") == "Voice");
+        CHECK (lost[0].at ("start") == 2.0);
+        CHECK (lost[0].at ("problem").get<std::string>().find ("no WAV file") != std::string::npos);
+        CHECK (lost[1].at ("trackId") == "gone");
+        CHECK (lost[1].at ("problem").get<std::string>().find ("track") != std::string::npos);
+        CHECK (restored.at ("project").at ("tracks").at (0).at ("clips").size() == 1); // the good take
+
+        // The copy written right after restore keeps the two in takes.json; their files stay where they are.
+        const auto takesFile =
+            recoveryRoot (stateDir).getChildFile (id).getChildFile (vibe::recovery::recoveryFiles::takesFileName);
+        REQUIRE (takesFile.existsAsFile());
+        const auto kept = json::parse (takesFile.loadFileAsString().toStdString()).at ("takes");
+        REQUIRE (kept.size() == 2);
+        CHECK (kept[0].at ("file") == pathOf (unreadable));
+        CHECK (kept[1].at ("file") == pathOf (trackless));
+        CHECK (unreadable.existsAsFile());
+        CHECK (trackless.existsAsFile());
+        CHECK_FALSE (good.existsAsFile()); // moved into the store
+    } // the engine stops before the project is saved
+
+    // Offered again with the session's entry, and Discard cleans them up.
+    Session again (testEngine.engine(), stateDir);
+    auto& dispatcher = *again;
+    const auto entry = onlyEntry (dispatcher);
+    INFO (entry.dump());
+    CHECK (entry.at ("id") == id);
+    REQUIRE (entry.contains ("partialRecordings"));
+    CHECK (entry.at ("partialRecordings").size() == 2);
+    call (dispatcher, "recovery.discard", {{"id", id}});
+    CHECK_FALSE (unreadable.existsAsFile());
+    CHECK_FALSE (trackless.existsAsFile());
+}
+
+TEST_CASE ("T-108 review 1 with autosave off a restore drops only the recovered takes from takes.json", "[autosave]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir dir;
+    vibe::test::TempDir stateDir;
+    const auto folder = dir.file ("Song.vibe");
+    const auto audio = folder.getChildFile ("audio");
+    const auto good = audio.getChildFile ("recording_1.wav");
+    const auto unreadable = audio.getChildFile ("recording_2.wav");
+    leaveEntryWithTakes (testEngine.engine(), stateDir, folder, {{"", pathOf (good)}, {"", pathOf (unreadable)}});
+    REQUIRE (vibe::test::writeSineWav (good, 0.5));
+    writeGarbage (unreadable);
+
+    Session restarted (testEngine.engine(), stateDir);
+    auto& dispatcher = *restarted;
+    const auto id = onlyEntry (dispatcher).at ("id").get<std::string>();
+    call (dispatcher, "settings.set", {{"autosave", {{"enabled", false}}}});
+    const auto restored = call (dispatcher, "recovery.restore", {{"id", id}});
+    REQUIRE (restored.at ("unrecoveredRecordings").size() == 1);
+    const auto takesFile =
+        recoveryRoot (stateDir).getChildFile (id).getChildFile (vibe::recovery::recoveryFiles::takesFileName);
+    REQUIRE (takesFile.existsAsFile());
+    const auto kept = json::parse (takesFile.loadFileAsString().toStdString()).at ("takes");
+    REQUIRE (kept.size() == 1);
+    CHECK (kept[0].at ("file") == pathOf (unreadable));
 }

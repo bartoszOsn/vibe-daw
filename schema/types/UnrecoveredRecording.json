@@ -1,0 +1,26 @@
+{
+  "title": "UnrecoveredRecording",
+  "description": "A partial recording (PartialRecording) that recovery.restore could not add as a take clip (T-108), e.g. because its file cannot be read or its track is not in the recovered project. Its file stays where it is and the take stays in the restored session's recovery entry, so it is offered again (and can be discarded) if the engine stops before the project is saved.",
+  "type": "object",
+  "properties": {
+    "trackId": {
+      "description": "The recorded track.",
+      "type": "string"
+    },
+    "trackName": {
+      "description": "The track's name when the take started.",
+      "type": "string"
+    },
+    "start": {
+      "description": "Start of the take on the timeline in beats.",
+      "type": "number",
+      "minimum": 0
+    },
+    "problem": {
+      "description": "Why the take could not be recovered (for the user).",
+      "type": "string"
+    }
+  },
+  "required": ["trackId", "trackName", "start", "problem"],
+  "additionalProperties": false
+}
