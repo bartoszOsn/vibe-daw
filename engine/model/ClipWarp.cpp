@@ -354,18 +354,21 @@ bool WarpSync::lacksCopies() const noexcept
 
 bool WarpSync::shouldWaitBeforeRender (const std::optional<std::vector<std::string>>& trackIds, bool retryFailed)
 {
+    juce::Array<tracktion::Track*> rendered; // a listed group is rendered with everything in it (T-123)
+    if (trackIds)
+        for (const auto& id : *trackIds)
+            if (auto* track = findTrack (edit, id))
+                rendered.addArray (trackWithContents (*track));
+
     std::vector<StretchRequest> requests;
-    forEachAudioClip (
-        edit,
-        [&] (tracktion::WaveAudioClip& clip)
-        {
-            const auto* track = clip.getTrack();
-            if (trackIds && (track == nullptr || std::find (trackIds->begin(), trackIds->end(),
-                                                            track->itemID.toString().toStdString()) == trackIds->end()))
-                return;
-            if (auto request = stretchRequest (clip))
-                requests.push_back (std::move (*request));
-        });
+    forEachAudioClip (edit,
+                      [&] (tracktion::WaveAudioClip& clip)
+                      {
+                          if (trackIds && !rendered.contains (clip.getTrack()))
+                              return;
+                          if (auto request = stretchRequest (clip))
+                              requests.push_back (std::move (*request));
+                      });
     if (retryFailed)
         for (const auto& request : requests)
             cache.retry (request);

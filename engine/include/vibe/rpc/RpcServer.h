@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vibe::rpc
@@ -86,7 +87,8 @@ struct RpcServerOptions
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
     (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
     Exception to the arrival order (T-132): a command that renders warped clips whose stretched audio is still being
-    made waits in the queue, with all later requests of its client, while other clients' commands run. After
+    made waits in the queue, with all later requests of its client, while other clients' commands run. Only a
+    track.noteOff does not wait behind it, unless the start of that note waits too. After
     StretchedAudioCache::waitLimitSeconds() it runs anyway and fails with still_stretching: commands started here never
     wait themselves. If another client replaced the open project meanwhile, the waiting requests that need an open
     project fail with project_changed. Transport buttons (T-190) never wait.
@@ -135,6 +137,16 @@ private:
         std::uint64_t projectGeneration = 0;
     };
 
+    /** T-132: a request that starts or ends a live note. */
+    struct LiveNoteRequest
+    {
+        bool ends = false;
+        std::pair<std::string, double> key; ///< track id and pitch
+    };
+
+    /** T-132: the live notes whose start is among the requests a client has waiting. */
+    using WaitingNotes = std::set<std::pair<std::string, double>>;
+
     struct PendingRequest
     {
         std::uint64_t client;
@@ -146,6 +158,8 @@ private:
         std::optional<audio::TransportButton> button = {};
         std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
         bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
+        /** T-132: set when first needed (then nullopt inside: no live note); message thread only. */
+        std::optional<std::optional<LiveNoteRequest>> liveNote = std::nullopt;
     };
 
     void handleAsyncUpdate() override;
@@ -156,7 +170,9 @@ private:
     void processQueue();
     /** Takes the first request that may run now; nullopt if there is none. `held`: clients whose next request waits,
         during one processQueue(). */
-    std::optional<PendingRequest> takeNextRequest (std::set<std::uint64_t>& held);
+    std::optional<PendingRequest> takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held);
+    /** T-132: what the request does with a live note, if anything. Reads the message only once. */
+    static const std::optional<LiveNoteRequest>& liveNoteOf (PendingRequest& request);
     /** T-132: true if the request renders warped clips and should wait for their stretched audio. */
     bool shouldHold (PendingRequest& request);
     /** T-132: notes since when, and for which project, a request waits, unless it is noted already. */

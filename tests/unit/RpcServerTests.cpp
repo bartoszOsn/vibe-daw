@@ -15,6 +15,7 @@
 #include "vibe/rpc/RpcServer.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -814,6 +815,80 @@ TEST_CASE ("T-132 transport buttons and live notes work at once while another cl
     CHECK_FALSE (s.file ("out.wav").exists());
     s.released = true;
     CHECK (pumpUntil ([&] { return s.file ("out.wav").existsAsFile(); }));
+}
+
+TEST_CASE ("T-132 a note ends at once although its own client's render waits", "[rpc][server][clip-warp][livenotes]")
+{
+    WarpedServer s (vibe::AudioDeviceMode::nullRealtime);
+    const auto synth = s.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    s.run ("device.addInstrument", {{"trackId", synth}});
+    s.start();
+    auto& notes = s.dispatcher.context().project()->liveNotes();
+    const auto key = [&] (int pitch) { return json{{"trackId", synth}, {"pitch", pitch}}; };
+    s.succeeds (*s.agent, 1, "track.noteOn", key (60));
+    s.succeeds (*s.agent, 2, "track.noteOn", key (64));
+    REQUIRE (notes.count() == 2);
+
+    s.send (*s.agent, 3, "project.render", {{"path", s.path ("out.wav")}});
+    s.send (*s.agent, 4, "track.noteOn", key (67));
+    s.send (*s.agent, 5, "track.playNote", key (69));
+    s.send (*s.agent, 6, "track.noteOff", key (67)); // their notes have not started yet: these keep their place
+    s.send (*s.agent, 7, "track.noteOff", key (69));
+    s.send (*s.agent, 8, "transport.get");
+    s.send (*s.agent, 9, "track.noteOff", key (60));
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 3; }));
+    CHECK (s.responses (*s.agent).back().at ("id") == 9);
+    CHECK (s.responses (*s.agent).back().at ("result") == json{{"stopped", true}});
+    CHECK (notes.count() == 1); // the other key is still held
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (s.responses (*s.agent).size() == 3);
+    CHECK_FALSE (s.file ("out.wav").exists());
+
+    s.released = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 9; }));
+    const auto responses = s.responses (*s.agent);
+    for (std::size_t i = 3; i < responses.size(); ++i)
+    {
+        INFO (responses[i].dump());
+        CHECK (responses[i].at ("id") == static_cast<int> (i)); // 3 to 8, in order
+        REQUIRE (responses[i].contains ("result"));
+    }
+    CHECK (responses[6].at ("result") == json{{"stopped", true}});
+    CHECK (responses[7].at ("result") == json{{"stopped", true}});
+}
+
+TEST_CASE ("T-132 analysing or exporting a group waits for the warped clips in it", "[rpc][server][clip-warp][groups]")
+{
+    WarpedServer s;
+    const auto inner = s.run ("track.group", {{"trackIds", {s.track}}}).at ("group").at ("id").get<std::string>();
+    const auto outer = s.run ("track.group", {{"trackIds", {inner}}}).at ("group").at ("id").get<std::string>();
+    const auto listed = GENERATE_COPY (inner, outer);
+    const auto other = s.run ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    const auto otherGroup = s.run ("track.group", {{"trackIds", {other}}}).at ("group").at ("id").get<std::string>();
+    s.start();
+
+    // Nothing in the other group is warped.
+    s.succeeds (*s.user, 1, "analysis.analyze",
+                {{"target", "tracks"}, {"trackIds", {otherGroup}}, {"start", 0}, {"end", 1}});
+    s.succeeds (
+        *s.user, 2, "export.audio",
+        {{"path", s.path ("other.wav")}, {"format", "wav"}, {"trackIds", {otherGroup}}, {"start", 0}, {"end", 1}});
+
+    s.send (*s.agent, 1, "analysis.analyze", {{"target", "tracks"}, {"trackIds", {listed}}, {"start", 0}, {"end", 1}});
+    s.send (*s.user, 3, "export.audio",
+            {{"path", s.path ("group.wav")}, {"format", "wav"}, {"trackIds", {listed}}, {"start", 0}, {"end", 1}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (s.responses (*s.agent).empty());
+    CHECK (s.responses (*s.user).size() == 2);
+
+    s.released = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 1 && s.responses (*s.user).size() == 3; }));
+    for (const auto& response : {s.responses (*s.agent).back(), s.responses (*s.user).back()})
+    {
+        INFO (response.dump());
+        CHECK (response.contains ("result"));
+    }
+    CHECK (s.file ("group.wav").existsAsFile());
 }
 
 TEST_CASE ("T-132 a client may render, open another project and render that one", "[rpc][server][clip-warp]")

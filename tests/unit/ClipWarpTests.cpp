@@ -839,6 +839,55 @@ TEST_CASE ("T-132 version.diff lists a changed warp", "[clip-warp][versions][dif
     CHECK (changes[0].at ("toText") == "on (source tempo 120 BPM)");
 }
 
+TEST_CASE ("T-132 version.diff lists a changed warp in a group", "[clip-warp][versions][diff][groups]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, drumLoop (4));
+    const auto group = f.run ("track.group", {{"trackIds", {f.track}}}).at ("group").at ("id");
+    f.run ("project.save", {{"path", f.testEngine.tempDir().file ("diff.vibe").getFullPathName().toStdString()}});
+    f.run ("version.save", {{"name", "before"}});
+    f.setWarp (id, sourceTempo);
+    f.run ("track.ungroup", {{"trackId", group}});
+    const auto changes = f.run ("version.diff", {{"from", "v1"}, {"to", "current"}}).at ("changes");
+    INFO (changes.dump (2));
+    std::vector<std::string> kinds;
+    for (const auto& change : changes)
+    {
+        kinds.push_back (change.at ("kind"));
+        if (kinds.back() == "clipChanged")
+            CHECK (change.at ("property") == "warp");
+    }
+    std::sort (kinds.begin(), kinds.end());
+    CHECK (kinds == std::vector<std::string>{"clipChanged", "trackRegrouped", "trackRemoved"});
+}
+
+TEST_CASE ("T-132 deleting a group ends the stretching of the clips in it, undo starts it again",
+           "[clip-warp][state][groups]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    f.setWarp (f.audioClip (0, drumLoop (4)), sourceTempo);
+    const auto inner = f.run ("track.group", {{"trackIds", {f.track}}}).at ("group").at ("id").get<std::string>();
+    const auto outer = f.run ("track.group", {{"trackIds", {inner}}}).at ("group").at ("id").get<std::string>();
+    auto* warped = f.project().warpedAudio();
+    REQUIRE (warped != nullptr);
+    CHECK (warped->isStretching());
+
+    const auto before = f.snapshot();
+    f.run ("track.delete", {{"trackId", outer}});
+    CHECK_FALSE (warped->isStretching());
+    CHECK_FALSE (warped->lacksCopies());
+    CHECK_FALSE (f.dispatcher.shouldWaitForStretching ("project.render", {{"path", "x.wav"}}, true));
+
+    f.run ("edit.undo");
+    CHECK (f.snapshot() == before);
+    CHECK (warped->isStretching());
+    f.stretch.released = true;
+    for (int i = 0; i < 500 && warped->lacksCopies(); ++i)
+        pumpMessageLoop (10);
+    CHECK_FALSE (warped->lacksCopies());
+}
+
 TEST_CASE ("T-132 stretched files are reused, replaced and deleted", "[clip-warp][stretch-cache]")
 {
     vibe::test::TestEngine testEngine;

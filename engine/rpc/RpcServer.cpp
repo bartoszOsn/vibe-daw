@@ -7,6 +7,7 @@
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
+#include "vibe/schema/Commands.h"
 
 #include <algorithm>
 #include <chrono>
@@ -233,7 +234,28 @@ bool RpcServer::shouldHold (PendingRequest& request)
     return dispatcher.shouldWaitForStretching (message["method"].get<std::string>(), params, firstCheck);
 }
 
-std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::set<std::uint64_t>& held)
+const std::optional<RpcServer::LiveNoteRequest>& RpcServer::liveNoteOf (PendingRequest& request)
+{
+    namespace sc = schema::commands;
+    if (request.liveNote)
+        return *request.liveNote;
+    auto& note = request.liveNote.emplace();
+
+    const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
+    if (!message.is_object() || !message.contains ("method") || !message["method"].is_string())
+        return note;
+    const auto method = message["method"].get<std::string>();
+    const bool ends = method == sc::TrackNoteOff::name;
+    if (!ends && method != sc::TrackNoteOn::name && method != sc::TrackPlayNote::name)
+        return note;
+    const auto params = message.value ("params", nlohmann::json());
+    if (params.is_object() && params.contains ("trackId") && params["trackId"].is_string() &&
+        params.contains ("pitch") && params["pitch"].is_number())
+        note = LiveNoteRequest{ends, {params["trackId"].get<std::string>(), params["pitch"].get<double>()}};
+    return note;
+}
+
+std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held)
 {
     for (std::size_t index = 0;; ++index)
     {
@@ -245,12 +267,19 @@ std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::set<st
             candidate = &queue[index];
         }
         // Network threads only append, which keeps references to the elements of a deque valid.
-        if (held.count (candidate->client) > 0 || shouldHold (*candidate))
+        const auto waiting = held.find (candidate->client);
+        const bool behindWaiting = waiting != held.end();
+        // The end of a note that sounds already does not wait. One whose start waits keeps its place behind it.
+        const bool endsSoundingNote = behindWaiting && liveNoteOf (*candidate) && liveNoteOf (*candidate)->ends &&
+                                      waiting->second.count (liveNoteOf (*candidate)->key) == 0;
+        if (!endsSoundingNote && (behindWaiting || shouldHold (*candidate)))
         {
             startWait (*candidate);
             if (candidate->disconnected)
                 dispatcher.releaseLiveNotesOf (candidate->client); // T-125: its notes end now, not after the render
-            held.insert (candidate->client);
+            auto& waitingNotes = held[candidate->client];
+            if (const auto& note = liveNoteOf (*candidate); note && !note->ends)
+                waitingNotes.insert (note->key);
             continue;
         }
 
@@ -279,7 +308,7 @@ void RpcServer::processQueue()
         return;
 
     processing = true;
-    std::set<std::uint64_t> held;
+    std::map<std::uint64_t, WaitingNotes> held;
 
     for (;;)
     {

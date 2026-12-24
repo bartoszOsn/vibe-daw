@@ -596,16 +596,13 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
     auto* const project = commandContext.project();
     if (project == nullptr || project->warpedAudio() == nullptr || !rendersProject (method))
         return false;
-    std::optional<std::vector<std::string>> trackIds;
-    if (method == schema::commands::AnalysisAnalyze::name)
+    std::optional<std::vector<std::string>> trackIds; // of analysis.analyze and export.audio
+    if (const auto ids = params.find ("trackIds"); ids != params.end() && ids->is_array())
     {
-        if (const auto ids = params.find ("trackIds"); ids != params.end() && ids->is_array())
-        {
-            trackIds.emplace();
-            for (const auto& id : *ids)
-                if (id.is_string())
-                    trackIds->push_back (id.get<std::string>());
-        }
+        trackIds.emplace();
+        for (const auto& id : *ids)
+            if (id.is_string())
+                trackIds->push_back (id.get<std::string>());
     }
     return project->warpedAudio()->shouldWaitBeforeRender (trackIds, firstCheck);
 }

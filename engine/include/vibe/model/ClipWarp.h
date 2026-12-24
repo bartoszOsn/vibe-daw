@@ -122,8 +122,8 @@ public:
     [[nodiscard]] bool lacksCopies() const noexcept;
 
     /** For a command that renders the project and could wait before it starts: true while copies are being made that
-        will be ready within the wait limit. `trackIds`: only the clips of these tracks. `retryFailed`: first tries
-        failed copies again. */
+        will be ready within the wait limit. `trackIds`: only the clips of these tracks and in these groups.
+       `retryFailed`: first tries failed copies again. */
     [[nodiscard]] bool shouldWaitBeforeRender (const std::optional<std::vector<std::string>>& trackIds,
                                                bool retryFailed);
 
