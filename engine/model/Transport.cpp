@@ -89,11 +89,29 @@ tracktion::TimePosition playheadTime (tracktion::Edit& edit)
 
 namespace
 {
-/** Does nothing: see allocatePlaybackContext(). */
-struct TrackListener final : tracktion::AudioTrack::Listener
+/** Listens to every track of `edit` while it exists, and does nothing: see allocatePlaybackContext(). */
+class ScopedTrackListener final : tracktion::AudioTrack::Listener
 {
+public:
+    explicit ScopedTrackListener (tracktion::Edit& edit)
+        : tracks (tracktion::getAudioTracks (edit))
+    {
+        for (auto* track : tracks)
+            track->addListener (this);
+    }
+    ~ScopedTrackListener() override
+    {
+        for (auto* track : tracks)
+            track->removeListener (this);
+    }
+    ScopedTrackListener (const ScopedTrackListener&) = delete;
+    ScopedTrackListener& operator= (const ScopedTrackListener&) = delete;
+
+private:
     void injectLiveMidiMessage (tracktion::AudioTrack&, const tracktion::MidiMessageWithSource&, bool&) override {}
     void recordedMidiMessageSentToPlugins (tracktion::AudioTrack&, const juce::MidiMessage&) override {}
+
+    const juce::Array<tracktion::AudioTrack*> tracks;
 };
 } // namespace
 
@@ -102,18 +120,15 @@ void allocatePlaybackContext (tracktion::Edit& edit)
     JUCE_ASSERT_MESSAGE_THREAD
     // Tracktion asks for the rebuild when a track gets its first listener. With a listener on every track, the nodes of
     // the new graph are not the first ones. The requests made so far need no rebuild while there is no context.
-    TrackListener listener;
-    juce::Array<tracktion::AudioTrack*> tracks;
-    if (edit.getTransport().getCurrentPlaybackContext() == nullptr)
     {
-        tracks = tracktion::getAudioTracks (edit);
-        for (auto* track : tracks)
-            track->addListener (&listener);
-        edit.dispatchPendingUpdatesSynchronously();
+        std::optional<ScopedTrackListener> listener;
+        if (edit.getTransport().getCurrentPlaybackContext() == nullptr)
+        {
+            listener.emplace (edit);
+            edit.dispatchPendingUpdatesSynchronously();
+        }
+        edit.getTransport().ensureContextAllocated();
     }
-    edit.getTransport().ensureContextAllocated();
-    for (auto* track : tracks)
-        track->removeListener (&listener);
     edit.dispatchPendingUpdatesSynchronously(); // a change of the project since the graph was built
 }
 
@@ -476,9 +491,14 @@ void PlaybackController::play()
         const bool atLoopStart =
             transport.looping.get() &&
             (position < loop.getStart() || position > loop.getEnd() - tracktion::TimeDuration::fromSeconds (0.1));
-        waitForCompressedAudio (edit, atLoopStart ? loop.getStart() : position);
+        waitForCompressedAudio (atLoopStart ? loop.getStart() : position);
     }
     begin (std::nullopt);
+}
+
+void PlaybackController::waitForCompressedAudio (tracktion::TimePosition position)
+{
+    compressedAudioReady = model::waitForCompressedAudio (edit, position);
 }
 
 void PlaybackController::begin (std::optional<tracktion::TimePosition> keepPosition)
@@ -525,7 +545,7 @@ void PlaybackController::record()
     if (fromStop) // T-193
     {
         allocatePlaybackContext (edit);
-        waitForCompressedAudio (edit, recordPlayHeadStart (edit, transport.getPosition()));
+        waitForCompressedAudio (recordPlayHeadStart (edit, transport.getPosition()));
     }
     const bool placed = fromStop && placePlayHeadForRecord();
     {

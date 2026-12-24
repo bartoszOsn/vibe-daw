@@ -3,7 +3,6 @@
 #include "TransportCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
-#include "vibe/model/CompressedAudio.h"
 #include "vibe/model/Metronome.h"
 #include "vibe/model/Transport.h"
 #include "vibe/versioning/ProjectVersions.h"
@@ -159,7 +158,7 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
                                   : carriedOver;
     };
     model::allocatePlaybackContext (edit);
-    model::waitForCompressedAudio (edit, positionNow());
+    project.playback().waitForCompressedAudio (positionNow());
     context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::contextAllocated);
     const auto resumeAt = positionNow();
     // playFrom: a resume point in the last 0.1 s of the loop must not jump to the loop start.

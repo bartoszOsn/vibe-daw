@@ -554,15 +554,15 @@ TEST_CASE ("T-193 a FLAC clip that starts late in its file is decompressed befor
 namespace
 {
 /** Runs `start` and returns true if FLAC data may be missing although the engine waited for it: a start waits at most
-    100 ms (ADR T-193-2), which a busy machine can need. A start that did not take that long has no such excuse. */
+    100 ms (ADR T-193-2), which a busy machine can need. A start that did not take that long has no such excuse. Asks
+   for the result of the wait itself: the data may be complete by now. */
 bool waitedInVain (Rig& rig, const std::function<void()>& start)
 {
     const auto begin = std::chrono::steady_clock::now();
     start();
     const auto took = millisecondsSince (begin);
-    auto& edit = rig.edit();
     return took >= static_cast<double> (vibe::model::maxCompressedAudioWait.count()) &&
-           !vibe::model::waitForCompressedAudio (edit, vibe::model::playheadTime (edit), std::chrono::milliseconds (0));
+           !rig.dispatcher.context().project()->playback().wasCompressedAudioReady();
 }
 } // namespace
 
@@ -888,4 +888,307 @@ TEST_CASE ("T-193 AC3 no audio block can run while Tracktion starts the play hea
         CHECK (intruder.intrusions == 0);
     }
     rig.run ("transport.stop");
+}
+
+namespace
+{
+/** Counts the notes the device plays: sound after at least 20 ms of silence. Audio thread: no allocation or locks. */
+class NoteCounter final : public vibe::audio::OutputTap
+{
+public:
+    void outputBlock (std::int64_t, const float* const* channels, int, int numSamples) noexcept override
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (std::abs (channels[0][i]) < 1.0e-4f)
+            {
+                ++silent;
+                continue;
+            }
+            if (silent >= 960)
+                notes.fetch_add (1);
+            silent = 0;
+        }
+        samples.fetch_add (numSamples);
+    }
+
+    std::atomic<int> notes{0};
+    std::atomic<std::int64_t> samples{0};
+
+private:
+    int silent = 960;
+};
+
+/** A MIDI track with a built-in instrument whose sounds are over after 50 to 150 ms. */
+std::string instrumentTrack (Rig& rig, const std::string& instrument)
+{
+    const auto track = rig.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    const auto device = rig.run ("device.addInstrument", {{"trackId", track}, {"pluginId", instrument}})
+                            .at ("device")
+                            .at ("id")
+                            .get<std::string>();
+    if (instrument == "sampler")
+    {
+        const auto file = rig.write (noise (1, 0.05, 1), "wav").getFullPathName().toStdString();
+        rig.run ("sampler.setSounds", {{"deviceId", device}, {"sounds", json::array ({{{"filePath", file}}})}});
+    }
+    const auto set = [&] (const char* parameter, double value)
+    { rig.run ("device.setParameter", {{"deviceId", device}, {"parameterId", parameter}, {"value", value}}); };
+    if (instrument == "synth")
+        set ("ampEnvRelease", 5.0);
+    if (instrument == "drumSynth")
+        set ("closedHatDecay", 20.0);
+    return track;
+}
+
+/** A clip with a short note (a closed hi-hat for the drum synth) at its start. */
+void noteAt (Rig& rig, const std::string& track, double beat)
+{
+    const auto clip =
+        rig.run ("clip.createMidi", {{"trackId", track}, {"start", beat}, {"length", 1.0}}).at ("clip").at ("id");
+    rig.run ("notes.add",
+             {{"clipId", clip},
+              {"notes", json::array ({{{"pitch", 42}, {"start", 0.0}, {"length", 0.1}, {"velocity", 127}}})}});
+}
+
+/** Whether a note is heard within 0.2 s of device time after `action`. */
+bool noteHeardAfter (NoteCounter& counter, const std::function<void()>& action)
+{
+    const auto wait = [&] (const std::function<bool()>& done)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (20);
+        while (!done() && std::chrono::steady_clock::now() < deadline)
+            pumpMessageLoop (1);
+        REQUIRE (done());
+    };
+    const auto quietFrom = counter.samples.load() + 9600; // the note before is over
+    wait ([&] { return counter.samples.load() >= quietFrom; });
+    const auto before = counter.notes.load();
+    action();
+    const auto end = counter.samples.load() + 9600;
+    wait ([&] { return counter.notes.load() > before || counter.samples.load() >= end; });
+    return counter.notes.load() > before;
+}
+} // namespace
+
+TEST_CASE ("T-193 a MIDI note at the start position is heard on every way into playback", "[playback-start][realtime]")
+{
+    const std::string instrument = GENERATE ("synth", "sampler", "drumSynth");
+    CAPTURE (instrument);
+    Rig rig;
+    NoteCounter counter;
+    rig.device().setOutputTap (&counter);
+    int first = 0, later = 0, moved = 0, afterEdit = 0;
+    constexpr int rounds = 10;
+    for (int i = 0; i < rounds; ++i)
+    {
+        rig.run ("project.new");
+        const auto track = instrumentTrack (rig, instrument);
+        noteAt (rig, track, 0.0);
+        noteAt (rig, track, 64.0);
+        const auto play = [&] { rig.run ("transport.play"); };
+        first += noteHeardAfter (counter, play);
+        moved += noteHeardAfter (counter, [&] { rig.run ("transport.setPosition", {{"position", 64.0}}); });
+        rig.run ("transport.stop");
+        rig.run ("transport.setPosition", {{"position", 0.0}});
+        later += noteHeardAfter (counter, play);
+        rig.run ("transport.stop");
+        rig.run ("transport.setPosition", {{"position", 0.0}});
+        // The graph is built again directly before the start.
+        rig.run ("track.setMute", {{"trackId", track}, {"muted", true}});
+        rig.run ("track.setMute", {{"trackId", track}, {"muted", false}});
+        noteAt (rig, track, 32.0);
+        afterEdit += noteHeardAfter (counter, play);
+        rig.run ("transport.stop");
+    }
+    rig.device().setOutputTap (nullptr);
+    CHECK (first == rounds);
+    CHECK (moved == rounds);
+    CHECK (later == rounds);
+    CHECK (afterEdit == rounds);
+}
+
+TEST_CASE ("T-193 a MIDI note at the loop start is heard in every pass while the graph is built again and again",
+           "[playback-start][realtime]")
+{
+    const std::string instrument = GENERATE ("synth", "sampler", "drumSynth");
+    CAPTURE (instrument);
+    Rig rig (32); // many blocks: without the patch of the node player, a rebuild costs one now and then
+    noteAt (rig, instrumentTrack (rig, instrument), 0.0);
+    constexpr int passes = 40;
+    constexpr int passLength = samplesPerBeat / 2;
+    rig.run ("transport.setLoop", {{"enabled", true}, {"start", 0.0}, {"length", 0.5}});
+    NoteCounter counter;
+    rig.device().setOutputTap (&counter);
+    rig.run ("transport.play");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (60);
+    while (counter.notes.load() == 0 && std::chrono::steady_clock::now() < deadline)
+        pumpMessageLoop (1);
+    REQUIRE (counter.notes.load() == 1);
+    // The first note began at most a few blocks ago. Half a pass later, count whole passes.
+    const auto begin = counter.samples.load() + passLength / 2;
+    while (counter.samples.load() < begin)
+        pumpMessageLoop (1);
+    const auto before = counter.notes.load();
+    int graphs = 0;
+    while (counter.samples.load() < begin + std::int64_t{passes} * passLength &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        rig.edit().restartPlayback();
+        rig.edit().dispatchPendingUpdatesSynchronously();
+        ++graphs;
+    }
+    const auto heard = counter.notes.load() - before;
+    rig.device().setOutputTap (nullptr);
+    rig.run ("transport.stop");
+    CAPTURE (graphs);
+    CHECK (graphs > passes);
+    CHECK (heard == passes);
+}
+
+namespace
+{
+/** Plays 1 on one channel. */
+class ConstantNode final : public tracktion::graph::Node
+{
+public:
+    tracktion::graph::NodeProperties getNodeProperties() override { return {true, false, 1, 0, 1}; }
+    bool isReadyToProcess() override { return true; }
+    void process (ProcessContext& context) override
+    {
+        context.buffers.audio.clear();
+        for (choc::buffer::FrameCount i = 0; i < context.buffers.audio.getNumFrames(); ++i)
+            context.buffers.audio.getSample (0, i) = 1.0f;
+    }
+};
+
+/** Calls `whileLocked` whenever the player has its threads created, which it does with its process lock held. */
+struct ObservedThreadPool final : tracktion::graph::LockFreeMultiThreadedNodePlayer::ThreadPool
+{
+    ObservedThreadPool (tracktion::graph::LockFreeMultiThreadedNodePlayer& p, std::function<void()>& callback)
+        : ThreadPool (p)
+        , whileLocked (callback)
+    {
+    }
+    void createThreads (size_t, juce::AudioWorkgroup) override
+    {
+        if (whileLocked)
+            whileLocked();
+    }
+    void clearThreads() override {}
+    void signalOne() override {}
+    void signal (int) override {}
+    void signalAll() override {}
+    void waitForFinalNode() override {}
+
+    std::function<void()>& whileLocked;
+};
+} // namespace
+
+TEST_CASE ("T-193 the node player loses no audio block while a new graph replaces the one that plays",
+           "[playback-start]")
+{
+    using Player = tracktion::graph::LockFreeMultiThreadedNodePlayer;
+    std::function<void()> whileLocked;
+    Player player ([&] (Player& p) { return std::make_unique<ObservedThreadPool> (p, whileLocked); });
+    player.setNumThreads (0);
+    player.setNode (std::make_unique<ConstantNode>(), sampleRate, 64);
+
+    std::int64_t position = 0;
+    int lost = 0;
+    const auto playBlock = [&]
+    {
+        juce::AudioBuffer<float> audio (1, 64);
+        audio.clear();
+        tracktion::MidiMessageArray midi;
+        player.process ({64, {position, position + 64}, {tracktion::graph::toBufferView (audio), midi}});
+        position += 64;
+        lost += audio.getSample (0, 0) < 0.5f ? 1 : 0;
+    };
+    playBlock();
+    REQUIRE (lost == 0);
+    whileLocked = playBlock; // an audio block that comes while the lock is held, if it is
+    player.setNode (std::make_unique<ConstantNode>(), sampleRate, 64);
+    whileLocked = {};
+    playBlock();
+    CHECK (lost == 0);
+}
+
+namespace
+{
+/** Holds the audio thread inside a block, before the plugins behind it on its track, once when told to. */
+class HoldingPlugin final : public tracktion::Plugin
+{
+public:
+    explicit HoldingPlugin (tracktion::PluginCreationInfo info)
+        : Plugin (info)
+    {
+    }
+    ~HoldingPlugin() override { notifyListenersOfDeletion(); }
+
+    static const char* getPluginName() { return "Holding"; }
+    static inline const char* xmlTypeName = "holding";
+
+    juce::String getName() const override { return getPluginName(); }
+    juce::String getPluginType() override { return xmlTypeName; }
+    juce::String getSelectableDescription() override { return getPluginName(); }
+    void initialise (const tracktion::PluginInitialisationInfo&) override {}
+    void deinitialise() override {}
+    bool takesMidiInput() override { return true; }
+    void applyToBuffer (const tracktion::PluginRenderContext&) override
+    {
+        if (!hold.exchange (false))
+            return;
+        holding = true;
+        std::this_thread::sleep_for (std::chrono::milliseconds (100));
+    }
+
+    std::atomic<bool> hold{false};
+    std::atomic<bool> holding{false};
+};
+} // namespace
+
+TEST_CASE ("T-193 a drum rings on when playback starts in the middle of an audio block", "[playback-start][realtime]")
+{
+    // The drum synth fades its drums at an all-notes-off, but not at the one that comes with a start. If the play head
+    // starts while a block is played, the synth sees the start in that block and the all-notes-off in the next one.
+    Rig rig;
+    rig.host.engine().getPluginManager().createBuiltInType<HoldingPlugin>();
+    const auto track = rig.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+    const auto drums =
+        rig.run ("device.addInstrument", {{"trackId", track}, {"pluginId", "drumSynth"}}).at ("device").at ("id");
+    rig.run ("device.setParameter", {{"deviceId", drums}, {"parameterId", "cymbalDecay"}, {"value", 6000}});
+    const auto clip =
+        rig.run ("clip.createMidi", {{"trackId", track}, {"start", 0.0}, {"length", 1.0}}).at ("clip").at ("id");
+    rig.run ("notes.add",
+             {{"clipId", clip},
+              {"notes", json::array ({{{"pitch", 49}, {"start", 0.0}, {"length", 0.1}, {"velocity", 127}}})}});
+    const auto plugin = rig.edit().getPluginCache().createNewPlugin (HoldingPlugin::xmlTypeName, {});
+    auto* holder = dynamic_cast<HoldingPlugin*> (plugin.get());
+    REQUIRE (holder != nullptr);
+    tracktion::getAudioTracks (rig.edit()).getFirst()->pluginList.insertPlugin (plugin, 0, nullptr);
+
+    // Not by command: the plugin was not added by one, which the next command would refuse.
+    auto& playback = rig.dispatcher.context().project()->playback();
+    playback.play();
+    pumpMessageLoop (400);
+    playback.stop();
+    // The start is then exactly where the play head stands: only the play state tells the synth that it is a start.
+    rig.edit().getTransport().setPosition (tracktion::TimePosition::fromSeconds (1.0));
+    pumpMessageLoop (50);
+
+    holder->hold = true;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (20);
+    while (!holder->holding && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    REQUIRE (holder->holding);
+    playback.play();
+    pumpMessageLoop (300); // the rest of the held block, and a fade
+
+    NoteCounter counter;
+    rig.device().setOutputTap (&counter);
+    pumpMessageLoop (50);
+    rig.device().setOutputTap (nullptr);
+    playback.stop();
+    CHECK (counter.notes.load() > 0);
 }

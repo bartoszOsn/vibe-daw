@@ -238,6 +238,12 @@ public:
         then between blocks. The playback graph is built before that, without the lock. */
     void play();
 
+    /** T-193: waits a moment for compressed audio at `position` (CompressedAudio.h). play() and record() do it; before
+        playFrom() it is for the caller. */
+    void waitForCompressedAudio (tracktion::TimePosition position);
+    /** The result of the latest of these waits: false if it ended before the audio was ready. */
+    [[nodiscard]] bool wasCompressedAudioReady() const noexcept { return compressedAudioReady; }
+
     /** T-104: starts playback at `position` (if already playing, moves the play head there). With the loop on, a
         position inside the loop [start, end) is kept, also within the last 0.1 s before the loop end, where
         Tracktion's performPlay() would move it to the loop start; a position outside the loop starts at the loop
@@ -327,6 +333,7 @@ private:
     /** Playback is requested or the transport runs. */
     [[nodiscard]] bool isRunning() const;
     void endPlayRequest();
+    bool compressedAudioReady = true;
     /** play() and playFrom(). `keepPosition`: see keepLoopPosition(). */
     void begin (std::optional<tracktion::TimePosition> keepPosition);
     /** Starts the stopped transport under the audio callback lock (T-193, see play()). Its context is allocated. */
