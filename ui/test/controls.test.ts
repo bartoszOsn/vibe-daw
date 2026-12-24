@@ -89,6 +89,29 @@ describe("T-161 AC2 Shift-drag", () => {
   });
 });
 
+describe("T-163 the start position of a drag", () => {
+  it("is recognized when the pointer comes back, also after Shift was pressed and released on the way", () => {
+    const start = Math.log(1234.56 / 20) / Math.log(1000);
+    const drag = new DragPosition(start, false);
+    expect(drag.isStart(drag.move(0, false))).toBe(true);
+    expect(drag.isStart(drag.move(0.001, false))).toBe(false);
+    for (const [travel, fine] of [
+      [0.1, false],
+      [0.1, true],
+      [0.1, false],
+    ] as const) {
+      expect(drag.isStart(drag.move(travel, fine))).toBe(false);
+    }
+    expect(drag.isStart(drag.move(0, false))).toBe(true);
+  });
+
+  it("also counts for a value outside the control's range", () => {
+    const drag = new DragPosition(1.2, false);
+    expect(drag.isStart(drag.move(0, false))).toBe(true);
+    expect(drag.isStart(drag.move(-0.4, false))).toBe(false);
+  });
+});
+
 describe("T-161 AC2 refused text", () => {
   const cutoff = { name: "Cutoff", text: "1.00 kHz", unit: "Hz" };
   const invalid = new RpcError(-32602, "params.text: technical", { code: "invalid_params" });
