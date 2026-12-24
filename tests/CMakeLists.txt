@@ -79,7 +79,10 @@ set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_
 
 # PRE_TEST discovery: test cases are listed when ctest runs, not at build time, so a build never
 # fails because the test binary cannot start.
-catch_discover_tests(vibe-tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
+# Catch2 lists tests in a random order by default. CI gives each test job every second test of the list, so the order
+# must be the same in every job: otherwise the parts overlap and some tests run in none of them.
+set(VIBE_TEST_LIST_ORDER "--order=decl")
+catch_discover_tests(vibe-tests TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
 
 # Command schema tests (T-004): generated types and (de)serializers. Links only vibe_schema (no JUCE),
 # so it builds in seconds.
@@ -91,7 +94,7 @@ if(MSVC)
   # The round-trip test instantiates every generated schema type (C1128 without /bigobj).
   target_compile_options(vibe-schema-tests PRIVATE /bigobj)
 endif()
-catch_discover_tests(vibe-schema-tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
+catch_discover_tests(vibe-schema-tests TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
 
 # Process-level tests of the vibe-engine executable.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -373,5 +376,5 @@ if(VIBE_BUILD_BENCHMARKS)
   target_link_libraries(vibe-benchmarks PRIVATE vibe::engine Catch2::Catch2WithMain juce::juce_recommended_warning_flags)
   set_target_properties(vibe-benchmarks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
   # The tests run one at a time (RUN_SERIAL): another test running at the same time would distort the timings.
-  catch_discover_tests(vibe-benchmarks DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 600 LABELS benchmark RUN_SERIAL TRUE)
+  catch_discover_tests(vibe-benchmarks TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 600 LABELS benchmark RUN_SERIAL TRUE)
 endif()
