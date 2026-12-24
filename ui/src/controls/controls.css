@@ -1,0 +1,238 @@
+/* Shared parameter controls (T-161): slider, knob, number field, dropdown and switch. */
+.value-slider-frame,
+.value-knob-frame {
+  position: relative;
+  min-width: 0;
+}
+
+.track-mixer .value-slider-frame {
+  flex: 1;
+}
+
+.value-slider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--size-mixer-control);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    to right,
+    var(--color-mixer-volume-fill) var(--value-fill, 0%),
+    var(--color-lcd) var(--value-fill, 0%)
+  );
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.value-number {
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  user-select: none;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.value-slider .value-number {
+  color: var(--color-text-strong);
+}
+
+.value-knob-frame {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Pan in a mixer strip: the number is never cut, the strip is wide enough for it. */
+.mixer-strip-row .value-knob-frame {
+  flex: none;
+  gap: var(--space-1);
+}
+
+/* The number of a send stands at the right edge of its strip. */
+.mixer-send .value-knob-frame {
+  flex: 1;
+  justify-content: space-between;
+}
+
+.value-knob-frame .value-number {
+  color: var(--color-text-dim);
+  touch-action: none;
+}
+
+.value-knob {
+  flex: none;
+  display: inline-flex;
+  width: var(--size-mixer-control);
+  height: var(--size-mixer-control);
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.value-knob svg {
+  width: 100%;
+  height: 100%;
+}
+
+.value-knob-track,
+.value-knob-arc {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.value-knob-track {
+  stroke: var(--color-border-control);
+}
+
+.value-knob-arc {
+  stroke: var(--color-mixer-pan);
+}
+
+.value-knob-pointer {
+  stroke: var(--color-text-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.value-slider:focus-visible,
+.value-knob:focus-visible,
+.choice-control:focus-visible,
+.toggle-control:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* Inside a device the focused slider also shows after a click: the wheel then changes it. */
+.device-parameter .value-slider:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.value-slider[aria-disabled="true"],
+.value-knob[aria-disabled="true"],
+.value-number[data-disabled="true"],
+.choice-control:disabled,
+.toggle-control:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.value-slider[aria-disabled="true"] .value-number {
+  cursor: default;
+}
+
+/* Covers the control's number; next to a knob it needs more room than the number. */
+.number-field {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 52px;
+  height: var(--size-mixer-control);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--color-lcd);
+  color: var(--color-text-strong);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.number-field[aria-invalid="true"] {
+  border-color: var(--color-bad);
+}
+
+.number-field-refusal {
+  position: fixed;
+  z-index: 100;
+  max-width: 240px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-bad);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-menu);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
+
+.choice-control {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--size-mixer-control);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-strong);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+}
+
+.toggle-control {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  height: var(--size-mixer-control);
+  padding: 0 var(--space-1) 0 0;
+  border: none;
+  background: none;
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+}
+
+.toggle-control-track {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 26px;
+  height: 14px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-pill);
+  background: var(--color-lcd);
+}
+
+.toggle-control-track::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-text-dim);
+  content: "";
+}
+
+.toggle-control[aria-checked="true"] {
+  color: var(--color-text-strong);
+}
+
+.toggle-control[aria-checked="true"] .toggle-control-track {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.toggle-control[aria-checked="true"] .toggle-control-track::after {
+  left: 14px;
+  background: var(--color-text-on-accent);
+}
+
+.toggle-control-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -162,7 +162,7 @@
   --size-mixer-meter-bar: 3px;
   /* Track height minus its bottom border, the header padding and the meter padding (2 x space-1 each). */
   --size-mixer-meter-height: calc(var(--size-track-height) - var(--size-track-border) - 4 * var(--space-1));
-  --size-mixer-strip: 88px;
+  --size-mixer-strip: 96px;
   --size-mixer-send-row: 22px;
   --size-mixer-strip-meter-bar: 5px;
   --size-ruler-tick: 6px;

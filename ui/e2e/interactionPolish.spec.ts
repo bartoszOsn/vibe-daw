@@ -3,9 +3,9 @@
 // button toggles from the newest engine state, and the T-029 minors (stale focus request, drop index
 // after the list changed, menu focus with every item disabled, rename state after a disconnect). Every
 // result is read from the engine through a separate RPC client (the "agent").
-import type { Locator, Page, WebSocketRoute } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
-import { engineUrl, expect, openUi, test } from "./fixtures";
+import { controllableConnection, engineUrl, expect, openUi, test } from "./fixtures";
 
 interface Box {
   x: number;
@@ -39,38 +39,6 @@ async function createTracks(agent: EngineClient, names: readonly string[]): Prom
 function parse(message: string | Buffer): Record<string, unknown> | null {
   if (typeof message !== "string") return null;
   return JSON.parse(message) as Record<string, unknown>;
-}
-
-/**
- * Routes the UI's engine connection through Playwright so a test can cut it: while offline every socket
- * (and every reconnect attempt) is closed at once. Must be called before openUi.
- */
-async function controllableConnection(page: Page): Promise<{ setOffline(offline: boolean): void }> {
-  let offline = false;
-  const open = new Map<WebSocketRoute, WebSocketRoute>();
-  await page.routeWebSocket(engineUrl(), (ws) => {
-    if (offline) {
-      void ws.close();
-      return;
-    }
-    const server = ws.connectToServer();
-    open.set(ws, server);
-    ws.onClose(() => {
-      open.delete(ws);
-      void server.close();
-    });
-  });
-  return {
-    setOffline: (next) => {
-      offline = next;
-      if (!next) return;
-      for (const [ws, server] of open) {
-        void ws.close();
-        void server.close();
-      }
-      open.clear();
-    },
-  };
 }
 
 test.afterEach(async ({ agent }) => {
