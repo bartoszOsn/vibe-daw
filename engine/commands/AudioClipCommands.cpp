@@ -158,6 +158,7 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipSetOffsetParams& params)
         {
             auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            requireNotLooped (clip, "clip.setOffset"); // T-120
             const auto reported = model::toSchemaClip (clip);
             if (!(params.offset >= 0.0))
                 throw invalidParam ("params.offset", "must be >= 0");
@@ -193,6 +194,7 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipGetPeaksParams& params)
         {
             auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            requireNotLooped (clip, "clip.getPeaks"); // T-120
             if (!(params.pointsPerBeat > 0.0 && params.pointsPerBeat <= maxPointsPerBeat))
                 throw invalidParam ("params.pointsPerBeat", "must be greater than 0 and at most 1024");
 

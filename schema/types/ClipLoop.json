@@ -1,0 +1,24 @@
+{
+  "title": "ClipLoop",
+  "description": "The loop of a clip: the content from start to start + length plays again and again until the clip ends (the last repeat is cut at the clip end). Repeats begin at the song positions clip.start - offset + k * length. All values are in beats.",
+  "type": "object",
+  "properties": {
+    "start": {
+      "description": "Where the loop begins in the clip's content. MIDI clips: in the same beats as the note starts of notes.list. Audio clips: a position in the audio file. After a tempo change an audio clip still loops from the same place in its file, so this value in beats changes.",
+      "type": "number",
+      "minimum": 0
+    },
+    "length": {
+      "description": "Length of one repeat. It stays the same in beats when the tempo changes, so repeats stay on the grid; audio keeps its natural speed, so after a tempo change each repeat plays less or more of the file (silence after the end of the file).",
+      "type": "number",
+      "minimum": 0
+    },
+    "offset": {
+      "description": "How far into the loop the clip starts: 0 = at the loop start, always less than length. It changes when the left edge of the clip is moved (clip.setStart).",
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": ["start", "length", "offset"],
+  "additionalProperties": false
+}

@@ -244,25 +244,80 @@ string(REPLACE "#include \"@VIBE_TE_DIR@/vibe_patched/tracktion_CrashTracer.cpp\
 string(REPLACE "@VIBE_TE_DIR@" "${_vibe_te_module_dir}" _vibe_te_utils "${_vibe_te_utils}")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${_vibe_te_utils}")
 
-# Look the unity file up by its normalised path, whatever slash form JUCE stored it with.
-get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
-set(_vibe_te_index -1)
-set(_vibe_te_i 0)
-foreach(_vibe_te_source IN LISTS _vibe_te_sources)
-  file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
-  if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/tracktion_engine_utils.cpp")
-    set(_vibe_te_index ${_vibe_te_i})
-    break()
+# Local patch (T-119), same technique: an audio clip's loop repeats at its exact length. Unpatched, WaveNodeRealTime
+# rounds the loop to whole samples and repeats that, so a loop whose length is not a whole number of samples (one bar
+# at 128 BPM and 44.1 kHz is 82687.5) drifts away from the beat by up to half a sample per repeat: milliseconds in a
+# long clip. Patched, repeat n starts at the file sample nearest to n * length: exactly where a separate copy of the
+# clip would if the file rate equals the render rate, otherwise at most about one sample from it, without drift.
+# The patch also fixes a FLAC loop that reaches past the file end (ADR T-119-3). Clips without a loop take the
+# unpatched path. The code is in cmake/patches/tracktion_ExactLoopReading.h,
+# pasted into the class AudioFileCacheReader of playback/graph/tracktion_WaveNode.cpp.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_ExactLoopReading.h" _vibe_te_loop_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_ExactLoopReading.h")
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_WaveNode.cpp" _vibe_te_wave)
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "return reader->getReadPosition();"
+                          "return exactLoop.isActive() ? exactLoop.position : reader->getReadPosition(); // Vibe DAW patch (T-119)")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "reader->setReadPosition (t);"
+                          "if (exactLoop.isActive()) exactLoop.position = t; else reader->setReadPosition (t); // Vibe DAW patch (T-119)")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "reader->setLoopRange (toSamples (loopRange, getSampleRate()));"
+                          "exactLoop.set (loopRange, getSampleRate(), *reader); // Vibe DAW patch (T-119)")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "auto buffer = toAudioBuffer (destBuffer);"
+                          "if (exactLoop.isActive()) return readExactLoop (destBuffer); auto buffer = toAudioBuffer (destBuffer); // Vibe DAW patch (T-119)")
+# Pasted in rather than #included: an #include would carry this worktree's path and defeat ccache between worktrees.
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const juce::AudioChannelSet sourceChannelSet;"
+                          "const juce::AudioChannelSet sourceChannelSet;\n${_vibe_te_loop_code}")
+# Marker for tests (tests/unit/ClipLoopTests.cpp): the patched reader is the one compiled in.
+string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
+
+file(READ "${_vibe_te_module_dir}/tracktion_engine_playback.cpp" _vibe_te_playback)
+vibe_replace_exactly_once(tracktion_engine_playback.cpp _vibe_te_playback
+                          "#include \"playback/graph/tracktion_WaveNode.cpp\""
+                          "#include \"vibe_patched/tracktion_WaveNode.cpp\"")
+# Only includes relative to the module folder get its path; the others are found on the include path as before.
+string(REGEX MATCHALL "#include \"[^\"]+\"" _vibe_te_includes "${_vibe_te_playback}")
+list(REMOVE_DUPLICATES _vibe_te_includes)
+foreach(_vibe_te_include IN LISTS _vibe_te_includes)
+  string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _vibe_te_path "${_vibe_te_include}")
+  if(_vibe_te_path STREQUAL "vibe_patched/tracktion_WaveNode.cpp")
+    string(REPLACE "${_vibe_te_include}" "#include \"tracktion_WaveNode.cpp\"" _vibe_te_playback "${_vibe_te_playback}")
+  elseif(EXISTS "${_vibe_te_module_dir}/${_vibe_te_path}")
+    string(REPLACE "${_vibe_te_include}" "#include \"${_vibe_te_module_dir}/${_vibe_te_path}\"" _vibe_te_playback
+                   "${_vibe_te_playback}")
   endif()
-  math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
 endforeach()
-if(_vibe_te_index EQUAL -1)
-  message(FATAL_ERROR "tracktion_engine: tracktion_engine_utils.cpp not found in the module's sources; "
-                      "update the local patch in cmake/Dependencies.cmake")
-endif()
-list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
-list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/tracktion_engine_utils.cpp")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_playback.cpp" "${_vibe_te_playback}")
+
+# Replace the unity files. They are looked up by their normalised path, whatever slash form JUCE stored them with.
+get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
+foreach(_vibe_te_unity IN ITEMS tracktion_engine_utils.cpp tracktion_engine_playback.cpp)
+  set(_vibe_te_index -1)
+  set(_vibe_te_i 0)
+  foreach(_vibe_te_source IN LISTS _vibe_te_sources)
+    file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
+    if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/${_vibe_te_unity}")
+      set(_vibe_te_index ${_vibe_te_i})
+      break()
+    endif()
+    math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+  endforeach()
+  if(_vibe_te_index EQUAL -1)
+    message(FATAL_ERROR "tracktion_engine: ${_vibe_te_unity} not found in the module's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
+  list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/${_vibe_te_unity}")
+endforeach()
 set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sources})
+unset(_vibe_te_unity)
+unset(_vibe_te_loop_code)
+unset(_vibe_te_wave)
+unset(_vibe_te_playback)
+unset(_vibe_te_includes)
+unset(_vibe_te_include)
+unset(_vibe_te_path)
 unset(_vibe_te_module_dir)
 unset(_vibe_te_patched_dir)
 unset(_vibe_te_tracer)

@@ -40,6 +40,10 @@ tracktion::AudioTrack& requireTrackFor (tracktion::Clip& clip, const std::string
     the source (1e-6 beats tolerance). MIDI clips and unreadable sources are not checked. */
 void requireWithinSource (tracktion::Clip& clip, double offsetBeats, double lengthBeats, const std::string& path);
 
+/** invalid_params (data.path = "params.clipId") if `clip` is looped: for commands without support for looped clips
+    (`command` is named in the message). */
+void requireNotLooped (tracktion::Clip& clip, const std::string& command);
+
 /** The arrangement track holding `clip` (internal_error if it has none). */
 tracktion::AudioTrack& requireTrackOf (tracktion::Clip& clip);
 

@@ -14,7 +14,7 @@
       "maximum": 127
     },
     "start": {
-      "description": "Start in beats (quarter notes) relative to the clip start (0 = first beat of the clip).",
+      "description": "Start in beats (quarter notes) relative to the clip start (0 = first beat of the clip; in a looped clip relative to its content, see Clip.loop).",
       "type": "number",
       "minimum": 0
     },

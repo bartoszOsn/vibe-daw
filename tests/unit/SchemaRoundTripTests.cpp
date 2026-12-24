@@ -79,10 +79,23 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     project.timeSignature = {4, 4};
     project.loop = {true, 8.0, 4.0};
     const schema::Clip clip{
-        "c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}, {}, {}, {}, {}};
-    const schema::Clip take{
-        "c2",      "t2",  schema::ClipKind::audio, "Take", 0.0, 2.0, {},  {},
-        "#FF0000", false, "audio/ab.wav",          -6.0,   1.0, 0.5, 0.25};                // T-022: gain, fades, offset
+        "c1", "t1", schema::ClipKind::midi, "Beat", 4.0, 2.5, 3, "00ff", "#3FA9F5", true, {}, {}, {}, {}, {}, {}};
+    const schema::Clip take{"c2",
+                            "t2",
+                            schema::ClipKind::audio,
+                            "Take",
+                            0.0,
+                            2.0,
+                            {},
+                            {},
+                            "#FF0000",
+                            false,
+                            "audio/ab.wav",
+                            -6.0,
+                            1.0,
+                            0.5,
+                            0.25,
+                            schema::ClipLoop{0.0, 1.5, 0.25}}; // T-022: gain, fades, offset; T-119: loop
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true}; // T-040: bypassed
     const schema::Send send{"t3", -6.5, true};                                             // T-048
     const schema::AutomationSummary automation{"volume", false, 2, "0123456789abcdef"};    // T-077
@@ -144,7 +157,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "automation":[{"target":"volume","enabled":false,"pointCount":2,"pointsHash":"0123456789abcdef"}]},
         {"id":"t2","name":"Vocals","kind":"audio","parentId":"g1","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
-        "fadeOut":0.5,"offset":0.25}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,
+        "fadeOut":0.5,"offset":0.25,"loop":{"start":0.0,"length":1.5,"offset":0.25}}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,
         "input":{"audioChannels":["In 1","In 2"],"available":true},"monitor":"in","armed":true,"sends":[],"automation":[]},
         {"id":"t3","name":"Reverb","kind":"return","clips":[],"devices":[],"volumeDb":0.0,"pan":0.0,"muted":false,
         "soloed":false,"monitor":"auto","armed":false,"sends":[],"automation":[]}],
