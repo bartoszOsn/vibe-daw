@@ -4,6 +4,7 @@
 // double-click, the second half lands in the field and restores the default instead.
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { placeNextTo } from "./placeNextTo";
 
 /** Applies a typed text; resolves to null when it was accepted, else to the reason to show. */
 export type TextHandler = (text: string) => Promise<string | null>;
@@ -13,14 +14,7 @@ function Refusal({ id, message, field }: { id: string; message: string; field: H
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const place = (): void => {
-      const box = ref.current;
-      if (box === null) return;
-      const at = field.getBoundingClientRect();
-      const { width, height } = box.getBoundingClientRect();
-      const below = at.bottom + 4;
-      const top = below + height <= window.innerHeight ? below : at.top - height - 4;
-      box.style.left = `${String(Math.max(0, Math.min(at.left, window.innerWidth - width - 4)))}px`;
-      box.style.top = `${String(Math.max(0, top))}px`;
+      if (ref.current !== null) placeNextTo(ref.current, field);
     };
     place();
     window.addEventListener("scroll", place, true);

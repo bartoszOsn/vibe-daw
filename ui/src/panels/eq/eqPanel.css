@@ -15,7 +15,7 @@
 
 .eq-numbers {
   display: grid;
-  grid-template-columns: auto minmax(0, 12fr) minmax(0, 11fr) minmax(0, 9fr);
+  grid-template-columns: auto minmax(0, 15fr) minmax(0, 11fr) minmax(0, 9fr);
   align-content: center;
   align-items: center;
   gap: var(--space-3) var(--space-2);
