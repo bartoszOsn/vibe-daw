@@ -1,0 +1,14 @@
+/* MIDI inputs in the Preferences dialog (T-190): the name with its enable toggle, the controller switch at the right
+   edge, and an error of the port below. */
+.prefs-midi-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
+}
+
+.prefs-midi-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-bad);
+  font-size: var(--font-size-sm);
+}

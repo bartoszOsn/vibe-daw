@@ -37,7 +37,8 @@ too. Queries (`project.get`) set `mutates: false`.
 (`ws://127.0.0.1:7653/?access=read`) can run only `mutates: false` commands; every other command fails with
 `permission_denied` (-32012, `data.method`). Rule (ADR-021): `mutates: true` if the command changes the
 project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
-transport or recording. Writing engine-owned temp/cache files does not count.
+transport or recording. Writing engine-owned temp/cache files does not count. Neither do live notes (`track.noteOn`,
+`track.noteOff`, `track.playNote`, T-125): they only make sound.
 
 ## Notification file
 
@@ -63,6 +64,9 @@ the count-in) and `takes` (per recorded track `{trackId, start, end}`: the range
 notes recorded so far, T-074), so a client can draw the clips growing. The finished clips arrive with the project.changed of the command that finished the take; a
 take the engine ended by itself (or a recording that could not start) is announced by a project.changed with cause
 `transport.record`.
+
+`transport.buttonRefused` (T-190) is sent when a transport button of a MIDI keyboard could not do its command (`command`,
+`code`, `reason`, `message`, as in the error of a call), because no client called the command and would get the error.
 
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array), `properties`, `required`,

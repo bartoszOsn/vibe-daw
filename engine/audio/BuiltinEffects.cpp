@@ -12,75 +12,6 @@ namespace
 constexpr double pi = 3.1415926535897932384626433832795;
 constexpr double twoPi = 2.0 * pi;
 
-/** The plain value range of a spec: linear, skewed so that centreValue is at 0.5, or whole steps for choices. */
-juce::NormalisableRange<float> rangeOf (const EffectParameterSpec& spec)
-{
-    if (!spec.choices.empty())
-        return {spec.minValue, spec.maxValue, 1.0f};
-    juce::NormalisableRange<float> range (spec.minValue, spec.maxValue);
-    if (spec.centreValue > spec.minValue && spec.centreValue < spec.maxValue)
-        range.setSkewForCentre (spec.centreValue);
-    return range;
-}
-
-juce::String textOf (const EffectParameterSpec& spec, float value)
-{
-    if (!spec.choices.empty())
-    {
-        const auto index = static_cast<std::size_t> (std::clamp (static_cast<int> (std::lround (value - spec.minValue)),
-                                                                 0, static_cast<int> (spec.choices.size()) - 1));
-        return spec.choices[index];
-    }
-    const juce::String unit (spec.unit);
-    return juce::String (value, spec.decimals) + (unit.isEmpty() ? juce::String() : " " + unit);
-}
-
-/** An effect parameter: unit label, display text from the spec, whole steps for a choice parameter. */
-class EffectParameter final : public tracktion::AutomatableParameter
-{
-public:
-    EffectParameter (const EffectParameterSpec& specToUse, tracktion::AutomatableEditItem& owner)
-        : AutomatableParameter (specToUse.id, specToUse.name, owner, rangeOf (specToUse))
-        , spec (specToUse)
-    {
-        valueToStringFunction = [s = spec] (float value) { return textOf (s, value); };
-        stringToValueFunction = [s = spec] (const juce::String& text)
-        {
-            for (std::size_t i = 0; i < s.choices.size(); ++i)
-                if (text.trim().equalsIgnoreCase (s.choices[i]))
-                    return s.minValue + static_cast<float> (i);
-            return text.retainCharacters ("0123456789.-+eE").getFloatValue();
-        };
-    }
-
-    ~EffectParameter() override { notifyListenersOfDeletion(); }
-
-    juce::String getLabel() override { return spec.unit; }
-
-    bool isDiscrete() const override { return !spec.choices.empty(); }
-    int getNumberOfStates() const override { return static_cast<int> (spec.choices.size()); }
-    float getValueForState (int state) const override { return spec.minValue + static_cast<float> (state); }
-    int getStateForValue (float value) const override
-    {
-        return std::clamp (static_cast<int> (std::lround (value - spec.minValue)), 0,
-                           std::max (0, getNumberOfStates() - 1));
-    }
-    float snapToState (float value) const override
-    {
-        return isDiscrete() ? getValueForState (getStateForValue (value)) : value;
-    }
-    juce::StringArray getAllLabels() const override
-    {
-        juce::StringArray labels;
-        for (const auto* choice : spec.choices)
-            labels.add (choice);
-        return labels;
-    }
-
-private:
-    const EffectParameterSpec spec;
-};
-
 /** Smoothing coefficient of a one-pole stage with this time constant. */
 double coefficient (double milliseconds, double sampleRate) noexcept
 {
@@ -97,7 +28,7 @@ int channelsToProcess (const tracktion::PluginRenderContext& context) noexcept
 }
 
 // Spec tables (ids, units and ranges are documented in BuiltinEffects.h and the device.addEffect schema).
-const std::array<EffectParameterSpec, 5> compressorSpecs{{
+const std::array<ParameterSpec, 5> compressorSpecs{{
     {"threshold", "Threshold", "dB", -60.0f, 0.0f, -20.0f, 0.0f, 1},
     {"ratio", "Ratio", "", 1.0f, 20.0f, 4.0f, 4.0f, 2},
     {"attack", "Attack", "ms", 0.1f, 100.0f, 10.0f, 10.0f, 2},
@@ -105,20 +36,20 @@ const std::array<EffectParameterSpec, 5> compressorSpecs{{
     {"makeup", "Makeup", "dB", 0.0f, 24.0f, 0.0f, 0.0f, 1},
 }};
 
-const std::array<EffectParameterSpec, 4> reverbSpecs{{
+const std::array<ParameterSpec, 4> reverbSpecs{{
     {"size", "Size", "%", 0.0f, 100.0f, 50.0f, 0.0f, 0},
     {"damping", "Damping", "%", 0.0f, 100.0f, 50.0f, 0.0f, 0},
     {"width", "Width", "%", 0.0f, 100.0f, 100.0f, 0.0f, 0},
     {"mix", "Mix", "%", 0.0f, 100.0f, 25.0f, 0.0f, 0},
 }};
 
-const std::array<EffectParameterSpec, 3> delaySpecs{{
+const std::array<ParameterSpec, 3> delaySpecs{{
     {"time", "Time", "ms", 1.0f, BuiltinDelayPlugin::maxTimeMs, 250.0f, 250.0f, 1},
     {"feedback", "Feedback", "%", 0.0f, 95.0f, 35.0f, 0.0f, 0},
     {"mix", "Mix", "%", 0.0f, 100.0f, 30.0f, 0.0f, 0},
 }};
 
-const std::array<EffectParameterSpec, 3> chorusSpecs{{
+const std::array<ParameterSpec, 3> chorusSpecs{{
     {"rate", "Rate", "Hz", 0.05f, 5.0f, 0.8f, 1.0f, 2},
     {"depth", "Depth", "ms", 0.0f, static_cast<float> (BuiltinChorusPlugin::maxDepthMs), 3.0f, 0.0f, 2},
     {"mix", "Mix", "%", 0.0f, 100.0f, 50.0f, 0.0f, 0},
@@ -126,90 +57,12 @@ const std::array<EffectParameterSpec, 3> chorusSpecs{{
 
 constexpr std::array<const char*, 2> filterModes{"Low-pass", "High-pass"};
 
-const std::array<EffectParameterSpec, 3> filterSpecs{{
+const std::array<ParameterSpec, 3> filterSpecs{{
     {"mode", "Mode", "", 0.0f, 1.0f, 0.0f, 0.0f, 0, filterModes, schema::ParameterType::choice},
     {"cutoff", "Cutoff", "Hz", 20.0f, 20000.0f, 1000.0f, 1000.0f, 1, {}, schema::ParameterType::frequency},
     {"resonance", "Resonance", "", 0.5f, 10.0f, 0.707f, 2.0f, 3},
 }};
 } // namespace
-
-//==============================================================================
-BuiltinEffectPlugin::BuiltinEffectPlugin (tracktion::PluginCreationInfo info,
-                                          std::span<const EffectParameterSpec> specTable)
-    : tracktion::Plugin (info)
-    , specs (specTable.begin(), specTable.end())
-{
-    for (const auto& spec : specs)
-    {
-        // State property "vibe" + id with the first letter capitalised, e.g. "vibeThreshold".
-        const juce::String id (spec.id);
-        const juce::Identifier property ("vibe" + id.substring (0, 1).toUpperCase() + id.substring (1));
-        properties.push_back (property);
-
-        // The property always exists (written without undo here): undoing the first change then restores the
-        // old value instead of removing the property (see BuiltinSynthPlugin).
-        if (!state.hasProperty (property))
-            state.setProperty (property, spec.defaultValue, nullptr);
-        auto cached = std::make_unique<juce::CachedValue<float>> (state, property, getUndoManager(), spec.defaultValue);
-
-        // Reference counted: the Ptr owns the parameter (as in Tracktion's Plugin::addParam).
-        tracktion::AutomatableParameter::Ptr parameter = std::make_unique<EffectParameter> (spec, *this).release();
-        addAutomatableParameter (parameter);
-        parameter->attachToCurrentValue (*cached);
-        values.push_back (std::move (cached));
-        parameters.push_back (parameter);
-    }
-}
-
-BuiltinEffectPlugin::~BuiltinEffectPlugin()
-{
-    for (auto& parameter : parameters)
-        parameter->detachFromCurrentValue();
-}
-
-void BuiltinEffectPlugin::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property)
-{
-    // Undo/redo and loading change the property, not the parameter: bring the parameter (read by the audio thread)
-    // up to date. Setting the parameter writes the same value back, which records nothing.
-    if (tree == state)
-    {
-        // (Only parameters already created: the constructor writes missing properties before creating each.)
-        for (std::size_t i = 0; i < parameters.size(); ++i)
-        {
-            if (properties[i] == property)
-            {
-                storedValueChanged (*parameters[i], *values[i]); // T-077
-            }
-        }
-    }
-    tracktion::Plugin::valueTreePropertyChanged (tree, property);
-}
-
-void BuiltinEffectPlugin::restorePluginStateFromValueTree (const juce::ValueTree& source)
-{
-    // Explicit defaults: copyPropertiesToCachedValues would reset a missing property, removing it from the state.
-    for (std::size_t i = 0; i < specs.size(); ++i)
-    {
-        *values[i] = static_cast<float> (source.getProperty (properties[i], specs[i].defaultValue));
-        applyStoredValue (*parameters[i], values[i]->get());
-    }
-}
-
-juce::CachedValue<float>* BuiltinEffectPlugin::storedValueOf (const tracktion::AutomatableParameter& parameter)
-{
-    for (std::size_t i = 0; i < parameters.size(); ++i)
-        if (parameters[i].get() == &parameter)
-            return values[i].get();
-    return nullptr;
-}
-
-const EffectParameterSpec* BuiltinEffectPlugin::specOf (const tracktion::AutomatableParameter& parameter) const noexcept
-{
-    for (std::size_t i = 0; i < parameters.size(); ++i)
-        if (parameters[i].get() == &parameter)
-            return &specs[i];
-    return nullptr;
-}
 
 //==============================================================================
 const char* BuiltinEqPlugin::xmlTypeName = "vibeEq";

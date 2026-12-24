@@ -315,12 +315,12 @@ TEST_CASE ("T-045 the sampler is a built-in instrument next to the synth", "[com
     // The sampler has no automatable parameters; its samples are set with sampler.setSounds.
     CHECK (call (f.dispatcher, "device.listParameters", {{"deviceId", f.sampler}}).at ("parameters") == json::array());
 
-    // The built-in synth is unchanged: its level parameter (ADR-066) is still there.
+    // The built-in synth is unchanged: its level parameter (ADR-066) is still there, before those of T-128.
     const auto synth = call (f.dispatcher, "device.addInstrument", {{"trackId", f.track}, {"pluginId", "synth"}});
     CHECK (synth.at ("replacedDeviceId") == f.sampler);
     const auto parameters =
         call (f.dispatcher, "device.listParameters", {{"deviceId", synth.at ("device").at ("id")}}).at ("parameters");
-    REQUIRE (parameters.size() == 1);
+    REQUIRE (parameters.size() == 22);
     CHECK (parameters[0].at ("id") == "level");
 
     // An empty sampler is silent.

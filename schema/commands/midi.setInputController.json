@@ -1,0 +1,23 @@
+{
+  "name": "midi.setInputController",
+  "description": "Choose whether a MIDI input port (id from midi.listInputs) acts as a controller, and return it. A controller is the control (DAW) port of a keyboard: its play, stop and record buttons work like the transport buttons of the app (play pauses while playing, stop returns to the start, record needs an armed track), and none of its messages reach a track or a recording. Use it when midi.listInputs reports controller wrongly, e.g. false for the port whose buttons should control playback. controller false makes the port a normal, enabled input whose notes can be played and recorded. If the port cannot be opened (another program uses it) the command succeeds and the result has controllerError; set controller true again to retry. Stored in the engine settings by port name (not the project) and kept across engine restarts. Ends a recording in progress (see transport.record). Not undoable; works without an open project. Fails with invalid_params for an unknown id.",
+  "undoable": false,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "description": "MIDI input id (midi.listInputs inputs[].id).",
+        "type": "string"
+      },
+      "controller": {
+        "description": "true: the port only controls the transport. false: a normal input for notes.",
+        "type": "boolean"
+      }
+    },
+    "required": ["id", "controller"],
+    "additionalProperties": false
+  },
+  "result": { "$ref": "../types/MidiInput.json" }
+}

@@ -107,6 +107,11 @@ struct JsonRpcOutcome
 makeProjectChangedNotification (commands::CommandDispatcher& dispatcher, std::string_view cause, std::uint64_t version,
                                 const std::optional<schema::ProjectChangeReason>& reason = std::nullopt) noexcept;
 
+/** Builds the `transport.buttonRefused` notification (schema/notifications/transport.buttonRefused.json, T-190). Never
+    throws; returns an empty string if serialization fails. */
+[[nodiscard]] std::string makeButtonRefusedNotification (std::string_view command,
+                                                         const commands::CommandError& error) noexcept;
+
 /**
     Builds the `mixer.meters` notification (schema/notifications/mixer.meters.json, T-050) with the current meters of
     the open project. Never throws; returns an empty string if no project is open or serialization fails. Message

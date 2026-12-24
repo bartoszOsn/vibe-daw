@@ -55,7 +55,7 @@
         "$ref": "../types/DevicePreset.json"
       },
       "presets": {
-        "description": "Every preset of the plugin (factory programs, then preset files), as device.listPresets would list them; empty for built-in devices.",
+        "description": "Every preset of the plugin (factory programs, then preset files), as device.listPresets would list them.",
         "type": "array",
         "items": {
           "$ref": "../types/DevicePreset.json"

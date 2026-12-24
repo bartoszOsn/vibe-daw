@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/audio/TransportButtons.h"
 #include "vibe/commands/CommandDispatcher.h"
 
 #include <juce_events/juce_events.h>
@@ -76,6 +77,11 @@ struct RpcServerOptions
       gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
       followed by a project.changed broadcast (cause: the gesture's command).
 
+    - Transport buttons of MIDI keyboards (T-190): while listening, the server is the button handler of the engine's
+      audio::MidiControllers. A press is queued like a client's request and runs the command of the UI's button
+      (commands::commandForTransportButton). If that fails, `transport.buttonRefused` is broadcast. The timer shows the
+      transport state on the button lights.
+
     Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
     (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
@@ -112,6 +118,9 @@ public:
         Failures are only visible in the engine's log (none: the command's result is dropped). Message thread. */
     void submitLocalCommand (std::string_view method, const nlohmann::json& params);
 
+    /** T-190: queues the press of a transport button. Message thread. */
+    void submitTransportButton (audio::TransportButton button);
+
     /** Number of project.changed notifications broadcast so far (= the latest `version`). */
     [[nodiscard]] std::uint64_t projectVersion() const noexcept { return version; }
 
@@ -132,6 +141,8 @@ private:
         std::string message;
         /** T-101: not a request: the client disconnected (close its gestures). */
         bool disconnected = false;
+        /** T-190: not a message: a transport button of a MIDI keyboard. */
+        std::optional<audio::TransportButton> button = {};
         std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
         bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
     };
@@ -151,6 +162,9 @@ private:
     void startWait (PendingRequest& request);
     /** T-132: after a client's own command replaced the project: its waiting requests are meant for the new one. */
     void expectCurrentProject (std::uint64_t client);
+    /** T-190: runs the command of a transport button and broadcasts the result. */
+    void runTransportButton (audio::TransportButton button);
+    void updateButtonLights();
     /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
     void broadcastClosedGestures (const std::vector<std::string>& causes);
     /** Broadcasts one project.changed (with its reason) per change the engine made on its own (T-073, T-110). */

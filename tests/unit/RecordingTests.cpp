@@ -1394,11 +1394,26 @@ TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording]
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    for (const auto* name :
-         {"audio.setDevice", "edit.redo", "edit.undo", "export.audio", "midi.setInputEnabled", "plugins.scan",
-          "project.new", "project.open", "project.render", "recovery.restore", "transport.pause", "transport.setLoop",
-          "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
-          "version.setAB", "version.switch", "version.toggleAB"})
+    for (const auto* name : {"audio.setDevice",
+                             "edit.redo",
+                             "edit.undo",
+                             "export.audio",
+                             "midi.setInputController",
+                             "midi.setInputEnabled",
+                             "plugins.scan",
+                             "project.new",
+                             "project.open",
+                             "project.render",
+                             "recovery.restore",
+                             "transport.pause",
+                             "transport.setLoop",
+                             "transport.setPosition",
+                             "transport.setTempo",
+                             "transport.setTimeSignature",
+                             "transport.stop",
+                             "version.setAB",
+                             "version.switch",
+                             "version.toggleAB"})
         CHECK (dispatcher.hasHandler (name));
 }
 
@@ -2119,6 +2134,55 @@ TEST_CASE ("T-074 AC3 a take of an audio and a MIDI track together is one undo s
     CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
     CHECK (rig.clipsOf (audio) == audioClips);
     CHECK (rig.clipsOf (midi) == midiClips);
+}
+
+TEST_CASE ("T-125 AC3 live notes during a recording are not in the take and leave the project clean",
+           "[recording][midi][livenotes][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = armedMidiTrack (rig);
+    call (rig.dispatcher, "device.addInstrument", {{"trackId", track}});
+    const auto other =
+        call (rig.dispatcher, "track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    call (rig.dispatcher, "device.addInstrument", {{"trackId", other}});
+    call (rig.dispatcher, "project.save", {{"path", pathOf (rig.files.file ("Preview.vibe"))}});
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 0.5);
+    REQUIRE (rig.project().at ("dirty") == false);
+    const auto history = call (rig.dispatcher, "edit.getHistory");
+
+    // Previews on the armed and on another track, of both kinds; they are heard.
+    OutputCapture capture (static_cast<int> (0.5 * sampleRate));
+    {
+        const ScopedTap tap (rig.device(), capture);
+        call (rig.dispatcher, "track.noteOn", {{"trackId", track}, {"pitch", 72}});
+        call (rig.dispatcher, "track.playNote", {{"trackId", track}, {"pitch", 74}, {"seconds", 0.2}});
+        call (rig.dispatcher, "track.playNote", {{"trackId", other}, {"pitch", 76}, {"seconds", 0.2}});
+        REQUIRE (waitFor ([&] { return capture.samplesWritten() >= capture.buffer().getNumSamples(); }));
+    }
+    CHECK (capture.buffer().getMagnitude (0, 0, capture.buffer().getNumSamples()) > 0.02f);
+
+    // A note from the MIDI input, played while the preview is held, is recorded.
+    const auto delivered = rig.host.testDevices()->midiInput().deliveredCount();
+    inject (rig, {midiEvent (2400, 0x90, 50, 70), midiEvent (7200, 0x80, 50, 0)}, true);
+    waitDelivered (rig, delivered, 2);
+    waitForBeat (rig, currentBeat (rig) + 1.0);
+    CHECK (call (rig.dispatcher, "track.noteOff", {{"trackId", track}, {"pitch", 72}}).at ("stopped") == true);
+    waitForBeat (rig, currentBeat (rig) + 0.5);
+
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+    CHECK (rig.project().at ("dirty") == false);
+    CHECK (call (rig.dispatcher, "edit.getHistory") == history);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    const auto notes = notesOf (rig, clips.front());
+    INFO (json (notes).dump());
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0].at ("pitch") == 50);
+    CHECK (rig.clipsOf (other).empty());
 }
 
 TEST_CASE ("T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take",

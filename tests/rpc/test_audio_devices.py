@@ -111,7 +111,7 @@ class AudioDeviceSettingsTests(unittest.TestCase):
         midi = self.find_test_midi_input(client)
         self.assertTrue(midi["enabled"])
         changed = self.result(client, "midi.setInputEnabled", {"id": midi["id"], "enabled": False})
-        self.assertEqual(changed, {"id": midi["id"], "name": TEST_MIDI, "enabled": False})
+        self.assertEqual(changed, {"id": midi["id"], "name": TEST_MIDI, "enabled": False, "controller": False})
         self.stop(engine, client)
 
         _, client = self.start("--test-devices")

@@ -20,6 +20,7 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("audio.getDevices")).toBe("get_audio_devices"); // T-070 (override)
     expect(toolNameForCommand("audio.setDevice")).toBe("set_audio_device"); // T-070 (override)
     expect(toolNameForCommand("midi.listInputs")).toBe("list_midi_inputs"); // T-070 (override)
+    expect(toolNameForCommand("midi.setInputController")).toBe("set_midi_input_controller"); // T-190 (override)
     expect(toolNameForCommand("midi.setInputEnabled")).toBe("set_midi_input_enabled"); // T-070 (override)
   });
 
@@ -103,6 +104,18 @@ describe("tool name mapping", () => {
       expect(tool?.command, name).toBe(command);
       expect(tool?.annotations.readOnlyHint, name).toBe(false);
       expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain(name);
+    }
+  });
+
+  it("T-125 exposes the live note commands as tools that change nothing", () => {
+    for (const [name, command] of [
+      ["note_on_track", "track.noteOn"],
+      ["note_off_track", "track.noteOff"],
+      ["play_note_track", "track.playNote"],
+    ] as const) {
+      const tool = buildTools().find((t) => t.name === name);
+      expect(tool?.command, name).toBe(command);
+      expect(tool?.annotations.readOnlyHint, name).toBe(true);
     }
   });
 

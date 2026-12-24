@@ -214,6 +214,27 @@ std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatc
     }
 }
 
+std::string makeButtonRefusedNotification (std::string_view command, const commands::CommandError& error) noexcept
+{
+    try
+    {
+        schema::TransportButtonRefusedParams params;
+        params.command = std::string (command);
+        params.code = std::string (commands::toString (error.code));
+        params.message = error.message;
+        if (error.data.is_object())
+            if (const auto reason = error.data.find ("reason"); reason != error.data.end() && reason->is_string())
+                params.reason = reason->get<std::string>();
+        return serialize (json{{"jsonrpc", "2.0"},
+                               {"method", std::string (schema::notifications::TransportButtonRefused::name)},
+                               {"params", params}});
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
+
 std::string makeMixerMetersNotification (commands::CommandDispatcher& dispatcher) noexcept
 {
     try

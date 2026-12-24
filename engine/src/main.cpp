@@ -14,6 +14,8 @@
 //               device pacing, output discarded, two inputs playing --test-audio-input in a loop) instead of the null
 //               device, the virtual MIDI input "Vibe Test MIDI In", and the test.injectMidi command. Never used by the
 //               desktop app.
+//   --test-midi-port NAME  (with --test-devices, repeatable) a further virtual MIDI input, e.g. the control port of a
+//               keyboard (T-190)
 //   --test-audio-input PATH  (with --test-devices) absolute path of the WAV the test audio input plays (silence
 //               if not given)
 //   --version   print version information
@@ -33,8 +35,10 @@
 #include <csignal>
 #include <iostream>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #if JUCE_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
@@ -125,8 +129,9 @@ struct HeadlessOptions
 {
     bool exitOnStdinEof = false;
     juce::File settingsDirectory;
-    bool testDevices = false;      // T-069
-    juce::File testAudioInputFile; // T-069
+    bool testDevices = false;               // T-069
+    juce::File testAudioInputFile;          // T-069
+    std::vector<std::string> testMidiPorts; // T-190
 };
 
 int runHeadless (int port, const HeadlessOptions& options)
@@ -149,6 +154,7 @@ int runHeadless (int port, const HeadlessOptions& options)
         hostOptions.audioDevice =
             options.testDevices ? vibe::AudioDeviceMode::test : vibe::AudioDeviceMode::nullRealtime;
         hostOptions.testAudioInputFile = options.testAudioInputFile;
+        hostOptions.testMidiPorts = options.testMidiPorts;
         hostOptions.settingsDirectory = settingsDirectory;
         vibe::EngineHost host (hostOptions);
         if (!host.audioDeviceError().empty())
@@ -217,7 +223,8 @@ int runHeadless (int port, const HeadlessOptions& options)
 void printUsage()
 {
     std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof] [--settings-dir PATH]\n"
-                 "                   [--test-devices [--test-audio-input WAV]]] [--version] [--help]\n"
+                 "                   [--test-devices [--test-audio-input WAV] [--test-midi-port NAME]...]] [--version] "
+                 "[--help]\n"
                  "  --headless  run the engine without window or audio hardware (stop with SIGINT/SIGTERM)\n"
                  "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
                  "  --port N    RPC port (default "
@@ -229,6 +236,7 @@ void printUsage()
                  "  --test-devices  with --headless: test audio device (file-backed inputs) and virtual MIDI input\n"
                  "              for tests\n"
                  "  --test-audio-input WAV  with --test-devices: absolute path of the file the test input plays\n"
+                 "  --test-midi-port NAME  with --test-devices: one more virtual MIDI input with this name\n"
                  "  --version   print version information\n";
 }
 
@@ -339,6 +347,17 @@ int main (int argc, char* argv[])
             continue;
         }
 
+        if (arg == "--test-midi-port")
+        {
+            if (i + 1 >= arguments.size() || arguments[i + 1].isEmpty() || arguments[i + 1].containsChar (';'))
+            {
+                std::cerr << "vibe-engine: --test-midi-port needs a port name (without ';')\n";
+                return 2;
+            }
+            headlessOptions.testMidiPorts.push_back (arguments[++i].toStdString());
+            continue;
+        }
+
         if (arg == "--test-audio-input")
         {
             const auto path = i + 1 < arguments.size() ? arguments[i + 1] : juce::String();
@@ -360,6 +379,12 @@ int main (int argc, char* argv[])
     if (headlessOptions.testAudioInputFile != juce::File() && !headlessOptions.testDevices)
     {
         std::cerr << "vibe-engine: --test-audio-input needs --test-devices\n";
+        return 2;
+    }
+
+    if (!headlessOptions.testMidiPorts.empty() && !headlessOptions.testDevices)
+    {
+        std::cerr << "vibe-engine: --test-midi-port needs --test-devices\n";
         return 2;
     }
 

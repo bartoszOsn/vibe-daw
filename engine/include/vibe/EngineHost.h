@@ -3,10 +3,12 @@
 #include "vibe/model/PluginEditors.h"
 
 #include <tracktion_engine/tracktion_engine.h>
+#include <tracktion_graph/tracktion_graph.h>
 
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vibe
 {
@@ -14,6 +16,8 @@ namespace audio
 {
 class AudioDeviceSettings;
 class LevelMeter;
+class LiveNoteInputs;
+class MidiControllers;
 class NullRealtimeAudioIODevice;
 class TestDevices;
 } // namespace audio
@@ -51,6 +55,22 @@ enum class AudioDeviceMode
 /** T-070: the audio device selection (audio.setDevice / audio.getDevices) of an engine created by an EngineHost that
     opened a device manager (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
 [[nodiscard]] audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noexcept;
+
+/** T-125: the live notes of the open projects' tracks of an engine created by an EngineHost; nullptr otherwise. Message
+    thread. */
+[[nodiscard]] audio::LiveNoteInputs* liveNoteInputs (tracktion::Engine& engine) noexcept;
+
+/** T-125: called by Tracktion's playback graph builder (patched, cmake/Dependencies.cmake) for every audio track of a
+    live graph (not offline renders), with the node in front of the track's plugins. Adds the live note node
+    (audio::makeLiveNoteNode) if the track has an instrument and belongs to an open project. `trackPlays` as there.
+    Message thread. */
+[[nodiscard]] std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack& track,
+                                                                          std::unique_ptr<tracktion::graph::Node> node,
+                                                                          std::function<bool()> trackPlays);
+
+/** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
+    (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
+[[nodiscard]] audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept;
 
 /** T-132: the stretched copies of audio files that warped clips play (vibe/model/StretchedAudio.h), of an engine
    created by an EngineHost; nullptr otherwise. Message thread. */
@@ -94,6 +114,10 @@ struct EngineHostOptions
     /** AudioDeviceMode::test, T-116 test hook: the test audio device's audio thread wakes only on multiples of this
         many microseconds (audio::SimulatedWakeGranularity; 15625 emulates Windows' default timer); 0 = off. */
     int testDeviceWakeGranularityMicroseconds = 0;
+
+    /** AudioDeviceMode::test, T-190: names of further virtual MIDI inputs (audio::TestMidiInput), e.g. the control port
+        of a keyboard. */
+    std::vector<std::string> testMidiPorts;
 
     /** T-044: makes the engine's UIBehaviour for a host that can show plugin editor windows (the desktop app;
         vibe/model/PluginEditors.h). Empty (default, headless): Tracktion's default UIBehaviour, which shows nothing,
@@ -228,6 +252,7 @@ private:
     std::unique_ptr<audio::TestDevices> testDeviceSet;           // T-069, AudioDeviceMode::test only
     std::unique_ptr<audio::AudioDeviceSettings> deviceSelection; // T-070, every mode but none
     std::unique_ptr<model::StretchedAudioCache> stretchedAudio;  // T-132
+    std::unique_ptr<audio::MidiControllers> controllers;         // T-190, every mode but none
     bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;

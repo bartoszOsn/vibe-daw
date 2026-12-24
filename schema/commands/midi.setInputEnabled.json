@@ -1,6 +1,6 @@
 {
   "name": "midi.setInputEnabled",
-  "description": "Enable or disable a MIDI input device (id from midi.listInputs) and return it. Only enabled inputs can be monitored and recorded. Stored in the engine settings (not the project) and kept across engine restarts. Not undoable; works without an open project. Fails with invalid_params for an unknown id.",
+  "description": "Enable or disable a MIDI input device (id from midi.listInputs) and return it. Only enabled inputs can be monitored and recorded. Enabling a controller (midi.listInputs controller true) makes it a normal input; disabling a controller changes nothing (use midi.setInputController). Stored in the engine settings (not the project) and kept across engine restarts. Not undoable; works without an open project. Fails with invalid_params for an unknown id.",
   "undoable": false,
   "mutates": true,
   "mcp": true,
