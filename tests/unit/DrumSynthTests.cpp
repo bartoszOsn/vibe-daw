@@ -4,14 +4,20 @@
 // AC3: every parameter changes the render in the expected direction, undoes and survives save/open (table test).
 // Also: velocity, retriggering, headroom, aliasing, sample rates, tails, jumps and mute, determinism, automation, no
 // allocation, extreme settings, the waveform query.
+// T-145: the drum synth's kits and its analysis.audition.
+// AC1: the kits are listed, load as one undo step and do not clip with all drums at once at velocity 127.
+// AC2: the audition of each kit returns a description, and the kits differ clearly in spectrum or length.
 
 #include "support/AllocationCounter.h"
 #include "support/GoldenCompare.h"
 #include "support/TestEngine.h"
+#include "vibe/analysis/Audition.h"
+#include "vibe/analysis/DrumKitDescription.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/analysis/SpectrumStats.h"
 #include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/BuiltinPresets.h"
 #include "vibe/model/Devices.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <random>
@@ -1012,4 +1019,363 @@ TEST_CASE ("T-144 drumSynth.getWaveform draws a drum with its parameters without
     CHECK (errorOf ({{"deviceId", "nope"}, {"drum", "kick"}}).find ("device_not_found") != std::string::npos);
     CHECK (errorOf ({{"deviceId", f.device}, {"drum", "gong"}}).find ("drum") != std::string::npos);
     CHECK (errorOf ({{"deviceId", f.device}, {"drum", "kick"}, {"points", 2049}}).find ("points") != std::string::npos);
+}
+
+//==============================================================================
+// T-145: the kits (DrumSynthKits.cpp), the drum pattern of analysis.audition and its description of the drums.
+
+namespace
+{
+/** Pitch of kick and toms or spectral centre of the other drums, length and peak of every drum. */
+std::vector<vibe::analysis::DrumMeasurement> measureKit (BuiltinDrumSynthPlugin& plugin)
+{
+    std::vector<vibe::analysis::DrumMeasurement> result;
+    for (std::size_t i = 0; i < numDrums; ++i)
+    {
+        const auto drum = static_cast<Drum> (i);
+        const bool tonal = drum == Drum::kick || drum == Drum::lowTom || drum == Drum::highTom;
+        result.push_back (vibe::analysis::measureDrumHit (plugin.renderHit (drum),
+                                                          BuiltinDrumSynthPlugin::renderHitSampleRate, tonal));
+    }
+    return result;
+}
+
+/** Same drum, clearly another sound: 20 % in pitch or spectral centre, or 40 % in length. */
+bool clearlyDifferent (const vibe::analysis::DrumMeasurement& a, const vibe::analysis::DrumMeasurement& b)
+{
+    return std::max (a.frequencyHz / b.frequencyHz, b.frequencyHz / a.frequencyHz) >= 1.2 ||
+           std::max (a.lengthMs / b.lengthMs, b.lengthMs / a.lengthMs) >= 1.4;
+}
+
+json listKits (Fixture& f)
+{
+    return call (f.dispatcher, "device.listPresets", {{"deviceId", f.device}}).at ("presets");
+}
+void loadKit (Fixture& f, const json& kit)
+{
+    call (f.dispatcher, "device.loadPreset", {{"deviceId", f.device}, {"presetId", kit.at ("id")}});
+}
+} // namespace
+
+TEST_CASE ("T-145 AC1 the kits are listed, load as one undo step and survive save and open",
+           "[commands][devices][presets][drumsynth][undo]")
+{
+    Fixture f;
+    auto& d = f.dispatcher;
+    const auto defaults = f.parameters();
+    const auto kits = listKits (f);
+    REQUIRE (kits.size() >= 6); // the initial sound and at least five kits
+    CHECK (kits[0].at ("name").get<std::string>() == "Init");
+
+    std::vector<json> sounds;
+    for (std::size_t i = 0; i < kits.size(); ++i)
+    {
+        INFO (kits[i].dump());
+        CHECK (kits[i].at ("id").get<std::string>() == "program:" + std::to_string (i));
+        CHECK (kits[i].at ("kind").get<std::string>() == "program");
+        f.set ("clapPan", -77); // a kit sets every parameter
+        f.set ("kickVolume", -20);
+        const auto before = f.parameters();
+        loadKit (f, kits[i]);
+        const auto after = f.parameters();
+        CHECK (std::find (sounds.begin(), sounds.end(), after) == sounds.end());
+        sounds.push_back (after);
+        call (d, "edit.undo"); // one step
+        CHECK (f.parameters() == before);
+        call (d, "edit.redo");
+        CHECK (f.parameters() == after);
+    }
+    CHECK (sounds.front() == defaults);
+
+    const auto file = f.testEngine.tempDir().file ("kit.vibe").getFullPathName().toStdString();
+    call (d, "project.save", {{"path", file}});
+    call (d, "project.open", {{"path", file}});
+    pumpMessageLoop();
+    CHECK (f.parameters() == sounds.back());
+}
+
+TEST_CASE ("T-145 AC1 no kit clips at velocity 127 with all drums at once", "[devices][presets][drumsynth]")
+{
+    Fixture f;
+    // As for the default sound (T-144): many hits, because every hit has another noise.
+    for (const auto& kit : listKits (f))
+    {
+        loadKit (f, kit);
+        for (const double sampleRate : {44100.0, 48000.0, 96000.0})
+        {
+            std::vector<NoteEvent> events;
+            for (int i = 0; i < 24; ++i)
+                for (const int note : {closedHat, kick, snare, clap, openHat, lowTom, highTom, cymbal})
+                    events.push_back ({int (i * 0.5 * sampleRate), note, 1.0f});
+            PlayOptions options;
+            options.sampleRate = sampleRate;
+            const auto together = f.play (int (12.0 * sampleRate), events, options);
+            const auto highest = std::max (peak (together.left), peak (together.right));
+            INFO (kit.at ("name") << ", " << sampleRate << " Hz: " << db (double (highest)) << " dBFS");
+            CHECK (highest < 1.0f);
+            CHECK (highest > 0.5f); // not needlessly quiet
+        }
+    }
+}
+
+TEST_CASE ("T-145 AC1 no kit clips at velocity 127 with all drums up to 30 ms apart", "[devices][presets][drumsynth]")
+{
+    // The drums are only added up (BuiltinDrumSynth.h), so hits recorded one drum at a time can be mixed with thousands
+    // of different offsets.
+    constexpr int numHits = 8; // each has another noise
+    constexpr int spacing = 9600;
+    constexpr int window = 2880; // 60 ms: the highest peaks are at the start
+    constexpr int maxOffset = 1440;
+    Fixture f;
+    const auto kits = listKits (f);
+    for (std::size_t k = 1; k < kits.size(); ++k) // "Init" is the default sound of T-144 and goes over
+    {
+        loadKit (f, kits[k]);
+        std::vector<Stereo> drums;
+        for (const int note : drumNotes)
+        {
+            std::vector<NoteEvent> events;
+            for (int i = 0; i < numHits; ++i)
+                events.push_back ({i * spacing, note, 1.0f});
+            drums.push_back (f.play (numHits * spacing, events));
+        }
+
+        std::mt19937 random (145);
+        float highest = 0.0f;
+        for (int trial = 0; trial < 2000; ++trial)
+        {
+            Samples left (window + maxOffset, 0.0f);
+            Samples right (window + maxOffset, 0.0f);
+            for (const auto& drum : drums)
+            {
+                const auto from = std::size_t (random() % numHits) * spacing;
+                const auto offset = std::size_t (random() % maxOffset);
+                const auto add = [from, offset] (Samples& mix, const Samples& hits)
+                {
+                    const auto* source = hits.data() + from;
+                    auto* target = mix.data() + offset;
+                    for (int i = 0; i < window; ++i)
+                        target[i] += source[i];
+                };
+                add (left, drum.left);
+                add (right, drum.right);
+            }
+            highest = std::max ({highest, peak (left), peak (right)});
+        }
+        INFO (kits[k].at ("name") << ": " << db (double (highest)) << " dBFS");
+        CHECK (highest < 1.0f);
+    }
+}
+
+TEST_CASE ("T-145 the kick of every kit follows the velocity, and Hard Industrial's is driven hardest",
+           "[devices][presets][drumsynth]")
+{
+    Fixture f;
+    std::map<std::string, double> drive;
+    for (const auto& kit : listKits (f))
+    {
+        loadKit (f, kit);
+        const auto name = kit.at ("name").get<std::string>();
+        const auto fall = db (double (peak (f.hit (kick)))) - db (double (peak (f.hit (kick, 1.0, 50.0f / 127.0f))));
+        INFO (name << ": velocity 50 peaks " << fall << " dB below 127");
+        CHECK (fall >= 6.0);
+        for (const auto& parameter : f.parameters())
+            if (parameter.at ("id").get<std::string>() == "kickDrive")
+                drive[name] = parameter.at ("value").get<double>();
+    }
+    for (const auto& [name, value] : drive)
+        if (name != "Hard Industrial")
+            CHECK (value < drive.at ("Hard Industrial"));
+}
+
+TEST_CASE ("T-145 a hit needs only the values of the parameters, so another thread can render it",
+           "[devices][drumsynth]")
+{
+    Fixture f;
+    loadKit (f, listKits (f).back());
+    const auto values = f.plugin().setValues();
+    auto worker =
+        std::async (std::launch::async,
+                    [&values]
+                    {
+                        std::vector<Samples> hits;
+                        for (std::size_t i = 0; i < numDrums; ++i)
+                            hits.push_back (BuiltinDrumSynthPlugin::renderHit (static_cast<Drum> (i), values));
+                        return hits;
+                    });
+    const auto hits = worker.get();
+    for (std::size_t i = 0; i < numDrums; ++i)
+    {
+        INFO (drumNames[i]);
+        CHECK (peak (hits[i]) > 0.0f);
+        CHECK (same (hits[i], f.plugin().renderHit (static_cast<Drum> (i))));
+    }
+}
+
+TEST_CASE ("T-145 the kits only name parameters of the drum synth, once and within their range",
+           "[devices][presets][drumsynth]")
+{
+    Fixture f;
+    const auto parameters = f.parameters();
+    for (const auto& kit : vibe::model::drumSynthPresets())
+    {
+        std::map<std::string, int> named;
+        for (const auto& value : kit.values)
+        {
+            const std::string id (value.parameterId);
+            INFO (kit.name << ": " << id);
+            CHECK (++named[id] == 1);
+            const auto it = std::find_if (parameters.begin(), parameters.end(),
+                                          [&id] (const json& p) { return p.at ("id").get<std::string>() == id; });
+            REQUIRE (it != parameters.end());
+            CHECK (value.value >= it->at ("minValue").get<double>());
+            CHECK (value.value <= it->at ("maxValue").get<double>());
+        }
+    }
+}
+
+TEST_CASE ("T-145 AC2 the audition of each kit describes it, and the kits differ clearly",
+           "[commands][analysis][audition][presets][drumsynth]")
+{
+    Fixture f;
+    const auto kits = listKits (f);
+    std::vector<std::vector<vibe::analysis::DrumMeasurement>> measured;
+    std::vector<std::string> descriptions;
+    std::vector<double> loudness;
+    for (const auto& kit : kits)
+    {
+        loadKit (f, kit);
+        measured.push_back (measureKit (f.plugin()));
+        const auto result =
+            call (f.dispatcher, "analysis.audition", {{"pluginId", "drumSynth"}, {"presetId", kit.at ("id")}});
+        const auto description = result.at ("description").get<std::string>();
+        INFO (kit.at ("name") << ": " << description);
+        CHECK (description.starts_with ("Integrated loudness "));
+        for (const auto* drum :
+             {"kick ", "snare ", "clap ", "closed hat ", "open hat ", "low tom ", "high tom ", "cymbal "})
+            CHECK (description.find (drum) != std::string::npos);
+        CHECK (description.find ("silent") == std::string::npos);
+        CHECK (std::find (descriptions.begin(), descriptions.end(), description) == descriptions.end());
+        descriptions.push_back (description);
+        loudness.push_back (result.at ("levels").at ("integratedLufs").get<double>());
+        CHECK (result.at ("levels").at ("truePeakDb").get<double>() < -3.0);
+    }
+
+    // The kits are equally loud, so an agent compares the sound and not the level. "Init" is louder: it has less
+    // headroom than the kits (see the test with the drums up to 30 ms apart).
+    const auto [quietest, loudest] = std::minmax_element (loudness.begin() + 1, loudness.end());
+    INFO ("integrated loudness " << *quietest << " to " << *loudest << " LUFS, Init " << loudness.front());
+    CHECK (*loudest - *quietest < 1.0);
+    CHECK (std::abs (loudness.front() - *quietest) < 3.0);
+
+    // Every two kits: most of the drums differ. (Without "Init", the neutral start for an own kit.)
+    for (std::size_t a = 1; a < kits.size(); ++a)
+        for (std::size_t b = a + 1; b < kits.size(); ++b)
+        {
+            int different = 0;
+            for (std::size_t drum = 0; drum < numDrums; ++drum)
+                different += clearlyDifferent (measured[a][drum], measured[b][drum]) ? 1 : 0;
+            INFO (kits[a].at ("name") << " and " << kits[b].at ("name") << ": " << different << " drums differ");
+            CHECK (different >= 4);
+        }
+}
+
+TEST_CASE ("T-145 each kit has the character its name says", "[devices][presets][drumsynth]")
+{
+    Fixture f;
+    std::map<std::string, std::vector<vibe::analysis::DrumMeasurement>> kits;
+    for (const auto& kit : listKits (f))
+    {
+        loadKit (f, kit);
+        kits[kit.at ("name").get<std::string>()] = measureKit (f.plugin());
+    }
+    const auto drum = [&kits] (const char* kit, Drum which)
+    { return kits.at (kit).at (static_cast<std::size_t> (which)); };
+
+    // The measured pitch is the pitch the sweep ends on.
+    CHECK (std::abs (drum ("Analog Boom", Drum::kick).frequencyHz - 49.0) < 3.0);
+    CHECK (std::abs (drum ("Analog Punch", Drum::kick).frequencyHz - 52.0) < 4.0);
+    CHECK (std::abs (drum ("Acoustic Studio", Drum::kick).frequencyHz - 62.0) < 4.0);
+
+    for (const auto& [name, kit] : kits)
+    {
+        INFO (name);
+        const auto is = [&name = name] (const char* other) { return name == other; };
+        const auto at = [&kit = kit] (Drum which) { return kit.at (static_cast<std::size_t> (which)); };
+        // The longest kick, the longest cymbal, the shortest drums, the darkest hats and snare, the brightest snare.
+        if (!is ("Analog Boom"))
+            CHECK (at (Drum::kick).lengthMs < 0.85 * drum ("Analog Boom", Drum::kick).lengthMs);
+        if (!is ("Acoustic Studio"))
+            CHECK (at (Drum::cymbal).lengthMs < 0.85 * drum ("Acoustic Studio", Drum::cymbal).lengthMs);
+        if (!is ("Tight Minimal"))
+            for (const auto which : {Drum::snare, Drum::clap, Drum::openHat, Drum::cymbal})
+                CHECK (at (which).lengthMs > 1.2 * drum ("Tight Minimal", which).lengthMs);
+        if (!is ("Lo-Fi Dust"))
+            for (const auto which : {Drum::snare, Drum::closedHat, Drum::openHat, Drum::cymbal})
+                CHECK (at (which).frequencyHz > 1.4 * drum ("Lo-Fi Dust", which).frequencyHz);
+        if (!is ("Hard Industrial"))
+            CHECK (at (Drum::snare).frequencyHz < 0.85 * drum ("Hard Industrial", Drum::snare).frequencyHz);
+    }
+}
+
+TEST_CASE ("T-145 the drum pattern rests first, plays all eight drums and keeps the first attack",
+           "[commands][analysis][audition][drumsynth]")
+{
+    const auto& pattern = vibe::analysis::auditionDrumPattern();
+    std::map<std::int64_t, int> hits;
+    double first = 1000.0;
+    for (const auto& note : pattern)
+    {
+        ++hits[note.pitch];
+        first = std::min (first, note.start);
+    }
+    CHECK (juce::exactlyEqual (first, vibe::analysis::auditionDrumRestBeats));
+    CHECK (hits.size() == numDrums);
+    for (const int note : drumNotes)
+        CHECK (hits[note] >= 1);
+    CHECK (juce::exactlyEqual (vibe::analysis::phraseEndBeats (pattern), 8.5));
+    CHECK (&vibe::analysis::auditionNotesFor ("drumSynth") == &pattern);
+    for (const auto* other : {"synth", "sampler", "vst3:1a2b3c4d"})
+        CHECK (&vibe::analysis::auditionNotesFor (other) == &vibe::analysis::auditionReferencePhrase());
+
+    Fixture f;
+    const auto audition = [&f] (const json& notes)
+    {
+        json params = {{"pluginId", "drumSynth"}};
+        if (!notes.is_null())
+            params["phrase"] = notes;
+        return call (f.dispatcher, "analysis.audition", params);
+    };
+    CHECK (std::abs (audition (nullptr).at ("durationSeconds").get<double>() - 6.25) < 1.0e-9);
+
+    // A snare is loudest in its first milliseconds: after the rest it keeps its full peak.
+    const auto peakAt = [&audition] (double beat)
+    {
+        const auto notes = json::array ({{{"pitch", snare}, {"start", beat}, {"length", 0.5}, {"velocity", 127}}});
+        return audition (notes).at ("levels").at ("samplePeakDb").get<double>();
+    };
+    const auto full = db (double (peak (f.plugin().renderHit (Drum::snare))));
+    CHECK (std::abs (peakAt (vibe::analysis::auditionDrumRestBeats) - full) < 0.1);
+}
+
+TEST_CASE ("T-145 the drum synth's description measures every drum", "[analysis][audition][drumsynth]")
+{
+    // A decaying 100 Hz sine: exp (-t / 50 ms) has 1 % of its energy left after 50 ms * ln (100) / 2 = 115 ms.
+    Samples sine;
+    for (int i = 0; i < second; ++i)
+        sine.push_back (float (0.5 * std::exp (-i / (0.05 * rate)) *
+                               std::sin (2.0 * juce::MathConstants<double>::pi * 100.0 * i / rate)));
+    const auto measured = vibe::analysis::measureDrumHit (sine, rate, true);
+    CHECK (std::abs (measured.frequencyHz - 100.0) < 1.0);
+    CHECK (std::abs (measured.lengthMs - 115.0) < 3.0);
+    CHECK (std::abs (measured.peakDb - db (0.5 * std::exp (-0.05))) < 0.3);
+
+    std::vector<Samples> hits (numDrums, sine);
+    hits[1] = Samples (100, 0.0f);
+    hits[2].clear();
+    const auto text = vibe::analysis::describeDrumKit (hits, rate);
+    INFO (text);
+    CHECK (text.find ("): kick 100 Hz, 11") != std::string::npos);
+    CHECK (text.find ("; snare silent; clap silent; closed hat ") != std::string::npos);
+    CHECK (text.ends_with (" dBFS."));
 }

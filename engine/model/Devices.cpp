@@ -90,7 +90,14 @@ const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
         {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true, "Synth", "Vibe DAW", {}, synthPresets()},
         // T-045: Vibe's lock-free sampler (BuiltinSampler.h).
         {samplerPluginId, audio::BuiltinSamplerPlugin::xmlTypeName, true, "Sampler", "Vibe DAW"},
-        {"drumSynth", audio::BuiltinDrumSynthPlugin::xmlTypeName, true, "Drum Synth", "Vibe DAW"}, // T-144
+        // T-144, its kits: T-145.
+        {drumSynthPluginId,
+         audio::BuiltinDrumSynthPlugin::xmlTypeName,
+         true,
+         "Drum Synth",
+         "Vibe DAW",
+         {},
+         drumSynthPresets()},
         // T-046 built-in effects.
         {"eq", audio::BuiltinEqPlugin::xmlTypeName, false, "EQ", "Vibe DAW", eqParameterIds},
         {"compressor", audio::BuiltinCompressorPlugin::xmlTypeName, false, "Compressor", "Vibe DAW"},

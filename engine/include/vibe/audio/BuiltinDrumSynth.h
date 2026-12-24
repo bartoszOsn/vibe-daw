@@ -57,7 +57,7 @@ inline constexpr std::array<int, numDrums> drumNotes{36, 38, 39, 42, 46, 45, 50,
 
     Determinism: as BuiltinSynth.h. The noise is seeded from the drum and the number of its hits since the last reset.
 
-    Threading: as BuiltinSynth.h; renderHit() is for the message thread and does not touch the playing voices.
+    Threading: as BuiltinSynth.h; renderHit() does not touch the playing voices.
 */
 // clang-format on
 class BuiltinDrumSynthPlugin final : public BuiltinParameterPlugin
@@ -132,9 +132,18 @@ public:
         numParameters
     };
 
-    /** One hit of a drum at full velocity with the set (not the automated) parameters, volume included, pan not: mono
-       at renderHitSampleRate, as long as it sounds. Message thread. */
-    [[nodiscard]] std::vector<float> renderHit (Drum drum) const;
+    /** The value of every parameter, by its index. */
+    using Values = std::array<float, numParameters>;
+
+    /** The set (not the automated) values. Message thread. */
+    [[nodiscard]] Values setValues() const;
+
+    /** One hit of a drum at full velocity, volume included, pan not: mono at renderHitSampleRate, as long as it sounds.
+       Uses nothing but its arguments, so it may run on any thread (it allocates: not on the audio thread). */
+    [[nodiscard]] static std::vector<float> renderHit (Drum drum, const Values& values);
+
+    /** The same with setValues(). Message thread. */
+    [[nodiscard]] std::vector<float> renderHit (Drum drum) const { return renderHit (drum, setValues()); }
     static constexpr double renderHitSampleRate = 48000.0;
 
     juce::String getPluginType() override { return xmlTypeName; }
