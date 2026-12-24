@@ -277,10 +277,16 @@ public:
         T-073: changes the engine made on its own between commands since the last call, one project.changed each
         (cause and, T-110, reason): a take Tracktion ended by itself (reason recordingStopped: one undo step
         transport.record of its own; devicesChanged: a device-list rebuild discarded it) or a recording whose
-        deferred start failed (recordStartFailed: recording.active became false). See
-        model::Recorder::takeUnannouncedChange. The RPC server calls it from its timer and broadcasts them.
+        deferred start failed (recordStartFailed: recording.active became false); T-132: a warped clip whose stretched
+       audio changed state (cause clip.setWarp, reason warpStateChanged). See model::Recorder::takeUnannouncedChange.
+       The RPC server calls it from its timer and broadcasts them.
     */
     std::vector<EngineChange> takeEngineChanges();
+
+    /** T-132: true if `method` (with `params`, an object) renders warped clips whose stretched audio will be ready
+        within the wait limit. The RPC server then runs other clients' commands first; the command itself would wait
+        too, but block everything. `firstCheck`: also tries failed stretches again. */
+    [[nodiscard]] bool shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck);
 
 private:
     struct Entry

@@ -78,6 +78,7 @@ schema::ProjectChangeReason changeReason (schema::ProjectChangeReasonCode code)
         return {code, "The recording ended: the audio engine stopped the transport during the take. What was "
                       "recorded so far was kept as one undo step (transport.record)."};
     case schema::ProjectChangeReasonCode::recordStartFailed:
+    case schema::ProjectChangeReasonCode::warpStateChanged: // not a recording's (T-132)
         break;
     }
     return {schema::ProjectChangeReasonCode::recordStartFailed,

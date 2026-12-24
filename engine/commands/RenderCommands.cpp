@@ -1,5 +1,7 @@
 #include "RenderCommands.h"
 
+#include "StretchSupport.h"
+
 #include "vibe/analysis/AudioExport.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/commands/CommandDispatcher.h"
@@ -203,6 +205,7 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             options.sampleRate = static_cast<double> (sampleRate);
             options.bitDepth = 32;
             const auto rendered = renderToWav (project, range, temporary.getFile(), options);
+            failIfStretching (rendered.pendingStretch);
             if (!rendered.ok)
                 throw ioFailure ("Rendering to " + destination.getFullPathName().toStdString() +
                                      " failed: " + rendered.error,
@@ -313,6 +316,7 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             options.sampleRate = static_cast<double> (sampleRate);
             options.bitDepth = 32;
             const auto rendered = renderToWav (project, range, render.getFile(), options);
+            failIfStretching (rendered.pendingStretch);
             if (!rendered.ok)
                 throw ioFailure ("Rendering the export to " + destination.getFullPathName().toStdString() +
                                      " failed: " + rendered.error,

@@ -144,6 +144,10 @@ target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp
 target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
+# T-132: quitting during a render or a stretch, and stretched copies left by a crash.
+add_test(NAME "T-132 quitting during renders and stale stretched audio (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_warp.py" $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-132 quitting during renders and stale stretched audio (RPC integration)" PROPERTIES TIMEOUT 240)
 
 # T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)

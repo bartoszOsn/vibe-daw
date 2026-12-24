@@ -1,7 +1,7 @@
 // T-033: audio clips in the UI. Import through the "Import audio…" action of an audio track (browser mode:
 // absolute path dialog), the waveform drawn from clip.getPeaks, and the fade-in / fade-out / gain handles
 // (each gesture = one command = one undo step), plus the report screenshot of audio and MIDI clips.
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -486,7 +486,7 @@ test("T-132 a warped clip keeps its length in beats and its waveform when the te
   await agent.call("transport.setTempo", { tempoBpm: 90 });
   const warped = await onlyClip(agent, trackId);
   expect(warped.length).toBeCloseTo(4, 6);
-  expect(warped.warp).toEqual({ sourceBpm: 120 });
+  expect(warped.warp).toMatchObject({ sourceBpm: 120 });
   await expect(element.getByTestId("clip-waveform")).toHaveCount(1);
   await expect.poll(async () => (await boxOf(element)).width).toBeCloseTo(widthAt120, 0);
 
@@ -502,4 +502,48 @@ test("T-132 a warped clip keeps its length in beats and its waveform when the te
   await agent.call("clip.setWarp", { clipId: clip.id, enabled: false });
   await expect.poll(async () => (await boxOf(element)).width).toBeLessThan(widthAt120);
   await expect(element.getByTestId("clip-waveform")).toHaveCount(1);
+});
+
+test("T-132 a clip shows that its audio is being stretched, and that stretching failed", async ({
+  page,
+  agent,
+}) => {
+  test.slow();
+  // Long enough to be seen while it is stretched (several seconds).
+  const { trackId, clip } = await audioTrackWithClip(agent, 40);
+  await openUi(page);
+  const element = clipEl(page, clip.id);
+  const sign = element.getByTestId("clip-warp-sign");
+  await expect(element.getByTestId("clip-waveform")).toHaveCount(1);
+  await expect(sign).toHaveCount(0);
+
+  await agent.call("clip.setWarp", { clipId: clip.id, enabled: true, sourceBpm: 100 });
+  await expect(sign).toHaveText("Stretching\u2026");
+  await expect(sign).toHaveAttribute("title", /being stretched/);
+  mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: join(screenshotDir, "t132-stretching.png") });
+  // It goes away without any command.
+  await expect(sign).toHaveCount(0, { timeout: 25_000 });
+  expect((await onlyClip(agent, trackId)).warp).toEqual({ sourceBpm: 100, state: "ready" });
+
+  // The stretch for another tempo fails, because the clip's file cannot be read. The file is replaced, not changed: the
+  // engine has it open.
+  const folder = join(wavDir, "warp.vibe");
+  await agent.call("project.save", { path: folder });
+  const audioFile = join(folder, clip.audioFile ?? "");
+  const backup = join(wavDir, "backup.wav");
+  const broken = join(wavDir, "broken.wav");
+  copyFileSync(audioFile, backup);
+  writeFileSync(broken, "not audio");
+  renameSync(broken, audioFile);
+  await agent.call("transport.setTempo", { tempoBpm: 121 });
+  await expect(sign).toHaveText("\u26A0 Warp failed");
+  await expect(sign).toHaveAttribute("title", /Warp failed: Cannot read .*shifted pitch/);
+  await page.screenshot({ path: join(screenshotDir, "t132-warp-failed.png") });
+
+  // The same call again tries again.
+  renameSync(backup, audioFile);
+  await agent.call("clip.setWarp", { clipId: clip.id, enabled: true, sourceBpm: 100 });
+  await expect(sign).toHaveText("Stretching\u2026");
+  await expect(sign).toHaveCount(0, { timeout: 25_000 });
 });

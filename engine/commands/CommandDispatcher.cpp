@@ -20,6 +20,7 @@
 #include "TrackCommands.h"
 #include "TransportCommands.h"
 #include "VersionCommands.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Recording.h"
 
 #include <algorithm>
@@ -138,6 +139,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "version_not_found";
     case ErrorCode::abNotSet: // T-080
         return "ab_not_set";
+    case ErrorCode::stillStretching: // T-132
+        return "still_stretching";
     }
     return "internal_error";
 }
@@ -541,6 +544,12 @@ void CommandDispatcher::collectEngineChanges()
     auto* const project = commandContext.project();
     if (project == nullptr)
         return;
+    // T-132: a stretched copy was finished or failed. Not a change of the saved project: no undo step, no autosave.
+    if (auto* warp = project->warpedAudio(); warp != nullptr && warp->takeStateChange())
+        engineChanges.push_back (
+            {std::string (schema::commands::ClipSetWarp::name),
+             schema::ProjectChangeReason{schema::ProjectChangeReasonCode::warpStateChanged,
+                                         "The stretched audio of a warped clip changed state (clip.warp.state)."}});
     auto reason = project->recorder().takeUnannouncedChange();
     if (!reason)
         return;
@@ -548,6 +557,28 @@ void CommandDispatcher::collectEngineChanges()
     fingerprintAfterLastCommand = undoFingerprint();
     commandContext.autosave().noteCommand (project, commandContext.projectGeneration(),
                                            std::chrono::steady_clock::now());
+}
+
+bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    auto* const project = commandContext.project();
+    if (project == nullptr || project->warpedAudio() == nullptr)
+        return false;
+    std::optional<std::vector<std::string>> trackIds;
+    if (method == schema::commands::AnalysisAnalyze::name)
+    {
+        if (const auto ids = params.find ("trackIds"); ids != params.end() && ids->is_array())
+        {
+            trackIds.emplace();
+            for (const auto& id : *ids)
+                if (id.is_string())
+                    trackIds->push_back (id.get<std::string>());
+        }
+    }
+    else if (method != schema::commands::ProjectRender::name && method != schema::commands::ExportAudio::name)
+        return false;
+    return project->warpedAudio()->shouldWaitBeforeRender (trackIds, firstCheck);
 }
 
 std::vector<EngineChange> CommandDispatcher::takeEngineChanges()

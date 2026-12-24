@@ -4,8 +4,11 @@
 #include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXWebSocket.h>
 
+#include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "vibe/EngineHost.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/StretchedAudio.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -428,4 +431,78 @@ TEST_CASE ("T-007 limit: too many pending request bytes close the client with 10
     vibe::rpc::RpcServerOptions options;
     options.maxPendingRequestBytesPerClient = 4096;
     checkPendingRequestLimit (options, 3, std::string (2000, 'x'));
+}
+
+TEST_CASE ("T-132 a render that waits for stretched audio holds up only its own client", "[rpc][server][clip-warp]")
+{
+    std::atomic<bool> released{false};
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::stretchedAudioCache (testEngine.engine())
+        ->setHooksForTests ({[&released] (const juce::File& source, const juce::File& destination, double,
+                                          const std::atomic<bool>& cancel, std::atomic<std::int64_t>&)
+                             {
+                                 while (!released && !cancel)
+                                     std::this_thread::sleep_for (std::chrono::milliseconds (2));
+                                 vibe::audio::StretchResult result;
+                                 result.ok = source.copyFileTo (destination);
+                                 return result;
+                             },
+                             {}});
+    const auto run = [&] (const char* method, const json& params)
+    {
+        const auto result = dispatcher.dispatch (method, params);
+        INFO (method << " -> " << result.toJson().dump());
+        REQUIRE (result.ok());
+        return result.value();
+    };
+    const auto wav = testEngine.tempDir().file ("sine.wav");
+    REQUIRE (vibe::test::writeWav (wav, vibe::test::sineBuffer (1.0, 440.0, 48000.0, 1), 48000.0, 24));
+    run ("project.new", {{"tempoBpm", 90}});
+    const auto track = run ("track.create", {{"kind", "audio"}}).at ("track").at ("id");
+    const auto clip =
+        run ("clip.importAudio", {{"trackId", track}, {"filePath", wav.getFullPathName().toStdString()}, {"start", 0}})
+            .at ("clip")
+            .at ("id");
+    run ("clip.setWarp", {{"clipId", clip}, {"enabled", true}, {"sourceBpm", 120}});
+
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+    Client agent (server.port());
+    Client user (server.port());
+    REQUIRE (pumpUntil ([&] { return agent.open.load() && user.open.load() && server.clientCount() == 2; }));
+
+    const auto responses = [] (const Client& client)
+    {
+        std::vector<int> ids;
+        for (const auto& message : client.messages())
+            if (message.contains ("id"))
+            {
+                CHECK (message.contains ("result"));
+                ids.push_back (message.at ("id").get<int>());
+            }
+        return ids;
+    };
+    const auto target = testEngine.tempDir().file ("out.wav").getFullPathName().toStdString();
+    agent.send ({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "project.render"}, {"params", {{"path", target}}}});
+    agent.send ({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "transport.get"}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    user.send ({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "transport.stop"}});
+    REQUIRE (pumpUntil ([&] { return responses (user).size() == 1; }));
+    CHECK (responses (agent).empty()); // its later request keeps its place behind the render
+
+    released = true;
+    REQUIRE (pumpUntil ([&] { return responses (agent).size() == 2; }));
+    CHECK (responses (agent) == std::vector<int>{1, 2});
+    // Every client hears of the finished stretch.
+    const auto announced = [] (const Client& client)
+    {
+        for (const auto& message : client.messages())
+            if (message.value ("method", "") == "project.changed" &&
+                message["params"].value ("reason", json::object()).value ("code", "") == "warpStateChanged")
+                return message["params"]["project"]["tracks"][0]["clips"][0]["warp"]["state"] == "ready";
+        return false;
+    };
+    CHECK (pumpUntil ([&] { return announced (user) && announced (agent); }));
 }

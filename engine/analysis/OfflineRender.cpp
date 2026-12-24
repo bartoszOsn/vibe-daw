@@ -24,6 +24,40 @@ void deinitialiseAllPlugins (tracktion::Edit& edit)
         while (!plugin->baseClassNeedsInitialising())
             plugin->baseClassDeinitialise();
 }
+
+/** Runs a render task as tracktion::EditRenderer does, but on a juce::Thread: the task's calls to the message thread
+    (set-up and tear-down) then give up when the thread is told to exit. EditRenderer's thread waits for them forever
+   once the message loop has quit, also in its destructor. */
+class RenderThread final : public juce::Thread
+{
+public:
+    explicit RenderThread (std::unique_ptr<tracktion::Renderer::RenderTask> taskToRun)
+        : juce::Thread ("Vibe offline render")
+        , task (std::move (taskToRun))
+    {
+    }
+
+    ~RenderThread() override { stopThread (-1); }
+
+    void run() override
+    {
+        while (!threadShouldExit() && task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
+        {
+        }
+        error = task->errorMessage;
+        task.reset(); // may need the message thread, which waits for `finished`
+        finished.store (true, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool isFinished() const noexcept { return finished.load (std::memory_order_acquire); }
+    /** Valid once finished. */
+    [[nodiscard]] const juce::String& errorMessage() const noexcept { return error; }
+
+private:
+    std::unique_ptr<tracktion::Renderer::RenderTask> task;
+    juce::String error;
+    std::atomic<bool> finished{false};
+};
 } // namespace
 
 RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, const juce::File& destination,
@@ -56,7 +90,11 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
     // T-132: warped clips play stretched copies of their files; a render uses the finished ones, never a stand-in.
     const model::WarpedAudioHold warpedAudio (edit);
     if (!warpedAudio.error().empty())
-        return failure ("Cannot stretch the audio of a warped clip: " + warpedAudio.error());
+    {
+        auto result = failure ("Cannot stretch the audio of a warped clip: " + warpedAudio.error());
+        result.pendingStretch = warpedAudio.pending();
+        return result;
+    }
 
     // Rendering builds its own graph; it must not run while the Edit is attached to a device. The freed
     // playback context also tells a PlaybackController of this Edit that the stop is deliberate (it does not
@@ -85,34 +123,28 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
     params.canRenderInMono = false;    // always stereo master
     params.mustRenderInMono = false;
 
-    // tracktion::EditRenderer::render builds the render graph synchronously in this call (its
-    // callBlocking runs inline because we are already on the message thread) and then renders on a
-    // worker thread. That worker marshals the render-context set-up back to the message thread
-    // (callBlocking from RenderTask::renderAudio), so the message loop is pumped here (nested
-    // dispatch loop) until the completion callback has fired.
-    struct Completion
+    // The render graph is built in this call; the render then runs on a worker thread. That worker marshals the
+    // render-context set-up back to the message thread (callBlocking from RenderTask::renderAudio), so the message loop
+    // is pumped here (nested dispatch loop) until it has finished.
+    juce::String errorMessage;
     {
-        std::atomic<bool> finished{false};
-        std::string error;
-    };
-    auto completion = std::make_shared<Completion>();
-
-    {
-        auto handle = tracktion::EditRenderer::render (params,
-                                                       [completion] (tl::expected<juce::File, std::string> outcome)
-                                                       {
-                                                           if (!outcome)
-                                                               completion->error = outcome.error();
-                                                           completion->finished.store (true, std::memory_order_release);
-                                                       });
-
-        while (!completion->finished.load (std::memory_order_acquire))
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
-
-        handle.reset(); // joins the render thread
+        const tracktion::Edit::ScopedRenderStatus renderStatus (edit, false);
+        std::atomic<float> progress{0.0f};
+        auto task = tracktion::render_utils::createRenderTask (params, {}, &progress, nullptr);
+        if (task == nullptr)
+            return failure ("Render failed: cannot build the render graph");
+        RenderThread thread (std::move (task));
+        thread.startThread();
+        while (!thread.isFinished())
+            if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))
+            {
+                thread.stopThread (-1); // returns after the current block
+                errorMessage = "the engine is shutting down";
+                break;
+            }
+        if (errorMessage.isEmpty())
+            errorMessage = thread.errorMessage();
     }
-
-    const juce::String errorMessage (completion->error);
 
     deinitialiseAllPlugins (edit);
 

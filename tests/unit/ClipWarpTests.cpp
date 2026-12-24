@@ -7,6 +7,10 @@
 // AC3: warp settings undo, survive save/open, play in real time and render the same offline.
 // Also: tempo changes, the other clip commands on warped clips, playback while the stretch runs, the cache of stretched
 //      files, validation, peaks, version.diff.
+// Review findings: the state of the stretched copy (Clip.warp.state) and its announcement, retries, renders that wait
+// or
+//      give up, copies kept while they play, exceptions on the worker thread. tests/rpc/test_warp.py covers quitting
+//      during a render and folders left by a crash; RpcServerTests.cpp other clients' commands during a wait.
 
 #include "support/AudioFixtures.h"
 #include "support/GoldenCompare.h"
@@ -28,6 +32,8 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -159,6 +165,57 @@ double cents (double frequency, double reference)
     return 1200.0 * std::log2 (frequency / reference);
 }
 
+/** `value` without the state of the stretched copies, which depends on time and is no property of the project. */
+json withoutWarpState (json value)
+{
+    if (value.is_object() && value.contains ("warp"))
+        for (const auto* name : {"state", "error"})
+            value["warp"].erase (name);
+    if (value.is_structured())
+        for (auto& item : value)
+            item = withoutWarpState (item);
+    return value;
+}
+
+/** Replaces the engine's stretching: each stretch waits for release(), then writes the source file unchanged, fails or
+    throws. */
+struct ControlledStretch
+{
+    std::atomic<bool> released{false};
+    std::atomic<int> calls{0};
+    std::atomic<std::int64_t> bytesFree{1000000000};
+    std::mutex lock;
+    vibe::audio::StretchResult failure; ///< used if it has an error; guarded by lock
+    std::atomic<bool> throws{false};
+
+    void failWith (std::string error, std::int64_t bytesNeeded = 0)
+    {
+        const std::lock_guard guard (lock);
+        failure = {};
+        failure.error = std::move (error);
+        failure.writeFailed = bytesNeeded > 0;
+        failure.bytesNeeded = bytesNeeded;
+    }
+
+    vibe::model::StretchedAudioCache::TestHooks hooks()
+    {
+        return {[this] (const juce::File& source, const juce::File& destination, double,
+                        const std::atomic<bool>& cancel, std::atomic<std::int64_t>&)
+                {
+                    ++calls;
+                    while (!released && !cancel)
+                        juce::Thread::sleep (2);
+                    if (throws)
+                        throw std::bad_alloc();
+                    const std::lock_guard guard (lock);
+                    auto result = failure;
+                    result.ok = result.error.empty() && source.copyFileTo (destination);
+                    return result;
+                },
+                [this] { return bytesFree.load(); }};
+    }
+};
+
 /** Copies the null device's output into memory (audio thread: no allocation or locks). */
 class CaptureTap final : public vibe::audio::OutputTap
 {
@@ -194,6 +251,7 @@ private:
 
 struct Fixture
 {
+    ControlledStretch stretch; // used after controlStretching(); outlives the engine's worker threads
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher{testEngine.engine()};
     std::string track;
@@ -211,7 +269,33 @@ struct Fixture
         INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
         REQUIRE (result.ok());
         pumpMessageLoop (20);
-        return result.value();
+        return withoutWarpState (result.value());
+    }
+
+    void controlStretching() { cache().setHooksForTests (stretch.hooks()); }
+
+    /** Clip.warp of the project's only clip, with its state. */
+    json warp() { return dispatcher.dispatch ("project.get").value().at ("tracks")[0].at ("clips")[0].at ("warp"); }
+
+    bool waitForState (const std::string& state)
+    {
+        for (int i = 0; i < 500 && warp().at ("state") != state; ++i)
+            pumpMessageLoop (10);
+        return warp().at ("state") == state;
+    }
+
+    /** Number of announced state changes since the last call. */
+    int announcedStateChanges()
+    {
+        int count = 0;
+        for (const auto& change : dispatcher.takeEngineChanges())
+        {
+            CHECK (change.cause == "clip.setWarp");
+            REQUIRE (change.reason.has_value());
+            CHECK (change.reason->code == vibe::schema::ProjectChangeReasonCode::warpStateChanged);
+            ++count;
+        }
+        return count;
     }
 
     /** Runs a command that must fail with `code` at `path` and change nothing. */
@@ -714,22 +798,27 @@ TEST_CASE ("T-132 stretched files are reused, replaced and deleted", "[clip-warp
         for (const double ratio : {2.0, 1.9999, 1.9998, 1.9997})
         {
             user.setWanted ({{source, ratio}, {source, ratio}});
-            CHECK (user.waitUntilReady().empty());
+            CHECK (user.waitUntilReady().error.empty());
+            // The copy that was wanted until now may still be playing: it is not deleted at once.
+            if (!files.empty())
+                CHECK (files.back().exists());
             const auto file = cache.find ({source, ratio});
             REQUIRE (file.has_value());
             CHECK (readFile (*file).getNumSamples() == vibe::audio::stretchedLength (96000, ratio));
             files.push_back (*file);
         }
         CHECK (cache.completedCount() == 4);
-        // The wanted one and the two used last are left.
+        // The wanted one and the two used last are left after a while.
+        for (int i = 0; i < 1000 && cache.readyCount() > 3; ++i)
+            pumpMessageLoop (10);
         CHECK (cache.readyCount() == 3);
         CHECK_FALSE (files[0].exists());
         user.setWanted ({{source, 1.9998}});
-        CHECK (user.waitUntilReady().empty());
+        CHECK (user.waitUntilReady().error.empty());
         CHECK (cache.completedCount() == 4); // reused
 
         user.setWanted ({{testEngine.tempDir().file ("missing.wav"), 2.0}});
-        CHECK_FALSE (user.waitUntilReady().empty());
+        CHECK_FALSE (user.waitUntilReady().error.empty());
         CHECK_FALSE (cache.find ({testEngine.tempDir().file ("missing.wav"), 2.0}).has_value());
     }
 }
@@ -742,8 +831,238 @@ TEST_CASE ("T-132 stretching can be cancelled and leaves no file behind", "[clip
     REQUIRE (target.getParentDirectory().createDirectory().wasOk());
     REQUIRE (vibe::test::writeWav (source, drumLoop (4), renderRate, 24));
     const std::atomic<bool> cancel{true};
-    const auto result = vibe::audio::stretchAudioFile (source, target, 1.5, cancel);
+    std::atomic<std::int64_t> samplesDone{0};
+    const auto result = vibe::audio::stretchAudioFile (source, target, 1.5, cancel, samplesDone);
     CHECK_FALSE (result.ok);
     CHECK (result.cancelled);
     CHECK (target.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 0);
+}
+
+TEST_CASE ("T-132 a warped clip reports the state of its stretched audio and announces changes", "[clip-warp][state]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    const auto id = f.audioClip (0, drumLoop (4));
+
+    // A clip at its own tempo needs no copy.
+    f.setWarp (id, 90);
+    CHECK (f.warp() == json{{"sourceBpm", 90.0}, {"state", "ready"}});
+    CHECK (f.announcedStateChanges() == 0);
+
+    const auto result = f.dispatcher.dispatch ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 120}});
+    REQUIRE (result.ok());
+    CHECK (result.value().at ("clip").at ("warp") == json{{"sourceBpm", 120.0}, {"state", "stretching"}});
+    CHECK (f.warp().at ("state") == "stretching");
+    CHECK (f.announcedStateChanges() == 0); // the command's own project.changed says it
+    const auto steps = f.undoSteps();
+
+    f.stretch.released = true;
+    REQUIRE (f.waitForState ("ready"));
+    pumpMessageLoop (20);
+    CHECK (f.announcedStateChanges() == 1);
+    CHECK (f.announcedStateChanges() == 0);
+    CHECK (f.undoSteps() == steps);
+    CHECK (f.warp() == json{{"sourceBpm", 120.0}, {"state", "ready"}});
+}
+
+TEST_CASE ("T-132 the state of the stretched audio is not saved and not in version.diff",
+           "[clip-warp][state][versions]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    const auto id = f.audioClip (0, drumLoop (4));
+    f.setWarp (id, sourceTempo);
+    f.stretch.failWith ("no luck");
+    const auto folder = f.testEngine.tempDir().file ("state.vibe");
+    f.run ("project.save", {{"path", folder.getFullPathName().toStdString()}});
+    f.run ("version.save", {{"name", "stretching"}});
+
+    f.stretch.released = true;
+    REQUIRE (f.waitForState ("failed"));
+    CHECK (f.warp().at ("error") == "no luck");
+    CHECK_FALSE (f.run ("project.get").at ("dirty").get<bool>());
+    CHECK (f.run ("version.diff", {{"from", "v1"}, {"to", "current"}}).at ("changes").empty());
+    for (const auto& file : folder.findChildFiles (juce::File::findFiles, true))
+        if (!file.hasFileExtension ("wav"))
+            CHECK_FALSE (file.loadFileAsString().contains ("no luck"));
+}
+
+TEST_CASE ("T-132 a failed stretch is tried again when there is a reason to", "[clip-warp][state]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    f.stretch.bytesFree = 1000;
+    f.stretch.failWith ("Not enough disk space", 5000);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.stretch.released = true;
+    REQUIRE (f.waitForState ("failed"));
+    CHECK (f.warp().at ("error") == "Not enough disk space");
+    pumpMessageLoop (20);
+    CHECK (f.announcedStateChanges() == 1);
+    CHECK (f.stretch.calls == 1);
+    const auto steps = f.undoSteps();
+
+    SECTION ("not without one")
+    {
+        f.run ("track.rename", {{"trackId", f.track}, {"name", "Other"}});
+        pumpMessageLoop (1500);
+        CHECK (f.stretch.calls == 1);
+        CHECK (f.warp().at ("state") == "failed");
+    }
+    SECTION ("clip.setWarp with the same values, without an undo step")
+    {
+        f.stretch.failWith ("");
+        f.setWarp (id, sourceTempo);
+        CHECK (f.undoSteps() == steps);
+        REQUIRE (f.waitForState ("ready"));
+        CHECK_FALSE (f.warp().contains ("error"));
+        CHECK (f.stretch.calls == 2);
+    }
+    SECTION ("a change of the clip")
+    {
+        f.stretch.failWith ("");
+        f.run ("clip.resize", {{"clipId", id}, {"length", 4}});
+        REQUIRE (f.waitForState ("ready"));
+        CHECK (f.stretch.calls == 2);
+    }
+    SECTION ("a change of the tempo")
+    {
+        f.stretch.failWith ("");
+        f.setTempo (100);
+        REQUIRE (f.waitForState ("ready"));
+        CHECK (f.stretch.calls == 2);
+    }
+    SECTION ("more disk space")
+    {
+        f.stretch.failWith ("");
+        f.stretch.bytesFree = 4000; // still too little
+        pumpMessageLoop (1500);
+        CHECK (f.stretch.calls == 1);
+        f.stretch.bytesFree = 6000;
+        REQUIRE (f.waitForState ("ready"));
+        CHECK (f.stretch.calls == 2);
+        CHECK (f.undoSteps() == steps);
+        pumpMessageLoop (20);
+        CHECK (f.announcedStateChanges() >= 1);
+    }
+}
+
+TEST_CASE ("T-132 a stretch that runs out of memory fails without ending the engine", "[clip-warp][state]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    f.stretch.throws = true;
+    f.stretch.released = true;
+    f.setWarp (f.audioClip (0, drumLoop (4)), sourceTempo);
+    REQUIRE (f.waitForState ("failed"));
+    CHECK (f.warp().at ("error").get<std::string>().rfind ("Stretching failed", 0) == 0);
+
+    f.stretch.throws = false; // the worker thread is still there
+    f.setTempo (100);
+    CHECK (f.waitForState ("ready"));
+}
+
+TEST_CASE ("T-132 renders of a clip whose stretch fails say why and write nothing", "[clip-warp][render]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    f.stretch.released = true;
+    f.stretch.failWith ("Not enough disk space for a stretched copy (30 MB needed)");
+    f.setWarp (f.audioClip (0, drumLoop (4)), sourceTempo);
+
+    const auto target = f.testEngine.tempDir().file ("out.wav");
+    const json path = target.getFullPathName().toStdString();
+    const auto [method, params, code] = GENERATE_COPY (
+        std::tuple{std::string ("project.render"), json{{"path", path}}, ErrorCode::ioError},
+        std::tuple{std::string ("export.audio"), json{{"path", path}, {"format", "wav"}}, ErrorCode::ioError},
+        std::tuple{std::string ("analysis.analyze"), json::object(), ErrorCode::internalError});
+    const auto result = f.dispatcher.dispatch (method, params);
+    INFO (method << " -> " << result.toJson().dump());
+    REQUIRE_FALSE (result.ok());
+    CHECK (result.error().code == code);
+    CHECK (result.error().message.find ("Cannot stretch the audio of a warped clip: Not enough disk space for a "
+                                        "stretched copy (30 MB needed)") != std::string::npos);
+    CHECK_FALSE (target.exists());
+}
+
+TEST_CASE ("T-132 a render waits for a short stretch and gives up at once on a long one", "[clip-warp][render]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    const auto id = f.audioClip (0, drumLoop (8)); // 4 s mono: 192000 samples, 256000 when stretched
+    f.setWarp (id, sourceTempo);
+    const auto target = f.testEngine.tempDir().file ("out.wav");
+    const json path = target.getFullPathName().toStdString();
+
+    SECTION ("too long")
+    {
+        f.cache().setWaitLimitSeconds (0.05);
+        const auto [method, params] =
+            GENERATE_COPY (std::pair{std::string ("project.render"), json{{"path", path}}},
+                           std::pair{std::string ("export.audio"), json{{"path", path}, {"format", "wav"}}},
+                           std::pair{std::string ("analysis.analyze"), json::object()});
+        const auto result = f.dispatcher.dispatch (method, params);
+        INFO (method << " -> " << result.toJson().dump());
+        REQUIRE_FALSE (result.ok());
+        CHECK (result.error().code == ErrorCode::stillStretching);
+        CHECK (result.error().data == json{{"clipIds", {id}}, {"estimatedSeconds", 1}});
+        CHECK_FALSE (target.exists());
+        // Not cancelled: the copy is ready later, and the same call works.
+        f.stretch.released = true;
+        REQUIRE (f.waitForState ("ready"));
+        CHECK (f.dispatcher.dispatch (method, params).ok());
+        CHECK (f.stretch.calls == 1);
+    }
+    SECTION ("the estimate was too low")
+    {
+        f.cache().setWaitLimitSeconds (0.6);
+        const auto result = f.dispatcher.dispatch ("project.render", {{"path", path}});
+        REQUIRE_FALSE (result.ok());
+        CHECK (result.error().code == ErrorCode::stillStretching);
+    }
+    SECTION ("short")
+    {
+        juce::Timer::callAfterDelay (300, [&f] { f.stretch.released = true; });
+        const auto result = f.dispatcher.dispatch ("project.render", {{"path", path}});
+        INFO (result.toJson().dump());
+        CHECK (result.ok());
+        CHECK (target.existsAsFile());
+    }
+    SECTION ("a render without the clip does not wait")
+    {
+        f.cache().setWaitLimitSeconds (0.05);
+        const auto other = f.run ("track.create", {{"kind", "audio"}}).at ("track").at ("id");
+        const json params{{"target", "tracks"}, {"trackIds", {other}}, {"start", 0}, {"end", 4}};
+        CHECK_FALSE (f.dispatcher.shouldWaitForStretching ("analysis.analyze", params, true));
+        CHECK (f.dispatcher.dispatch ("analysis.analyze", params).ok());
+        CHECK_FALSE (f.warp().at ("state") == "ready");
+    }
+}
+
+TEST_CASE ("T-132 a render ends when the message loop quits", "[clip-warp][render][shutdown]")
+{
+    Fixture f (90);
+    f.controlStretching();
+    std::string expected;
+    double seconds = 1.0;
+    SECTION ("while it waits for a stretch")
+    {
+        f.setWarp (f.audioClip (0, drumLoop (8)), sourceTempo);
+        expected = "Cannot stretch the audio of a warped clip: The engine is shutting down";
+    }
+    SECTION ("while it renders")
+    {
+        expected = "Render failed: the engine is shutting down";
+        seconds = 20000.0;
+    }
+    juce::Timer::callAfterDelay (700, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    const auto file = f.testEngine.tempDir().file ("render.wav");
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    const auto result = vibe::renderToWav (
+        f.project(), {tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (seconds)}, file);
+    CHECK_FALSE (result.ok);
+    CHECK (result.error == expected);
+    CHECK_FALSE (file.exists());
+    CHECK (juce::Time::getMillisecondCounterHiRes() - start < 10000.0);
 }

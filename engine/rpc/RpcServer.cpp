@@ -1,6 +1,7 @@
 #include "vibe/rpc/RpcServer.h"
 
 #include "WebSocketTransport.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
 
@@ -71,6 +72,7 @@ void RpcServer::stop()
         dispatcher.context().setRpcPort (0);
     transport.reset();
     cancelPendingUpdate();
+    waitingSince.clear();
 
     const std::lock_guard lock (queueMutex);
     queue.clear();
@@ -142,6 +144,13 @@ void RpcServer::timerCallback()
     // T-073: a take Tracktion ended on its own, or a recording that could not start (one project.changed each).
     broadcastEngineChanges (dispatcher.takeEngineChanges());
 
+    if (!waitingSince.empty())
+    {
+        processQueue(); // T-132
+        if (transport == nullptr)
+            return;
+    }
+
     if (transport->clientCount() == 0)
         return;
 
@@ -160,6 +169,66 @@ void RpcServer::timerCallback()
         transport->broadcast (std::move (notification));
 }
 
+bool RpcServer::shouldHold (const PendingRequest& request)
+{
+    auto* const project = dispatcher.context().project();
+    if (project == nullptr || project->warpedAudio() == nullptr || !project->warpedAudio()->lacksCopies())
+        return false;
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto [since, first] = waitingSince.try_emplace (request.client, now);
+    // After the limit the command runs anyway, and fails if the audio still needs longer.
+    const std::chrono::duration<double> waited = now - since->second;
+    if (!request.disconnected && waited.count() < model::StretchedAudioCache::defaultWaitLimitSeconds)
+    {
+        const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
+        if (message.is_object() && message.contains ("method") && message["method"].is_string())
+        {
+            const auto params = message.value ("params", nlohmann::json::object());
+            if (params.is_object() &&
+                dispatcher.shouldWaitForStretching (message["method"].get<std::string>(), params, first))
+                return true;
+        }
+    }
+    return false;
+}
+
+std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::set<std::uint64_t>& held)
+{
+    for (std::size_t index = 0;; ++index)
+    {
+        const PendingRequest* candidate = nullptr;
+        {
+            const std::lock_guard lock (queueMutex);
+            if (index >= queue.size())
+                return std::nullopt;
+            candidate = &queue[index];
+        }
+        // Network threads only append, which keeps references to the elements of a deque valid.
+        if (held.count (candidate->client) > 0)
+            continue;
+        if (shouldHold (*candidate))
+        {
+            held.insert (candidate->client);
+            continue;
+        }
+        waitingSince.erase (candidate->client);
+
+        const std::lock_guard lock (queueMutex);
+        const auto position = queue.begin() + static_cast<std::ptrdiff_t> (index);
+        auto request = std::move (*position);
+        queue.erase (position);
+        if (const auto totals = pendingTotals.find (request.client);
+            !request.disconnected && totals != pendingTotals.end())
+        {
+            totals->second.bytes -= request.message.size();
+            if (--totals->second.count == 0)
+                pendingTotals.erase (totals);
+        }
+        return request;
+    }
+}
+
 void RpcServer::processQueue()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
@@ -170,25 +239,13 @@ void RpcServer::processQueue()
         return;
 
     processing = true;
+    std::set<std::uint64_t> held;
 
     for (;;)
     {
-        std::optional<PendingRequest> request;
-        {
-            const std::lock_guard lock (queueMutex);
-            if (queue.empty())
-                break;
-            request = std::move (queue.front());
-            queue.pop_front();
-
-            if (const auto totals = pendingTotals.find (request->client);
-                !request->disconnected && totals != pendingTotals.end())
-            {
-                totals->second.bytes -= request->message.size();
-                if (--totals->second.count == 0)
-                    pendingTotals.erase (totals);
-            }
-        }
+        auto request = takeNextRequest (held);
+        if (!request)
+            break;
 
         if (request->disconnected)
         {

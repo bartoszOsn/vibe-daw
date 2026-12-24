@@ -20,4 +20,8 @@ namespace vibe
     engines started with their own HOME / APPDATA (tests, T-018) would otherwise share one settings and recovery
     folder (T-103). On Linux JUCE already honours HOME and XDG_CONFIG_HOME. */
 [[nodiscard]] juce::File userApplicationDataDirectory();
+
+/** Deletes the file that juce::InterProcessLock creates for the lock `name` on POSIX (it never deletes it itself).
+    Call only after releasing the lock. Windows uses a named mutex (no file). */
+void deleteLockFile (const juce::String& name);
 } // namespace vibe

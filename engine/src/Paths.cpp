@@ -34,4 +34,19 @@ juce::File userApplicationDataDirectory()
 #endif
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
 }
+
+void deleteLockFile (const juce::String& name)
+{
+#if JUCE_MAC
+    juce::File ("~/Library/Caches/com.juce.locks").getChildFile (name).deleteFile();
+    juce::File ("/tmp/com.juce.locks").getChildFile (name).deleteFile();
+#elif JUCE_LINUX || JUCE_BSD
+    juce::File tempFolder ("/var/tmp");
+    if (!tempFolder.isDirectory())
+        tempFolder = juce::File ("/tmp");
+    tempFolder.getChildFile (name).deleteFile();
+#else
+    juce::ignoreUnused (name);
+#endif
+}
 } // namespace vibe

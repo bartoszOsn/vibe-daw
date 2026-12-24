@@ -1001,6 +1001,26 @@ button:disabled {
   pointer-events: none;
 }
 
+/* T-132: the stretched audio of a warped clip is being made, or could not be made */
+.clip-warp-sign {
+  position: absolute;
+  bottom: 0;
+  left: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-2));
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-warp-sign[data-state="failed"] {
+  color: var(--color-bad);
+}
+
 /* Modal dialog (T-033: import audio by path in browser mode) */
 .dialog-backdrop {
   position: fixed;

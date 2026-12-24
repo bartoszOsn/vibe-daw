@@ -5,6 +5,7 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -79,14 +80,36 @@ std::optional<double> warpSourceBpm (const tracktion::Clip& clip)
     return bpm;
 }
 
-std::optional<schema::ClipWarp> toSchemaWarp (const tracktion::Clip& clip)
+std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip)
 {
     const auto bpm = warpSourceBpm (clip);
     if (!bpm)
         return std::nullopt;
     schema::ClipWarp result;
     result.sourceBpm = *bpm;
+    result.state = schema::ClipWarpState::ready;
+    auto* cache = stretchedAudioCache (clip.edit.engine);
+    if (cache == nullptr)
+        return result;
+    if (const auto request = stretchRequest (clip))
+    {
+        const auto status = cache->status (*request);
+        if (status.state == StretchStatus::State::stretching)
+            result.state = schema::ClipWarpState::stretching;
+        else if (status.state == StretchStatus::State::failed)
+        {
+            result.state = schema::ClipWarpState::failed;
+            result.error = status.error;
+        }
+    }
     return result;
+}
+
+void retryFailedStretch (tracktion::WaveAudioClip& clip)
+{
+    if (auto* cache = stretchedAudioCache (clip.edit.engine))
+        if (const auto request = stretchRequest (clip))
+            cache->retry (*request);
 }
 
 double contentStretch (tracktion::WaveAudioClip& clip)
@@ -189,7 +212,19 @@ WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit)
     }
     user = std::make_unique<StretchedAudioCache::User> (*cache);
     user->setWanted (requests);
-    problem = user->waitUntilReady();
+    const auto outcome = user->waitUntilReady();
+    problem = outcome.error;
+    if (outcome.secondsLeft)
+    {
+        pendingStretch = PendingStretch{{}, *outcome.secondsLeft};
+        forEachAudioClip (edit,
+                          [&] (tracktion::WaveAudioClip& clip)
+                          {
+                              if (const auto request = stretchRequest (clip);
+                                  request && cache->status (*request).state != StretchStatus::State::ready)
+                                  pendingStretch->clipIds.push_back (clip.itemID.toString().toStdString());
+                          });
+    }
 }
 
 WarpedAudioHold::~WarpedAudioHold() = default;
@@ -248,13 +283,58 @@ void WarpSync::keepFilesOpen()
     openFiles = std::move (needed);
 }
 
+std::map<std::string, WarpSync::ClipState> WarpSync::currentStates()
+{
+    std::map<std::string, ClipState> states;
+    forEachAudioClip (edit,
+                      [&] (tracktion::WaveAudioClip& clip)
+                      {
+                          const auto request = stretchRequest (clip);
+                          if (!request)
+                              return;
+                          const auto position = clip.getPosition();
+                          const auto loop = clip.getLoopRange();
+                          states[clip.itemID.toString().toStdString()] = {
+                              request->timeRatio,
+                              {position.getStart().inSeconds(), position.getEnd().inSeconds(),
+                               position.getOffset().inSeconds(), loop.getStart().inSeconds(),
+                               loop.getLength().inSeconds()},
+                              cache.status (*request)};
+                      });
+    return states;
+}
+
+void WarpSync::noteStates()
+{
+    auto states = currentStates();
+    for (const auto& [id, now] : states)
+        if (const auto last = lastStates.find (id);
+            last != lastStates.end() && last->second.timeRatio == now.timeRatio &&
+            (last->second.status.state != now.status.state || last->second.status.error != now.status.error))
+            stateChanged = true;
+    lastStates = std::move (states);
+}
+
 void WarpSync::update()
 {
     setWanted (stretchRequests (edit));
-    stretchedAudioReady();
+    forEachAudioClip (edit,
+                      [&, states = currentStates()] (tracktion::WaveAudioClip& clip)
+                      {
+                          const auto id = clip.itemID.toString().toStdString();
+                          const auto now = states.find (id);
+                          const auto last = lastStates.find (id);
+                          // A copy that failed for this clip before, not just now.
+                          if (now != states.end() && last != lastStates.end() &&
+                              now->second.status.state == StretchStatus::State::failed &&
+                              last->second.status.state == StretchStatus::State::failed &&
+                              last->second.place != now->second.place)
+                              retryFailedStretch (clip);
+                      });
+    stretchedAudioChanged();
 }
 
-void WarpSync::stretchedAudioReady()
+void WarpSync::stretchedAudioChanged()
 {
     keepFilesOpen(); // before the graph is rebuilt
     // Tracktion rebuilds the graph itself when a clip changes, but not when another file becomes available.
@@ -263,6 +343,34 @@ void WarpSync::stretchedAudioReady()
         lastPlayed = std::move (played);
         edit.restartPlayback();
     }
+    noteStates();
+}
+
+bool WarpSync::lacksCopies() const noexcept
+{
+    return std::any_of (lastStates.begin(), lastStates.end(),
+                        [] (const auto& item) { return item.second.status.state != StretchStatus::State::ready; });
+}
+
+bool WarpSync::shouldWaitBeforeRender (const std::optional<std::vector<std::string>>& trackIds, bool retryFailed)
+{
+    std::vector<StretchRequest> requests;
+    forEachAudioClip (
+        edit,
+        [&] (tracktion::WaveAudioClip& clip)
+        {
+            const auto* track = clip.getTrack();
+            if (trackIds && (track == nullptr || std::find (trackIds->begin(), trackIds->end(),
+                                                            track->itemID.toString().toStdString()) == trackIds->end()))
+                return;
+            if (auto request = stretchRequest (clip))
+                requests.push_back (std::move (*request));
+        });
+    if (retryFailed)
+        for (const auto& request : requests)
+            cache.retry (request);
+    const auto seconds = cache.secondsUntilReady (requests);
+    return seconds > 0.0 && seconds <= cache.waitLimitSeconds();
 }
 
 bool WarpSync::isStretching()

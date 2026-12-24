@@ -1,8 +1,11 @@
 #pragma once
 
+#include "vibe/model/ClipWarp.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace vibe::model
@@ -34,7 +37,9 @@ struct RenderOptions
 struct RenderResult
 {
     bool ok = false;
-    std::string error;           ///< Human-readable reason when ok == false.
+    std::string error; ///< Human-readable reason when ok == false.
+    /** T-132: set if it failed only because warped clips are still being stretched for longer than a render waits. */
+    std::optional<model::PendingStretch> pendingStretch;
     juce::File file;             ///< The written WAV file (when ok).
     std::int64_t numSamples = 0; ///< Length of the written file in samples per channel.
     double sampleRate = 0.0;     ///< Sample rate of the written file.
@@ -55,6 +60,8 @@ struct RenderResult
     - Callers must ensure that nothing mutates or deletes the Edit while the render runs. The
       command layer / RPC server (T-007) must serialize commands around a render (no re-entrant
       command execution during this call).
+    - T-132: first waits for the stretched audio of warped clips (model::WarpedAudioHold).
+    - If the message loop is asked to quit during the call, the render is cancelled and fails.
 */
 [[nodiscard]] RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range,
                                         const juce::File& destination, const RenderOptions& options = {});

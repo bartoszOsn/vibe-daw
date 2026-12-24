@@ -41,6 +41,10 @@ enum class ErrorCode
 
     // T-080: A/B comparison.
     abNotSet, ///< "ab_not_set": version.toggleAB without an A/B pair (version.setAB first)
+
+    // T-132: audio warp.
+    stillStretching, ///< "still_stretching": a render needs warped audio that is not ready (data.clipIds,
+                     ///< data.estimatedSeconds)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

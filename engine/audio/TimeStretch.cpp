@@ -57,7 +57,7 @@ std::int64_t stretchedLength (std::int64_t sourceSamples, double timeRatio) noex
 }
 
 StretchResult stretchAudioFile (const juce::File& source, const juce::File& destination, double timeRatio,
-                                const std::atomic<bool>& cancel)
+                                const std::atomic<bool>& cancel, std::atomic<std::int64_t>& samplesDone)
 {
     if (!(timeRatio > 0.0) || !std::isfinite (timeRatio))
         return failure ("Invalid stretch ratio");
@@ -73,15 +73,22 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
     const auto targetSamples = stretchedLength (sourceSamples, timeRatio);
 
     const auto bytesNeeded = targetSamples * channels * static_cast<std::int64_t> (sizeof (float));
+    const auto writeFailure = [bytesNeeded] (std::string message)
+    {
+        auto result = failure (std::move (message));
+        result.writeFailed = true;
+        result.bytesNeeded = bytesNeeded;
+        return result;
+    };
     if (const auto bytesFree = destination.getParentDirectory().getBytesFreeOnVolume();
         bytesFree > 0 && bytesNeeded > bytesFree)
-        return failure ("Not enough disk space for a stretched copy (" + std::to_string (bytesNeeded / 1000000) +
-                        " MB needed)");
+        return writeFailure ("Not enough disk space for a stretched copy (" + std::to_string (bytesNeeded / 1000000) +
+                             " MB needed)");
 
     juce::TemporaryFile temporary (destination, juce::TemporaryFile::useHiddenFile);
     auto writer = makeWriter (temporary.getFile(), reader->sampleRate, reader->numChannels);
     if (writer == nullptr)
-        return failure ("Cannot write " + destination.getFullPathName().toStdString());
+        return writeFailure ("Cannot write " + destination.getFullPathName().toStdString());
 
     using Stretcher = RubberBand::RubberBandStretcher;
     // The rate only tunes the analysis; the library supports this range.
@@ -123,8 +130,9 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
             return failure ("Cannot read " + source.getFullPathName().toStdString());
         stretcher.process (input.getArrayOfReadPointers(), static_cast<size_t> (count),
                            position + count >= sourceSamples);
+        samplesDone.store (position + count, std::memory_order_relaxed);
         if (!writeAvailable())
-            return failure ("Cannot write the stretched copy (disk full?)");
+            return writeFailure ("Cannot write the stretched copy (disk full?)");
     }
 
     // Exactly the target length, so positions in the copy never depend on the stretcher's rounding.
@@ -133,15 +141,15 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
     {
         const auto count = static_cast<int> (std::min<std::int64_t> (blockSize, targetSamples - written));
         if (!writer->writeFromAudioSampleBuffer (output, 0, count))
-            return failure ("Cannot write the stretched copy (disk full?)");
+            return writeFailure ("Cannot write the stretched copy (disk full?)");
         written += count;
     }
 
     if (!writer->flush())
-        return failure ("Cannot write the stretched copy (disk full?)");
+        return writeFailure ("Cannot write the stretched copy (disk full?)");
     writer.reset(); // closes the file
     if (!temporary.overwriteTargetFileWithTemporary())
-        return failure ("Cannot write " + destination.getFullPathName().toStdString());
+        return writeFailure ("Cannot write " + destination.getFullPathName().toStdString());
 
     StretchResult result;
     result.ok = true;

@@ -210,7 +210,10 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             else if (params.sourceBpm)
                 throw invalidParam ("params.sourceBpm", "cannot be set while switching the warp off");
             if (sourceBpm == current)
+            {
+                model::retryFailedStretch (clip);
                 return schema::ClipSetWarpResult{model::toSchemaClip (clip)}; // no change, no undo step
+            }
 
             const std::string path = params.sourceBpm ? "params.sourceBpm" : "params.enabled";
             const auto factor = model::warpBeatsFactor (clip, sourceBpm);

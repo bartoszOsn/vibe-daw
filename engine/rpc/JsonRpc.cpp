@@ -151,6 +151,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::versionNotFound;
     case commands::ErrorCode::abNotSet: // T-080
         return errorCodes::abNotSet;
+    case commands::ErrorCode::stillStretching: // T-132
+        return errorCodes::stillStretching;
     }
     return errorCodes::internalError;
 }

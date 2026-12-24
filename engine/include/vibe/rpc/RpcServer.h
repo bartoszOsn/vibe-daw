@@ -4,6 +4,7 @@
 
 #include <juce_events/juce_events.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -77,6 +79,8 @@ struct RpcServerOptions
     Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
     (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
+    Exception to the arrival order (T-132): a command that renders warped clips whose stretched audio is still being
+   made waits in the queue (up to 30 s), with all later requests of its client, while other clients' commands run.
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer
@@ -125,6 +129,11 @@ private:
     /** Network thread: queues a request; false if the client exceeded its pending-request limits. */
     bool enqueue (std::uint64_t client, commands::AccessLevel access, std::string message);
     void processQueue();
+    /** Takes the first request that may run now; nullopt if there is none. `held`: clients whose next request waits,
+        during one processQueue(). */
+    std::optional<PendingRequest> takeNextRequest (std::set<std::uint64_t>& held);
+    /** T-132: true if the request renders warped clips and should wait for their stretched audio. */
+    bool shouldHold (const PendingRequest& request);
     /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
     void broadcastClosedGestures (const std::vector<std::string>& causes);
     /** Broadcasts one project.changed (with its reason) per change the engine made on its own (T-073, T-110). */
@@ -143,6 +152,9 @@ private:
     std::mutex queueMutex;
     std::deque<PendingRequest> queue;                     // guarded by queueMutex
     std::map<std::uint64_t, PendingTotals> pendingTotals; // per client, guarded by queueMutex
+
+    /** T-132: clients whose next request waits for stretched audio, and since when. Message thread only. */
+    std::map<std::uint64_t, std::chrono::steady_clock::time_point> waitingSince;
 
     bool processing = false;   // message thread only
     std::uint64_t version = 0; // message thread only

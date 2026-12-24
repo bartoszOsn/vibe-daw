@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vibe::model
@@ -24,7 +25,8 @@ namespace vibe::model
    a project tempo equal to sourceBpm the file itself is played.
 
     Until the copy is ready the clip plays the file at another speed: in time with the project, at a shifted pitch.
-    Offline renders wait for the copy (WarpedAudioHold).
+    Offline renders wait for the copy (WarpedAudioHold). Clip.warp.state says whether it is ready; that is the engine's
+    state, not the project's: it is not saved, not undone and not compared by version.diff.
 
     Stored in the clip's state as `vibeWarpSourceBpm`; absent = not warped, so older projects are unchanged.
 
@@ -39,8 +41,8 @@ inline constexpr double maxSourceBpm = 999.0;
 /** The tempo of a warped clip's file, or nullopt if the clip is not warped. */
 [[nodiscard]] std::optional<double> warpSourceBpm (const tracktion::Clip& clip);
 
-/** The warp as reported by project.get. */
-[[nodiscard]] std::optional<schema::ClipWarp> toSchemaWarp (const tracktion::Clip& clip);
+/** The warp as reported by project.get, with the state of the stretched copy. */
+[[nodiscard]] std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip);
 
 /** Song seconds per second of the clip's file at the current tempo: 1 for a clip that is not warped. */
 [[nodiscard]] double contentStretch (tracktion::WaveAudioClip& clip);
@@ -70,8 +72,19 @@ struct StoredWarpedClip
     UndoManager, in the tempo change's transaction). */
 void restoreWarpedClips (const std::vector<StoredWarpedClip>& clips);
 
+/** Tries the clip's stretched copy again if it failed. Records nothing. */
+void retryFailedStretch (tracktion::WaveAudioClip& clip);
+
+/** Warped clips whose stretched copies are not ready within the wait limit (StretchedAudioCache). */
+struct PendingStretch
+{
+    std::vector<std::string> clipIds;
+    double estimatedSeconds = 0.0; ///< about how long until they are ready
+};
+
 /** Makes sure every warped clip of `edit` has its stretched copy, waiting for it if needed (the message loop runs
-    meanwhile), and keeps the copies while the returned object exists. For offline renders of any Edit. */
+    meanwhile), and keeps the copies while the returned object exists. For offline renders of any Edit. Waits at most
+   for the cache's wait limit (StretchedAudioCache::User::waitUntilReady()). */
 class WarpedAudioHold final
 {
 public:
@@ -80,12 +93,15 @@ public:
     WarpedAudioHold (const WarpedAudioHold&) = delete;
     WarpedAudioHold& operator= (const WarpedAudioHold&) = delete;
 
-    /** Why a copy could not be made; empty if everything is ready. */
+    /** Why the copies are not there; empty if everything is ready. */
     [[nodiscard]] const std::string& error() const noexcept { return problem; }
+    /** Set if error() is only that it would take too long. */
+    [[nodiscard]] const std::optional<PendingStretch>& pending() const noexcept { return pendingStretch; }
 
 private:
     std::unique_ptr<StretchedAudioCache::User> user;
     std::string problem;
+    std::optional<PendingStretch> pendingStretch;
 };
 
 /** Keeps the stretched copies of the open project's warped clips up to date and rebuilds the playback graph when what a
@@ -95,14 +111,37 @@ class WarpSync final : private StretchedAudioCache::User
 public:
     WarpSync (tracktion::Edit& edit, StretchedAudioCache& cache);
 
-    /** Call after every change of the project (Project::settlePendingChanges()). Records nothing. */
+    /** Call after every change of the project (Project::settlePendingChanges()). Also tries the failed copies of
+        changed clips again. Records nothing. */
     void update();
 
     /** True while a warped clip waits for its stretched copy. */
     [[nodiscard]] bool isStretching();
 
+    /** True while a clip's copy is missing: being made or failed. */
+    [[nodiscard]] bool lacksCopies() const noexcept;
+
+    /** For a command that renders the project and could wait before it starts: true while copies are being made that
+        will be ready within the wait limit. `trackIds`: only the clips of these tracks. `retryFailed`: first tries
+        failed copies again. */
+    [[nodiscard]] bool shouldWaitBeforeRender (const std::optional<std::vector<std::string>>& trackIds,
+                                               bool retryFailed);
+
+    /** True once after the state of a clip's copy (Clip.warp.state) changed without a change of the clip or tempo. */
+    [[nodiscard]] bool takeStateChange() noexcept { return std::exchange (stateChanged, false); }
+
 private:
-    void stretchedAudioReady() override;
+    /** What is known of a warped clip that needs a stretched copy. */
+    struct ClipState
+    {
+        double timeRatio = 0.0;
+        std::vector<double> place; ///< position, offset, loop: a change is a reason to try a failed copy again
+        StretchStatus status;
+    };
+
+    void stretchedAudioChanged() override;
+    [[nodiscard]] std::map<std::string, ClipState> currentStates();
+    void noteStates();
     [[nodiscard]] std::vector<juce::String> playedFiles();
     void keepFilesOpen();
 
@@ -111,6 +150,8 @@ private:
     /** The files that warped clips play, by path. Tracktion opens a file up to 20 ms after a graph first reads it and
         plays silence until then; a file that is open already sounds from the first sample. */
     std::map<juce::String, tracktion::AudioFileCache::Reader::Ptr> openFiles;
-    std::vector<juce::String> lastPlayed; ///< clip and stretched copy, for each warped clip
+    std::vector<juce::String> lastPlayed;        ///< clip and stretched copy, for each warped clip
+    std::map<std::string, ClipState> lastStates; ///< by clip id
+    bool stateChanged = false;
 };
 } // namespace vibe::model

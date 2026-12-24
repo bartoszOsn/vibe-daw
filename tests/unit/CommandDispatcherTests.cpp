@@ -33,10 +33,16 @@ json call (CommandDispatcher& dispatcher, std::string_view method, const json& p
 
 /** project.get output as the exact string a client would receive (nlohmann sorts object keys), followed by the
     device.listParameters output of every device (T-041: parameter values are not part of project.get) and the
-    sampler.getSounds output of every sampler (T-045). */
+    sampler.getSounds output of every sampler (T-045). Without the state of stretched audio (T-132), which changes on
+    its own. */
 std::string projectJson (CommandDispatcher& dispatcher)
 {
     auto project = call (dispatcher, "project.get");
+    if (project.contains ("tracks"))
+        for (auto& track : project.at ("tracks"))
+            for (auto& clip : track.at ("clips"))
+                if (clip.contains ("warp"))
+                    clip.at ("warp").erase ("state");
     auto text = project.dump();
     if (project.contains ("tracks"))
         for (const auto& track : project.at ("tracks"))

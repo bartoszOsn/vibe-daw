@@ -1,6 +1,7 @@
 #include "AnalysisCommands.h"
 
 #include "DeviceCommandSupport.h"
+#include "StretchSupport.h"
 
 #include "vibe/analysis/AnalysisDescription.h"
 #include "vibe/analysis/AnalysisRender.h"
@@ -159,7 +160,8 @@ auto runOffMessageThread (Work&& work)
 {
     auto future = std::async (std::launch::async, std::forward<Work> (work));
     while (future.wait_for (std::chrono::milliseconds (0)) != std::future_status::ready)
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+        if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))
+            break; // the message loop has quit: get() waits for the work
     return future.get();
 }
 
@@ -322,6 +324,9 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             case analysis::AnalysisRenderError::invalidRange:
             case analysis::AnalysisRenderError::invalidArgument:
                 throw invalidParam ("params", rendered.message);
+            case analysis::AnalysisRenderError::stretching:
+                failIfStretching (rendered.pendingStretch);
+                [[fallthrough]];
             case analysis::AnalysisRenderError::renderFailed:
                 throw CommandFailure (ErrorCode::internalError, "The analysis render failed: " + rendered.message);
             }

@@ -4,8 +4,16 @@
 #include "vibe/model/AudioFiles.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <exception>
 #include <utility>
+
+#if JUCE_WINDOWS
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace vibe::model
 {
@@ -31,6 +39,53 @@ int workerCount()
     // Stretching must leave room for the audio thread and the user interface.
     return std::clamp (juce::SystemStats::getNumCpus() / 2, 1, 2);
 }
+
+/** Speed assumed before the first stretch was measured: 7.5 times real time for 48 kHz stereo (measured: 7 to 10). */
+constexpr double assumedSamplesPerSecond = 720000.0;
+constexpr int upkeepIntervalMs = 1000;
+/** Playback graphs are rebuilt within milliseconds after a copy was replaced. */
+constexpr double keepUnwantedMs = 2000.0;
+
+double nowMs()
+{
+    return juce::Time::getMillisecondCounterHiRes();
+}
+
+constexpr const char* folderPrefix = "vibe-stretched-";
+
+/** The start of the names of this process's folders. */
+juce::String ownFolderPrefix()
+{
+#if JUCE_WINDOWS
+    const auto processId = _getpid();
+#else
+    const auto processId = getpid();
+#endif
+    return folderPrefix + juce::String (static_cast<juce::int64> (processId)) + "-";
+}
+
+/** Deletes the folders of engines that crashed. A running engine holds the lock named after its folder, from before the
+    folder exists until after it is gone. Folders of this process are skipped by name: POSIX record locks belong to the
+    process, so probing one would release it. */
+void deleteStaleFolders()
+{
+    const auto own = ownFolderPrefix();
+    for (const auto& folder : vibe::temporaryDirectory().findChildFiles (juce::File::findDirectories, false,
+                                                                         juce::String (folderPrefix) + "*"))
+    {
+        const auto name = folder.getFileName();
+        if (name.startsWith (own))
+            continue;
+        {
+            juce::InterProcessLock lock (name);
+            if (!lock.enter (0))
+                continue;
+            folder.deleteRecursively();
+            lock.exit();
+        }
+        vibe::deleteLockFile (name);
+    }
+}
 } // namespace
 
 class StretchedAudioCache::Worker final : public juce::Thread
@@ -49,7 +104,23 @@ public:
     {
         while (const auto job = cache.nextJob())
         {
-            job->result = audio::stretchAudioFile (job->source, job->destination, job->timeRatio, job->cancel);
+            job->startedAt = nowMs();
+            // Nothing may leave the thread: it would end the process. Memory can run out on a very long file.
+            try
+            {
+                job->result =
+                    job->stretch (job->source, job->destination, job->timeRatio, job->cancel, job->samplesDone);
+            }
+            catch (const std::exception& error)
+            {
+                job->result = {};
+                job->result.error = std::string ("Stretching failed: ") + error.what();
+            }
+            catch (...)
+            {
+                job->result = {};
+                job->result.error = "Stretching failed";
+            }
             if (job->cancel.load())
                 job->destination.deleteFile(); // cancelled just after it was finished
             job->finished.store (true, std::memory_order_release);
@@ -83,41 +154,48 @@ void StretchedAudioCache::User::setWanted (const std::vector<StretchRequest>& re
     owner.update();
 }
 
-std::string StretchedAudioCache::User::waitUntilReady()
+StretchWait StretchedAudioCache::User::waitUntilReady()
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
-    for (const auto& request : wanted)
-        if (const auto found = owner.entries.find (keyOf (request));
-            found != owner.entries.end() && !found->second.error.empty())
-            owner.entries.erase (found);
-    owner.update();
-
     const auto requests = wanted; // the message loop may change the set
     for (const auto& request : requests)
-        for (;;)
+        owner.retry (request);
+
+    const auto start = nowMs();
+    const auto limit = owner.waitLimit;
+    if (const auto seconds = owner.secondsUntilReady (requests); seconds > limit)
+        return {"The audio of warped clips is still being stretched", seconds};
+
+    for (;;)
+    {
+        bool ready = true;
+        for (const auto& request : requests)
         {
-            owner.collect();
-            const auto found = owner.entries.find (keyOf (request));
-            if (found == owner.entries.end())
-                return "The stretched audio is not needed any more";
-            if (found->second.job == nullptr)
-            {
-                if (!found->second.error.empty())
-                    return found->second.error;
-                break;
-            }
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+            const auto status = owner.status (request);
+            if (status.state == StretchStatus::State::failed)
+                return {status.error, std::nullopt};
+            ready = ready && status.state == StretchStatus::State::ready;
         }
-    return {};
+        if (ready)
+            return {};
+        // The estimate was wrong; the margin keeps a small error from wasting the time already spent.
+        if ((nowMs() - start) / 1000.0 > limit * 4.0 / 3.0)
+            return {"The audio of warped clips is still being stretched",
+                    std::max (1.0, owner.secondsUntilReady (requests))};
+        if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))
+            return {"The engine is shutting down", std::nullopt};
+    }
 }
 
 //======================================================================================================================
 StretchedAudioCache::StretchedAudioCache (tracktion::Engine& engineToUse, std::int64_t maxUnwantedBytes)
     : engine (engineToUse)
     , byteBudget (maxUnwantedBytes)
-    , folder (vibe::temporaryDirectory().getChildFile ("vibe-stretched-" + juce::Uuid().toString()))
+    , folder (vibe::temporaryDirectory().getChildFile (ownFolderPrefix() + juce::Uuid().toString()))
+    , samplesPerSecond (assumedSamplesPerSecond)
 {
+    deleteStaleFolders();
 }
 
 StretchedAudioCache::~StretchedAudioCache()
@@ -134,6 +212,7 @@ StretchedAudioCache::~StretchedAudioCache()
     queueChanged.notify_all();
     workers.clear(); // waits for them
     cancelPendingUpdate();
+    stopTimer();
 
     for (const auto& [key, entry] : entries)
         if (entry.file != juce::File())
@@ -141,6 +220,11 @@ StretchedAudioCache::~StretchedAudioCache()
     // Only ever our own private folder (a fresh UUID name).
     if (folder.isDirectory())
         folder.deleteRecursively();
+    if (folderLock != nullptr)
+    {
+        folderLock.reset();
+        vibe::deleteLockFile (folder.getFileName());
+    }
 }
 
 std::optional<juce::File> StretchedAudioCache::find (const StretchRequest& request)
@@ -154,6 +238,77 @@ std::optional<juce::File> StretchedAudioCache::find (const StretchRequest& reque
     return found->second.file;
 }
 
+StretchStatus StretchedAudioCache::status (const StretchRequest& request)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    collect();
+    const auto found = entries.find (keyOf (request));
+    if (found == entries.end() || found->second.job != nullptr)
+        return {};
+    if (!found->second.error.empty())
+        return {StretchStatus::State::failed, found->second.error};
+    return {StretchStatus::State::ready, {}};
+}
+
+bool StretchedAudioCache::retry (const StretchRequest& request)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto found = entries.find (keyOf (request));
+    if (found == entries.end() || found->second.error.empty())
+        return false;
+    entries.erase (found);
+    update();
+    return true;
+}
+
+double StretchedAudioCache::secondsLeft (const Job& job) const
+{
+    const auto startedAt = job.startedAt.load();
+    if (startedAt <= 0.0 || job.sourceSamples <= 0)
+        return job.work / samplesPerSecond;
+    const auto done = std::min (1.0, static_cast<double> (job.samplesDone.load (std::memory_order_relaxed)) /
+                                         static_cast<double> (job.sourceSamples));
+    const auto elapsed = (nowMs() - startedAt) / 1000.0;
+    if (elapsed > 1.0 && done > 0.0)
+        return elapsed * (1.0 - done) / done;
+    return job.work * (1.0 - done) / samplesPerSecond;
+}
+
+double StretchedAudioCache::secondsUntilReady (const std::vector<StretchRequest>& requests)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    collect();
+
+    std::vector<const Job*> needed;
+    for (const auto& request : requests)
+        if (const auto found = entries.find (keyOf (request)); found != entries.end() && found->second.job != nullptr)
+            needed.push_back (found->second.job.get());
+    if (needed.empty())
+        return 0.0;
+
+    // Plays the queue through: each worker finishes its job, then takes the next one.
+    std::vector<double> busy (static_cast<std::size_t> (workerCount()), 0.0);
+    double last = 0.0;
+    const auto take = [&] (const Job& job)
+    {
+        auto& worker = *std::min_element (busy.begin(), busy.end());
+        worker += secondsLeft (job);
+        if (std::find (needed.begin(), needed.end(), &job) != needed.end())
+            last = std::max (last, worker);
+    };
+    std::vector<std::shared_ptr<Job>> waiting;
+    {
+        const std::lock_guard lock (queueLock);
+        waiting.assign (queue.begin(), queue.end());
+    }
+    for (const auto& [key, entry] : entries)
+        if (entry.job != nullptr && std::find (waiting.begin(), waiting.end(), entry.job) == waiting.end())
+            take (*entry.job);
+    for (const auto& job : waiting)
+        take (*job);
+    return std::max (last, 0.01); // not finished
+}
+
 int StretchedAudioCache::readyCount() const
 {
     return static_cast<int> (
@@ -163,11 +318,67 @@ int StretchedAudioCache::readyCount() const
 void StretchedAudioCache::handleAsyncUpdate()
 {
     collect();
+    notifyUsers();
+}
+
+void StretchedAudioCache::notifyUsers()
+{
     // A user may go away or change its set in the callback.
     const auto toNotify = users;
     for (auto* user : toNotify)
         if (std::find (users.begin(), users.end(), user) != users.end() && !user->wanted.empty())
-            user->stretchedAudioReady();
+            user->stretchedAudioChanged();
+}
+
+void StretchedAudioCache::timerCallback()
+{
+    collect();
+    if (retryAfterDiskChange())
+        notifyUsers();
+    deleteOldCopies();
+    scheduleUpkeep();
+}
+
+bool StretchedAudioCache::needsUpkeep() const
+{
+    return unwantedBytes() > byteBudget ||
+           std::any_of (entries.begin(), entries.end(), [] (const auto& entry) { return entry.second.writeFailed; });
+}
+
+void StretchedAudioCache::scheduleUpkeep()
+{
+    if (!needsUpkeep())
+        stopTimer();
+    else if (!isTimerRunning())
+        startTimer (upkeepIntervalMs);
+}
+
+std::int64_t StretchedAudioCache::bytesFree() const
+{
+    return hooks.bytesFree ? hooks.bytesFree() : folder.getParentDirectory().getBytesFreeOnVolume();
+}
+
+bool StretchedAudioCache::retryAfterDiskChange()
+{
+    const auto freeNow = bytesFree();
+    const auto erased = std::erase_if (entries,
+                                       [freeNow] (const auto& item)
+                                       {
+                                           const auto& entry = item.second;
+                                           if (!entry.writeFailed || freeNow < entry.bytesNeeded)
+                                               return false;
+                                           // There was enough space by the numbers, but writing failed: only clearly
+                                           // more space is a reason to do the work again.
+                                           const auto more =
+                                               entry.bytesFreeAtFailure < entry.bytesNeeded
+                                                   ? std::int64_t{0}
+                                                   : std::max<std::int64_t> (1000000, entry.bytesNeeded / 10);
+                                           return freeNow >= entry.bytesFreeAtFailure + more;
+                                       });
+    if (erased == 0)
+        return false;
+    update();
+    return true;
 }
 
 void StretchedAudioCache::collect()
@@ -182,10 +393,16 @@ void StretchedAudioCache::collect()
         {
             entry.bytes = entry.file.getSize();
             ++completed;
+            if (const auto seconds = (nowMs() - job->startedAt.load()) / 1000.0; seconds > 0.5 && job->work > 0.0)
+                samplesPerSecond = (samplesPerSecond + job->work / seconds) / 2.0;
         }
         else
         {
             entry.error = job->result.error.empty() ? "The stretch was cancelled" : job->result.error;
+            entry.writeFailed = job->result.writeFailed;
+            entry.bytesNeeded = job->result.bytesNeeded;
+            entry.bytesFreeAtFailure = bytesFree();
+            scheduleUpkeep();
             juce::Logger::writeToLog ("Vibe DAW: stretching " + job->source.getFullPathName() +
                                       " failed: " + juce::String (entry.error));
         }
@@ -207,18 +424,19 @@ void StretchedAudioCache::update()
     const auto wanted = allWanted();
 
     // Unwanted work is cancelled first, so the workers are free for the new.
-    std::int64_t unwantedBytes = 0;
     for (auto it = entries.begin(); it != entries.end();)
     {
-        const auto& entry = it->second;
+        auto& entry = it->second;
         if (wanted.count (it->first) > 0)
         {
+            entry.unwantedSince = 0.0;
             ++it;
             continue;
         }
         if (entry.isReady())
         {
-            unwantedBytes += entry.bytes;
+            if (entry.unwantedSince <= 0.0)
+                entry.unwantedSince = nowMs();
             ++it;
             continue;
         }
@@ -231,30 +449,56 @@ void StretchedAudioCache::update()
         it = entries.erase (it);
     }
 
-    while (unwantedBytes > byteBudget)
-    {
-        auto oldest = entries.end();
-        for (auto it = entries.begin(); it != entries.end(); ++it)
-            if (it->second.isReady() && wanted.count (it->first) == 0 &&
-                (oldest == entries.end() || it->second.lastUse < oldest->second.lastUse))
-                oldest = it;
-        if (oldest == entries.end() || !deleteFile (oldest->second))
-            break; // tried again at the next change
-        unwantedBytes -= oldest->second.bytes;
-        entries.erase (oldest);
-    }
-
     for (const auto& [key, request] : wanted)
         if (entries.count (key) == 0)
             start (key, request);
+    scheduleUpkeep();
+}
+
+std::int64_t StretchedAudioCache::unwantedBytes() const
+{
+    std::int64_t bytes = 0;
+    for (const auto& [key, entry] : entries)
+        if (entry.isReady() && entry.unwantedSince > 0.0)
+            bytes += entry.bytes;
+    return bytes;
+}
+
+void StretchedAudioCache::deleteOldCopies()
+{
+    std::vector<std::map<std::string, Entry>::iterator> old;
+    for (auto it = entries.begin(); it != entries.end(); ++it)
+        if (it->second.isReady() && it->second.unwantedSince > 0.0 &&
+            nowMs() - it->second.unwantedSince >= keepUnwantedMs)
+            old.push_back (it);
+    std::sort (old.begin(), old.end(),
+               [] (const auto& a, const auto& b) { return a->second.lastUse < b->second.lastUse; });
+
+    auto bytes = unwantedBytes();
+    for (const auto& it : old)
+    {
+        if (bytes <= byteBudget)
+            break;
+        if (!deleteFile (it->second))
+            continue; // tried again later
+        bytes -= it->second.bytes;
+        entries.erase (it);
+    }
 }
 
 void StretchedAudioCache::start (const std::string& key, const StretchRequest& request)
 {
     auto& entry = entries[key];
+    if (folderLock == nullptr)
+    {
+        folderLock = std::make_unique<juce::InterProcessLock> (folder.getFileName());
+        folderLock->enter (0);
+    }
     if (!folder.isDirectory() && folder.createDirectory().failed())
     {
         entry.error = "Cannot create the folder " + folder.getFullPathName().toStdString();
+        entry.writeFailed = true;
+        entry.bytesFreeAtFailure = bytesFree();
         return;
     }
 
@@ -264,6 +508,14 @@ void StretchedAudioCache::start (const std::string& key, const StretchRequest& r
     entry.job->source = request.source;
     entry.job->destination = entry.file;
     entry.job->timeRatio = request.timeRatio;
+    entry.job->stretch = hooks.stretch ? hooks.stretch : StretchFunction (audio::stretchAudioFile);
+    if (const auto info = probeAudioFile (request.source); std::holds_alternative<AudioFileInfo> (info))
+    {
+        const auto& source = std::get<AudioFileInfo> (info);
+        entry.job->sourceSamples = source.lengthInSamples;
+        entry.job->work = static_cast<double> (source.lengthInSamples) * std::max (1.0, request.timeRatio) *
+                          static_cast<double> (source.numChannels);
+    }
     {
         const std::lock_guard lock (queueLock);
         queue.push_back (entry.job);

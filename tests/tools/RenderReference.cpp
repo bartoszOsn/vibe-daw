@@ -13,8 +13,10 @@
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/ProjectFile.h"
+#include "vibe/model/StretchedAudio.h"
 
 #include <iostream>
+#include <limits>
 #include <string>
 #include <variant>
 
@@ -46,6 +48,7 @@ int run (const juce::StringArray& args)
         options.applicationName = "VibeRenderReference";
         options.settingsDirectory = settings;
         vibe::EngineHost host (options);
+        vibe::stretchedAudioCache (host.engine())->setWaitLimitSeconds (std::numeric_limits<double>::infinity());
 
         auto opened = vibe::model::openProject (host.engine(), folder);
         if (const auto* problem = std::get_if<vibe::model::ProjectFileFailure> (&opened))
