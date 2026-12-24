@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace vibe::model
@@ -227,8 +228,9 @@ public:
     /** T-104: starts playback at `position` (if already playing, moves the play head there). With the loop on, a
         position inside the loop [start, end) is kept, also within the last 0.1 s before the loop end, where
         Tracktion's performPlay() would move it to the loop start; a position outside the loop starts at the loop
-        start (Tracktion). While suspended only the position is set. */
-    void playFrom (tracktion::TimePosition position);
+        start (Tracktion). While suspended only the position is set. `startBeats` (T-189): playback that goes on in
+        another version keeps the start it had there (startBeats()) instead of starting anew. */
+    void playFrom (tracktion::TimePosition position, std::optional<double> startBeats = std::nullopt);
 
     /** T-073: starts recording (tracktion::TransportControl::record; from the playhead after Tracktion's count-in when
         stopped, at once when playing) and keeps the transport running like play(). Ignored while suspended. Use
@@ -270,8 +272,23 @@ public:
         recordStartHookForTesting = std::move (hook);
     }
 
-    /** Stops playback; the playhead stays where playback stopped. */
+    /** Stops playback; the playhead stays where playback stopped. This is transport.pause, and what engine code that
+        needs playback out of the way uses (render, version switch, end of a take). */
     void stop();
+
+    /** T-189, transport.stop: while running, stops playback and moves the playhead back to startBeats(); while not
+        running (also after a pause), moves it to the song start. `wasRunning`: it ran until just now, but was stopped
+        on behalf of the same request (the dispatcher finishes a take before the command runs). */
+    void stopAndReturn (bool wasRunning);
+
+    /** T-189: notes the playhead as the start of the playback about to begin; ignored while running. play() does it
+        itself; model::Recorder does it for a take, whose start the count-in would otherwise hide. */
+    void rememberStart();
+
+    /** T-189: where the current (or last) playback started, in beats, so a tempo change does not move it: the playhead
+        at the last play() or record start, or the loop start if Tracktion started there. Moving the playhead while
+        playing does not change it. Not project state (no undo, not saved, does not make the project dirty). */
+    [[nodiscard]] double startBeats() const noexcept { return playbackStartBeats; }
 
     /** True between play() and the end of playback (see the class comment). */
     [[nodiscard]] bool isPlayRequested() const noexcept { return playRequested; }
@@ -293,6 +310,8 @@ private:
 
     void timerCallback() override;
     void recordingAboutToStart (tracktion::InputDeviceInstance&, tracktion::EditItemID) override;
+    /** Playback is requested or the transport runs. */
+    [[nodiscard]] bool isRunning() const;
     void endPlayRequest();
     /** After starting the transport: undoes Tracktion's jump to the loop start for a `position` in the loop. */
     void keepLoopPosition (tracktion::TimePosition position);
@@ -312,6 +331,7 @@ private:
 
     tracktion::Edit& edit;
     bool playRequested = false;
+    double playbackStartBeats = 0.0; // startBeats()
     int suspensions = 0;
     int restarts = 0;
     int failedRestarts = 0; // consecutive restarts after which the play head was not running

@@ -100,6 +100,11 @@ public:
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
 
+    /** T-189: the dispatcher finished a recording right before the current command, on its behalf (the transport ran
+        until then). transport.stop needs it to tell "stop the take" from "stop while stopped". */
+    [[nodiscard]] bool recordingFinishedForCommand() const noexcept { return finishedRecording; }
+    void setRecordingFinishedForCommand (bool finished) noexcept { finishedRecording = finished; }
+
     /** T-104, tests only: called by version.switch / version.setAB / version.toggleAB right after the target version
         was loaded and before the open project is replaced, so tests can make a version load slow. */
     std::function<void()> versionLoadedHookForTests;
@@ -139,6 +144,7 @@ private:
     std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
     GestureRegistry openGestures;
     GestureOwner currentCaller = 0;
+    bool finishedRecording = false; // recordingFinishedForCommand()
     std::uint64_t generation = 0;
     std::function<void()> takesChangedHandler; // T-108
     recovery::AutosaveManager autosaveManager;

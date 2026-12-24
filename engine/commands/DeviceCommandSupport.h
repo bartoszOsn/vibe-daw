@@ -39,15 +39,16 @@ schema::DeviceParameter requireParameter (tracktion::Plugin& plugin, const std::
                                           const std::string& path);
 
 /**
-    Sets a parameter as device.setParameter does: exactly one of `value` (plain) or `normalized` (0..1), validated
-    against the parameter; errors are invalid_params at `pathPrefix` + ".value" / ".normalized" (the parameter must
+    Sets a parameter as device.setParameter does: exactly one of `value` (plain), `normalized` (0..1) or `text`
+    (T-126), validated against the parameter; errors are invalid_params at `pathPrefix` + ".value" / ".normalized" /
+    ".text", and at ".value" if not exactly one is given (the parameter must
     exist, see requireParameter). `undoFrom` is asked (only for a valid normalized change) for the value the undo
     action restores (T-044 gestures); may be empty. `mode` ChangeMode::live (T-101) sets the value without recording
     anything (`undoFrom` is not asked).
 */
 void setParameter (tracktion::Plugin& plugin, const std::string& parameterId, std::optional<double> value,
-                   std::optional<double> normalized, const std::string& pathPrefix,
-                   const std::function<std::optional<float>()>& undoFrom = {},
+                   std::optional<double> normalized, const std::optional<std::string>& text,
+                   const std::string& pathPrefix, const std::function<std::optional<float>()>& undoFrom = {},
                    model::ChangeMode mode = model::ChangeMode::undoable);
 
 /** The device's preset with this id (as device.loadPreset accepts it): invalid_params at `path` if the device has

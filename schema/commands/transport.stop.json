@@ -1,6 +1,6 @@
 {
   "name": "transport.stop",
-  "description": "Stop playback (and a recording, see transport.record) and return the transport state; the playhead stays where playback stopped. Stopping while stopped changes nothing. Stopping playback is not undoable (playback is not project state); a take that it finishes is one undo step of its own (transport.record) that edit.undo removes.",
+  "description": "Stop playback (and a recording, see transport.record) and return the transport state. While playing or recording, the playhead moves back to where this playback started: the position of the last transport.play (the loop start if playback started there; the take start for a recording started while stopped, not its count-in). Moving the playhead during playback does not change that start. While not playing (also after transport.pause), the playhead moves to the song start (beat 0), so calling it twice always ends at beat 0. Use transport.pause to stop and keep the playhead where it is. Stopping playback is not undoable (playback is not project state); a take that it finishes is one undo step of its own (transport.record) that edit.undo removes.",
   "undoable": false,
   "mutates": true,
   "mcp": true,

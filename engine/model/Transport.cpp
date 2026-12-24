@@ -2,6 +2,7 @@
 
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/model/AudioClipEdits.h"
+#include "vibe/model/ClipLoops.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Metronome.h"
 
@@ -42,18 +43,20 @@ std::optional<std::pair<double, double>> storedLoopBeats (tracktion::Edit& edit)
 
 /** Runs `change` (a tempo or time signature change) while keeping everything that is placed in beats at its
     beat position: clips and automation (Tracktion's EditTimecodeRemapperSnapshot, recorded in the UndoManager
-    via the clips' state), audio clip fade lengths (restoreFadeBeats, recorded likewise) and the playhead (not
-    project state, not recorded). The loop follows through LoopTimeSync. */
+    via the clips' state), clip loops and audio clip fade lengths (restoreClipLoops, restoreFadeBeats, recorded
+   likewise) and the playhead (not project state, not recorded). The loop follows through LoopTimeSync. */
 template <typename Change>
 void changeTempoMapKeepingBeats (tracktion::Edit& edit, Change&& change)
 {
     const auto playheadBeats = toBeats (edit, playheadTime (edit));
 
     const auto fades = storedFadeBeats (edit);
+    const auto loops = storedClipLoops (edit);
     tracktion::EditTimecodeRemapperSnapshot snapshot;
     snapshot.savePreChangeState (edit);
     change();
     snapshot.remapEdit (edit); // also calls TempoSequence::updateTempoData()
+    restoreClipLoops (loops);  // T-119; before the fades, which need the clips at their final place
     restoreFadeBeats (fades);  // Tracktion keeps fades in seconds; keep them in beats (T-094)
 
     syncLoopTimes (edit);
@@ -436,6 +439,7 @@ void PlaybackController::play()
     if (isSuspended())
         return; // engine code has the Edit detached from the device on purpose (e.g. an offline render)
 
+    const bool starting = !isRunning();
     playRequested = true;
     failedRestarts = 0;
     auto& transport = edit.getTransport();
@@ -444,6 +448,9 @@ void PlaybackController::play()
         transport.ensureContextAllocated();
         transport.play (false);
     }
+    // After transport.play(): with the loop on, performPlay() may have moved the position to the loop start.
+    if (starting)
+        playbackStartBeats = toBeats (edit, transport.getPosition());
     startTimer (keepPlayingIntervalMs);
 }
 
@@ -586,11 +593,16 @@ void PlaybackController::noteRecordStartState()
     report.referenceSyncSample = report.referenceStart - (unlooped - report.playoutSyncSample);
 }
 
-void PlaybackController::playFrom (tracktion::TimePosition position)
+void PlaybackController::playFrom (tracktion::TimePosition position, std::optional<double> startBeats)
 {
     edit.getTransport().setPosition (position);
+    const bool starting = !isRunning();
     play();
     keepLoopPosition (position);
+    if (startBeats)
+        playbackStartBeats = *startBeats;
+    else if (starting)
+        playbackStartBeats = toBeats (edit, edit.getTransport().getPosition());
 }
 
 void PlaybackController::keepLoopPosition (tracktion::TimePosition position)
@@ -635,6 +647,27 @@ void PlaybackController::stop()
     // TransportControl's stored position trails the play head by up to one of its timer ticks; store the exact
     // position where playback stopped. (setPosition() also posts it to the play head, where it changes nothing.)
     transport.setPosition (stoppedAt);
+}
+
+void PlaybackController::stopAndReturn (bool wasRunning)
+{
+    const bool returnToStart = wasRunning || isRunning();
+    // Stop first, then move: the move is posted to a play head that is already stopped, so nothing sounds from the
+    // new position. stop() leaves the stored position equal to the play head (ADR-048), so the move is never
+    // mistaken for "no change" by Tracktion.
+    stop();
+    setPlayheadBeats (edit, returnToStart ? playbackStartBeats : 0.0);
+}
+
+void PlaybackController::rememberStart()
+{
+    if (!isRunning())
+        playbackStartBeats = toBeats (edit, edit.getTransport().getPosition());
+}
+
+bool PlaybackController::isRunning() const
+{
+    return playRequested || edit.getTransport().isPlaying();
 }
 
 void PlaybackController::endPlayRequest()

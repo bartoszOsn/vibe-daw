@@ -40,7 +40,7 @@ target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandS
                                        commands/ClipEditCommands.cpp)
 
 # T-017: built-in synth and device commands.
-target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp model/DeviceParameters.cpp model/DevicePresets.cpp
+target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp model/DeviceParameters.cpp model/ParameterText.cpp model/DevicePresets.cpp
                                       commands/DeviceCommands.cpp)
 
 # T-046: built-in audio effects (EQ, compressor, reverb, delay, chorus, filter).
@@ -53,6 +53,8 @@ target_sources(vibe_engine_lib PRIVATE commands/RenderCommands.cpp)
 target_sources(vibe_engine_lib PRIVATE model/AudioFiles.cpp commands/AudioClipCommands.cpp)
 # T-022: audio clip properties (gain, fades, offset) and audio clip duplicate/split.
 target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
+# T-119: clip looping (clip.setLoop).
+target_sources(vibe_engine_lib PRIVATE model/ClipLoops.cpp)
 # T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).

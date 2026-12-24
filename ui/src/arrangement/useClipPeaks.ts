@@ -35,8 +35,13 @@ function contentKey(clip: Clip, tempoBpm: number): string {
   return [clip.audioFile ?? "", clip.offset ?? 0, clip.length, clip.gainDb ?? 0, tempoBpm].join("|");
 }
 
+/** Clips to draw a waveform for. Looped ones have none until clip.getPeaks supports them (T-120, T-158). */
 function audioClips(project: Project | null): Clip[] {
-  return project?.tracks.flatMap((track) => track.clips.filter((clip) => clip.kind === "audio")) ?? [];
+  return (
+    project?.tracks.flatMap((track) =>
+      track.clips.filter((clip) => clip.kind === "audio" && clip.loop === undefined),
+    ) ?? []
+  );
 }
 
 /** Cached peaks of one clip, newest last. */

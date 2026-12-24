@@ -73,16 +73,16 @@ juce::MemoryBlock busesLayoutProperty (const juce::AudioProcessor::BusesLayout& 
 
 // T-046: readable ids of the EQ's parameters (Tracktion's EqualiserPlugin ids), in Tracktion's order.
 constexpr std::array<BuiltinParameterId, 12> eqParameterIds{{
-    {"lowShelfFreq", "Low-pass freq", "Hz"},
+    {"lowShelfFreq", "Low-pass freq", "Hz", schema::ParameterType::frequency},
     {"lowShelfGain", "Low-pass gain", "dB"},
     {"lowShelfQ", "Low-pass Q", ""},
-    {"mid1Freq", "Mid freq 1", "Hz"},
+    {"mid1Freq", "Mid freq 1", "Hz", schema::ParameterType::frequency},
     {"mid1Gain", "Mid gain 1", "dB"},
     {"mid1Q", "Mid Q 1", ""},
-    {"mid2Freq", "Mid freq 2", "Hz"},
+    {"mid2Freq", "Mid freq 2", "Hz", schema::ParameterType::frequency},
     {"mid2Gain", "Mid gain 2", "dB"},
     {"mid2Q", "Mid Q 2", ""},
-    {"highShelfFreq", "High-pass freq", "Hz"},
+    {"highShelfFreq", "High-pass freq", "Hz", schema::ParameterType::frequency},
     {"highShelfGain", "High-pass gain", "dB"},
     {"highShelfQ", "High-pass Q", ""},
 }};

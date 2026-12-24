@@ -15,6 +15,7 @@ import {
 const parameter = (fields: Partial<DeviceParameter> = {}): DeviceParameter => ({
   id: "gainDb",
   name: "Gain",
+  type: "continuous",
   normalized: 0.5,
   text: "-24.0 dB",
   unit: "dB",

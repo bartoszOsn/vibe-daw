@@ -53,11 +53,14 @@ describe("tool name mapping", () => {
     expect(names).toEqual(
       expect.arrayContaining(["list_parameters_device", "get_parameter_device", "set_parameter_device"]),
     );
-    // set_parameter_device takes the same names as the reported DeviceParameter: value (plain) and normalized.
+    // set_parameter_device takes the same names as the reported DeviceParameter: value (plain), normalized and text.
     const setTool = buildTools().find((t) => t.name === "set_parameter_device");
     const properties = setTool?.inputSchema.properties as Record<string, { description: string } | undefined>;
     expect(properties.value?.description).toContain("DeviceParameter.value");
     expect(properties.normalized?.description).toContain("DeviceParameter.normalized");
+    // T-126: and text, a choice or a number with a unit.
+    expect(properties.text?.description).toContain("DeviceParameter.choices");
+    expect(setTool?.description).toContain("exactly one way");
   });
 
   it("exposes the T-048 send commands as tools", () => {
@@ -80,6 +83,13 @@ describe("tool name mapping", () => {
     expect(tool?.command).toBe("transport.setMetronome");
     expect(tool?.annotations.readOnlyHint).toBe(false);
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("set_metronome_transport");
+  });
+
+  it("T-189 exposes transport.pause as pause_transport, not read-only", () => {
+    const tool = buildTools().find((t) => t.name === "pause_transport");
+    expect(tool?.command).toBe("transport.pause");
+    expect(tool?.description).toContain("stays where playback stopped");
+    expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).not.toContain("pause_transport");
   });
 
   it("T-073 exposes transport.record as record_transport, not read-only", () => {

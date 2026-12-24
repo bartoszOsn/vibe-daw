@@ -1,6 +1,6 @@
 {
   "title": "AuditionParameter",
-  "description": "One parameter value for analysis.audition, with the same meaning as device.setParameter: give exactly one of `value` (plain value in the parameter's unit) or `normalized` (0..1).",
+  "description": "One parameter value for analysis.audition, with the same meaning as device.setParameter: give exactly one of `value` (plain value in the parameter's unit), `normalized` (0..1) or `text` (e.g. \"1.2 kHz\" or \"High-pass\").",
   "type": "object",
   "properties": {
     "parameterId": {
@@ -16,6 +16,11 @@
       "description": "Value normalized to 0..1 (DeviceParameter.normalized).",
       "type": "number",
       "examples": [0.5]
+    },
+    "text": {
+      "description": "Value as text: a choice of the parameter (DeviceParameter.choices) or a number with an optional unit (dB, Hz, kHz, ms, s, %), as device.setParameter `text`.",
+      "type": "string",
+      "examples": ["1.2 kHz", "High-pass"]
     }
   },
   "required": ["parameterId"],

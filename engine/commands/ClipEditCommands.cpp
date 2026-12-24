@@ -5,6 +5,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipEdits.h"
+#include "vibe/model/ClipLoops.h"
 #include "vibe/model/Clips.h"
 
 #include <stdexcept>
@@ -56,6 +57,7 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
             auto& edit = context.requireProject().edit();
             auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             auto& track = requireTrackOf (clip);
+            requireNotLooped (clip, "clip.split"); // T-120
 
             // Both parts must be longer than the minimum clip length, so they are real clips.
             const auto reported = model::toSchemaClip (clip);
@@ -97,6 +99,12 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
             const auto span = model::clipSpan (clip);
             requireFreeSpan (track, {params.start, span.end}, &clip, "params.start");
 
+            if (clip.isLooping()) // T-119: only the place inside the loop changes; there is always content before it
+            {
+                model::setLoopedClipStart (clip, params.start);
+                return schema::ClipSetStartResult{model::toSchemaClip (clip), {}};
+            }
+
             if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip))
             {
                 const auto offset = model::offsetBeats (*audioClip) + (params.start - span.start);
@@ -110,6 +118,55 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
 
             auto removed = model::setMidiClipStart (dynamic_cast<tracktion::MidiClip&> (clip), params.start);
             return schema::ClipSetStartResult{model::toSchemaClip (clip), std::move (removed)};
+        });
+
+    // T-119: loop rules in docs/decisions/T-119.md.
+    dispatcher.registerHandler<sc::ClipSetLoop> (
+        [] (CommandContext& context, const schema::ClipSetLoopParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio
+
+            if (!params.enabled)
+            {
+                if (params.loopStart || params.loopLength)
+                    throw invalidParam (params.loopStart ? "params.loopStart" : "params.loopLength",
+                                        "cannot be set while switching the loop off");
+                auto removed = model::removeClipLoop (clip); // nothing to do (no undo step) if it is not looped
+                return schema::ClipSetLoopResult{model::toSchemaClip (clip), std::move (removed)};
+            }
+
+            // Omitted values, and values equal to the reported ones, keep the exact current value.
+            const auto current = model::clipLoop (clip);
+            const auto content = model::contentAtClipStart (clip);
+            auto start = current ? current->start : content;
+            if (params.loopStart && *params.loopStart != model::roundBeats (start))
+                start = *params.loopStart;
+            // Without a loop so far: up to the end of what the clip plays.
+            const auto span = model::clipSpan (clip);
+            auto length = current ? current->length : model::roundBeats (content + (span.end - span.start) - start);
+            if (params.loopLength && *params.loopLength != model::roundBeats (length))
+                length = *params.loopLength;
+
+            if (!(start >= 0.0)) // schema minimum; also rejects NaN
+                throw invalidParam ("params.loopStart", "must be >= 0");
+            if (!(length >= model::minClipLoopLengthBeats))
+                throw invalidParam (params.loopStart && !params.loopLength ? "params.loopStart" : "params.loopLength",
+                                    "the loop would be " + beatText (length) + " beats long; it must be at least " +
+                                        beatText (model::minClipLoopLengthBeats) + " beats (pass loopLength)");
+            if (!model::fitsInEdit (edit, {0.0, start + length}))
+                throw invalidParam (params.loopLength ? "params.loopLength" : "params.loopStart",
+                                    "the loop would end after the maximum project length (48 hours)");
+            if (auto* audioClip = dynamic_cast<tracktion::WaveAudioClip*> (&clip))
+                if (const auto seconds = model::sourceLengthSeconds (*audioClip))
+                    if (const auto beats = *seconds * model::beatsPerSecondAt (clip);
+                        !(start < beats - model::clipOverlapTolerance))
+                        throw invalidParam ("params.loopStart", "must be less than the length of the audio file (" +
+                                                                    beatText (beats) + " beats)");
+
+            if (!current || start != current->start || length != current->length)
+                model::setClipLoop (clip, start, length);
+            return schema::ClipSetLoopResult{model::toSchemaClip (clip), {}};
         });
 
     dispatcher.registerHandler<sc::ClipUpdate> (
