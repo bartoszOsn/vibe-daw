@@ -244,25 +244,65 @@ string(REPLACE "#include \"@VIBE_TE_DIR@/vibe_patched/tracktion_CrashTracer.cpp\
 string(REPLACE "@VIBE_TE_DIR@" "${_vibe_te_module_dir}" _vibe_te_utils "${_vibe_te_utils}")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${_vibe_te_utils}")
 
-# Look the unity file up by its normalised path, whatever slash form JUCE stored it with.
-get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
-set(_vibe_te_index -1)
-set(_vibe_te_i 0)
-foreach(_vibe_te_source IN LISTS _vibe_te_sources)
-  file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
-  if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/tracktion_engine_utils.cpp")
-    set(_vibe_te_index ${_vibe_te_i})
-    break()
-  endif()
-  math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+# Copies the module's unity file <unity> to the patched folder. It includes the patched <dir>/<name> from there and
+# every other file of the module at its original absolute path; other includes are found on the include path as before.
+function(vibe_write_patched_tracktion_unity unity dir name)
+  file(READ "${_vibe_te_module_dir}/${unity}" _text)
+  vibe_replace_exactly_once(${unity} _text "#include \"${dir}/${name}\"" "#include \"vibe_patched/${name}\"")
+  string(REGEX MATCHALL "#include \"[^\"]+\"" _includes "${_text}")
+  list(REMOVE_DUPLICATES _includes)
+  foreach(_include IN LISTS _includes)
+    string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _path "${_include}")
+    if(_path STREQUAL "vibe_patched/${name}")
+      string(REPLACE "${_include}" "#include \"${name}\"" _text "${_text}")
+    elseif(EXISTS "${_vibe_te_module_dir}/${_path}")
+      string(REPLACE "${_include}" "#include \"${_vibe_te_module_dir}/${_path}\"" _text "${_text}")
+    endif()
+  endforeach()
+  vibe_write_if_different("${_vibe_te_patched_dir}/${unity}" "${_text}")
+endfunction()
+
+# Local patch (T-123), same technique: a failed read from the audio file cache gives silence in every channel.
+# Unpatched, AudioFileCache::Reader::readSamples returns false while a file is not open yet (the first milliseconds of
+# its first playback) and leaves the second channel of a mono file unwritten: it is copied from the first one only
+# after a successful read. WaveNodeRealTime's resampler reads into a pooled buffer that is never cleared and plays its
+# content whatever the result, so the right channel gets whatever memory held: another track's audio, or noise of any
+# level (+173 dBFS with the fill pattern of the MSVC debug heap, 0xCDCDCDCD). A read of an integer file that fails
+# half way (a loop) also left samples that were not converted to float. Clearing covers both; no lock, no allocation.
+file(READ "${_vibe_te_module_dir}/audio_files/tracktion_AudioFileCache.cpp" _vibe_te_cache)
+foreach(_vibe_te_channels IN ITEMS numSourceChans 2)
+  set(_vibe_te_read "readSamples ((int**) chans, ${_vibe_te_channels}, 0, numSamples, timeoutMs)")
+  vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache "if (${_vibe_te_read})"
+                            "if (! ${_vibe_te_read}) destBuffer.clear (startOffsetInDestBuffer, numSamples); else // Vibe DAW patch (T-123)")
 endforeach()
-if(_vibe_te_index EQUAL -1)
-  message(FATAL_ERROR "tracktion_engine: tracktion_engine_utils.cpp not found in the module's sources; "
-                      "update the local patch in cmake/Dependencies.cmake")
-endif()
-list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
-list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/tracktion_engine_utils.cpp")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AudioFileCache.cpp" "${_vibe_te_cache}")
+vibe_write_patched_tracktion_unity(tracktion_engine_audio_files.cpp audio_files tracktion_AudioFileCache.cpp)
+
+# Replace the unity files. They are looked up by their normalised path, whatever slash form JUCE stored them with.
+get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
+foreach(_vibe_te_unity IN ITEMS tracktion_engine_utils.cpp tracktion_engine_audio_files.cpp)
+  set(_vibe_te_index -1)
+  set(_vibe_te_i 0)
+  foreach(_vibe_te_source IN LISTS _vibe_te_sources)
+    file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
+    if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/${_vibe_te_unity}")
+      set(_vibe_te_index ${_vibe_te_i})
+      break()
+    endif()
+    math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+  endforeach()
+  if(_vibe_te_index EQUAL -1)
+    message(FATAL_ERROR "tracktion_engine: ${_vibe_te_unity} not found in the module's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
+  list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/${_vibe_te_unity}")
+endforeach()
 set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sources})
+unset(_vibe_te_unity)
+unset(_vibe_te_cache)
+unset(_vibe_te_channels)
+unset(_vibe_te_read)
 unset(_vibe_te_module_dir)
 unset(_vibe_te_patched_dir)
 unset(_vibe_te_tracer)

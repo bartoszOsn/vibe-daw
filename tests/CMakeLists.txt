@@ -141,6 +141,9 @@ target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 
+# T-123: reads from audio files that are not open yet.
+target_sources(vibe-tests PRIVATE unit/AudioFileReadTests.cpp)
+
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
 # T-060: loudness and level statistics (EBU Tech 3341/3342 reference cases).
