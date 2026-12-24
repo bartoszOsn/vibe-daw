@@ -300,7 +300,8 @@ private:
     tracktion::TimePosition startTime;
     /** Added to the Edit times of the live notes (see midiRecordingAdjustment in Recording.cpp). */
     tracktion::TimeDuration liveNoteAdjustment;
-    /** Where Tracktion ended the last take (recordingStopped), nothing if it discarded it. */
+    /** Where Tracktion ended the last take (the first recordingStopped), nothing if it discarded it. finishTake()
+       leaves the playhead there (T-194). */
     std::optional<tracktion::TimePosition> stopTime;
     /** The recorded tracks, in project.get track order. */
     std::vector<Take> takes;
