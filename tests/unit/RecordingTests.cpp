@@ -2313,6 +2313,31 @@ TEST_CASE ("T-124 duplicating the recorded tracks does not end or damage the tak
         CHECK (rig.clipsOf (copy.at ("id")).empty());
 }
 
+TEST_CASE ("T-124 duplicating a nested group with a recorded track, and deleting the copy, keep the take",
+           "[recording][tracks][groups][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto inner = call (rig.dispatcher, "track.group", {{"trackIds", {track}}}).at ("group").at ("id");
+    const auto outer = call (rig.dispatcher, "track.group", {{"trackIds", {inner}}}).at ("group").at ("id");
+    recordAtLeast (rig, 0.5);
+
+    const auto copies = call (rig.dispatcher, "track.duplicate", {{"trackIds", {outer}}}).at ("tracks");
+    REQUIRE (copies.size() == 3);
+    CHECK (copies.at (2).at ("armed") == false);
+    CHECK (copies.at (2).at ("clips").empty());
+    waitForBeat (rig, 1.5);
+    call (rig.dispatcher, "track.delete", {{"trackId", copies.at (0).at ("id")}});
+    waitForBeat (rig, 2.0);
+    CHECK (rig.transport().at ("recording").at ("active") == true);
+    call (rig.dispatcher, "transport.stop");
+
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].at ("length").get<double>() >= 1.9);
+    checkContiguousTake (readAll (rig.audioFileOf (clips[0])), rig.source, 0, rig.deviceReport());
+}
+
 TEST_CASE ("T-123 moving a recorded track into and out of a group keeps the take; deleting its group finishes it",
            "[recording][tracks][groups][undo][realtime][testdevices]")
 {

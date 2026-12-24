@@ -282,6 +282,64 @@ TEST_CASE ("T-124 a mixer.adjust gesture keeps counting from its start", "[mixer
     }
 }
 
+TEST_CASE ("T-124 a mixer.adjust gesture on nested groups goes on while they are moved and deleted (T-123)",
+           "[mixer][gestures][undo][groups]")
+{
+    Fixture f; // ids: a track, its group, a return track
+    const auto outer =
+        f.run ("track.group", {{"trackIds", {f.ids[1]}}, {"name", "Outer"}}).at ("group").at ("id").get<std::string>();
+    f.run ("mixer.setVolume", {{"trackId", outer}, {"volumeDb", -10}});
+    // Automation of a group's volume does not hide or change its fader value.
+    f.run ("automation.setPoints", {{"trackId", outer},
+                                    {"target", "volume"},
+                                    {"points", {{{"beat", 0}, {"value", -30}}, {{"beat", 4}, {"value", -40}}}}});
+    const auto lane = f.channel (outer).at ("automation");
+    f.ids = {f.ids[0], f.ids[1], outer, f.ids[2]};
+    const Values begin{0, -6, -10, -20};
+    REQUIRE (near (f.volumes(), begin));
+    const auto before = f.run ("project.get").at ("tracks");
+    const auto steps = f.undoSteps();
+
+    // Each listed fader moves by the change, also a group's and those of the tracks in it.
+    f.drag (3, "begin");
+    CHECK (near (f.volumes(), {3, -3, -7, -17}));
+    f.drag (14, "update");
+    CHECK (near (f.volumes(), {6, 6, 4, -6}));
+
+    SECTION ("a group leaves its group")
+    {
+        f.run ("track.move", {{"trackId", f.ids[1]}, {"index", 0}, {"parentId", nullptr}});
+        f.drag (2, "update");
+        CHECK (near (f.volumes(), {2, -4, -8, -18}));
+        f.drag (1, "end");
+        CHECK (near (f.volumes(), {1, -5, -9, -19}));
+        CHECK (f.undoSteps() == steps + 3);
+        f.run ("edit.undo");
+        CHECK (near (f.volumes(), {6, 6, 4, -6}));
+        CHECK_FALSE (f.channel (f.ids[1]).contains ("parentId"));
+        f.run ("edit.undo");
+        CHECK (near (f.volumes(), {6, 6, 4, -6}));
+        CHECK (f.channel (f.ids[1]).at ("parentId") == outer);
+    }
+    SECTION ("the outer group is deleted with its tracks: only the return track is left")
+    {
+        f.run ("track.delete", {{"trackId", outer}});
+        f.drag (2, "update");
+        f.drag (1, "end");
+        CHECK (near (f.read ("volumeDb", {f.ids[3]}), {-19}));
+        CHECK (f.undoSteps() == steps + 3);
+        f.run ("edit.undo");
+        f.run ("edit.undo"); // the deletion
+        CHECK (near (f.volumes(), {6, 6, 4, -6}));
+        CHECK (f.channel (outer).at ("automation") == lane);
+    }
+    f.run ("edit.undo");
+    CHECK (f.run ("project.get").at ("tracks") == before);
+    for (int i = 0; i < 3; ++i)
+        f.run ("edit.redo");
+    CHECK (near (f.read ("volumeDb", {f.ids[3]}), {-19}));
+}
+
 TEST_CASE ("T-124 undo is exact when another client's gesture on a listed fader is open", "[mixer][gestures][undo]")
 {
     Fixture f;

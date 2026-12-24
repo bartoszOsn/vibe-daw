@@ -428,6 +428,115 @@ TEST_CASE ("T-124 a group is copied with everything in it, also nested", "[track
     }
 }
 
+TEST_CASE ("T-124 the copy of a nested group has its own sends and automation (T-123)",
+           "[tracks][duplicate][groups][sends][automation][render]")
+{
+    Fixture f;
+    const auto a = f.sineTrack ("A", 440.0);
+    const auto b = f.sineTrack ("B", 660.0);
+    const auto c = f.sineTrack ("C", 880.0);
+    const auto room = f.create ("return", "Room");
+    f.addDevice ("device.addEffect", room, "delay");
+    const auto inner = f.group ({a, b}, "Inner");
+    const auto outer = f.group ({inner, c}, "Outer");
+    f.run ("send.add", {{"trackId", inner}, {"returnTrackId", room}, {"levelDb", -6}, {"preFader", true}});
+    f.run ("send.add", {{"trackId", outer}, {"returnTrackId", room}, {"levelDb", -9}});
+    f.automate (inner, "send:" + room, -30, 0);
+    f.automate (inner, "volume", -20, 0);
+    f.automate (outer, "volume", 0, -20);
+    f.automate (outer, "pan", -1, 1);
+    f.automate (a, "volume", -12, 0);
+    f.run ("track.setColor", {{"trackId", inner}, {"color", "#3FA9F5"}});
+    const auto originals = f.tracks();
+    const auto expected = f.render();
+    REQUIRE (peakOf (expected) > 0.01f);
+    const auto path = pathOf (f.testEngine.tempDir().file ("Copy.vibe"));
+    f.run ("project.save", {{"path", path}});
+    f.run ("version.save", {{"name", "before"}});
+    const auto steps = f.undoSteps();
+
+    const auto copies = f.run ("track.duplicate", {{"trackIds", {outer}}}).at ("tracks");
+    CHECK (f.undoSteps() == steps + 1);
+    REQUIRE (copies.size() == 5);
+    for (std::size_t i = 0; i < copies.size(); ++i)
+    {
+        auto copy = copies.at (i);
+        auto original = originals.at (i);
+        copy.erase ("parentId");
+        original.erase ("parentId");
+        checkIsCopy (copy, original);
+    }
+    const std::string outerCopy = copies.at (0).at ("id");
+    const std::string innerCopy = copies.at (1).at ("id");
+    CHECK (copies.at (0).at ("sends").size() == 1);
+    CHECK (copies.at (0).at ("automation").size() == 2);
+    CHECK (copies.at (1).at ("sends").size() == 1);
+    CHECK (copies.at (1).at ("automation").size() == 2);
+    auto doubled = expected;
+    doubled.applyGain (2.0f);
+    CHECK (maxDifference (f.render(), doubled) < 1.0e-5f);
+
+    SECTION ("the copy alone sounds like the original, also after save and open")
+    {
+        f.run ("track.delete", {{"trackId", outer}});
+        CHECK (maxDifference (f.render(), expected) < 1.0e-6f);
+        const auto saved = f.tracks();
+        f.run ("project.save");
+        f.run ("project.open", {{"path", path}});
+        CHECK (f.tracks() == saved);
+        CHECK (maxDifference (f.render(), expected) < 1.0e-6f);
+    }
+    SECTION ("automation and sends of the copy change only the copy")
+    {
+        f.automate (outerCopy, "volume", -100, -100);
+        f.automate (innerCopy, "send:" + room, -100, -100);
+        for (std::size_t i = 0; i < originals.size(); ++i)
+            CHECK (f.track (originals.at (i).at ("id")) == originals.at (i));
+        CHECK (maxDifference (f.render(), expected) < 1.0e-4f);
+        f.run ("send.remove", {{"trackId", innerCopy}, {"returnTrackId", room}});
+        CHECK (f.track (inner) == originals.at (1));
+    }
+    SECTION ("automation and sends of the original change only the original")
+    {
+        f.automate (outer, "volume", -100, -100);
+        f.automate (inner, "send:" + room, -100, -100);
+        CHECK (f.track (outerCopy) == copies.at (0));
+        CHECK (f.track (innerCopy) == copies.at (1));
+        CHECK (maxDifference (f.render(), expected) < 1.0e-4f);
+    }
+    SECTION ("moved and copied again, undo and redo")
+    {
+        f.run ("track.move", {{"trackId", innerCopy}, {"index", 1}, {"parentId", outer}});
+        CHECK (f.outline() == Outline{"Outer", "Outer/Inner", "Inner/A", "Inner/B", "Outer/Inner", "Inner/A", "Inner/B",
+                                      "Outer/C", "Outer", "Outer/C", "Room"});
+        const auto moved = f.tracks();
+        const auto again = f.run ("track.duplicate", {{"trackIds", {innerCopy, inner}}}).at ("tracks");
+        REQUIRE (again.size() == 6);
+        CHECK (again.at (0).at ("parentId") == outer);
+        CHECK (again.at (3).at ("parentId") == outer);
+        CHECK (again.at (0).at ("automation").size() == 2);
+        CHECK (again.at (3).at ("sends").size() == 1);
+        CHECK (f.outline().size() == moved.size() + 6);
+        const auto all = f.tracks();
+        for (int i = 0; i < 3; ++i)
+            f.run ("edit.undo");
+        CHECK (f.tracks() == originals);
+        CHECK (maxDifference (f.render(), expected) < 1.0e-6f);
+        for (int i = 0; i < 3; ++i)
+            f.run ("edit.redo");
+        CHECK (f.tracks() == all);
+    }
+    SECTION ("version.diff lists five new tracks and nothing else")
+    {
+        f.run ("project.save");
+        f.run ("version.save", {{"name", "after"}});
+        const auto changes = f.run ("version.diff", {{"from", "v1"}, {"to", "v2"}}).at ("changes");
+        CHECK (changes.size() == 5);
+        for (const auto& change : changes)
+            CHECK (change.at ("kind") == "trackAdded");
+    }
+}
+
 TEST_CASE ("T-124 copies of looped clips loop like the originals", "[tracks][duplicate][render]")
 {
     Fixture f;
@@ -635,6 +744,77 @@ TEST_CASE ("T-124 AC3 several tracks are moved, deleted, muted and soloed in one
     CHECK (f.tracks() == before);
     f.run ("edit.redo");
     CHECK (f.tracks() == after);
+}
+
+TEST_CASE ("T-124 AC3 tracks and groups are moved into a nested group, muted and deleted in one batch each",
+           "[tracks][batch][undo][groups]")
+{
+    Fixture f;
+    const auto a = f.sineTrack ("A", 440.0);
+    const auto b = f.sineTrack ("B", 550.0);
+    const auto c = f.sineTrack ("C", 660.0);
+    const auto d = f.sineTrack ("D", 770.0);
+    const auto pair = f.group ({b}, "Pair");
+    const auto inner = f.group ({c}, "Inner");
+    const auto outer = f.group ({inner}, "Outer");
+    REQUIRE (f.outline() == Outline{"A", "Pair", "Pair/B", "Outer", "Outer/Inner", "Inner/C", "D"});
+    const auto before = f.tracks();
+    const auto steps = f.undoSteps();
+
+    SECTION ("track.move")
+    {
+        // Down, in display order, each to the block's last place; the group brings its track along.
+        f.batch ("track.move", {{{"trackId", a}, {"index", 5}, {"parentId", inner}},
+                                {{"trackId", pair}, {"index", 4}, {"parentId", inner}}});
+        CHECK (f.outline() == Outline{"Outer", "Outer/Inner", "Inner/C", "Inner/A", "Inner/Pair", "Pair/B", "D"});
+    }
+    SECTION ("track.setMute")
+    {
+        f.batch ("track.setMute", {{{"trackId", pair}, {"muted", true}}, {{"trackId", outer}, {"muted", true}}});
+        CHECK (f.track (outer).at ("muted") == true);
+        CHECK (f.track (c).at ("muted") == false);
+    }
+    SECTION ("track.delete")
+    {
+        f.batch ("track.delete", {{{"trackId", a}}, {{"trackId", outer}}});
+        CHECK (f.outline() == Outline{"Pair", "Pair/B", "D"});
+    }
+    CHECK (f.undoSteps() == steps + 1);
+    const auto after = f.tracks();
+    f.run ("edit.undo");
+    CHECK (f.tracks() == before);
+    f.run ("edit.redo");
+    CHECK (f.tracks() == after);
+}
+
+TEST_CASE ("T-124 track.setArmed arms tracks in nested groups, and refuses the groups", "[tracks][inputs][groups]")
+{
+    Fixture f;
+    std::vector<std::string> ids;
+    for (const auto* name : {"A", "B"})
+    {
+        ids.push_back (f.create ("midi", name));
+        f.run ("track.setInput", {{"trackId", ids.back()}, {"midiInput", "all_midi_in"}});
+    }
+    const auto inner = f.group ({ids[0]}, "Inner");
+    const auto outer = f.group ({inner, ids[1]}, "Outer");
+
+    const auto path = [&f] (const json& trackIds)
+    {
+        return f.refused ("track.setArmed", {{"trackIds", trackIds}, {"armed", true}}, ErrorCode::invalidParams)
+            .at ("path");
+    };
+    CHECK (path ({ids[0], inner}) == "params.trackIds[1]");
+    CHECK (path ({outer, ids[1]}) == "params.trackIds[0]");
+
+    f.run ("track.setArmed", {{"trackIds", ids}, {"armed", true}});
+    const auto copies = f.run ("track.duplicate", {{"trackIds", {outer}}}).at ("tracks");
+    REQUIRE (copies.size() == 4);
+    for (const auto& copy : copies)
+        CHECK (copy.at ("armed") == false);
+    f.run ("track.move", {{"trackId", inner}, {"index", 0}, {"parentId", nullptr}});
+    for (const auto& id : ids)
+        CHECK (f.track (id).at ("armed") == true);
 }
 
 TEST_CASE ("T-124 AC3 track.setArmed arms several tracks in one call, all or none", "[tracks][inputs]")

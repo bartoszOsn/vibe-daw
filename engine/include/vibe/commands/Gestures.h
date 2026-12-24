@@ -52,11 +52,12 @@ struct OpenGesture
         automation curve: the interleaved step's actions refer to the curve's state at that moment; a stored value:
         undoing the interleaved step must give back the value it was recorded from, and undoing the gesture the value
         from before the interleaved step). Before such a step (CommandDispatcher: every undoable command other than a
-        gesture's own live call, edit.undo/edit.redo, and every gesture the engine closes) every open gesture is
-        split: its step so far is recorded, all of them together as one undo step of their own, and `restartPending`
-        is set; the gesture's next call then notes a new start (the state after the interleaved command) before it
-        applies its value (gesture_support::applyChange). A gesture's own "end" splits it only if other gestures are
-        split with it. Without interleaving a gesture stays one step.
+        gesture's own live call, edit.undo/edit.redo, and every gesture the engine closes; T-124: also a live
+        mixer.adjust call that has to create a fader, gesture_support::splitOpenGestures) every open gesture is split:
+       its step so far is recorded, all of them together as one undo step of their own, and `restartPending` is set; the
+       gesture's next call then notes a new start (the state after the interleaved command) before it applies its value
+       (gesture_support::applyChange). A gesture's own "end" splits it only if other gestures are split with it. Without
+       interleaving a gesture stays one step.
     */
     /** True after a split until the gesture's next call (nothing to record meanwhile; recordUndoStep is empty). */
     bool restartPending = false;

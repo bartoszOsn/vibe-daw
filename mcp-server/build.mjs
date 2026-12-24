@@ -5,9 +5,10 @@
 import { build } from "esbuild";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { replaceFile } from "./replaceFile.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, "dist");
@@ -42,33 +43,11 @@ const result = await build({
 });
 
 mkdirSync(dist, { recursive: true });
-replaceFile(join(dist, "THIRD_PARTY_LICENSES.txt"), Buffer.from(thirdPartyNotices(result.metafile)));
+await replaceFile(join(dist, "THIRD_PARTY_LICENSES.txt"), Buffer.from(thirdPartyNotices(result.metafile)));
 // main.js last: its time says that the build is up to date (tests/ai/lib/mcpStdio.mjs).
 for (const name of ["main.js.map", "main.js"]) {
   const file = result.outputFiles.find((output) => output.path === join(dist, name));
-  replaceFile(join(dist, name), Buffer.from(file.contents));
-}
-
-/**
- * Puts `contents` at `path` so that a server starting at the same moment never sees an empty or partial file: `node`
- * runs an empty main.js as a program that does nothing and exits with 0. tests/ai/run-scenario builds while other
- * tests start servers. An unchanged file only gets a new modification time.
- */
-function replaceFile(path, contents) {
-  let current;
-  try {
-    current = readFileSync(path);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  if (current?.equals(contents)) {
-    const now = new Date();
-    utimesSync(path, now, now);
-    return;
-  }
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, contents);
-  renameSync(temporary, path);
+  await replaceFile(join(dist, name), Buffer.from(file.contents));
 }
 
 /** The license texts of the npm packages whose files ended up in the bundle (from the esbuild metafile). */

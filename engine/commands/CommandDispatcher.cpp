@@ -588,7 +588,7 @@ namespace
 /** T-102: what a command call means for open gestures. */
 struct GestureCallKind
 {
-    bool live = false; ///< a gesture's "begin"/"update" call: records no undo step, splits nothing
+    bool live = false; ///< a gesture's "begin"/"update" call: the dispatcher splits nothing before it
     /** The gesture an "end" call ends (records its own step; split only together with others). */
     std::optional<std::pair<GestureOwner, std::string>> ends;
 };
@@ -622,12 +622,14 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
 
     // T-102 / T-107: an undo step recorded while a gesture is open would refer to the gesture's live state (an
     // automation curve's points, a fader's live value); the gesture's step so far comes first, as a step of its own
-    // (OpenGesture). A gesture's live calls record nothing and split nothing. edit.undo and edit.redo split too
-    // (re-review R1): undoing or redoing an earlier step under the gesture's live points would replay that step's
-    // index-based changes on a lane they do not describe. So edit.undo first records the gesture's change so far and
-    // undoes exactly that (the gesture restarts from the restored lane at its next call), and edit.redo finds the redo
-    // history dropped by that new step. The split runs before the handler, so an undoable command that then fails or
-    // changes nothing still splits (re-review R2): the gesture becomes one undo step more, and undo stays exact.
+    // (OpenGesture). A gesture's live calls record nothing, so nothing is split here for them; one that has to create
+    // what it changes does record a step, and mixer.adjust (T-124) then splits the other gestures itself first
+    // (gesture_support::splitOpenGestures). edit.undo and edit.redo split too (re-review R1): undoing or redoing an
+    // earlier step under the gesture's live points would replay that step's index-based changes on a lane they do not
+    // describe. So edit.undo first records the gesture's change so far and undoes exactly that (the gesture restarts
+    // from the restored lane at its next call), and edit.redo finds the redo history dropped by that new step. The
+    // split runs before the handler, so an undoable command that then fails or changes nothing still splits (re-review
+    // R2): the gesture becomes one undo step more, and undo stays exact.
     const bool splitsGestures =
         spec.undoable || spec.name == schema::commands::EditUndo::name || spec.name == schema::commands::EditRedo::name;
     if (splitsGestures && project != nullptr && commandContext.gestures().size() > 0)
