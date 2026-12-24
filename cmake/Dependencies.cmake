@@ -293,6 +293,21 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const bool ok = 
                           "const bool ok = sourceReader.readSamples (fileDataView);
         for (int ch = 0; ch < (int) numChannels; ++ch) // Vibe DAW patch (T-123)
             juce::FloatVectorOperations::fill (fileData.buffer.getWritePointer (ch, numFramesRead), fileData.buffer.getSample (ch, numFramesRead - 1), numFramesHeld);")
+# Local patch (T-193): a WAV or AIFF file is open before a live graph plays it. Unpatched, the graph only registers the file
+# with the AudioFileCache, whose thread opens it at its next poll, up to 20 ms later; the audio thread never opens files,
+# so a clip lost its first blocks when its file was played for the first time. The graph is built on the message thread
+# and swapped in afterwards, so the file is opened here: reading one sample with a negative timeout does that through
+# Tracktion's own code (memory mapping, no decoding). A file that cannot be opened is tried again only seconds later.
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,"
+                          "if (! isOfflineRender && ! audioFile.getInfo().needsCachedProxy) // Vibe DAW patch (T-193)
+    {
+        float unused = 0.0f;
+        fileCacheReader->getRange (1, unused, unused, unused, unused, -1);
+        fileCacheReader->setReadPosition (0);
+    }
+
+    auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,")
 # Marker for tests (tests/unit/ClipLoopTests.cpp): the patched reader is the one compiled in.
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
