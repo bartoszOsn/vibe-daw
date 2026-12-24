@@ -1,10 +1,12 @@
 #pragma once
 
 #include "vibe/audio/LevelMeter.h"
+#include "vibe/audio/SignalTap.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <atomic>
+#include <memory>
 
 namespace vibe::audio
 {
@@ -50,7 +52,7 @@ struct StereoGain
 
     Metering (T-050): every block the track outputs in live playback is fed, after the fader gains, to meter()
     (post-fader track meter; offline renders are not metered). A muted track's devices are not processed, so its
-    meter reads silence.
+    meter reads silence. signalTap() gets the same blocks while a client watches the track (T-127).
 
     Threading: applyToBuffer() does not allocate, lock, log or do I/O.
 */
@@ -121,6 +123,9 @@ public:
     /** The post-fader level meter of the track (read it from any thread). */
     [[nodiscard]] const LevelMeter& meter() const noexcept { return levelMeter; }
 
+    /** The track's post-fader signal for its live spectrum (T-127); never null. */
+    [[nodiscard]] const std::shared_ptr<SignalTap>& signalTap() const noexcept { return liveTap; }
+
 private:
     void applyGains (const tracktion::PluginRenderContext& context) noexcept;
     void applyAutomatedGains (const tracktion::PluginRenderContext& context, bool volumeAutomated,
@@ -156,5 +161,6 @@ private:
 
     // Written on the audio thread, read anywhere.
     LevelMeter levelMeter;
+    const std::shared_ptr<SignalTap> liveTap = std::make_shared<SignalTap> (SignalTap::Signals::output);
 };
 } // namespace vibe::audio

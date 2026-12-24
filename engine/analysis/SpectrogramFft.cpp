@@ -94,6 +94,15 @@ void SpectrogramFft::performRealOnlyForwardTransform (float* data) noexcept
     std::memcpy (data, output, n * sizeof (Complex));
 }
 
+void SpectrogramFft::performForwardTransform (float* data) noexcept
+{
+    const auto n = static_cast<std::size_t> (size_);
+    auto* input = scratch_.data();
+    std::memcpy (input, data, n * sizeof (Complex));
+    perform (input, input + n, 1, factors_.data());
+    std::memcpy (data, input + n, n * sizeof (Complex));
+}
+
 void SpectrogramFft::perform (const Complex* input, Complex* output, int stride, const Factor* factors) const noexcept
 {
     const auto factor = *factors++;

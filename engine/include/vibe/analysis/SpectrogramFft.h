@@ -6,7 +6,7 @@
 namespace vibe::analysis
 {
 /**
-    Forward real-input FFT used by the spectrogram (T-109).
+    Forward FFT used by the spectrogram (T-109) and the live spectrum (T-127).
 
     It performs exactly the arithmetic of JUCE's portable fallback engine (juce::dsp::FFT on Windows and Linux,
     radix-4/2 decimation in time with the same twiddle table and the same operation order), so its output is
@@ -28,6 +28,9 @@ public:
     /** Same contract as juce::dsp::FFT::performRealOnlyForwardTransform(): `data` holds 2 * size() floats, the first
         size() are the real input; on return it holds size() complex bins as interleaved (re, im) pairs. */
     void performRealOnlyForwardTransform (float* data) noexcept;
+
+    /** T-127: `data` holds size() complex numbers as interleaved (re, im) pairs, replaced by their transform. */
+    void performForwardTransform (float* data) noexcept;
 
 private:
     struct Complex

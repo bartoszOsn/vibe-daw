@@ -22,6 +22,7 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "recovery.list": "list_recoveries", // generated: list_recoverys (T-086)
   "audio.getDevices": "get_audio_devices", // generated: get_devices_audio (T-070)
   "audio.setDevice": "set_audio_device", // generated: set_device_audio (T-070)
+  "live.getData": "get_live_data", // generated: get_data_live (T-127)
   "midi.listInputs": "list_midi_inputs", // generated: list_inputs_midi (T-070)
   "samples.getFolders": "get_sample_folders", // generated: get_folders_samples (T-148)
   "samples.addFolder": "add_sample_folder", // generated: add_folder_samples (T-148)

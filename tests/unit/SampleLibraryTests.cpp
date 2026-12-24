@@ -2,6 +2,7 @@
 // AC1: 5,000 files are indexed without blocking commands for more than 50 ms; a search answers in under 100 ms.
 // AC2: added and removed files appear after a rescan; the folders survive an engine restart.
 // AC3: Unicode names and an unreadable or missing folder work.
+// T-200 AC1: a faster search finds the same.
 // Each finding of the review has a test below (limits, scan places, spelling of paths, Unicode forms).
 // The RPC-level versions (a real vibe-engine process) are in tests/rpc/test_samples.py.
 
@@ -15,6 +16,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -1022,6 +1024,98 @@ TEST_CASE ("T-148 search matches every word of the name, pages the result and fi
     tree = call (dispatcher, "samples.listSubfolders", {{"path", pathOf (samples.file ("808/Loops"))}});
     CHECK (tree.at ("fileCount") == 1);
     CHECK (tree.at ("folders").empty());
+}
+
+TEST_CASE ("T-200 AC1 a search finds the same files, order, pages and total as a check of every name", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    writeSample (samples.file ("template.wav"));
+    const auto library = samples.file ("library");
+    const auto inner = library.getChildFile ("inner");
+
+    struct File
+    {
+        std::string name;
+        std::string path;
+        juce::File file;
+    };
+    std::vector<File> files;
+    const auto add = [&] (const juce::File& folder, const std::string& name)
+    {
+        const auto file = folder.getChildFile (utf8 (name.c_str()));
+        REQUIRE (folder.createDirectory().wasOk());
+        if (file.exists())
+            return;
+        REQUIRE (samples.file ("template.wav").copyFileTo (file));
+        files.push_back ({name, pathOf (file), file});
+    };
+    // Names that begin alike or are equal (in several folders), and names of a few letters in any order, in which a
+    // word begins at many places, more than once or only almost. Lower case, so that the order is that of the bytes.
+    juce::Random random (200);
+    INFO ("seed 200");
+    for (int i = 0; i < 240; ++i)
+    {
+        const auto folder = std::array{library, library.getChildFile ("b"), inner,
+                                       inner.getChildFile ("c")}[static_cast<std::size_t> (random.nextInt (4))];
+        const auto number = std::to_string (random.nextInt (40));
+        add (folder, "kick " + number + ".wav");
+        add (folder, number + " kick kick.wav");
+        std::string name;
+        for (int length = 1 + random.nextInt (9); length > 0; --length)
+            name += "kic k"[random.nextInt (5)];
+        add (folder, "x" + name + "x.wav");
+    }
+    std::sort (files.begin(), files.end(),
+               [] (const File& a, const File& b) { return a.name != b.name ? a.name < b.name : a.path < b.path; });
+
+    const auto check = [&] (const juce::File& listed)
+    {
+        for (const auto& folder : {std::optional<juce::File>(), std::optional (inner)})
+            for (const std::vector<std::string>& words :
+                 {Names{}, Names{"kick"}, Names{"k"}, Names{"wav"}, Names{"kick", "1"}, Names{"1", "kick", "wav"},
+                  Names{"kk"}, Names{"ckk", "ki"}, Names{"kick", "kick"}, Names{".wav", "x"}, Names{"kickx"},
+                  Names{"kick", "missing"}, Names{"kickkickkickkickkickkickkickkickkickkick"}, Names{"v"}})
+            {
+                std::string query;
+                for (const auto& word : words)
+                    query += word + " ";
+                std::vector<std::string> expected;
+                for (const auto& file : files)
+                    if (file.file.isAChildOf (listed) && (!folder || file.file.isAChildOf (*folder)) &&
+                        std::all_of (words.begin(), words.end(),
+                                     [&] (const auto& word) { return file.name.find (word) != std::string::npos; }))
+                        expected.push_back (file.path);
+
+                json params{{"query", query}, {"limit", 37}};
+                if (folder)
+                    params["folder"] = pathOf (*folder);
+                std::vector<std::string> found;
+                for (std::size_t offset = 0; offset <= expected.size() + 37; offset += 37)
+                {
+                    params["offset"] = offset;
+                    const auto page = call (dispatcher, "samples.search", params);
+                    INFO (params.dump());
+                    CHECK (page.at ("total") == expected.size());
+                    CHECK (page.at ("files").size() ==
+                           std::min<std::size_t> (37, expected.size() - std::min (expected.size(), offset)));
+                    for (const auto& file : page.at ("files"))
+                        found.push_back (file.at ("path").get<std::string>());
+                }
+                INFO (params.dump());
+                CHECK (found == expected);
+            }
+    };
+
+    addAndScan (dispatcher, library);
+    check (library);
+    addAndScan (dispatcher, inner); // its files are in the index twice now, but listed once
+    check (library);
+    call (dispatcher, "samples.removeFolder", {{"path", pathOf (library)}});
+    check (inner); // before or after its files have left the index
+    waitForScan (dispatcher);
+    check (inner);
 }
 
 TEST_CASE ("T-148 sample folders nested in each other list every file once", "[samples]")

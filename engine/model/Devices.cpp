@@ -27,11 +27,6 @@ tracktion::ExternalPlugin* vst3PluginOf (tracktion::Plugin& plugin)
     return format.isEmpty() || format == "VST3" ? external : nullptr;
 }
 
-bool isDevice (tracktion::Plugin& plugin)
-{
-    return builtinDeviceTypeOf (plugin) != nullptr || vst3PluginOf (plugin) != nullptr;
-}
-
 std::string toStd (const juce::String& text)
 {
     return text.toStdString();
@@ -127,6 +122,11 @@ const BuiltinDeviceType* findBuiltinDevice (std::string_view pluginId)
 std::string vst3PluginId (int uniqueId)
 {
     return "vst3:" + toStd (juce::String::toHexString (uniqueId).toLowerCase().paddedLeft ('0', 8));
+}
+
+bool isDevice (tracktion::Plugin& plugin)
+{
+    return builtinDeviceTypeOf (plugin) != nullptr || vst3PluginOf (plugin) != nullptr;
 }
 
 std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin)
