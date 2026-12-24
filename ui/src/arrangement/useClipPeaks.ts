@@ -3,7 +3,7 @@
 // Resolution: peaksPointsPerBeat(zoom, clip length), a power of two of at least one point per CSS pixel, so
 // zooming only refetches when the zoom crosses a power of two, and never more than 65536 points per call.
 // Cache: per clip, a few resolutions of the clip's current audio content. The content key holds everything
-// the peaks depend on (audio file, offset, length, gain, tempo); moving a clip changes none of them, so a
+// the peaks depend on (audio file, offset, length, gain, tempo, warp); moving a clip changes none of them, so a
 // move never refetches. While a request is pending the closest cached resolution (or the previous content)
 // stays visible, so zooming or editing does not make the waveform flicker. Requests are debounced, so a fast
 // Ctrl+wheel zoom only fetches the level it ends at.
@@ -32,7 +32,8 @@ const DEFAULT_TEMPO = 120;
 
 /** Everything clip.getPeaks depends on, besides the resolution. */
 function contentKey(clip: Clip, tempoBpm: number): string {
-  return [clip.audioFile ?? "", clip.offset ?? 0, clip.length, clip.gainDb ?? 0, tempoBpm].join("|");
+  const warp = clip.warp?.sourceBpm ?? "";
+  return [clip.audioFile ?? "", clip.offset ?? 0, clip.length, clip.gainDb ?? 0, tempoBpm, warp].join("|");
 }
 
 /** Clips to draw a waveform for. Looped ones have none until clip.getPeaks supports them (T-120, T-158). */

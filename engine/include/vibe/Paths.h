@@ -2,6 +2,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include <functional>
+
 namespace vibe
 {
 /** The folder for the engine's temporary files (unsaved-project staging, analysis outputs).
@@ -20,4 +22,15 @@ namespace vibe
     engines started with their own HOME / APPDATA (tests, T-018) would otherwise share one settings and recovery
     folder (T-103). On Linux JUCE already honours HOME and XDG_CONFIG_HOME. */
 [[nodiscard]] juce::File userApplicationDataDirectory();
+
+/** Deletes the file that juce::InterProcessLock creates for the lock `name` on POSIX (it never deletes it itself).
+    Call only after releasing the lock. Windows uses a named mutex (no file). */
+void deleteLockFile (const juce::String& name);
+
+/** Runs `action` while holding the juce::InterProcessLock `name` of a process that is gone, then removes the lock.
+    Returns false, without running it, if the lock is held or if that cannot be told. The latter needs its own code on
+    POSIX: InterProcessLock::enter() also succeeds if the lock file cannot be opened or locked, so here the file must
+    exist (its owner made it) and the system must grant the lock. Not for locks of this process: probing releases them.
+ */
+[[nodiscard]] bool runWithAbandonedLock (const juce::String& name, const std::function<void()>& action);
 } // namespace vibe

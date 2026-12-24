@@ -1,7 +1,9 @@
 #include "vibe/model/Project.h"
 
+#include "vibe/EngineHost.h"
 #include "vibe/Paths.h"
 #include "vibe/model/Automation.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Metronome.h"
@@ -95,6 +97,10 @@ void Project::settlePendingChanges()
     // T-071: Tracktion's input assignments follow undo/redo and other track changes. Records nothing.
     if (inputSync != nullptr)
         inputSync->applyIfPending();
+
+    // T-132: stretched audio for the current tempo and clips. Records nothing.
+    if (warpSync != nullptr)
+        warpSync->update();
 }
 
 Project::PluginOrderWatcher::PluginOrderWatcher (tracktion::Edit& editToWatch)
@@ -140,6 +146,8 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , inputSync (std::make_unique<TrackInputSync> (*trackEdit, *playbackController, *heldNotes))
     , takeRecorder (std::make_unique<Recorder> (*this))
 {
+    if (auto* cache = stretchedAudioCache (trackEdit->engine))
+        warpSync = std::make_unique<WarpSync> (*trackEdit, *cache);
     pointEditAt (stagingFolder.path);
     initialiseMetronome (*trackEdit); // T-072; records no undo action
 }

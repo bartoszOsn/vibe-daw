@@ -4,11 +4,14 @@
 #include "vibe/EngineHost.h"
 #include "vibe/audio/MidiControllers.h"
 #include "vibe/commands/TransportButtonCommands.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
+#include "vibe/schema/Commands.h"
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace vibe::rpc
 {
@@ -83,6 +86,7 @@ void RpcServer::stop()
     }
     transport.reset();
     cancelPendingUpdate();
+    requestsWait = false;
 
     const std::lock_guard lock (queueMutex);
     queue.clear();
@@ -173,6 +177,13 @@ void RpcServer::timerCallback()
 
     updateButtonLights(); // T-190
 
+    if (requestsWait)
+    {
+        processQueue(); // T-132
+        if (transport == nullptr)
+            return;
+    }
+
     sendMeters();
 }
 
@@ -196,6 +207,116 @@ void RpcServer::sendMeters()
         transport->broadcast (std::move (notification));
 }
 
+void RpcServer::startWait (PendingRequest& request)
+{
+    if (!request.wait)
+        request.wait = Wait{std::chrono::steady_clock::now(), dispatcher.context().projectGeneration()};
+}
+
+void RpcServer::expectCurrentProject (std::uint64_t client)
+{
+    const std::lock_guard lock (queueMutex);
+    for (auto& request : queue)
+        if (request.client == client && request.wait)
+            request.wait->projectGeneration = dispatcher.context().projectGeneration();
+}
+
+bool RpcServer::shouldHold (PendingRequest& request)
+{
+    auto& context = dispatcher.context();
+    auto* const project = context.project();
+    if (request.disconnected || request.button || project == nullptr || project->warpedAudio() == nullptr ||
+        !project->warpedAudio()->lacksCopies())
+        return false;
+
+    if (request.wait)
+    {
+        if (request.wait->projectGeneration != context.projectGeneration())
+            return false; // a render fails now (project_changed)
+        const auto* const cache = stretchedAudioCache (context.engine());
+        const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - request.wait->since;
+        if (cache == nullptr || waited.count() >= cache->waitLimitSeconds())
+            return false; // a render fails now unless its audio is ready (still_stretching)
+    }
+
+    const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
+    if (!message.is_object() || !message.contains ("method") || !message["method"].is_string())
+        return false;
+    const auto params = message.value ("params", nlohmann::json::object());
+    if (!params.is_object())
+        return false;
+    const bool firstCheck = !std::exchange (request.stretchesRetried, true);
+    return dispatcher.shouldWaitForStretching (message["method"].get<std::string>(), params, firstCheck);
+}
+
+const std::optional<RpcServer::LiveNoteRequest>& RpcServer::liveNoteOf (PendingRequest& request)
+{
+    namespace sc = schema::commands;
+    if (request.liveNote)
+        return *request.liveNote;
+    auto& note = request.liveNote.emplace();
+
+    const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
+    if (!message.is_object() || !message.contains ("method") || !message["method"].is_string())
+        return note;
+    const auto method = message["method"].get<std::string>();
+    const bool ends = method == sc::TrackNoteOff::name;
+    if (!ends && method != sc::TrackNoteOn::name && method != sc::TrackPlayNote::name)
+        return note;
+    const auto params = message.value ("params", nlohmann::json());
+    if (params.is_object() && params.contains ("trackId") && params["trackId"].is_string() &&
+        params.contains ("pitch") && params["pitch"].is_number())
+        note = LiveNoteRequest{ends, {params["trackId"].get<std::string>(), params["pitch"].get<double>()}};
+    return note;
+}
+
+std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held)
+{
+    for (std::size_t index = 0;; ++index)
+    {
+        PendingRequest* candidate = nullptr;
+        {
+            const std::lock_guard lock (queueMutex);
+            if (index >= queue.size())
+                return std::nullopt;
+            candidate = &queue[index];
+        }
+        // Network threads only append, which keeps references to the elements of a deque valid.
+        const auto waiting = held.find (candidate->client);
+        const bool behindWaiting = waiting != held.end();
+        // The end of a note that sounds already does not wait. One whose start waits keeps its place behind it.
+        const bool endsSoundingNote = behindWaiting && liveNoteOf (*candidate) && liveNoteOf (*candidate)->ends &&
+                                      waiting->second.count (liveNoteOf (*candidate)->key) == 0;
+        if (!endsSoundingNote && (behindWaiting || shouldHold (*candidate)))
+        {
+            startWait (*candidate);
+            if (candidate->disconnected)
+            {
+                // Now, not after the render. Once more when it is its turn, for those its waiting requests start.
+                dispatcher.releaseLiveNotesOf (candidate->client);   // T-125
+                dispatcher.releaseLiveWatchesOf (candidate->client); // T-127
+            }
+            auto& waitingNotes = held[candidate->client];
+            if (const auto& note = liveNoteOf (*candidate); note && !note->ends)
+                waitingNotes.insert (note->key);
+            continue;
+        }
+
+        const std::lock_guard lock (queueMutex);
+        const auto position = queue.begin() + static_cast<std::ptrdiff_t> (index);
+        auto request = std::move (*position);
+        queue.erase (position);
+        if (const auto totals = pendingTotals.find (request.client);
+            !request.disconnected && totals != pendingTotals.end())
+        {
+            totals->second.bytes -= request.message.size();
+            if (--totals->second.count == 0)
+                pendingTotals.erase (totals);
+        }
+        return request;
+    }
+}
+
 void RpcServer::processQueue()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
@@ -206,25 +327,13 @@ void RpcServer::processQueue()
         return;
 
     processing = true;
+    std::map<std::uint64_t, WaitingNotes> held;
 
     for (;;)
     {
-        std::optional<PendingRequest> request;
-        {
-            const std::lock_guard lock (queueMutex);
-            if (queue.empty())
-                break;
-            request = std::move (queue.front());
-            queue.pop_front();
-
-            if (const auto totals = pendingTotals.find (request->client);
-                !request->disconnected && totals != pendingTotals.end())
-            {
-                totals->second.bytes -= request->message.size();
-                if (--totals->second.count == 0)
-                    pendingTotals.erase (totals);
-            }
-        }
+        auto request = takeNextRequest (held);
+        if (!request)
+            break;
 
         if (request->disconnected)
         {
@@ -246,9 +355,21 @@ void RpcServer::processQueue()
             continue;
         }
 
-        dispatcher.context().setCaller (request->client); // T-101: gesture ids are per client
-        auto outcome = handleJsonRpcMessage (request->message, dispatcher, request->access);
-        dispatcher.context().setCaller (0);
+        auto& context = dispatcher.context();
+        const auto generationBefore = context.projectGeneration();
+        context.setCaller (request->client); // T-101: gesture ids are per client
+        if (request->wait)
+            context.setExpectedProjectGeneration (request->wait->projectGeneration); // T-132
+        auto outcome = [&]
+        {
+            // T-132: the wait was in the queue; one inside the command would hold up every client.
+            const model::StretchedAudioCache::ScopedNoWaiting noWaiting (stretchedAudioCache (context.engine()));
+            return handleJsonRpcMessage (request->message, dispatcher, request->access);
+        }();
+        context.setExpectedProjectGeneration (std::nullopt);
+        context.setCaller (0);
+        if (context.projectGeneration() != generationBefore)
+            expectCurrentProject (request->client);
 
         // stop() may have been called by a command (e.g. a future shutdown command) or from a nested loop.
         if (transport == nullptr)
@@ -267,6 +388,7 @@ void RpcServer::processQueue()
         updateLiveWatches();
     }
 
+    requestsWait = !held.empty();
     processing = false;
 }
 

@@ -18,6 +18,8 @@
 
 namespace vibe::model
 {
+class WarpSync; // ClipWarp.h
+
 /** T-080: the A/B comparison pair (version.setAB): a version id per slot and the slot the state belongs to. */
 struct ABPair
 {
@@ -85,6 +87,9 @@ public:
 
     /** T-073: recording into new clips (transport.record). */
     [[nodiscard]] Recorder& recorder() noexcept { return *takeRecorder; }
+
+    /** T-132: the stretched audio of warped clips; nullptr if the engine was not made by an EngineHost. */
+    [[nodiscard]] WarpSync* warpedAudio() noexcept { return warpSync.get(); }
 
     /** T-125: notes played live on a track's instrument (track.noteOn, track.noteOff, track.playNote). */
     [[nodiscard]] LiveNotes& liveNotes() noexcept { return *heldNotes; }
@@ -173,6 +178,7 @@ private:
     std::unique_ptr<LiveNotes> heldNotes;                   // destroyed before the Edit
     std::unique_ptr<LiveWatches> watchedTargets;            // destroyed before the Edit
     std::unique_ptr<TrackInputSync> inputSync;              // destroyed before the Edit (uses playback and live notes)
+    std::unique_ptr<WarpSync> warpSync;                     // T-132; destroyed before the Edit; may be null
     std::unique_ptr<Recorder> takeRecorder;                 // destroyed first (uses playback and inputs)
 };
 } // namespace vibe::model
