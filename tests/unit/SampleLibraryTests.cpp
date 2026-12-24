@@ -18,10 +18,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if JUCE_WINDOWS
@@ -504,7 +506,11 @@ TEST_CASE ("T-148 a folder is reported as unreadable if no scan thread can be st
 
     call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file ("one"))}});
     call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file ("two"))}});
-    for (const auto& folder : waitForScan (dispatcher).at ("folders"))
+    const auto folders = waitForScan (dispatcher).at ("folders");
+    // Every start was tried and refused: the coordinator's by each command, or the two scans' by the coordinator.
+    CHECK (*started == (allowedThreads == 0 ? 2 : 3));
+    REQUIRE (folders.size() == 2);
+    for (const auto& folder : folders)
     {
         CHECK (folder.at ("state") == "unreadable");
         CHECK (folder.at ("scanning") == false);
@@ -583,6 +589,44 @@ TEST_CASE ("T-148 quitting during a scan waits only a limited time for a hanging
     // The thread left behind outlived the engine; it ends when the drive answers.
     drive.release();
     CHECK (drive.forgotten());
+}
+
+TEST_CASE ("T-148 quitting does not hang after all sample folders were removed", "[samples]")
+{
+    TestEngine testEngine;
+    const TempDir samples;
+    writeSample (samples.file ("one/a.wav"));
+    writeSample (samples.file ("two/b.wav"));
+
+    auto library = std::make_unique<vibe::samples::SampleLibrary> (testEngine.engine());
+    const auto token = std::make_shared<int> (0); // owned by the scans through their hook
+    library->readHookForTests = [token] (const fs::path&) {};
+    REQUIRE (library->add (samples.file ("one")));
+    REQUIRE (library->add (samples.file ("two")));
+    library->readHookForTests = nullptr;
+    for (int i = 0; i < 6000 && library->folders().scanning; ++i)
+        juce::Thread::sleep (5);
+    REQUIRE_FALSE (library->folders().scanning);
+    REQUIRE (library->remove (samples.file ("one")));
+    REQUIRE (library->remove (samples.file ("two")));
+
+    // The coordinator has nothing left to do once it has freed the scans; then it sleeps until it is woken.
+    for (int i = 0; i < 6000 && token.use_count() > 1; ++i)
+        juce::Thread::sleep (5);
+    REQUIRE (token.use_count() == 1);
+    juce::Thread::sleep (100);
+
+    // On a thread of its own, so that a hang fails this test instead of blocking the suite.
+    std::promise<void> destroyed;
+    auto done = destroyed.get_future();
+    std::thread (
+        [owned = std::move (library), finished = std::move (destroyed)]() mutable
+        {
+            owned.reset();
+            finished.set_value();
+        })
+        .detach();
+    CHECK (done.wait_for (std::chrono::seconds (20)) == std::future_status::ready);
 }
 
 TEST_CASE ("T-148 AC2 added, changed and removed files appear after a rescan", "[samples]")

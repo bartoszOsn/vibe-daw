@@ -4,7 +4,8 @@
 AC1: while a tree of 5,000 files is indexed, no request waits longer than 50 ms; a search answers in under 100 ms.
 AC2: added and removed files appear after a rescan; the folders survive a restart with the same --settings-dir.
 AC3: Unicode names and a missing folder work. (An unreadable folder: tests/unit/SampleLibraryTests.cpp.)
-Also: a read-only connection may query and rescan, but not change the folders.
+Also: a read-only connection may query and rescan, but not change the folders; the engine quits by itself after the
+last folder was removed.
 
 Usage: test_samples.py <vibe-engine> [unittest args]
 """
@@ -46,8 +47,8 @@ class SampleFolderTests(unittest.TestCase):
         self.samples = Path(self.tmp.name) / "Próbki"
         self.samples.mkdir()
 
-    def start_engine(self) -> Engine:
-        engine = Engine(["--settings-dir", self.settings])
+    def start_engine(self, *extra_args: str) -> Engine:
+        engine = Engine(["--settings-dir", self.settings, *extra_args])
         self.addCleanup(engine.stop)
         return engine
 
@@ -149,6 +150,19 @@ class SampleFolderTests(unittest.TestCase):
         self.result(reader, "samples.search")
         self.result(reader, "samples.listSubfolders", {"path": str(self.samples)})
         self.assertEqual(len(self.wait_for_scan(reader)), 1)
+
+    def test_engine_exits_by_itself_after_the_last_folder_was_removed(self) -> None:
+        (self.samples / "Kick.wav").write_bytes(tiny_wav())
+        engine = self.start_engine("--exit-on-stdin-eof")  # a clean shutdown on Windows too
+        client = engine.connect()
+        self.result(client, "samples.addFolder", {"path": str(self.samples)})
+        self.assertEqual([f["fileCount"] for f in self.wait_for_scan(client)], [1])
+        self.assertEqual(self.result(client, "samples.removeFolder", {"path": str(self.samples)})["folders"], [])
+        time.sleep(0.5)  # until the library's background thread has nothing left to do
+        client.close()
+
+        code, seconds = engine.close_stdin()
+        self.assertEqual(code, 0, f"exit code {code} after {seconds:.1f} s (None: still running)")
 
 
 if __name__ == "__main__":

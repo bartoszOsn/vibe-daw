@@ -1001,6 +1001,7 @@ SampleLibrary::~SampleLibrary()
 {
     std::unique_lock lock (shared->mutex);
     shared->stopping = true;
+    shared->wakeCoordinator(); // cancel() does not if no folder is left
     for (const auto& scan : shared->scans)
         shared->cancel (*scan);
     lock.unlock();
