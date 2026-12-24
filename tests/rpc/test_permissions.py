@@ -118,6 +118,8 @@ class PermissionTests(unittest.TestCase):
             return {"deviceId": ids["deviceId"]}
         if method == "device.getParameter":
             return {"deviceId": ids["deviceId"], "parameterId": "level"}
+        if method in ("track.noteOn", "track.noteOff", "track.playNote"):  # T-125: sound only, no change
+            return {"trackId": ids["trackId"], "pitch": 60}
         if method == "sampler.getSounds":
             return {"deviceId": ids["samplerId"]}
         if method == "analysis.audition":

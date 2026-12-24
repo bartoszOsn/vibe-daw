@@ -31,9 +31,9 @@ juce::String toJuce (std::string_view text)
 struct ParameterRef
 {
     tracktion::AutomatableParameter* parameter = nullptr;
-    juce::AudioProcessorParameter* hosted = nullptr;  ///< VST3 only
-    const BuiltinParameterId* alias = nullptr;        ///< built-in device with readable ids (T-046), else nullptr
-    const audio::EffectParameterSpec* spec = nullptr; ///< built-in device with a spec table, else nullptr
+    juce::AudioProcessorParameter* hosted = nullptr; ///< VST3 only
+    const BuiltinParameterId* alias = nullptr;       ///< built-in device with readable ids (T-046), else nullptr
+    const audio::ParameterSpec* spec = nullptr;      ///< built-in device with a spec table, else nullptr
 };
 
 std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
@@ -49,7 +49,7 @@ std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
         return result;
     }
 
-    const auto* effect = dynamic_cast<audio::BuiltinEffectPlugin*> (&plugin);
+    const auto* builtin = dynamic_cast<audio::BuiltinParameterPlugin*> (&plugin);
     auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
     juce::AudioPluginInstance* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
 
@@ -58,7 +58,7 @@ std::vector<ParameterRef> reportedParameters (tracktion::Plugin& plugin)
         if (external == nullptr)
         {
             result.push_back (
-                ParameterRef{parameter, nullptr, nullptr, effect != nullptr ? effect->specOf (*parameter) : nullptr});
+                ParameterRef{parameter, nullptr, nullptr, builtin != nullptr ? builtin->specOf (*parameter) : nullptr});
             continue;
         }
 

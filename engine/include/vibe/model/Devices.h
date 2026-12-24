@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/BuiltinPresets.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -61,6 +62,7 @@ struct BuiltinDeviceType
     /** If not empty: the only parameters reported (in this order) and their readable ids (DeviceParameters.h).
         Empty: every automatable parameter, by its own paramID. */
     std::span<const BuiltinParameterId> parameterIds{};
+    std::span<const BuiltinPreset> presets{}; ///< factory presets (T-128, DevicePresets.h)
 };
 
 /** All built-in devices clients can add. */

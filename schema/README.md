@@ -37,7 +37,8 @@ too. Queries (`project.get`) set `mutates: false`.
 (`ws://127.0.0.1:7653/?access=read`) can run only `mutates: false` commands; every other command fails with
 `permission_denied` (-32012, `data.method`). Rule (ADR-021): `mutates: true` if the command changes the
 project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
-transport or recording. Writing engine-owned temp/cache files does not count.
+transport or recording. Writing engine-owned temp/cache files does not count. Neither do live notes (`track.noteOn`,
+`track.noteOff`, `track.playNote`, T-125): they only make sound.
 
 ## Notification file
 

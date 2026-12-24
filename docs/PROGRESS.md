@@ -7,7 +7,7 @@ Keep "Current state" short (≤ 25 lines); what a team does day to day goes to i
 <!-- current-state:start -->
 - Phase 1 (MVP, M0-M4) is complete; history in `docs/progress/phase-1.md`.
 - Phase 2 (PRD section 9) is running since 2026-12-23 (PM's go-ahead). It is done in one go: no interim builds for the PM, one build and one checklist at the end (team A prepares the handoff).
-- Backlog: T-111, T-115 and T-118 to T-194, milestone P2. Plan, conventions and suggested team split: `docs/decisions/phase-2-plan.md`.
+- Backlog: T-111, T-115 and T-118 to T-196, milestone P2. Plan, conventions and suggested team split: `docs/decisions/phase-2-plan.md`.
 - Phases 3 and 4 are not ordered yet. The PM's consent to merge to `main` covered only the MVP.
 - What each team is doing now: `docs/progress/team-a.md` and `docs/progress/team-b.md`. Read your own team's file first.
 - Build: `scripts/setup.sh`, `export CPM_SOURCE_CACHE=$HOME/.cache/CPM`, `cmake --preset linux-debug && cmake --build --preset linux-debug`.

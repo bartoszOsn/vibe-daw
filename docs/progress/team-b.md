@@ -4,8 +4,10 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-125 (integration), T-148 (review fixes).
-- Next step: T-128, T-127, then T-144 and the panels.
+- Working on: T-148 (review and CI after the settings writer change), T-127, T-144.
+- Next step: T-192, then the device panels, sampler and piano roll.
 
 ## Log
+- 2026-12-24 — T-128 done: editable synth with 22 parameters and 8 presets, old sound unchanged at the defaults.
+- 2026-12-24 — T-125 done: live notes (`track.noteOn`, `noteOff`, `playNote`); one CMake function for all Tracktion patches.
 - 2026-12-23 — T-126 done: parameter types, choices, plain defaults, text values in `device.setParameter`.
