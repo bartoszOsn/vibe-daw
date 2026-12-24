@@ -284,10 +284,18 @@ std::optional<std::string> trackMoveProblem (tracktion::Edit& edit, tracktion::T
                " (got " + std::to_string (index) + ")";
 
     // Of these, the ones in front of a track of a nested group are in that group.
-    if (const auto* below = others[index]; index < last && parentGroup (*below) != group)
-        return "position " + std::to_string (index) + " is inside group \"" +
-               parentGroup (*below)->getName().toStdString() + "\", which is no place " + place;
-    return std::nullopt;
+    if (index == last || parentGroup (*others[index]) == group)
+        return std::nullopt;
+    auto* nested = parentGroup (*others[index]);
+    while (parentGroup (*nested) != group)
+        nested = parentGroup (*nested);
+    const auto firstInside = others.indexOf (nested) + 1;
+    auto lastInside = firstInside;
+    while (lastInside + 1 < last && others[lastInside + 1]->isAChildOf (*nested))
+        ++lastInside;
+    return "must be from " + std::to_string (first) + " to " + std::to_string (last) + ", but not from " +
+           std::to_string (firstInside) + " to " + std::to_string (lastInside) + " (inside group \"" +
+           nested->getName().toStdString() + "\"), to be " + place + " (got " + std::to_string (index) + ")";
 }
 
 void moveTrack (tracktion::Edit& edit, tracktion::Track& track, tracktion::FolderTrack* group, int index)

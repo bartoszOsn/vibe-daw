@@ -6,6 +6,7 @@ import type { Track, TrackKind } from "@vibe-daw/schema";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
+import { neighbourIndex, trackBlock } from "./trackOrder";
 
 /** Where a context menu was opened and for which track (null = the empty part of the header column). */
 export interface TrackMenuState {
@@ -26,8 +27,13 @@ export interface TrackEditActions {
   finishRename(trackId: string, name: string | null): void;
   /** Deletes the track; selects (and with `focusNext` focuses) the track that takes its place. */
   remove(trackId: string, focusNext: boolean): void;
-  /** Moves the track to `index` (its position after the move) and keeps focus on it. */
+  /**
+   * Moves the track (a group with everything in it) to `index` and keeps focus on it. `index` is the
+   * track.move index: its position after the move (trackOrder.ts).
+   */
   move(trackId: string, index: number): void;
+  /** Moves the track one place up (-1) or down (1) within its group; past a whole group, never into it. */
+  moveBy(trackId: string, direction: -1 | 1): void;
   openMenu(menu: TrackMenuState): void;
   /** Closes the menu; with `restoreFocus` the menu's track header gets keyboard focus back. */
   closeMenu(restoreFocus: boolean): void;
@@ -103,6 +109,13 @@ export function useTrackEditing({
       latest.current.onError(null);
       call.then(then, (reason: unknown) => latest.current.onError(`${label}: ${errorText(reason)}`));
     };
+    const move = (trackId: string, index: number): void => {
+      const { client: engine, tracks: list, canEdit: editable } = latest.current;
+      const from = list.findIndex((track) => track.id === trackId);
+      if (!editable || from < 0 || index === from || index < 0 || index >= list.length) return;
+      setSelected(trackId);
+      run("Could not move track", engine.call("track.move", { trackId, index }), () => requestFocus(trackId));
+    };
     return {
       select: (trackId) => setSelected(trackId),
       press: (trackId) => {
@@ -135,26 +148,19 @@ export function useTrackEditing({
       remove: (trackId, focusNext) => {
         const { client: engine, tracks: list, canEdit: editable } = latest.current;
         if (!editable) return;
-        const index = list.findIndex((track) => track.id === trackId);
-        // A group goes with everything in it (T-123), which directly follows it in the list.
-        const deleted = new Set([trackId]);
-        for (const track of list)
-          if (track.parentId !== undefined && deleted.has(track.parentId)) deleted.add(track.id);
-        const neighbour = list[index + deleted.size] ?? list[index - 1];
+        // A group goes with everything in it (T-123).
+        const block = trackBlock(list, trackId);
+        const neighbour = block === null ? undefined : (list[block.end] ?? list[block.start - 1]);
         run("Could not delete track", engine.call("track.delete", { trackId }), () => {
           if (neighbour === undefined) return;
           setSelected(neighbour.id);
           if (focusNext) requestFocus(neighbour.id);
         });
       },
-      move: (trackId, index) => {
-        const { client: engine, tracks: list, canEdit: editable } = latest.current;
-        const from = list.findIndex((track) => track.id === trackId);
-        if (!editable || from < 0 || index === from || index < 0 || index >= list.length) return;
-        setSelected(trackId);
-        run("Could not move track", engine.call("track.move", { trackId, index }), () =>
-          requestFocus(trackId),
-        );
+      move,
+      moveBy: (trackId, direction) => {
+        const index = neighbourIndex(latest.current.tracks, trackId, direction);
+        if (index !== null) move(trackId, index);
       },
       openMenu: (next) => {
         if (next.trackId !== null) setSelected(next.trackId);

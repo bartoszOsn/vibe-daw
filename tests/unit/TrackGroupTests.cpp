@@ -848,6 +848,40 @@ TEST_CASE ("T-123 AC1 track.move validates parentId", "[tracks][groups][commands
                                      "without parentId the track stays in the group it is in (or in none)");
 }
 
+TEST_CASE ("T-123 AC1 the error for an index inside a nested group names the allowed range",
+           "[tracks][groups][commands]")
+{
+    Fixture f;
+    const auto a = f.createTrack ("midi", "A");
+    const auto x = f.createTrack ("midi", "x");
+    const auto h1 = f.createTrack ("midi", "h1");
+    const auto h2 = f.createTrack ("midi", "h2");
+    const auto y = f.createTrack ("midi", "y");
+    const auto deep = f.group ({h2}, "Deep");
+    const auto inner = f.group ({h1, deep}, "H");
+    const auto outer = f.group ({x, inner, y}, "G");
+    REQUIRE (f.outline() == Outline{"A", "G", "G/x", "G/H", "H/h1", "H/Deep", "Deep/h2", "G/y"});
+    const auto messageAt = [&f] (const std::string& id, int index, const json& parent)
+    {
+        const auto result =
+            f.dispatcher.dispatch ("track.move", {{"trackId", id}, {"index", index}, {"parentId", parent}});
+        REQUIRE_FALSE (result.ok());
+        return result.error().message;
+    };
+
+    // Positions without x: A 0, G 1, H 2, h1 3, Deep 4, h2 5, y 6.
+    for (const int index : {3, 4, 5})
+        CHECK (messageAt (x, index, outer) ==
+               "params.index: must be from 2 to 7, but not from 3 to 5 (inside group \"H\"), to be directly in "
+               "group \"G\" (got " +
+                   std::to_string (index) + ")");
+    // Positions without A: G 0, x 1, H 2, h1 3, Deep 4, h2 5, y 6.
+    CHECK (messageAt (a, 5, nullptr) == "params.index: must be from 0 to 7, but not from 1 to 6 (inside group \"G\"), "
+                                        "to be in no group (got 5)");
+    for (const int index : {2, 6, 7}) // the edges of the range are places
+        CHECK (f.dispatcher.dispatch ("track.move", {{"trackId", x}, {"index", index}, {"parentId", outer}}).ok());
+}
+
 TEST_CASE ("T-123 track.delete deletes a group with everything in it, in one undo step",
            "[tracks][groups][undo][render]")
 {
@@ -998,6 +1032,21 @@ TEST_CASE ("T-123 AC2 analysing and exporting a group renders its processed sum"
 
 namespace
 {
+/** Calls `wait` until `done` returns true; false after 10 s. For levels: a meter's peak hold falls with the audio that
+    was processed, not with the wall clock, and a loaded machine processes less than real time. */
+template <typename Done, typename Wait>
+bool waitUntil (Done&& done, Wait&& wait)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (!done())
+    {
+        if (std::chrono::steady_clock::now() > deadline)
+            return false;
+        wait();
+    }
+    return true;
+}
+
 /** The loudest reading of a meter while the audio device plays for `milliseconds`, without a message loop. */
 template <typename Read>
 double loudestWithoutMessages (int milliseconds, Read&& read)
@@ -1043,18 +1092,29 @@ TEST_CASE ("T-123 AC2 mixer.getMeters reports a group's level after its effects,
     CHECK (meters.at (1).at ("trackId") == a);
     CHECK (peak (group) < -100.0);
 
+    /** The loudest reading of a track once it is in this range (or at the deadline). */
+    const auto settled = [&] (const std::string& id, double lowest, double highest)
+    {
+        double level = 0.0;
+        waitUntil (
+            [&]
+            {
+                level = loudest (id);
+                return level >= lowest && level <= highest;
+            },
+            [] {});
+        return level;
+    };
+
     f.run ("transport.play");
-    pumpMessageLoop (300);
     // Two equal sines: each track peaks at -12 dBFS, their sum at -6 dBFS.
-    CHECK (loudest (a) == Catch::Approx (-12.04).margin (0.3));
-    CHECK (loudest (group) == Catch::Approx (-6.02).margin (0.3));
+    CHECK (settled (a, -12.34, -11.74) == Catch::Approx (-12.04).margin (0.3));
+    CHECK (settled (group, -6.32, -5.72) == Catch::Approx (-6.02).margin (0.3));
     f.run ("mixer.setVolume", {{"trackId", group}, {"volumeDb", -20.0}});
-    pumpMessageLoop (1200); // the peak hold falls by 24 dB/s
-    CHECK (loudest (group) == Catch::Approx (-26.02).margin (0.3));
-    CHECK (loudest (a) == Catch::Approx (-12.04).margin (0.3));
+    CHECK (settled (group, -26.32, -25.72) == Catch::Approx (-26.02).margin (0.3));
+    CHECK (settled (a, -12.34, -11.74) == Catch::Approx (-12.04).margin (0.3));
     f.run ("track.setMute", {{"trackId", group}, {"muted", true}});
-    pumpMessageLoop (6500);
-    CHECK (loudest (group) < -100.0);
+    CHECK (settled (group, vibe::audio::meterFloorDb, -100.0) < -100.0);
     f.run ("transport.stop");
 }
 
@@ -1079,15 +1139,17 @@ TEST_CASE ("T-123 live playback follows mute and solo at once when tracks change
         INFO (result.toJson().dump());
         REQUIRE (result.ok());
     };
-    const auto isAudible = [&] { return loudestWithoutMessages (400, masterPeak) > -30.0; };
+    const auto sleep = [] { std::this_thread::sleep_for (std::chrono::milliseconds (20)); };
+    const auto isAudible = [&] { return waitUntil ([&] { return masterPeak() > -30.0; }, sleep); };
     const auto becomesSilent = [&]
     {
-        std::this_thread::sleep_for (std::chrono::milliseconds (1500)); // the peak hold falls by 24 dB/s
-        return loudestWithoutMessages (200, masterPeak) < -40.0;
+        // A whole window: a single reading is also silent while the audio thread is held up (LevelMeter).
+        return waitUntil ([&] { return loudestWithoutMessages (400, masterPeak) < -40.0; }, [] {});
     };
 
     f.run ("transport.play");
-    pumpMessageLoop (300);
+    REQUIRE (waitUntil ([&] { return f.run ("transport.get").at ("position").get<double>() > 1.0; },
+                        [] { pumpMessageLoop (20); }));
     CHECK (becomesSilent());
 
     dispatchOnly ("track.move", {{"trackId", a}, {"index", 0}, {"parentId", nullptr}}); // out of the muted group
