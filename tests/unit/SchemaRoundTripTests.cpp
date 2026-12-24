@@ -96,9 +96,10 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
                             0.5,
                             0.25,
                             schema::ClipLoop{0.0, 1.5, 0.25}}; // T-022: gain, fades, offset; T-119: loop
-    const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true}; // T-040: bypassed
-    const schema::Send send{"t3", -6.5, true};                                             // T-048
-    const schema::AutomationSummary automation{"volume", false, 2, "0123456789abcdef"};    // T-077
+    const schema::Device synth{"d1",        schema::DeviceKind::builtin, "synth", "Synth", true,
+                               std::nullopt};                                           // T-040: bypassed
+    const schema::Send send{"t3", -6.5, true};                                          // T-048
+    const schema::AutomationSummary automation{"volume", false, 2, "0123456789abcdef"}; // T-077
     project.tracks = {{"t1",
                        "Drums",
                        schema::TrackKind::midi,

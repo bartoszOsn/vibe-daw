@@ -9,6 +9,7 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours.
 
 ## Log
+- 2026-12-24 — T-147 done: single sampler sounds can be added, changed and removed without cutting others; kits from files; choke groups.
 - 2026-12-24 — T-161 done: parameter controls by type (dropdowns, switches, typed values) in devices, mixer and track headers.
 - 2026-12-24 — T-170 done: the piano roll keyboard lights up, plays and previews notes; one module per tool.
 - 2026-12-24 — T-200 done: the worst-case sample search is over 10 times faster; it had turned CI red.

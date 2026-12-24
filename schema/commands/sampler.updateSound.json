@@ -1,0 +1,91 @@
+{
+  "name": "sampler.updateSound",
+  "description": "Change one sample of a built-in Sampler device, or replace its file. Only the given fields change. Notes that play go on: gain, pan and end act on them at once, keys and start from the next note; replacing the file ends the notes of this sample. Fails with not_found for an unknown soundId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the Sampler device.",
+        "type": "string"
+      },
+      "soundId": {
+        "description": "Id of the sample (sampler.getSounds).",
+        "type": "string"
+      },
+      "filePath": {
+        "description": "Replace the file, given as in sampler.addSound. Keys, gain, pan and choke group stay; name, start and end become those of the new file unless given too. Not with `gesture`.",
+        "type": "string"
+      },
+      "name": {
+        "description": "Display name.",
+        "type": "string"
+      },
+      "rootNote": {
+        "description": "Key at which the sample plays at its original pitch.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+      },
+      "lowNote": {
+        "description": "Lowest key that plays the sample.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+      },
+      "highNote": {
+        "description": "Highest key that plays the sample (>= lowNote).",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+      },
+      "gainDb": {
+        "description": "Gain in dB.",
+        "type": "number",
+        "minimum": -48,
+        "maximum": 48
+      },
+      "pan": {
+        "description": "Pan, -1 (left) to 1 (right).",
+        "type": "number",
+        "minimum": -1,
+        "maximum": 1
+      },
+      "startSeconds": {
+        "description": "Where playback starts in the file, in seconds (before the end).",
+        "type": "number",
+        "minimum": 0
+      },
+      "endSeconds": {
+        "description": "Where playback ends in the file, in seconds. The file's length or more = the end of the file.",
+        "type": "number",
+        "minimum": 0
+      },
+      "chokeGroup": {
+        "description": "Group 1..16 whose samples cut each other; 0 = no group.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 16
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is one step of a drag (see Gesture); the whole gesture is one undo step."
+      }
+    },
+    "required": ["deviceId", "soundId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "sound": {
+        "$ref": "../types/SamplerSound.json",
+        "description": "The sample after the change."
+      }
+    },
+    "required": ["sound"],
+    "additionalProperties": false
+  }
+}

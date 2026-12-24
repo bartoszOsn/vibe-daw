@@ -1,0 +1,32 @@
+{
+  "name": "sampler.addSound",
+  "description": "Add one sample to a built-in Sampler device; the others stay and keep playing. For a drum kit from several files use sampler.addKit. At most 64 samples (limit_exceeded). Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the Sampler device.",
+        "type": "string"
+      },
+      "sound": {
+        "$ref": "../types/SamplerSoundInput.json"
+      }
+    },
+    "required": ["deviceId", "sound"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "sound": {
+        "$ref": "../types/SamplerSound.json",
+        "description": "The new sample."
+      }
+    },
+    "required": ["sound"],
+    "additionalProperties": false
+  }
+}

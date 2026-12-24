@@ -96,6 +96,10 @@ class PermissionTests(unittest.TestCase):
         self.drain_changed(full)
         sampler = self.result(full, "device.addInstrument", {"trackId": sampler_track["track"]["id"], "pluginId": "sampler"})
         self.drain_changed(full)
+        sound = self.result(  # T-147
+            full, "sampler.addSound", {"deviceId": sampler["device"]["id"], "sound": {"filePath": self.write_wav()}}
+        )
+        self.drain_changed(full)
         drum_track = self.result(full, "track.create", {"kind": "midi"})  # T-144
         self.drain_changed(full)
         drum_synth = self.result(
@@ -115,6 +119,7 @@ class PermissionTests(unittest.TestCase):
             "audioClipId": audio_clip["clip"]["id"],
             "deviceId": device["device"]["id"],
             "samplerId": sampler["device"]["id"],
+            "soundId": sound["sound"]["id"],
             "drumSynthId": drum_synth["device"]["id"],
             "sampleFolder": folder.name,
         }
@@ -134,6 +139,8 @@ class PermissionTests(unittest.TestCase):
             return {"trackId": ids["trackId"], "pitch": 60}
         if method == "sampler.getSounds":
             return {"deviceId": ids["samplerId"]}
+        if method == "sampler.getPeaks":  # T-147
+            return {"deviceId": ids["samplerId"], "soundId": ids["soundId"]}
         if method == "drumSynth.getWaveform":  # T-144
             return {"deviceId": ids["drumSynthId"], "drum": "kick"}
         if method == "analysis.audition":
