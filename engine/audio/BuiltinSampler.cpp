@@ -1,9 +1,12 @@
 #include "vibe/audio/BuiltinSampler.h"
 
+#include "vibe/audio/TrackFader.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <set>
 
 namespace vibe::audio
 {
@@ -43,6 +46,15 @@ juce::ReferenceCountedObjectPtr<Object> makeShared()
     return juce::ReferenceCountedObjectPtr<Object> (std::make_unique<Object>().release());
 }
 } // namespace
+
+namespace SamplerProperties
+{
+const juce::Identifier soundId ("soundId");
+const juce::Identifier pan ("pan");
+const juce::Identifier startSeconds ("startSeconds");
+const juce::Identifier endSeconds ("endSeconds");
+const juce::Identifier chokeGroup ("chokeGroup");
+} // namespace SamplerProperties
 
 const char* BuiltinSamplerPlugin::xmlTypeName = "vibeSampler";
 
@@ -108,6 +120,54 @@ void BuiltinSamplerPlugin::loadPendingSounds()
     handleUpdateNowIfNeeded();
 }
 
+std::vector<int> BuiltinSamplerPlugin::soundNumbers (const juce::ValueTree& samplerState)
+{
+    std::vector<int> numbers;
+    std::set<int> used;
+    for (const auto& child : samplerState)
+    {
+        if (!isSound (child))
+            continue;
+        const auto id = child[SamplerProperties::soundId].toString();
+        const auto digits = id.substring (1);
+        const auto valid = id.startsWithChar ('s') && digits.isNotEmpty() && digits.length() <= 9 &&
+                           digits.containsOnly ("0123456789") && !digits.startsWithChar ('0');
+        const auto number = valid ? digits.getIntValue() : 0;
+        numbers.push_back (number > 0 && used.insert (number).second ? number : 0);
+    }
+    for (std::size_t i = 0; i < numbers.size(); ++i)
+        if (numbers[i] == 0)
+        {
+            auto number = static_cast<int> (i) + 1;
+            while (!used.insert (number).second)
+                ++number;
+            numbers[i] = number;
+        }
+    return numbers;
+}
+
+std::optional<BuiltinSamplerPlugin::LoadedSound> BuiltinSamplerPlugin::loadedSound (int soundNumber) const
+{
+    if (latestSet != nullptr)
+        for (const auto& zone : latestSet->zones)
+            if (zone.soundNumber == soundNumber)
+                return LoadedSound{zone.data->buffer, zone.data->sampleRate};
+    return std::nullopt;
+}
+
+std::optional<BuiltinSamplerPlugin::LoadedSound> BuiltinSamplerPlugin::preloadFile (const juce::File& file)
+{
+    auto data = findLoaded (file, SoundSet{});
+    if (data == nullptr)
+    {
+        data = readSample (file);
+        if (data == nullptr)
+            return std::nullopt;
+        preloaded.push_back (data);
+    }
+    return LoadedSound{data->buffer, data->sampleRate};
+}
+
 BuiltinSamplerPlugin::SampleData::Ptr BuiltinSamplerPlugin::findLoaded (const juce::File& file,
                                                                         const SoundSet& building) const
 {
@@ -118,6 +178,9 @@ BuiltinSamplerPlugin::SampleData::Ptr BuiltinSamplerPlugin::findLoaded (const ju
         for (const auto& zone : latestSet->zones)
             if (zone.data->file == file)
                 return zone.data;
+    for (const auto& data : preloaded)
+        if (data->file == file)
+            return data;
     return nullptr;
 }
 
@@ -146,10 +209,13 @@ void BuiltinSamplerPlugin::reloadSounds()
     cancelPendingUpdate();
 
     auto set = makeShared<SoundSet>();
+    const auto numbers = soundNumbers (state);
+    std::size_t index = 0;
     for (const auto& child : state)
     {
         if (!isSound (child))
             continue;
+        const auto number = numbers[index++];
         const auto file = tracktion::SourceFileReference::findFileFromString (edit, child[IDs::source].toString());
         auto data = findLoaded (file, *set);
         if (data == nullptr)
@@ -159,13 +225,32 @@ void BuiltinSamplerPlugin::reloadSounds()
 
         Zone zone;
         zone.data = data;
+        zone.soundNumber = number;
         zone.keyNote = juce::jlimit (0, 127, static_cast<int> (child[IDs::keyNote]));
         zone.minNote = juce::jlimit (0, 127, static_cast<int> (child[IDs::minNote]));
         zone.maxNote = juce::jlimit (0, 127, static_cast<int> (child[IDs::maxNote]));
-        zone.gain = juce::Decibels::decibelsToGain (static_cast<float> (static_cast<double> (child[IDs::gainDb])));
+        const auto gain =
+            juce::Decibels::decibelsToGain (static_cast<float> (static_cast<double> (child[IDs::gainDb])));
+        const auto pan = std::clamp (static_cast<float> (child[SamplerProperties::pan]), -1.0f, 1.0f);
+        const auto panGains = TrackFaderPlugin::gainsFor (0.0f, pan); // exactly 1 / 1 at the centre
+        zone.gainLeft = gain * panGains.left;
+        zone.gainRight = gain * panGains.right;
+
+        const auto length = data->buffer.getNumSamples();
+        const auto sampleAtSeconds = [&data, length] (const juce::var& seconds)
+        {
+            const auto sample = std::round (static_cast<double> (seconds) * data->sampleRate);
+            return sample > 0.0 ? static_cast<int> (std::min (sample, static_cast<double> (length))) : 0; // 0 for NaN
+        };
+        zone.firstSample = std::min (sampleAtSeconds (child[SamplerProperties::startSeconds]), length - 1);
+        zone.endSample = length;
+        if (static_cast<double> (child[SamplerProperties::endSeconds]) > 0.0)
+            zone.endSample = std::max (sampleAtSeconds (child[SamplerProperties::endSeconds]), zone.firstSample + 1);
+        zone.chokeGroup = static_cast<int> (child[SamplerProperties::chokeGroup]);
         set->zones.push_back (std::move (zone));
     }
     publish (std::move (set));
+    preloaded.clear();
 }
 
 void BuiltinSamplerPlugin::publish (SoundSet::Ptr set)
@@ -257,29 +342,42 @@ void BuiltinSamplerPlugin::resetVoices() noexcept
 
 void BuiltinSamplerPlugin::takePendingSet() noexcept
 {
-    // Room to hand back both the draining and the active set; otherwise keep the current set for another block.
-    if (retireFifo.getFreeSpace() < 2 || pending.load (std::memory_order_relaxed) == nullptr)
+    // The set before the active one is still fading out (for at most releaseSeconds), or there is no room to hand sets
+    // back: keep the current set for another block.
+    if (drainingSet != nullptr || retireFifo.getFreeSpace() < 2 || pending.load (std::memory_order_relaxed) == nullptr)
         return;
     auto* next = pending.exchange (nullptr, std::memory_order_acq_rel);
     if (next == nullptr)
         return;
 
-    if (drainingSet != nullptr)
-    {
-        for (auto& voice : voices)
-            if (voice.set == drainingSet)
-                voice = Voice{};
-        retire (drainingSet);
-        drainingSet = nullptr;
-    }
-    if (activeSet != nullptr)
-    {
-        for (auto& voice : voices)
-            if (voice.set == activeSet)
-                releaseVoice (voice);
-        drainingSet = activeSet;
-    }
+    for (auto& voice : voices)
+        if (voice.set != nullptr)
+            moveVoice (voice, *next);
+    drainingSet = activeSet;
     activeSet = next;
+}
+
+void BuiltinSamplerPlugin::moveVoice (Voice& voice, const SoundSet& target) noexcept
+{
+    for (const auto& zone : target.zones)
+    {
+        if (zone.soundNumber != voice.zone->soundNumber || zone.data.get() != voice.zone->data.get())
+            continue;
+        const auto left = zone.gainLeft * voice.velocityGain;
+        const auto right = zone.gainRight * voice.velocityGain;
+        const auto changed = !juce::exactlyEqual (zone.gainLeft, voice.zone->gainLeft) ||
+                             !juce::exactlyEqual (zone.gainRight, voice.zone->gainRight);
+        if (changed)
+        {
+            voice.rampSamples = std::max (1, static_cast<int> (smoothingSeconds * currentRate));
+            voice.stepLeft = (left - voice.gainLeft) / static_cast<float> (voice.rampSamples);
+            voice.stepRight = (right - voice.gainRight) / static_cast<float> (voice.rampSamples);
+        }
+        voice.set = &target;
+        voice.zone = &zone;
+        return;
+    }
+    releaseVoice (voice); // the sound is gone or has another file
 }
 
 void BuiltinSamplerPlugin::retireDrainedSet() noexcept
@@ -315,8 +413,21 @@ void BuiltinSamplerPlugin::startVoice (const Zone& zone, int note, float velocit
     voice.held = true;
     voice.startOrder = ++noteCounter;
     voice.increment = std::pow (2.0, (note - zone.keyNote) / 12.0) * zone.data->sampleRate / currentRate;
-    voice.gain = zone.gain * velocityGain;
+    voice.position = zone.firstSample;
+    voice.velocityGain = velocityGain;
+    voice.gainLeft = zone.gainLeft * velocityGain;
+    voice.gainRight = zone.gainRight * velocityGain;
     *target = voice;
+}
+
+void BuiltinSamplerPlugin::chokeOthers (const Zone& zone) noexcept
+{
+    if (zone.chokeGroup <= 0)
+        return;
+    for (auto& voice : voices)
+        if (voice.set != nullptr && voice.zone->chokeGroup == zone.chokeGroup &&
+            voice.zone->soundNumber != zone.soundNumber)
+            releaseVoice (voice, chokeSeconds);
 }
 
 void BuiltinSamplerPlugin::startNote (int note, float velocity) noexcept
@@ -326,18 +437,23 @@ void BuiltinSamplerPlugin::startNote (int note, float velocity) noexcept
     const auto velocityDb = velocityRangeDb * (std::clamp (velocity, 0.0f, 1.0f) - 1.0f);
     // Velocity 127 is exactly unity (bit-exact pass-through of a 0 dB sound at rate 1).
     const auto velocityGain = velocity >= 1.0f ? 1.0f : juce::Decibels::decibelsToGain (velocityDb, -1000.0f);
+    const auto plays = [note] (const Zone& zone) { return note >= zone.minNote && note <= zone.maxNote; };
+    // First, so that sounds on the same key never cut each other within one note.
     for (const auto& zone : activeSet->zones)
-        if (note >= zone.minNote && note <= zone.maxNote)
+        if (plays (zone))
+            chokeOthers (zone);
+    for (const auto& zone : activeSet->zones)
+        if (plays (zone))
             startVoice (zone, note, velocityGain);
 }
 
-void BuiltinSamplerPlugin::releaseVoice (Voice& voice) noexcept
+void BuiltinSamplerPlugin::releaseVoice (Voice& voice, double seconds) noexcept
 {
     if (voice.set == nullptr || voice.releasing)
         return;
     voice.held = false;
     voice.releasing = true;
-    voice.fadeStep = static_cast<float> (1.0 / std::max (1.0, releaseSeconds * currentRate));
+    voice.fadeStep = static_cast<float> (1.0 / std::max (1.0, seconds * currentRate));
 }
 
 void BuiltinSamplerPlugin::releaseNote (int note) noexcept
@@ -370,8 +486,27 @@ void BuiltinSamplerPlugin::renderVoice (Voice& voice, float* left, float* right,
     const auto* sourceLeft = source.getReadPointer (0);
     const auto* sourceRight = source.getNumChannels() > 1 ? source.getReadPointer (1) : sourceLeft;
 
+    // A sound that ends before its file fades out just before its end (over at most half of what it plays).
+    const auto& zone = *voice.zone;
+    auto fadeOutFrom = std::numeric_limits<double>::infinity();
+    auto fadeOutSeconds = 0.0;
+    if (zone.endSample < length)
+    {
+        const auto playedSeconds = (zone.endSample - zone.firstSample) / (voice.increment * currentRate);
+        fadeOutSeconds = std::min (releaseSeconds, 0.5 * playedSeconds);
+        fadeOutFrom = zone.endSample - fadeOutSeconds * currentRate * voice.increment;
+    }
+
     for (int i = 0; i < numSamples; ++i)
     {
+        if (voice.position >= fadeOutFrom)
+        {
+            // More than one step past that point: the end was moved to before the note's position. It then plays on
+            // for a whole release, however short the sound is now. Nothing if it fades out already.
+            const auto endMoved = voice.position - fadeOutFrom > voice.increment;
+            releaseVoice (voice, endMoved ? releaseSeconds : fadeOutSeconds);
+        }
+
         const auto whole = static_cast<int> (voice.position);
         if (whole >= length)
         {
@@ -379,7 +514,16 @@ void BuiltinSamplerPlugin::renderVoice (Voice& voice, float* left, float* right,
             return;
         }
 
-        auto gain = voice.gain;
+        if (voice.rampSamples > 0)
+        {
+            --voice.rampSamples;
+            voice.gainLeft =
+                voice.rampSamples > 0 ? voice.gainLeft + voice.stepLeft : zone.gainLeft * voice.velocityGain;
+            voice.gainRight =
+                voice.rampSamples > 0 ? voice.gainRight + voice.stepRight : zone.gainRight * voice.velocityGain;
+        }
+        auto gainLeft = voice.gainLeft;
+        auto gainRight = voice.gainRight;
         if (voice.releasing)
         {
             voice.fade -= voice.fadeStep;
@@ -388,7 +532,8 @@ void BuiltinSamplerPlugin::renderVoice (Voice& voice, float* left, float* right,
                 voice = Voice{};
                 return;
             }
-            gain *= voice.fade;
+            gainLeft *= voice.fade;
+            gainRight *= voice.fade;
         }
 
         const auto t = static_cast<float> (voice.position - whole);
@@ -409,9 +554,9 @@ void BuiltinSamplerPlugin::renderVoice (Voice& voice, float* left, float* right,
                                sampleAt (sourceRight, length, whole + 1), sampleAt (sourceRight, length, whole + 2), t);
         }
 
-        left[i] += l * gain;
+        left[i] += l * gainLeft;
         if (right != nullptr)
-            right[i] += r * gain;
+            right[i] += r * gainRight;
         voice.position += voice.increment;
     }
 }
@@ -441,6 +586,7 @@ void BuiltinSamplerPlugin::applyToBuffer (const tracktion::PluginRenderContext& 
         const auto rate = requestedSampleRate.load();
         currentRate = rate > 0.0 ? rate : 44100.0;
     }
+    retireDrainedSet();
     takePendingSet();
     retireDrainedSet();
 

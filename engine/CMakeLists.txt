@@ -83,7 +83,7 @@ target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
 target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginCatalogue.cpp
                                        commands/PluginCommands.cpp)
 
-# T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
+# T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.*).
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
 
 # T-144: built-in drum synth and drumSynth.getWaveform.

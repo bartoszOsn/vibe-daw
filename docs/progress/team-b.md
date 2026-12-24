@@ -4,11 +4,13 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-161 and T-147 (verification), T-146.
-- Next step: T-163, T-172, T-145, T-192, then the device panels.
+- Working on: T-147 (merges when CI is green; its CI failed twice from the lost first note, T-193), T-146 (review), T-163.
+- Next step: T-172, T-145, T-192, then the device panels.
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours.
 
 ## Log
+- 2026-12-24 — T-147 done: single sampler sounds can be added, changed and removed without cutting others; kits from files; choke groups.
+- 2026-12-24 — T-161 done: parameter controls by type (dropdowns, switches, typed values) in devices, mixer and track headers.
 - 2026-12-24 — T-170 done: the piano roll keyboard lights up, plays and previews notes; one module per tool.
 - 2026-12-24 — T-200 done: the worst-case sample search is over 10 times faster; it had turned CI red.
 - 2026-12-24 — T-127 done: live spectra and gain reduction for device panels (`live.watch`), `live.getData` for agents.

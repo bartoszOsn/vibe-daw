@@ -17,16 +17,17 @@
       "type": "string"
     },
     "clipId": { "description": "The clip (clip* kinds).", "type": "string" },
-    "deviceId": { "description": "The device (device* kinds; automation of a device parameter).", "type": "string" },
+    "deviceId": { "description": "The device (device* and samplerSound* kinds; automation of a device parameter).", "type": "string" },
     "parameterId": { "description": "The device parameter (kind deviceParameter).", "type": "string" },
+    "soundId": { "description": "The sampler sample (samplerSound* kinds).", "type": "string" },
     "returnTrackId": { "description": "The return track the send feeds (send* kinds).", "type": "string" },
     "target": { "description": "The automation target id (automation* kinds), e.g. \"volume\".", "type": "string" },
     "name": {
-      "description": "Name of the clip, device or parameter the change is about (in `to`, or in `from` if it was removed).",
+      "description": "Name of the clip, device, parameter or sample the change is about (in `to`, or in `from` if it was removed).",
       "type": "string"
     },
     "property": {
-      "description": "The property that changed, for kinds with several (loop, clipChanged, mixer, sendChanged, automationChanged), and \"value\" or \"normalized\" for deviceParameter (which one from/to hold).",
+      "description": "The property that changed, for kinds with several (loop, clipChanged, samplerSoundChanged, mixer, sendChanged, automationChanged), and \"value\" or \"normalized\" for deviceParameter (which one from/to hold).",
       "type": "string"
     },
     "from": {
