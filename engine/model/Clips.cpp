@@ -3,6 +3,7 @@
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/ClipLoops.h"
+#include "vibe/model/TrackColours.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -227,7 +228,10 @@ tracktion::MidiClip::Ptr insertMidiClip (tracktion::AudioTrack& track, const juc
 {
     auto& edit = track.edit;
     const tracktion::TimeRange range (beatsToTime (edit, span.start), beatsToTime (edit, span.end));
-    return tracktion::insertMIDIClip (track, name, range);
+    auto clip = tracktion::insertMIDIClip (track, name, range);
+    if (clip != nullptr)
+        useTrackColour (*clip); // T-124
+    return clip;
 }
 
 void moveClip (tracktion::Clip& clip, tracktion::AudioTrack& target, double startBeats)

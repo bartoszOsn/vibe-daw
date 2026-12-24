@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vibe::commands
 {
@@ -31,6 +32,15 @@ namespace gesture_support
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
                   const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {});
+
+/** Records the steps of `gestures` (in this order) as one undo step; split gestures (OpenGesture) restart at their next
+    call. Returns the gestures that recorded anything (none if recording failed). */
+std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures);
+
+/** T-124: splits every open gesture (OpenGesture) from inside a live call of `method` that is about to record an undo
+    step which depends on values other gestures may be changing (the dispatcher splits nothing before live calls).
+    Call it before the command records anything; its step then goes into a new transaction. */
+void splitOpenGestures (CommandContext& context, std::string_view method);
 
 /** Checks the id of a gesture that a creating command (send.add) starts: invalid_params if it is empty, too long or
     already open, limit_exceeded if too many gestures are open. Call before creating anything. */

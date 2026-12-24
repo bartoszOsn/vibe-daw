@@ -5,6 +5,7 @@
 #include "vibe/model/Metronome.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/ProjectFile.h"
+#include "vibe/model/TrackColours.h"
 #include "vibe/model/TrackInputs.h"
 #include "vibe/model/Tracks.h"
 #include "vibe/model/Transport.h"
@@ -619,6 +620,7 @@ void Recorder::adoptMidiClip (tracktion::MidiClip& clip)
         juce::Logger::writeToLog ("Vibe DAW: Tracktion did not insert the clip of a recorded MIDI take");
         return;
     }
+    useTrackColour (*vibeClip); // T-124
     addNotes (*vibeClip, notes);
 }
 
@@ -644,7 +646,9 @@ void Recorder::addEmptyMidiTakes (const std::vector<tracktion::EditItemID>& trac
             continue;
         const tracktion::TimeRange range (take.start, *stopTime);
         track->deleteRegion (range, nullptr);
-        if (tracktion::insertMIDIClip (*track, takeName (*track), range) == nullptr)
+        if (const auto clip = tracktion::insertMIDIClip (*track, takeName (*track), range))
+            useTrackColour (*clip); // T-124
+        else
             juce::Logger::writeToLog ("Vibe DAW: Tracktion did not insert the clip of a recorded MIDI take");
     }
 }

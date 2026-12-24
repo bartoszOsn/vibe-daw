@@ -304,9 +304,6 @@ private:
         one undo step of its own. `ends` (the gesture the command ends) is split only
         together with other gestures. */
     void splitGestures (const std::optional<std::pair<GestureOwner, std::string>>& ends);
-    /** Records the steps of `gestures` (in this order) as one undo step; split gestures (OpenGesture) restart
-        at their next call. Returns the gestures that recorded anything (none if recording failed). */
-    std::vector<const OpenGesture*> recordGestureSteps (const std::vector<OpenGesture*>& gestures);
     CommandResult run (const Entry& entry, const nlohmann::json& params);
     CommandResult runInTransaction (const Entry& entry, const nlohmann::json& params);
     /** T-073: finishes a recording in progress (its own undo step) if the command would end it. */
