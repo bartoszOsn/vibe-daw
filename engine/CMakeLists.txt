@@ -81,6 +81,9 @@ target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginC
 # T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
 
+# T-144: built-in drum synth and drumSynth.getWaveform.
+target_sources(vibe_engine_lib PRIVATE audio/DrumVoices.cpp audio/BuiltinDrumSynth.cpp commands/DrumSynthCommands.cpp)
+
 # T-148: the user's sample folders and the index of their files (samples.*).
 target_sources(vibe_engine_lib PRIVATE samples/SampleLibrary.cpp samples/FoldCase.cpp commands/SampleCommands.cpp)
 

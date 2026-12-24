@@ -1,5 +1,7 @@
 #include "vibe/audio/BuiltinSynth.h"
 
+#include "SynthDsp.h"
+
 #include <algorithm>
 #include <cmath>
 #include <span>
@@ -55,22 +57,6 @@ const std::array<ParameterSpec, BuiltinSynthPlugin::numParameters> synthSpecs{{
     {"filterEnvRelease", "Filter Env Release", "ms", 1.0f, maxEnvelopeMs, 150.0f, centreEnvelopeMs, 1},
 }};
 
-/** PolyBLEP residual that removes most of the aliasing of a naive sawtooth step. */
-double polyBlep (double t, double dt) noexcept
-{
-    if (t < dt)
-    {
-        const auto x = t / dt;
-        return x + x - x * x - 1.0;
-    }
-    if (t > 1.0 - dt)
-    {
-        const auto x = (t - 1.0) / dt;
-        return x * x + x + x + 1.0;
-    }
-    return 0.0;
-}
-
 /** PolyBLAMP residual (the integral of the polyBLEP): rounds a corner where the slope rises by 2 per sample. */
 double polyBlamp (double t, double dt) noexcept
 {
@@ -125,34 +111,11 @@ double mixedWaveforms (const std::array<double, 4>& weights, double t, double dt
     return sum;
 }
 
-/** White noise in -1..1 (xorshift32; the state is never 0). */
-double nextNoise (std::uint32_t& state) noexcept
-{
-    state ^= state << 13;
-    state ^= state >> 17;
-    state ^= state << 5;
-    return static_cast<double> (state) / 2147483648.0 - 1.0;
-}
-
-/** A different noise for each note (splitmix-like), so the notes of a chord do not add up in phase. */
-std::uint32_t noiseSeed (std::uint64_t noteNumber) noexcept
-{
-    auto x = noteNumber * 0x9e3779b97f4a7c15ull;
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
-    return static_cast<std::uint32_t> (x >> 32) | 1u;
-}
-
 double noteToHz (int note) noexcept
 {
     return 440.0 * std::pow (2.0, (note - 69) / 12.0);
 }
 
-/** Values so small that only denormals are left to compute with. */
-void flushTiny (double& state) noexcept
-{
-    if (std::abs (state) < 1.0e-20)
-        state = 0.0;
-}
 } // namespace
 
 const char* BuiltinSynthPlugin::xmlTypeName = "vibeSynth";
@@ -600,7 +563,8 @@ void BuiltinSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext& co
 
     SCOPED_REALTIME_CHECK
 
-    if (resetRequested.exchange (false))
+    const auto skipped = blocksSkipped (context);
+    if (resetRequested.exchange (false) || skipped)
     {
         resetVoices();
         prepare (requestedSampleRate.load());

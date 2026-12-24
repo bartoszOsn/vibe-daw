@@ -1,5 +1,6 @@
 #include "vibe/model/Devices.h"
 
+#include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/TrackFader.h"
@@ -89,6 +90,7 @@ const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
         {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true, "Synth", "Vibe DAW", {}, synthPresets()},
         // T-045: Vibe's lock-free sampler (BuiltinSampler.h).
         {samplerPluginId, audio::BuiltinSamplerPlugin::xmlTypeName, true, "Sampler", "Vibe DAW"},
+        {"drumSynth", audio::BuiltinDrumSynthPlugin::xmlTypeName, true, "Drum Synth", "Vibe DAW"}, // T-144
         // T-046 built-in effects.
         {"eq", audio::BuiltinEqPlugin::xmlTypeName, false, "EQ", "Vibe DAW", eqParameterIds},
         {"compressor", audio::BuiltinCompressorPlugin::xmlTypeName, false, "Compressor", "Vibe DAW"},

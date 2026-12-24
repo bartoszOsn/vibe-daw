@@ -40,6 +40,7 @@ struct ProjectIds
     std::string audioClip;
     std::string device;          // T-041: the MIDI track's built-in synth
     std::string sampler;         // T-045: a second MIDI track's built-in Sampler
+    std::string drumSynth;       // T-144: a third MIDI track's drum synth
     std::string instrumentTrack; // T-125
     std::string sampleFolder;    // T-148
 };
@@ -81,13 +82,20 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
     const auto samplerTrack = call (dispatcher, "track.create", json{{"kind", "midi"}});
     const auto sampler = call (dispatcher, "device.addInstrument",
                                json{{"trackId", samplerTrack.at ("track").at ("id")}, {"pluginId", "sampler"}});
+    const auto drumTrack = call (dispatcher, "track.create", json{{"kind", "midi"}});
+    const auto drumSynth = call (dispatcher, "device.addInstrument",
+                                 json{{"trackId", drumTrack.at ("track").at ("id")}, {"pluginId", "drumSynth"}});
     vibe::test::pumpMessageLoop();
     const auto sampleFolder = testEngine.tempDir().path().getFullPathName().toStdString();
     call (dispatcher, "samples.addFolder", json{{"path", sampleFolder}});
     waitForSampleScan (dispatcher);
-    return {clip.at ("clip").at ("id").get<std::string>(),     audioClip.at ("clip").at ("id").get<std::string>(),
-            device.at ("device").at ("id").get<std::string>(), sampler.at ("device").at ("id").get<std::string>(),
-            track.at ("track").at ("id").get<std::string>(),   sampleFolder};
+    return {clip.at ("clip").at ("id").get<std::string>(),
+            audioClip.at ("clip").at ("id").get<std::string>(),
+            device.at ("device").at ("id").get<std::string>(),
+            sampler.at ("device").at ("id").get<std::string>(),
+            drumSynth.at ("device").at ("id").get<std::string>(),
+            track.at ("track").at ("id").get<std::string>(),
+            sampleFolder};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
@@ -107,6 +115,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"trackId", ids.instrumentTrack}, {"pitch", 60}};
     if (method == "sampler.getSounds")
         return json{{"deviceId", ids.sampler}};
+    if (method == "drumSynth.getWaveform") // T-144
+        return json{{"deviceId", ids.drumSynth}, {"drum", "kick"}};
     if (method == "analysis.audition")
         return json{{"pluginId", "synth"}};
     if (method == "automation.listTargets") // T-077
@@ -130,41 +140,47 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125);
     // nor does refreshing the in-memory sample index (samples.rescan, T-148);
     // nor does watching or measuring live data (live.watch/unwatch/getData, T-127).
-    const std::set<std::string> queries{"analysis.analyze",
-                                        "analysis.audition",
-                                        "app.getMcpInfo",
-                                        "clip.getPeaks",
-                                        "device.getParameter",
-                                        "device.listParameters",
-                                        "device.listPresets",
-                                        "edit.getHistory",
-                                        "mixer.getMeters",
-                                        "notes.list",
-                                        "plugins.list",
-                                        "project.get",
-                                        "sampler.getSounds",
-                                        "track.list",
-                                        "transport.get",
-                                        "device.openEditor",
-                                        "device.closeEditor",
-                                        "automation.get",
-                                        "automation.listTargets",
-                                        "version.list",
-                                        "version.diff",
-                                        "settings.get",
-                                        "recovery.list", // T-086
-                                        "track.noteOn",
-                                        "track.noteOff",
-                                        "track.playNote", // T-125
-                                        "audio.getDevices",
-                                        "midi.listInputs", // T-070
-                                        "samples.getFolders",
-                                        "samples.listSubfolders", // T-148
-                                        "samples.rescan",
-                                        "samples.search",
-                                        "live.watch",
-                                        "live.unwatch", // T-127
-                                        "live.getData"};
+    // One per line and sorted, so that parallel tasks do not conflict here.
+    // clang-format off
+    const std::set<std::string> queries{
+        "analysis.analyze",
+        "analysis.audition",
+        "app.getMcpInfo",
+        "audio.getDevices",
+        "automation.get",
+        "automation.listTargets",
+        "clip.getPeaks",
+        "device.closeEditor",
+        "device.getParameter",
+        "device.listParameters",
+        "device.listPresets",
+        "device.openEditor",
+        "drumSynth.getWaveform",
+        "edit.getHistory",
+        "live.getData",
+        "live.unwatch",
+        "live.watch",
+        "midi.listInputs",
+        "mixer.getMeters",
+        "notes.list",
+        "plugins.list",
+        "project.get",
+        "recovery.list",
+        "sampler.getSounds",
+        "samples.getFolders",
+        "samples.listSubfolders",
+        "samples.rescan",
+        "samples.search",
+        "settings.get",
+        "track.list",
+        "track.noteOff",
+        "track.noteOn",
+        "track.playNote",
+        "transport.get",
+        "version.diff",
+        "version.list",
+    };
+    // clang-format on
 
     for (const auto& info : vibe::schema::commandRegistry)
     {
