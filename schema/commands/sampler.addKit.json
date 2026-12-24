@@ -1,0 +1,45 @@
+{
+  "name": "sampler.addKit",
+  "description": "Add files to a built-in Sampler device as a drum kit: one key per file on consecutive keys from firstNote, each at its original pitch. Samples already in the sampler stay, also on the same keys. Fails with invalid_params if the keys go past 127 and with limit_exceeded above 64 samples; then nothing changes. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the Sampler device.",
+        "type": "string"
+      },
+      "filePaths": {
+        "description": "The files in key order; each as `filePath` in sampler.addSound (WAV, AIFF or FLAC).",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "firstNote": {
+        "description": "Key of the first file. Default: 36 (C2).",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127
+      }
+    },
+    "required": ["deviceId", "filePaths"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "sounds": {
+        "description": "The new samples, in the order of the files.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/SamplerSound.json"
+        }
+      }
+    },
+    "required": ["sounds"],
+    "additionalProperties": false
+  }
+}

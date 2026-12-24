@@ -294,6 +294,8 @@ target_sources(vibe-tests PRIVATE unit/DevicePresetTests.cpp)
 target_sources(vibe-tests PRIVATE unit/BuiltinEffectsTests.cpp)
 # T-045: built-in instruments (Sampler: sampler.setSounds, sampler.getSounds).
 target_sources(vibe-tests PRIVATE unit/SamplerTests.cpp)
+# T-147: commands for single sampler sounds.
+target_sources(vibe-tests PRIVATE unit/SamplerEditTests.cpp)
 # T-044: plugin editor windows (device.openEditor / device.closeEditor) with a test editor host.
 target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
 # T-059: analysis render targets (a track, a set of tracks, the master) on a copy of the Edit.

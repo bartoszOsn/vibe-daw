@@ -1,6 +1,6 @@
 {
   "title": "SamplerSoundInput",
-  "description": "A sample to load into a built-in Sampler device (see sampler.setSounds).",
+  "description": "A sample to load into a built-in Sampler device.",
   "type": "object",
   "properties": {
     "filePath": {
@@ -35,6 +35,32 @@
       "minimum": -48,
       "maximum": 48,
       "examples": [0, -6]
+    },
+    "name": {
+      "description": "Display name. Default: the file name without extension.",
+      "type": "string"
+    },
+    "pan": {
+      "description": "Pan, -1 (left) to 1 (right). Default: 0.",
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1
+    },
+    "startSeconds": {
+      "description": "Where playback starts in the file, in seconds. Default: 0.",
+      "type": "number",
+      "minimum": 0
+    },
+    "endSeconds": {
+      "description": "Where playback ends in the file, in seconds. Default: the end of the file.",
+      "type": "number",
+      "minimum": 0
+    },
+    "chokeGroup": {
+      "description": "A note of this sample cuts the other samples of the same group 1..16 (closed and open hi-hat). Default: 0 = no group.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16
     }
   },
   "required": ["filePath"],

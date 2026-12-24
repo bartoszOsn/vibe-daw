@@ -3,6 +3,7 @@
 #include "vibe/model/DeviceParameters.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/Sampler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -743,6 +744,7 @@ private:
                 add (std::move (item));
             }
             parameterChanges (device, channel);
+            samplerChanges (device, channel);
         }
     }
 
@@ -782,6 +784,89 @@ private:
             item.fromText = before.text;
             item.toText = parameter.text;
             add (std::move (item));
+        }
+    }
+
+    void samplerChanges (const schema::Device& device, const Channel& channel)
+    {
+        if (from.state.samplerSounds.count (device.id) == 0 || to.state.samplerSounds.count (device.id) == 0)
+            return;
+        const auto& oldSounds = from.state.samplerSounds.at (device.id);
+        const auto& sounds = to.state.samplerSounds.at (device.id);
+        const auto findIn = [] (const std::vector<schema::SamplerSound>& list, const std::string& id)
+        {
+            const auto it = std::find_if (list.begin(), list.end(),
+                                          [&] (const schema::SamplerSound& sound) { return sound.id == id; });
+            return it == list.end() ? nullptr : &*it;
+        };
+        const auto where = " in device " + quoted (device.name) + " on " + channel.label();
+        const auto soundChange = [&] (Kind kind, const schema::SamplerSound& sound, const std::string& text)
+        {
+            auto item = change (kind, &channel, "Sample " + quoted (sound.name) + where + text);
+            item.deviceId = device.id;
+            item.soundId = sound.id;
+            item.name = sound.name;
+            return item;
+        };
+
+        for (const auto& old : oldSounds)
+            if (findIn (sounds, old.id) == nullptr)
+                add (soundChange (Kind::samplerSoundRemoved, old, " removed"));
+        for (const auto& sound : sounds)
+        {
+            const auto* old = findIn (oldSounds, sound.id);
+            if (old == nullptr)
+            {
+                add (soundChange (Kind::samplerSoundAdded, sound, " added"));
+                continue;
+            }
+            const auto numberChange = [&] (const char* property, double before, double after)
+            {
+                if (!differs (before, after))
+                    return;
+                auto item = soundChange (Kind::samplerSoundChanged, sound,
+                                         std::string (": ") + property + " changed from " + number (before) + " to " +
+                                             number (after));
+                item.property = property;
+                item.from = before;
+                item.to = after;
+                add (std::move (item));
+            };
+            if (old->audioFile != sound.audioFile)
+            {
+                auto item = soundChange (Kind::samplerSoundChanged, sound, ": audio file replaced");
+                item.property = "audioFile";
+                item.fromText = old->audioFile;
+                item.toText = sound.audioFile;
+                add (std::move (item));
+            }
+            if (old->name != sound.name)
+            {
+                auto item = soundChange (Kind::samplerSoundChanged, sound, ": renamed from " + quoted (old->name));
+                item.property = "name";
+                item.fromText = old->name;
+                item.toText = sound.name;
+                add (std::move (item));
+            }
+            numberChange ("rootNote", static_cast<double> (old->rootNote), static_cast<double> (sound.rootNote));
+            numberChange ("lowNote", static_cast<double> (old->lowNote), static_cast<double> (sound.lowNote));
+            numberChange ("highNote", static_cast<double> (old->highNote), static_cast<double> (sound.highNote));
+            numberChange ("gainDb", old->gainDb, sound.gainDb);
+            numberChange ("pan", old->pan, sound.pan);
+            numberChange ("startSeconds", old->startSeconds, sound.startSeconds);
+            if (differs (old->endSeconds, sound.endSeconds))
+            {
+                const auto shown = [] (const std::optional<double>& end)
+                { return end ? number (*end) : std::string ("the end of the file"); };
+                auto item = soundChange (Kind::samplerSoundChanged, sound,
+                                         ": endSeconds changed from " + shown (old->endSeconds) + " to " +
+                                             shown (sound.endSeconds));
+                item.property = "endSeconds";
+                item.from = old->endSeconds;
+                item.to = sound.endSeconds;
+                add (std::move (item));
+            }
+            numberChange ("chokeGroup", static_cast<double> (old->chokeGroup), static_cast<double> (sound.chokeGroup));
         }
     }
 
@@ -969,6 +1054,9 @@ std::string summaryOf (const std::vector<schema::VersionChange>& changes)
         {"deviceMoved", "device moved", "devices moved"},
         {"deviceBypass", "bypass change", "bypass changes"},
         {"deviceParameter", "parameter change", "parameter changes"},
+        {"samplerSoundAdded", "sample added to a sampler", "samples added to samplers"},
+        {"samplerSoundRemoved", "sample removed from a sampler", "samples removed from samplers"},
+        {"samplerSoundChanged", "sampler sample change", "sampler sample changes"},
         {"automationAdded", "automation lane added", "automation lanes added"},
         {"automationRemoved", "automation lane removed", "automation lanes removed"},
         {"automationChanged", "automation change", "automation changes"},
@@ -1002,7 +1090,11 @@ DiffState diffStateOf (model::Project& project)
     {
         for (const auto& device : devices)
             if (const auto location = model::findDevice (project.edit(), device.id); location && location->plugin)
+            {
                 state.parameters.emplace (device.id, model::deviceParameters (*location->plugin));
+                if (auto* sampler = model::asSampler (*location->plugin))
+                    state.samplerSounds.emplace (device.id, model::samplerSounds (*sampler));
+            }
     };
     for (const auto& track : state.project.tracks)
         collect (track.devices);
