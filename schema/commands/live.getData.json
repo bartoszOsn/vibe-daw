@@ -1,0 +1,67 @@
+{
+  "name": "live.getData",
+  "description": "Measure what sounds right now at one device or track, for about 0.2 s, then answer: peak level and spectrum behind it, for an effect also in front of it, and the compressor's gain reduction. Give exactly one of deviceId and trackId. Use it while the transport plays, e.g. to see what an EQ or compressor does at this moment. It only hears live sound: with the transport stopped and no live notes everything is -160, as for a muted track. To judge a whole passage use analysis.analyze. Read-only. Fails with device_not_found, track_not_found, or not_supported (data.reason \"no_audio_device\").",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of a device of any kind, on a track, a group or the master (from project.get devices).",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "Id of a track or group, or \"master\": its signal after devices, volume and pan.",
+        "type": "string"
+      },
+      "fullSpectrum": {
+        "description": "true: 240 frequencies per spectrum. Default false: 30 third-octave bands, each with the level of its strongest frequency.",
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The measured device. Exactly one of deviceId and trackId is present.",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "The measured track or group, or \"master\".",
+        "type": "string"
+      },
+      "playing": {
+        "description": "Whether the transport plays. If not, silence is normal.",
+        "type": "boolean"
+      },
+      "frequencies": {
+        "description": "The frequency in Hz of each value of the spectra, 20 to 20000 Hz.",
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      },
+      "input": {
+        "description": "The signal in front of the device. Absent for tracks and instruments.",
+        "$ref": "../types/LiveSignal.json"
+      },
+      "output": {
+        "description": "The signal behind the device (the same as input while it is bypassed), or of the track after volume and pan.",
+        "$ref": "../types/LiveSignal.json"
+      },
+      "gainReductionDb": {
+        "description": "Only for the built-in compressor: the strongest gain reduction during the measurement in dB, 0 or positive, without the makeup gain.",
+        "type": "number"
+      }
+    },
+    "required": [
+      "playing",
+      "frequencies",
+      "output"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -974,21 +974,35 @@ TEST_CASE ("T-104 review 1: playFrom keeps a position in the last 100 ms of the 
 
     const auto resumeAt = GENERATE (1.41, 1.43, 1.44);
     INFO ("resume at " << resumeAt << " s");
-    project.playback().playFrom (tracktion::TimePosition::fromSeconds (resumeAt));
-    const auto started = Clock::now();
-    pumpFor (0.03);
-    const auto [after, afterAt] = timedTransport (dispatcher);
-    REQUIRE (after.at ("playing") == true);
-    const auto elapsed = std::chrono::duration<double> (afterAt - started).count();
     const LoopSeconds loop = std::pair{0.5, 1.5};
-    const auto discontinuity =
-        discontinuityOf (after.at ("positionSeconds").get<double>(), continuedPosition (resumeAt, elapsed, loop), loop);
-    std::cout << "T-104 playFrom " << resumeAt << " s: " << elapsed * 1000.0 << " ms later "
-              << after.at ("positionSeconds").get<double>() << " s, discontinuity " << discontinuity * 1000.0 << " ms"
-              << std::endl;
-    CHECK (after.at ("positionSeconds").get<double>() >= resumeAt); // not at the loop start (no wrap within 30 ms)
-    CHECK (std::abs (discontinuity) <= 0.05);
-    call (dispatcher, "transport.stop");
+    // The reading must be taken before the play head really wraps (60 ms after a resume at 1.44 s). A machine that
+    // stalls misses that, which says nothing about playFrom: play again (T-199).
+    constexpr int maxAttempts = 5;
+    bool measured = false;
+    for (int attempt = 1; attempt <= maxAttempts && !measured; ++attempt)
+    {
+        project.playback().playFrom (tracktion::TimePosition::fromSeconds (resumeAt));
+        const auto started = Clock::now();
+        pumpFor (0.03);
+        const auto [after, afterAt] = timedTransport (dispatcher);
+        const auto readWithin = secondsSince (started);
+        REQUIRE (after.at ("playing") == true);
+        const auto elapsed = std::chrono::duration<double> (afterAt - started).count();
+        const auto position = after.at ("positionSeconds").get<double>();
+        const auto discontinuity = discontinuityOf (position, continuedPosition (resumeAt, elapsed, loop), loop);
+        std::cout << "T-104 playFrom " << resumeAt << " s: " << elapsed * 1000.0 << " ms later " << position
+                  << " s, discontinuity " << discontinuity * 1000.0 << " ms" << std::endl;
+        if (readWithin < loop->second - resumeAt - 0.01)
+        {
+            measured = true;
+            CHECK (position >= resumeAt); // not at the loop start (no wrap yet)
+            CHECK (std::abs (discontinuity) <= 0.05);
+        }
+        call (dispatcher, "transport.stop");
+    }
+    if (!measured)
+        FAIL ("the machine was too slow: in " << maxAttempts
+                                              << " attempts the play head was never read before the loop end");
 }
 
 namespace
@@ -996,29 +1010,18 @@ namespace
 /** What a test version load observes (T-104 review findings 1 and 3). */
 struct ToggleTiming
 {
-    double beforePosition = 0.0;  ///< transport.get positionSeconds right before the toggle
-    Clock::time_point beforeAt;   ///< when it was read
-    double holdUntilPosition = 0; ///< the hook waits until uninterrupted playback reaches this position (if > 0)
-    LoopSeconds loop;             ///< the loop of the version being left
-    Clock::time_point loadedAt;   ///< when the hook returned
+    double beforePosition = 0.0; ///< transport.get positionSeconds right before the toggle
+    Clock::time_point beforeAt;  ///< when it was read
+    Clock::time_point loadedAt;  ///< when the load hook returned
 };
 
-/** Like slowVersionLoads, but each load waits until uninterrupted playback of the version being left reaches
-    `timing.holdUntilPosition` (if > 0), else for `delay`; records when it returned. */
+/** Like slowVersionLoads, but records when each load returned. */
 void timedVersionLoads (CommandDispatcher& dispatcher, vibe::test::TestEngine& testEngine, SlowLoad how,
                         std::chrono::milliseconds delay, ToggleTiming& timing)
 {
     dispatcher.context().versionLoadedHookForTests = [&testEngine, how, delay, &timing]
     {
-        auto until = Clock::now() + delay;
-        if (timing.holdUntilPosition > 0.0)
-        {
-            auto wait = timing.holdUntilPosition - timing.beforePosition;
-            if (timing.loop && wait < 0.0)
-                wait += timing.loop->second - timing.loop->first;
-            until =
-                timing.beforeAt + std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (wait));
-        }
+        const auto until = Clock::now() + delay;
         if (how == SlowLoad::audioStalls)
         {
             const juce::ScopedLock stallAudio (
@@ -1058,34 +1061,65 @@ TEST_CASE ("T-104 review 1: a toggle that resumes 50 to 100 ms before the loop e
 
         const LoopSeconds loop = std::pair{0.5, 1.5};
         ToggleTiming timing;
-        timing.loop = loop;
-        // The load ends when uninterrupted playback is 90 ms before the loop end; replacing the project takes a few
-        // ms more, so playback resumes 50 to 90 ms before the loop end (checked below).
-        timing.holdUntilPosition = loop->second - 0.09;
-        timedVersionLoads (dispatcher, testEngine, how, std::chrono::milliseconds (0), timing);
+        timedVersionLoads (dispatcher, testEngine, how, std::chrono::milliseconds (250), timing);
+
+        // T-199: the last step before the resume point is computed waits until uninterrupted playback is next 90 ms
+        // before the loop end. However long the load and the replacement of the project took, only the start of
+        // playback itself can then be too late for the case (checked below).
+        constexpr double holdBeforeEnd = 0.09;
+        constexpr double latestBeforeEnd = 0.05;
+        const auto continuedAt = [&] (Clock::time_point at)
+        {
+            return continuedPosition (timing.beforePosition,
+                                      std::chrono::duration<double> (at - timing.beforeAt).count(), loop);
+        };
+        Clock::time_point heldUntil;
+        const auto logPhase = dispatcher.context().versionSwitchPhaseHookForTests;
+        dispatcher.context().versionSwitchPhaseHookForTests = [&, logPhase] (SwitchPhaseLog::Phase phase)
+        {
+            if (phase == SwitchPhaseLog::Phase::contextAllocated)
+            {
+                const auto now = Clock::now();
+                auto wait = loop->second - holdBeforeEnd - continuedAt (now);
+                if (wait < 0.0)
+                    wait += loop->second - loop->first;
+                heldUntil = now + std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (wait));
+                std::this_thread::sleep_until (heldUntil);
+            }
+            logPhase (phase);
+        };
 
         REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
         pumpFor (0.3);
-        for (int i = 0; i < 3; ++i)
+        constexpr int togglesToMeasure = 3;
+        constexpr int maxToggles = 12;
+        int measured = 0;
+        for (int i = 0; i < maxToggles && measured < togglesToMeasure; ++i)
         {
             const auto [before, beforeAt] = timedTransport (dispatcher);
             REQUIRE (before.at ("playing") == true);
             timing.beforePosition = before.at ("positionSeconds").get<double>();
             timing.beforeAt = beforeAt;
             const auto toggled = call (dispatcher, "version.toggleAB");
-            const auto returnedAt = Clock::now();
             CHECK (toggled.at ("transport").at ("playing") == true);
 
-            // Where playback resumed: between the end of the load and the return of the toggle.
-            const auto continuedAt = [&] (Clock::time_point at) {
-                return continuedPosition (timing.beforePosition, std::chrono::duration<double> (at - beforeAt).count(),
-                                          loop);
-            };
-            const auto resumedEarliest = continuedAt (timing.loadedAt);
-            const auto resumedLatest = continuedAt (returnedAt);
+            // Playback resumed between the end of the hold and the end of playFrom.
+            const auto playStarted = phases.timeOf (SwitchPhaseLog::Phase::playStarted);
+            REQUIRE (playStarted.has_value());
+            const auto resumedEarliest = loop->second - holdBeforeEnd;
+            const auto resumedLatest =
+                resumedEarliest + std::chrono::duration<double> (*playStarted - heldUntil).count();
             INFO ("resumed between " << resumedEarliest << " s and " << resumedLatest << " s");
-            REQUIRE (resumedEarliest >= loop->second - 0.1);
-            REQUIRE (resumedLatest <= loop->second - 0.05);
+            if (resumedLatest > loop->second - latestBeforeEnd)
+            {
+                // The machine stalled in between, so this toggle was not the case under test: try again.
+                std::cout << "T-104 review 1: toggle " << i + 1 << " missed the case, resumed between "
+                          << resumedEarliest << " s and " << resumedLatest << " s" << std::endl;
+                phases.print ("T-104 review 1, missed");
+                pumpFor (0.2);
+                continue;
+            }
+            ++measured;
 
             pumpFor (0.15);
             const auto [after, afterAt] = timedTransport (dispatcher);
@@ -1099,6 +1133,10 @@ TEST_CASE ("T-104 review 1: a toggle that resumes 50 to 100 ms before the loop e
             CHECK (std::abs (discontinuity) <= 0.05);
             pumpFor (0.2);
         }
+        if (measured < togglesToMeasure)
+            FAIL ("the machine was too slow: only " << measured << " of " << maxToggles
+                                                    << " toggles resumed 50 to 90 ms before the loop end, "
+                                                    << togglesToMeasure << " are needed");
         call (dispatcher, "transport.stop");
     }
 }
@@ -1163,7 +1201,6 @@ TEST_CASE ("T-104 review 3: slowed toggles between versions with different tempo
             REQUIRE (before.at ("playing") == true);
             timing.beforePosition = before.at ("positionSeconds").get<double>();
             timing.beforeAt = beforeAt;
-            timing.loop = from.loop;
             const auto toggled = call (dispatcher, "version.toggleAB");
             CHECK (toggled.at ("transport").at ("playing") == true);
             CHECK (toggled.at ("transport").at ("tempoBpm") == Catch::Approx (to.bpm));

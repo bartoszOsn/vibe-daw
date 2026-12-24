@@ -1,0 +1,18 @@
+{
+  "name": "live.ended",
+  "description": "Sent to a client whose watch (live.watch) ended because the device or track no longer exists (deleted, also with its group or by undo) or another project state was loaded (project.new, project.open, version.switch, version.toggleAB, recovery.restore). It follows the project.changed of that change. If the target exists in the new state, watch it again.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The device that was watched. Exactly one of deviceId and trackId is present.",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "The track or group that was watched, or \"master\".",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  }
+}

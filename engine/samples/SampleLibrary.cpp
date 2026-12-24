@@ -21,6 +21,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -372,27 +373,33 @@ struct ScanState
     [[nodiscard]] bool isScanning() const { return requested || running || !merged; }
 };
 
-/** All files of all sample folders by name. Immutable. What a search reads for every file is stored compactly here:
-    following a pointer to 200,000 entries would take most of its time. */
+/** All files of all sample folders by name. Immutable. What a search reads for many files is stored in compact arrays
+    here: following a pointer to 200,000 entries would take most of its time. */
 struct MergedIndex
 {
     struct Source
     {
         std::shared_ptr<const ScanState> scan;
         std::shared_ptr<const FolderIndex> index; ///< keeps the entries alive
+        std::uint32_t firstFolder = 0;            ///< its FolderIndex::Folder::number 0 in `folders`
     };
     struct Item
     {
         const Entry* entry = nullptr;
         std::uint32_t source = 0;      ///< index into `sources`
-        std::uint32_t folder = 0;      ///< Entry::folderNumber
-        std::uint32_t nameEnd = 0;     ///< end of the file's name in `names`; it begins at the end of the one before
         bool sameFileAsBefore = false; ///< same identity() as the item before (nested sample folders)
     };
 
     std::vector<Source> sources;
-    std::vector<Item> files; ///< in the order of compare(), then by source
-    std::string names;       ///< Entry::foldedName + '\n' of all files (a search word never contains '\n')
+    std::vector<Item> files;            ///< in the order of compare(), then by source
+    bool listsFilesTwice = false;       ///< any Item::sameFileAsBefore
+    std::uint32_t numFolders = 0;       ///< of all sources
+    std::vector<std::uint32_t> folders; ///< per file: Source::firstFolder + Entry::folderNumber
+    std::string names;                  ///< Entry::foldedName + '\n' of all files (a search word never contains '\n')
+    std::vector<std::uint32_t> nameBegins; ///< per file: where its name begins in `names`; and the end of the last one
+    /** Per file: how many bytes at the beginning of its name are equal in the file before (0 for the first file). */
+    std::vector<std::uint16_t> sharedWithBefore;
+    std::array<std::uint32_t, 256> byteCounts{}; ///< how often each byte occurs in `names`
 };
 
 /** What the message thread, the coordinator and the scan threads share. Holds no reference to the engine, so a scan
@@ -890,7 +897,7 @@ private:
             if (!scan->cancelled)
             {
                 scans.push_back (scan);
-                fresh->sources.push_back ({scan, scan->index});
+                fresh->sources.push_back ({scan, scan->index, 0});
             }
 
         lock.unlock();
@@ -923,7 +930,7 @@ private:
         for (std::size_t i = 0; i < index.sources.size(); ++i)
         {
             for (const auto& entry : index.sources[i].index->files)
-                files.push_back ({&entry, static_cast<std::uint32_t> (i), entry.folderNumber, 0, false});
+                files.push_back ({&entry, static_cast<std::uint32_t> (i), false});
             ends.push_back (files.size());
         }
 
@@ -948,16 +955,43 @@ private:
             ends = std::move (mergedEnds);
         }
 
+        for (auto& source : index.sources)
+        {
+            source.firstFolder = index.numFolders;
+            index.numFolders += static_cast<std::uint32_t> (source.index->folders.size());
+        }
+        index.folders.reserve (total);
+        index.nameBegins.reserve (total + 1);
+        index.sharedWithBefore.reserve (total);
+        index.nameBegins.push_back (0);
         const Entry* before = nullptr;
         for (auto& item : files)
         {
-            item.sameFileAsBefore = before != nullptr && compare (*before, *item.entry) == 0;
-            before = item.entry;
-            index.names += item.entry->foldedName;
+            const auto& entry = *item.entry;
+            item.sameFileAsBefore = before != nullptr && compare (*before, entry) == 0;
+            index.listsFilesTwice = index.listsFilesTwice || item.sameFileAsBefore;
+            index.folders.push_back (index.sources[item.source].firstFolder + entry.folderNumber);
+            index.sharedWithBefore.push_back (before != nullptr ? sharedLength (before->foldedName, entry.foldedName)
+                                                                : std::uint16_t{0});
+            index.names += entry.foldedName;
             index.names += '\n';
-            item.nameEnd = static_cast<std::uint32_t> (index.names.size()); // 200,000 names of at most 1 KB fit
+            index.nameBegins.push_back (
+                static_cast<std::uint32_t> (index.names.size())); // 200,000 names of at most 1 KB fit
+            before = &entry;
         }
+        for (const auto c : index.names)
+            ++index.byteCounts[static_cast<unsigned char> (c)];
         return true;
+    }
+
+    /** The number of equal bytes at the beginning of both names (or less, for absurdly long names). */
+    [[nodiscard]] static std::uint16_t sharedLength (std::string_view a, std::string_view b)
+    {
+        const auto longest = std::min<std::size_t> ({a.size(), b.size(), std::numeric_limits<std::uint16_t>::max()});
+        std::size_t length = 0;
+        while (length < longest && a[length] == b[length])
+            ++length;
+        return static_cast<std::uint16_t> (length);
     }
 
     [[nodiscard]] bool isStopping() const
@@ -1173,50 +1207,122 @@ std::vector<std::string> searchWords (const std::string& text)
     return words;
 }
 
-/** Finds the files whose name contains every word, by searching MergedIndex::names as one text per word. */
+/** Finds the files whose name contains every word, by searching MergedIndex::names as one text per word. The names are
+    sorted, so many begin like the one before: if all words were found in that part, the file matches without a search.
+    This and search() run on the message thread and may visit 200,000 files, also in builds without optimization: hence
+    the plain pointers, and memchr and memcmp instead of std::string::find. */
 class NameSearch
 {
 public:
-    NameSearch (const MergedIndex& indexToSearch, std::vector<std::string> wordsToFind)
-        : files (indexToSearch.files.data())
-        , numFiles (indexToSearch.files.size())
-        , names (indexToSearch.names)
-        , words (std::move (wordsToFind))
+    /** The matching files from `begin` to before `end`; empty if there are no more. */
+    struct Run
     {
-        positions.assign (words.size(), std::string::npos);
-        for (std::size_t w = 0; w < words.size(); ++w)
-            if (positions[w] = names.find (words[w]); positions[w] == std::string::npos)
+        std::size_t begin = 0;
+        std::size_t end = 0;
+    };
+
+    NameSearch (const MergedIndex& indexToSearch, std::vector<std::string> wordsToFind)
+        : numFiles (indexToSearch.files.size())
+        , names (indexToSearch.names.data())
+        , namesSize (indexToSearch.names.size())
+        , nameBegins (indexToSearch.nameBegins.data())
+        , sharedWithBefore (indexToSearch.sharedWithBefore.data())
+        , texts (std::move (wordsToFind))
+    {
+        for (const auto& text : texts)
+        {
+            const auto rarer = [&indexToSearch] (char x, char y)
+            {
+                const auto& counts = indexToSearch.byteCounts;
+                return counts[static_cast<unsigned char> (x)] < counts[static_cast<unsigned char> (y)];
+            };
+            const auto rarest = std::min_element (text.begin(), text.end(), rarer) - text.begin();
+            words.push_back ({text.data(), text.size(), static_cast<std::size_t> (rarest), namesSize});
+        }
+        for (auto& word : words)
+            if (word.position = find (word, 0); word.position == namesSize)
                 break; // no name matches, so do not look for the other words
     }
 
-    /** The first match at or after `item`, or the number of files. Call it with increasing numbers. */
-    [[nodiscard]] std::size_t next (std::size_t item)
+    /** The first matches at or after `file`. Call it with increasing numbers. */
+    [[nodiscard]] Run next (std::size_t file)
     {
-        for (std::size_t w = 0; w < words.size() && item < numFiles;)
+        if (words.empty())
+            return {file, numFiles};
+
+        const auto* const begins = nameBegins;
+        const auto last = numFiles;
+        auto* const firstWord = words.data();
+        const auto* const lastWord = firstWord + words.size();
+        std::size_t wordsEnd = 0; // where the last of the words ends in the name of `file`
+        for (auto* word = firstWord; word != lastWord;)
         {
-            auto& position = positions[w]; // the next place of this word
-            if (const std::size_t nameBegin = item == 0 ? 0 : files[item - 1].nameEnd; position < nameBegin)
-                position = names.find (words[w], nameBegin);
-            if (position == std::string::npos)
-                return numFiles;
-            if (position < files[item].nameEnd)
+            if (file >= last)
+                return {last, last};
+            const std::size_t nameBegin = begins[file];
+            if (word->position < nameBegin)
+                word->position = find (*word, nameBegin);
+            if (word->position == namesSize)
+                return {last, last};
+            if (word->position < begins[file + 1])
             {
-                ++w;
+                if (const auto end = word->position + word->length - nameBegin; end > wordsEnd)
+                    wordsEnd = end;
+                ++word;
                 continue;
             }
-            while (files[item].nameEnd <= position)
-                ++item;
-            w = 0; // another file: look for all words again
+            while (begins[file + 1] <= word->position)
+                ++file;
+            word = firstWord; // another file: look for all words again
+            wordsEnd = 0;
         }
-        return item;
+
+        const auto* const shared = sharedWithBefore;
+        auto end = file + 1;
+        while (end < last && shared[end] >= wordsEnd)
+            ++end;
+        return {file, end};
     }
 
 private:
-    const MergedIndex::Item* const files;
+    struct Word
+    {
+        const char* text = nullptr;
+        std::size_t length = 0;
+        std::size_t rarest = 0;   ///< which of its bytes is the rarest in the names
+        std::size_t position = 0; ///< its next place in `names`, or namesSize
+    };
+
+    /** The first place of `word` in the names at or after `from`, or namesSize. */
+    [[nodiscard]] std::size_t find (const Word& word, std::size_t from) const
+    {
+        const auto* const text = word.text;
+        const auto length = word.length;
+        const auto rarest = word.rarest;
+        if (namesSize - from < length)
+            return namesSize;
+        const auto* position = names + from + rarest;
+        const auto* const end = names + namesSize - (length - rarest) + 1;
+        while (position < end)
+        {
+            position = static_cast<const char*> (
+                std::memchr (position, text[rarest], static_cast<std::size_t> (end - position)));
+            if (position == nullptr)
+                break;
+            if (std::memcmp (position - rarest, text, length) == 0)
+                return static_cast<std::size_t> (position - names) - rarest;
+            ++position;
+        }
+        return namesSize;
+    }
+
     const std::size_t numFiles;
-    const std::string& names;
-    const std::vector<std::string> words;
-    std::vector<std::size_t> positions;
+    const char* const names;
+    const std::size_t namesSize;
+    const std::uint32_t* const nameBegins;
+    const std::uint16_t* const sharedWithBefore;
+    const std::vector<std::string> texts;
+    std::vector<Word> words; ///< refer to `texts`
 };
 } // namespace
 
@@ -1234,54 +1340,85 @@ schema::SamplesSearchResult SampleLibrary::search (const Query& query)
             std::any_of (scans.begin(), scans.end(), [] (const auto& scan) { return scan->isScanning(); });
     }
 
-    // Per source: whether to search it, and which of its folders (by number; empty: all).
-    struct Filter
+    // What to do with the files of each folder, by its number in MergedIndex::folders.
+    enum FolderUse : char
     {
-        bool used = false;
-        std::vector<char> folders;
+        ignored,  // as if the source did not exist
+        unwanted, // not asked for
+        wanted,
     };
-    std::vector<Filter> filters (index->sources.size());
+    bool everyFileWanted = !query.folder && !index->listsFilesTwice;
+    std::vector<char> folderUses (index->numFolders, ignored);
     const auto wantedFolder = query.folder ? toStd (*query.folder) : std::string();
-    for (std::size_t i = 0; i < filters.size(); ++i)
+    for (const auto& [scan, source, firstFolder] : index->sources)
     {
-        const auto& [scan, source] = index->sources[i];
-        filters[i].used = !scan->cancelled;
-        if (!query.folder)
-            continue;
-        const auto* folder = source->find (wantedFolder);
-        if (folder == nullptr)
+        if (scan->cancelled)
         {
-            filters[i].used = false; // holds no audio files (yet)
+            everyFileWanted = false;
             continue;
         }
-        filters[i].folders.resize (source->folders.size());
+        if (!query.folder)
+        {
+            std::fill_n (folderUses.data() + firstFolder, source->folders.size(), static_cast<char> (wanted));
+            continue;
+        }
+        const auto* folder = source->find (wantedFolder);
+        if (folder == nullptr)
+            continue; // holds no audio files (yet)
         for (const auto& [path, node] : source->folders)
-            filters[i].folders[node.number] = path == *folder || (query.recursive && isInside (path, *folder));
+            folderUses[firstFolder + node.number] =
+                path == *folder || (query.recursive && isInside (path, *folder)) ? wanted : unwanted;
     }
 
-    NameSearch names (*index, searchWords (query.text));
-    constexpr auto noSource = std::numeric_limits<std::uint32_t>::max();
-    auto fileSource = noSource; // the source that lists the current file
     const auto* const files = index->files.data();
     const auto numFiles = index->files.size();
-    for (auto i = names.next (0); i < numFiles; i = names.next (i + 1))
-    {
-        // Nested sample folders list a file more than once (and all these items match the same words): the first
-        // source that is still there counts.
-        const auto& item = files[i];
-        if (!item.sameFileAsBefore)
-            fileSource = noSource;
-        const auto& filter = filters[item.source];
-        if (!filter.used || (fileSource != noSource && fileSource != item.source))
-            continue;
-        fileSource = item.source;
+    std::size_t total = 0;
+    const auto addToPage = [&] (std::size_t file) { result.files.push_back (files[file].entry->file); };
 
-        if (!filter.folders.empty() && filter.folders[item.folder] == 0)
-            continue;
-        const auto position = static_cast<std::size_t> (result.total++);
-        if (position >= query.offset && result.files.size() < query.limit)
-            result.files.push_back (item.entry->file);
+    NameSearch names (*index, searchWords (query.text));
+    if (everyFileWanted)
+    {
+        for (auto run = names.next (0); run.begin < numFiles; run = names.next (run.end))
+        {
+            // The part of the run that is on the page.
+            const auto pageEnd = query.offset + query.limit;
+            const auto length = run.end - run.begin;
+            const auto to = std::min (length, pageEnd - std::min (pageEnd, total));
+            for (auto i = query.offset - std::min (query.offset, total); i < to; ++i)
+                addToPage (run.begin + i);
+            total += length;
+        }
+        result.total = static_cast<std::int64_t> (total);
+        return result;
     }
+
+    const auto* const folders = index->folders.data();
+    const auto* const uses = folderUses.data();
+    const auto listsFilesTwice = index->listsFilesTwice;
+    constexpr auto noSource = std::numeric_limits<std::uint32_t>::max();
+    auto fileSource = noSource; // the source that lists the current file
+    for (auto run = names.next (0); run.begin < numFiles; run = names.next (run.end))
+        for (auto i = run.begin; i < run.end; ++i)
+        {
+            const auto use = uses[folders[i]];
+            if (listsFilesTwice)
+            {
+                // Nested sample folders list a file more than once (and all these items match the same words): the
+                // first source that is still there counts.
+                const auto& item = files[i];
+                if (!item.sameFileAsBefore)
+                    fileSource = noSource;
+                if (use == ignored || (fileSource != noSource && fileSource != item.source))
+                    continue;
+                fileSource = item.source;
+            }
+            if (use != wanted)
+                continue;
+            if (total >= query.offset && result.files.size() < query.limit)
+                addToPage (i);
+            ++total;
+        }
+    result.total = static_cast<std::int64_t> (total);
     return result;
 }
 
@@ -1302,7 +1439,7 @@ schema::SamplesListSubfoldersResult SampleLibrary::subfolders (const juce::File&
                 result.scanning = result.scanning || scan->isScanning();
     }
 
-    for (const auto& [scan, index] : merged->sources)
+    for (const auto& [scan, index, firstFolder] : merged->sources)
     {
         const auto* path = scan->cancelled ? nullptr : index->find (result.path);
         if (path == nullptr)

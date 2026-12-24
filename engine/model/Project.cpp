@@ -136,6 +136,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , masterVolumeSync (std::make_unique<MasterVolumeSync> (*trackEdit))
     , sendLevelSync (std::make_unique<SendLevelSync> (*trackEdit))
     , heldNotes (std::make_unique<LiveNotes> (*trackEdit))
+    , watchedTargets (std::make_unique<LiveWatches> (*trackEdit))
     , inputSync (std::make_unique<TrackInputSync> (*trackEdit, *playbackController, *heldNotes))
     , takeRecorder (std::make_unique<Recorder> (*this))
 {
