@@ -15,11 +15,17 @@ namespace vibe
     No change is lost meanwhile: every store() first adds the settings to a journal file that is already open
     (Settings.xml.journal). That only hands them to the operating system, which keeps them if the engine is killed. The
     next start takes them from there. A clean quit writes everything and deletes the journal. (After a power cut,
-    changes whose write to Settings.xml had not finished may be missing.)
+    changes of the last seconds may be missing, but an older journal never replaces a newer Settings.xml.)
+
+    Settings.xml holds the number of the last journal record that it replaces. Only a later record is used at the
+    start. A file without a valid number was written by an older build or by hand; it always wins over the journal.
+    (An older build reads the file as usual and drops the number.)
 
     One thread does all writes and always writes the newest settings, so an older state never replaces a newer one.
 
-    Without a journal (another engine uses the same folder, or it cannot be written), store() waits for the file.
+    Without a journal (another engine uses the same folder, or it cannot be written), store() waits for the file, and
+    then tries to open the journal for the next time. If two engines change settings at the same time, the one that
+    stores last wins with all of its settings, as with any juce::PropertiesFile.
 
     Changes that nobody stores are written about 2 s later. Message thread only.
 */

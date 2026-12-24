@@ -150,6 +150,25 @@ class SampleFolderTests(unittest.TestCase):
         folders = self.result(client, "samples.getFolders")["folders"]
         self.assertEqual([f["name"] for f in folders], [f"{i}" for i in range(5)])
 
+    def test_ac2_a_killed_engine_does_not_undo_what_a_second_one_stored_later(self) -> None:
+        first = self.start_engine()
+        second = self.start_engine("--exit-on-stdin-eof")
+        first_client = first.connect()
+        second_client = second.connect()
+        self.result(first_client, "samples.addFolder", {"path": str(self.samples / "first")})
+        time.sleep(0.5)  # the settings file is written, the journal not cleared yet
+        first.proc.kill()
+        first.proc.wait(timeout=15)
+        first_client.close()
+        self.result(second_client, "samples.addFolder", {"path": str(self.samples / "second")})
+        second_client.close()
+        self.assertEqual(second.close_stdin()[0], 0)
+
+        client = self.start_engine().connect()
+        self.addCleanup(client.close)
+        folders = self.result(client, "samples.getFolders")["folders"]
+        self.assertEqual([f["name"] for f in folders], ["second"])
+
     def test_read_only_connection_cannot_change_the_folders(self) -> None:
         engine = self.start_engine()
         full = engine.connect()
