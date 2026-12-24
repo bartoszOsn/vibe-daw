@@ -415,10 +415,10 @@ jobs:
 
       # T-110 / T-112 / T-116 AC1: the recording tests pass 10 times in a row on Windows (late MIDI device-list rebuild,
       # takes one block early) and macOS (skipped audio blocks under load). Each test is repeated until it fails.
-      - name: Repeat the recording tests 10 times (T-110, T-112, T-116 AC1)
+      - name: Repeat the recording tests and the T-104 loop-end tests 10 times (T-110, T-112, T-116 AC1, T-199 AC2)
         if: ${{ !cancelled() }}
         shell: bash
-        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116" --repeat until-fail:10
+        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116|T-104 review 1" --repeat until-fail:10
 
   desktop-app:
     name: Desktop app
