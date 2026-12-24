@@ -1,6 +1,6 @@
 // T-128: the built-in synth's oscillators, noise, filter and envelopes.
-// AC1: the synth at its defaults equals the synth before T-128 (support/OriginalSynth.h) bit for bit; the existing
-//      synth goldens are checked by their own tests.
+// AC1: the synth at its defaults equals the synth before T-128 (support/OriginalSynth.h) bit for bit, also with
+//      another or a moving `level`; the existing synth goldens are checked by their own tests.
 // AC2: each parameter changes the render in the expected direction, by spectrum or envelope (table test).
 // AC3: parameters change without clicks while a note sounds; presets load as one undo step.
 // Also: aliasing, stability at extreme settings, short notes, voice stealing, determinism, no allocation, old projects.
@@ -260,23 +260,47 @@ TEST_CASE ("T-128 AC1 the synth at its defaults equals the synth before it had p
                 }
                 expected.push_back (original.next());
             }
-            const auto actual = f.play (length, events, blockSize, sampleRate);
-
             REQUIRE (peak (expected) > 0.5f);
-            std::size_t different = 0;
-            float largest = 0.0f;
-            for (std::size_t i = 0; i < expected.size(); ++i)
+
+            // `level`, the one parameter of the old synth: a new value every 0.1 s (at the next block), if more than
+            // one.
+            for (const auto& levels : {std::vector{0.0}, {-6.0}, {-6.0, -30.0, 0.0, -60.0, -3.0}})
             {
-                different += juce::exactlyEqual (expected[i], actual[i]) ? 0u : 1u;
-                largest = std::max (largest, std::abs (expected[i] - actual[i]));
-            }
-            INFO (sampleRate << " Hz, blocks of " << blockSize << ": " << different << " samples differ, by up to "
-                             << largest);
+                const auto levelAt = [&levels, sampleRate] (int sample)
+                { return levels[static_cast<std::size_t> (sample / (sampleRate * 0.1)) % levels.size()]; };
+                const auto gainAt = [&levelAt] (int sample)
+                { return juce::Decibels::decibelsToGain (static_cast<float> (levelAt (sample))); };
+
+                f.set ("level", levels.front());
+                const auto actual =
+                    f.play (length, events, blockSize, sampleRate,
+                            [&, current = levels.front()] (int start) mutable
+                            {
+                                if (const auto wanted = levelAt (start); !juce::exactlyEqual (wanted, current))
+                                    f.set ("level", current = wanted);
+                            });
+
+                juce::SmoothedValue<float> gain (gainAt (0));
+                gain.reset (sampleRate, 0.02); // the old synth's level ramp
+                std::size_t different = 0;
+                float largest = 0.0f;
+                for (int i = 0; i < length; ++i)
+                {
+                    if (i % blockSize == 0)
+                        gain.setTargetValue (gainAt (i));
+                    const auto index = static_cast<std::size_t> (i);
+                    const auto wanted = expected[index] * gain.getNextValue();
+                    different += juce::exactlyEqual (wanted, actual[index]) ? 0u : 1u;
+                    largest = std::max (largest, std::abs (wanted - actual[index]));
+                }
+                INFO (sampleRate << " Hz, blocks of " << blockSize << ", " << levels.size() << " level(s) from "
+                                 << levels.front() << " dB: " << different << " samples differ, by up to " << largest);
 #if JUCE_INTEL
-            CHECK (different == 0);
+                CHECK (different == 0);
 #else
-            CHECK (largest < 1.0e-5f); // the compiler may fuse multiply-adds differently in the two copies
+                CHECK (largest < 1.0e-5f); // the compiler may fuse multiply-adds differently in the two copies
 #endif
+            }
         }
     }
 }
@@ -678,8 +702,8 @@ TEST_CASE ("T-128 the factory presets only name parameters of the synth, within 
         for (const auto& value : preset.values)
         {
             INFO (preset.name << ": " << value.parameterId);
-            const auto it = std::find_if (parameters.begin(), parameters.end(),
-                                          [&value] (const json& p) { return p.at ("id") == value.parameterId; });
+            const auto it = std::find_if (parameters.begin(), parameters.end(), [&value] (const json& p)
+                                          { return p.at ("id").get<std::string>() == value.parameterId; });
             REQUIRE (it != parameters.end());
             CHECK (value.value >= it->at ("minValue").get<double>());
             CHECK (value.value <= it->at ("maxValue").get<double>());
