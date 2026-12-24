@@ -540,11 +540,13 @@ GestureUndoRecorder parameterUndoRecorder (tracktion::Plugin& plugin, std::strin
     // The undo action sets the value on the live plugin (looked up by id when recorded, undone and redone).
     // T-077: an automated parameter's value is its explicit value (hostedValueOf).
     return [&edit = plugin.edit, deviceId = plugin.itemID.toString().toStdString(), id = std::string (parameterId),
-            start = hostedValueOf (*ref)]
+            start = hostedValueOf (*ref)] (GestureRecording& recording)
     {
         const auto location = findDevice (edit, deviceId);
         if (!location)
             return; // removed meanwhile
+        if (!recording.claim ("parameter:" + deviceId + ":" + id))
+            return; // T-197: recorded from the start of an older gesture
         const auto now = findParameter (*location->plugin, id);
         if (now && now->hosted != nullptr)
             setDeviceParameter (*location->plugin, id, hostedValueOf (*now), start);

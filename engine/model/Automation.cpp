@@ -142,8 +142,10 @@ void writeCurve (tracktion::AutomatableParameter& parameter, const std::vector<S
 /**
     T-102: writes `points` as the whole curve of `parameter` outside the undo history (a live gesture, or the undo
     action of one). The existing point entries are changed in place and only the surplus is added or removed at the
-    end (the gesture's undo action puts the original entries back, see CurveState). Attaches the curve to (or
-    detaches it from) its plugin as Tracktion does.
+    end (the gesture's undo action puts the original entries back, see CurveState). Attaches the curve to its plugin as
+    Tracktion does, but an empty curve stays attached until the gesture's step is recorded (T-197): undo steps find a
+    plugin's curves by their index, so a gesture that clears a curve and fills it again must not move it behind the
+    others.
 */
 void writeCurveLive (tracktion::AutomatableParameter& parameter, const std::vector<StoredPoint>& points)
 {
@@ -172,13 +174,9 @@ void writeCurveLive (tracktion::AutomatableParameter& parameter, const std::vect
                 .toValueTree(),
             nullptr);
 
-    // Tracktion keeps a curve with points as a child of its plugin's state and removes it with the last point.
-    auto parent = curve.parentState;
-    const bool attached = parent.isValid() && state.getParent() == parent;
-    if (count > 0 && !attached && parent.isValid())
+    // Tracktion keeps a curve with points as a child of its plugin's state.
+    if (auto parent = curve.parentState; count > 0 && parent.isValid() && state.getParent() != parent)
         parent.appendChild (state, nullptr);
-    else if (count == 0 && attached)
-        parent.removeChild (state, nullptr);
 
     if (count > 0)
     {
@@ -211,6 +209,7 @@ struct CurveState
     std::vector<StoredPoint> points; ///< their values
     bool bypassed = false;           ///< IDs::bypass set (automation switched off)
     bool remapOnTempoChange = false; ///< the owner's flag (writeCurve sets it)
+    bool attached = false;           ///< the curve is a child of its plugin's state (see writeCurveLive)
 
     /** Same values (what plays and is reported); the entries may be other objects. */
     [[nodiscard]] bool sameValues (const CurveState& other) const
@@ -220,7 +219,7 @@ struct CurveState
 
     [[nodiscard]] bool operator== (const CurveState& other) const
     {
-        return sameValues (other) && entries == other.entries;
+        return sameValues (other) && entries == other.entries && attached == other.attached;
     }
 };
 
@@ -233,13 +232,40 @@ CurveState curveStateOf (tracktion::AutomatableParameter& parameter)
     result.points = storedPoints (parameter);
     result.bypassed = state.hasProperty (tracktion::IDs::bypass);
     result.remapOnTempoChange = parameter.automatableEditElement.remapOnTempoChange.get();
+    result.attached = state.getParent().isValid();
     return result;
 }
 
-/** Gives the curve exactly `wanted` (its entries and values), outside the undo history. */
-void restoreCurveState (tracktion::AutomatableParameter& parameter, const CurveState& wanted)
+/** The children of the state that holds the curve while it is attached: its plugin's curves and other parts. */
+std::vector<juce::ValueTree> siblingsOf (tracktion::AutomatableParameter& parameter)
+{
+    const auto& parent = parameter.getCurve().parentState;
+    std::vector<juce::ValueTree> result;
+    for (int i = 0; i < parent.getNumChildren(); ++i)
+        result.push_back (parent.getChild (i));
+    return result;
+}
+
+/** T-197: attaches the curve before the first child that follows it in `order`, outside the undo history. */
+void attachCurve (tracktion::AutomatableParameter& parameter, const std::vector<juce::ValueTree>& order)
+{
+    auto parent = parameter.getCurve().parentState;
+    const auto state = parameter.getCurve().state;
+    int index = -1;
+    if (auto next = std::find (order.begin(), order.end(), state); next != order.end())
+        while (index < 0 && ++next != order.end())
+            index = parent.indexOf (*next);
+    parent.addChild (state, index, nullptr); // -1: at the end
+}
+
+/** Gives the curve exactly `wanted` (its entries, values and, by `order`, its place), outside the undo history. */
+void restoreCurveState (tracktion::AutomatableParameter& parameter, const CurveState& wanted,
+                        const std::vector<juce::ValueTree>& order)
 {
     auto state = parameter.getCurve().state;
+    auto parent = parameter.getCurve().parentState;
+    if (wanted.attached && parent.isValid() && state.getParent() != parent)
+        attachCurve (parameter, order);
     bool sameEntries = state.getNumChildren() == static_cast<int> (wanted.entries.size());
     for (int i = 0; sameEntries && i < state.getNumChildren(); ++i)
         sameEntries = state.getChild (i) == wanted.entries[static_cast<std::size_t> (i)];
@@ -253,14 +279,21 @@ void restoreCurveState (tracktion::AutomatableParameter& parameter, const CurveS
             state.appendChild (entry, nullptr);
         }
     }
-    writeCurveLive (parameter, wanted.points); // the entries' values; attaches or detaches the curve
+    writeCurveLive (parameter, wanted.points); // the entries' values
+    if (!wanted.attached && parent.isValid() && state.getParent() == parent)
+        parent.removeChild (state, nullptr);
     if (wanted.bypassed && !state.hasProperty (tracktion::IDs::bypass))
         state.setProperty (tracktion::IDs::bypass, true, nullptr);
     else if (!wanted.bypassed && state.hasProperty (tracktion::IDs::bypass))
         state.removeProperty (tracktion::IDs::bypass, nullptr);
     auto& owner = parameter.automatableEditElement;
     if (owner.remapOnTempoChange.get() != wanted.remapOnTempoChange)
-        owner.remapOnTempoChange.setValue (wanted.remapOnTempoChange, nullptr);
+    {
+        if (wanted.remapOnTempoChange)
+            owner.remapOnTempoChange.setValue (true, nullptr);
+        else
+            owner.remapOnTempoChange.resetToDefault (nullptr); // no property, as before writeCurve set it
+    }
     refreshParameter (parameter);
 }
 
@@ -390,18 +423,19 @@ class CurveChangeAction final : public juce::UndoableAction
 {
 public:
     CurveChangeAction (tracktion::Edit& editToUse, std::string channel, std::string target, CurveState before,
-                       CurveState after)
+                       CurveState after, std::vector<juce::ValueTree> siblings)
         : edit (editToUse)
         , channelId (std::move (channel))
         , targetId (std::move (target))
         , oldState (std::move (before))
         , newState (std::move (after))
+        , order (std::move (siblings))
     {
     }
 
     bool perform() override
     {
-        // Changes nothing when recorded: the curve already has the new state.
+        // When recorded, the curve already has the new state, but an empty one is still attached.
         apply (newState);
         return true;
     }
@@ -424,12 +458,13 @@ private:
     const std::string targetId;
     const CurveState oldState;
     const CurveState newState;
+    const std::vector<juce::ValueTree> order; ///< siblingsOf() while the curve was attached
 
     void apply (const CurveState& wanted)
     {
         auto* parameter = findTargetParameter (edit, channelId, targetId);
         if (parameter != nullptr && !(curveStateOf (*parameter) == wanted))
-            restoreCurveState (*parameter, wanted);
+            restoreCurveState (*parameter, wanted, order);
     }
 };
 } // namespace
@@ -640,22 +675,29 @@ bool replaceAutomationPoints (tracktion::Edit& edit, const AutomationTargetRef& 
 GestureUndoRecorder automationUndoRecorder (tracktion::Edit& edit, std::string channelId,
                                             const AutomationTargetRef& target)
 {
-    return [&edit, channelId = std::move (channelId), targetId = target.id, start = curveStateOf (*target.parameter)]
+    return [&edit, channelId = std::move (channelId), targetId = target.id,
+            start = curveStateOf (*target.parameter)] (GestureRecording& recording)
     {
         auto* parameter = findTargetParameter (edit, channelId, targetId);
         if (parameter == nullptr)
             return; // removed from the project meanwhile
+        if (!recording.claim ("curve:" + channelId + ":" + targetId))
+            return; // T-197: recorded from the start of an older gesture
         auto now = curveStateOf (*parameter);
+        auto order = siblingsOf (*parameter);
+        if (now.points.empty())
+            now.attached = start.attached && start.points.empty(); // detached below (see writeCurveLive)
         if (now.sameValues (start))
         {
-            // Back where it started: no undo step, but the curve gets its own entries back (see CurveState).
-            if (!(now == start))
-                restoreCurveState (*parameter, start);
+            // Back where it started: no undo step, but the curve gets its own entries and place back (see CurveState).
+            if (!(curveStateOf (*parameter) == start))
+                restoreCurveState (*parameter, start, order);
             return;
         }
-        // The UndoManager takes ownership and performs the action (which changes nothing).
+        // The UndoManager takes ownership and performs the action (which only detaches an empty curve).
         edit.getUndoManager().perform (
-            std::make_unique<CurveChangeAction> (edit, channelId, targetId, start, std::move (now)).release());
+            std::make_unique<CurveChangeAction> (edit, channelId, targetId, start, std::move (now), std::move (order))
+                .release());
     };
 }
 
@@ -720,6 +762,12 @@ void refreshAutomation (tracktion::Edit& edit)
             if (hasPoints (*parameter) || (pluginActive && parameter->isAutomationActive()))
                 parameter->updateStream();
             if (hasPoints (*parameter) && !audio::followsAutomation (*parameter))
+                audio::followExplicitValue (*parameter);
+            // T-197: without a stream nothing did that yet if the undo step took the last point. A hosted plugin would
+            // keep the point's value until Tracktion's timer, and the next command, gesture or undo step would take it
+            // for the value that was set.
+            if (!hasPoints (*parameter) &&
+                !juce::exactlyEqual (parameter->getCurrentValue(), parameter->getCurrentExplicitValue()))
                 audio::followExplicitValue (*parameter);
         }
 
