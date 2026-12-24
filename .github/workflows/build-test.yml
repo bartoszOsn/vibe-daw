@@ -268,6 +268,9 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: |
+          # The CTest files include Catch2's test discovery script from the dependency sources. It travels with the
+          # build tree, because GitHub can evict the sources from the cache before the test jobs start.
+          (cd "$CPM_SOURCE_CACHE" && tar -cf - catch2/*/extras) > "build/$PRESET/catch2-extras.tar"
           tar -cf - \
             --exclude='*.o' --exclude='*.obj' --exclude='*.a' --exclude='*.lib' --exclude='*.pdb' --exclude='*.ilk' \
             "build/$PRESET" | zstd -T0 -3 -q -o build-tree.tar.zst
@@ -351,18 +354,13 @@ jobs:
         shell: bash
         run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
-      # The CTest files include Catch2's test discovery script from the dependency sources (saved by the build job).
-      - name: Locate CPM source cache
+      # The CTest files include Catch2's test discovery script at the path of the build job's dependency sources.
+      - name: Put Catch2's test discovery script in place
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then base="$(cygpath -m "$RUNNER_TEMP")"; else base="$RUNNER_TEMP"; fi
-          echo "CPM_SOURCE_CACHE=$base/cpm" >> "$GITHUB_ENV"
-      - name: Restore CPM sources
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.CPM_SOURCE_CACHE }}
-          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
-          fail-on-cache-miss: true
+          mkdir -p "$RUNNER_TEMP/cpm"
+          tar -xf - -C "$RUNNER_TEMP/cpm" < "build/$PRESET/catch2-extras.tar"
+          ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
       # Each shard runs every second test (ctest -I start,,stride); together they run the whole suite. Tests run in
       # parallel (T-018): each test process keeps its temp and settings files in its own folder
@@ -394,18 +392,13 @@ jobs:
         shell: bash
         run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
-      # The CTest files include Catch2's test discovery script from the dependency sources (saved by the build job).
-      - name: Locate CPM source cache
+      # The CTest files include Catch2's test discovery script at the path of the build job's dependency sources.
+      - name: Put Catch2's test discovery script in place
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then base="$(cygpath -m "$RUNNER_TEMP")"; else base="$RUNNER_TEMP"; fi
-          echo "CPM_SOURCE_CACHE=$base/cpm" >> "$GITHUB_ENV"
-      - name: Restore CPM sources
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.CPM_SOURCE_CACHE }}
-          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
-          fail-on-cache-miss: true
+          mkdir -p "$RUNNER_TEMP/cpm"
+          tar -xf - -C "$RUNNER_TEMP/cpm" < "build/$PRESET/catch2-extras.tar"
+          ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
       # T-109 AC1: the spectrogram timing test (2 s bound) must pass 10 times in a row on MSVC Debug.
       - name: Spectrogram timing repeat (T-109 AC1)
