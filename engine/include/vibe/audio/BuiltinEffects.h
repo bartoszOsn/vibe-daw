@@ -1,14 +1,12 @@
 #pragma once
 
 #include "vibe/audio/AutomationState.h"
-#include "vibe/schema/Commands.h"
+#include "vibe/audio/BuiltinParameters.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <array>
 #include <atomic>
-#include <memory>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -33,9 +31,7 @@ namespace vibe::audio
     juce::Reverb so its parameters can be given in percent. The EQ is Tracktion's (its parameter ids are mapped to
     readable ids in model::builtinDeviceTypes()).
 
-    Parameters (BuiltinEffectPlugin): readable ids, plain values in the unit shown (dB, ms, Hz, %), each attached to
-    a property of the plugin state with the Edit's UndoManager (undoable, saved with the Edit). A property always
-    exists (written without undo when the plugin is created), as for the synth's level (BuiltinSynth.h).
+    Parameters: from a spec table (BuiltinParameters.h), except the EQ's.
 
     Determinism (golden renders): all DSP state is cleared in initialise() and reset(); there is no randomness.
     Smoothing: gain-like parameters (delay mix/feedback, compressor makeup, chorus depth/mix) ramp linearly over
@@ -46,70 +42,16 @@ namespace vibe::audio
     (message thread).
 */
 
-/** A built-in effect parameter. */
-struct EffectParameterSpec
-{
-    const char* id;   ///< readable id, e.g. "threshold"
-    const char* name; ///< display name, e.g. "Threshold"
-    const char* unit; ///< "dB", "ms", "Hz", "%" or "" (no unit)
-    float minValue = 0.0f;
-    float maxValue = 1.0f;
-    float defaultValue = 0.0f;
-    float centreValue = 0.0f;               ///< plain value at normalized 0.5 (logarithmic-like skew); 0 = linear
-    int decimals = 1;                       ///< decimals in the display text
-    std::span<const char* const> choices{}; ///< a discrete parameter: the names of minValue, minValue + 1, ...
-    /** T-126: reported to clients. choice / toggle exactly if there are choices (a toggle has two, off first);
-        frequency for audible frequencies, not for modulation rates. */
-    schema::ParameterType type = schema::ParameterType::continuous;
-};
-
-/** Base of the built-in effects: parameters from a spec table (see above). */
-class BuiltinEffectPlugin : public tracktion::Plugin, public StoredParameterValues
+/** Base of the built-in effects: parameters from a spec table (BuiltinParameters.h). */
+class BuiltinEffectPlugin : public BuiltinParameterPlugin
 {
 public:
-    BuiltinEffectPlugin (tracktion::PluginCreationInfo info, std::span<const EffectParameterSpec> specs);
-    ~BuiltinEffectPlugin() override;
-
-    BuiltinEffectPlugin (const BuiltinEffectPlugin&) = delete;
-    BuiltinEffectPlugin& operator= (const BuiltinEffectPlugin&) = delete;
-
-    /** The parameter with this index in the spec table. */
-    [[nodiscard]] tracktion::AutomatableParameter& parameter (std::size_t index) const noexcept
-    {
-        return *parameters[index];
-    }
-
-    /** The spec of one of this plugin's parameters, or nullptr. */
-    [[nodiscard]] const EffectParameterSpec* specOf (const tracktion::AutomatableParameter& parameter) const noexcept;
-
-    /** Current plain value of a parameter (atomic; audio thread safe). */
-    [[nodiscard]] float value (std::size_t index) const noexcept { return parameters[index]->getCurrentValue(); }
-
-    juce::String getName() const override { return displayName; }
-    juce::String getShortName (int) override { return displayName; }
-    juce::String getSelectableDescription() override { return displayName; }
+    using BuiltinParameterPlugin::BuiltinParameterPlugin;
 
     bool takesMidiInput() override { return false; }
     bool takesAudioInput() override { return true; }
     bool isSynth() override { return false; }
     int getNumOutputChannelsGivenInputs (int numInputChannels) override { return juce::jmin (numInputChannels, 2); }
-
-    void restorePluginStateFromValueTree (const juce::ValueTree& source) override;
-
-    /** T-077: the state value each parameter is attached to (AutomationState.h). */
-    [[nodiscard]] juce::CachedValue<float>* storedValueOf (const tracktion::AutomatableParameter& parameter) override;
-
-protected:
-    /** The display name (plugins.list and project.get name); set by the subclass constructor. */
-    juce::String displayName;
-
-private:
-    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override;
-
-    std::vector<EffectParameterSpec> specs;
-    std::vector<juce::Identifier> properties;
-    std::vector<std::unique_ptr<juce::CachedValue<float>>> values;
-    std::vector<tracktion::AutomatableParameter::Ptr> parameters;
 };
 
 /**

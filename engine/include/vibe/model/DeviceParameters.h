@@ -49,7 +49,7 @@ namespace vibe::model
 */
 
 /*  Types (T-126): DeviceParameter.type, choices and defaultValue. Built-in devices: from their spec tables
-    (audio::EffectParameterSpec, BuiltinParameterId), continuous where none is given. VST3: detail::hostedParameterType
+    (audio::ParameterSpec, BuiltinParameterId), continuous where none is given. VST3: detail::hostedParameterType
     (ParameterText.h), from the plugin's step count, display texts and units. */
 
 /** The device's reported parameters in the plugin's order. */

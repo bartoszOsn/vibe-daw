@@ -151,7 +151,8 @@ TEST_CASE ("T-065 analysis.audition is a query that needs no project", "[analysi
     CHECK (result.category == vibe::schema::PluginCategory::instrument);
     CHECK (result.pluginId == "synth");
     CHECK_FALSE (result.reference.has_value());
-    CHECK (result.presets.empty()); // built-in devices have no presets
+    REQUIRE_FALSE (result.presets.empty()); // the synth's factory presets (T-128)
+    CHECK (result.presets.front().name == "Init");
     CHECK_FALSE (result.parameters.empty());
     CHECK (result.sampleRate == 48000);
     // The reference phrase ends at beat 8 (4 s at 120 BPM), plus the 2 s tail.
@@ -382,7 +383,8 @@ TEST_CASE ("T-065 invalid audition params return invalid_params with the path", 
                                    {"phrase", json::array ({{{"pitch", 60}, {"start", 0}, {"length", 1}},
                                                             {{"pitch", 60}, {"start", 63.5}, {"length", 1}}})}},
                                   "params.phrase[1]");
-    fixture.requireInvalidParams ({{"pluginId", "synth"}, {"presetId", "program:0"}}, "params.presetId");
+    fixture.requireInvalidParams ({{"pluginId", "sampler"}, {"presetId", "program:0"}}, "params.presetId");
+    fixture.requireInvalidParams ({{"pluginId", "synth"}, {"presetId", "program:99"}}, "params.presetId");
     fixture.requireInvalidParams ({{"pluginId", fixture.testSynth}, {"presetId", "bogus"}}, "params.presetId");
     fixture.requireInvalidParams (
         {{"pluginId", "synth"},

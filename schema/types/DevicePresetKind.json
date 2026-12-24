@@ -1,6 +1,6 @@
 {
   "title": "DevicePresetKind",
-  "description": "Where a device preset comes from: \"program\" = one of the plugin's factory programs, \"file\" = a .vstpreset file in a VST3 preset folder.",
+  "description": "Where a device preset comes from: \"program\" = one of the device's factory programs, \"file\" = a .vstpreset file in a VST3 preset folder.",
   "type": "string",
   "enum": ["program", "file"]
 }

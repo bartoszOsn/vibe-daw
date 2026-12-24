@@ -23,6 +23,7 @@ function run(command: string, args: string[], env: Record<string, string> = {}, 
     encoding: "utf8",
     env: { ...process.env, VIBE_ENGINE_BIN: engineBinary(), ...env },
     timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024, // --list --json prints more than the default 1 MiB
     ...(input === undefined ? {} : { input }),
   });
   if (result.error) throw result.error;
