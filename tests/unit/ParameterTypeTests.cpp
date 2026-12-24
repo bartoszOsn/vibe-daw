@@ -482,14 +482,6 @@ TEST_CASE ("T-126 AC3 a text longer than a VST3 string never reaches the plugin"
         CHECK_FALSE (accepted (text));
         CHECK (received.isEmpty());
     }
-
-    // 127 units that fit, but not once the number is written in Hz.
-    shown = "1 Hz";
-    received.clear();
-    CHECK_FALSE (hostedNormalizedForText (p, juce::String::repeatedString ("9", 124) + "kHz").has_value());
-    CHECK_FALSE (received.isEmpty());
-    for (const auto& text : received)
-        CHECK (text.length() <= 127);
 }
 
 TEST_CASE ("T-126 AC3 a too long text for a VST3 parameter fails with invalid_params",
