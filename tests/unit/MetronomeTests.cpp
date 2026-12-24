@@ -16,6 +16,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 using nlohmann::json;
@@ -129,9 +131,15 @@ public:
         samples.clear();
     }
 
-    void outputBlock (std::int64_t, const float* const* channels, int numChannels, int numSamples) noexcept override
+    void outputBlock (std::int64_t streamSample, const float* const* channels, int numChannels,
+                      int numSamples) noexcept override
     {
         const int start = written.load (std::memory_order_relaxed);
+        if (start > 0 && streamSample != nextStreamSample)
+            gaps.fetch_add (1, std::memory_order_relaxed);
+        nextStreamSample = streamSample + numSamples;
+        if (const auto stallMs = stall.exchange (0, std::memory_order_relaxed); stallMs > 0)
+            std::this_thread::sleep_for (std::chrono::milliseconds (stallMs));
         const int todo = std::min (numSamples, samples.getNumSamples() - start);
         if (todo <= 0)
             return;
@@ -142,11 +150,31 @@ public:
     }
 
     [[nodiscard]] int samplesWritten() const noexcept { return written.load (std::memory_order_acquire); }
+    /** Runs the message loop until `count` samples are captured; false if that takes more than 30 s. */
+    [[nodiscard]] bool waitForSamples (int count) const
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds (30);
+        while (samplesWritten() < count)
+        {
+            if (std::chrono::steady_clock::now() >= end)
+                return false;
+            pumpMessageLoop (10);
+        }
+        return true;
+    }
     [[nodiscard]] const juce::AudioBuffer<float>& buffer() const noexcept { return samples; }
+    /** Times a block did not start where the one before it ended (T-194): 0 = the capture is one piece. */
+    [[nodiscard]] int gapCount() const noexcept { return gaps.load (std::memory_order_relaxed); }
+
+    /** T-194: holds up the audio thread once, in the next block, as a busy machine does. */
+    void stallNextBlock (int milliseconds) noexcept { stall.store (milliseconds, std::memory_order_relaxed); }
 
 private:
     juce::AudioBuffer<float> samples;
     std::atomic<int> written{0};
+    std::atomic<int> gaps{0};
+    std::atomic<int> stall{0};
+    std::int64_t nextStreamSample = 0; // audio thread
 };
 
 /** Detaches a tap from the device when it goes out of scope (before the tap is destroyed). */
@@ -458,6 +486,8 @@ TEST_CASE ("T-072 AC1 real-time headless playback with the metronome on produces
     constexpr int toleranceSamples = 48; // 1 ms
     constexpr double levelDb = -6.0;
     constexpr double referenceBeat = 0.75; // the reference impulse, between two clicks
+    const int stallMs = GENERATE (0, 120); // T-194
+    CAPTURE (stallMs);
 
     vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
     auto* device = testEngine.engineHost().nullAudioDevice();
@@ -490,18 +520,30 @@ TEST_CASE ("T-072 AC1 real-time headless playback with the metronome on produces
     {
         const ScopedTap attached (*device, tap);
         pumpFor (0.1);
+        const int beforePlay = tap.samplesWritten();
         call (dispatcher, "transport.play");
-        pumpFor (4.6); // beats 0..7 (7 * 0.6 s = 4.2 s)
+        // T-194: the test runs on the device's samples, not on the wall clock. When a busy machine holds the audio
+        // thread up for more than 50 ms, the null device drops the missed time (a resync) and goes on with the next
+        // sample: the output stays in one piece, it only takes longer.
+        if (stallMs > 0)
+        {
+            REQUIRE (tap.waitForSamples (beforePlay + 2 * beatSamples));
+            tap.stallNextBlock (stallMs);
+        }
+        // Beats 0..7 (7 * 0.6 s = 4.2 s) and 0.4 s more.
+        REQUIRE (tap.waitForSamples (beforePlay + 7 * beatSamples + static_cast<int> (0.4 * sampleRate)));
 
         // Switching it off during playback silences the click at once.
         offBefore = tap.samplesWritten();
         call (dispatcher, "transport.setMetronome", {{"enabled", false}});
         offAfter = tap.samplesWritten();
-        pumpFor (1.5);
+        REQUIRE (tap.waitForSamples (offAfter + static_cast<int> (1.5 * sampleRate)));
         call (dispatcher, "transport.stop");
     }
     CHECK (project.playback().restartCount() == 0); // one uninterrupted timeline
-    CHECK (device->getResyncCount() == 0);
+    CHECK (tap.gapCount() == 0);
+    if (stallMs > 0)
+        CHECK (device->getResyncCount() >= 1); // the stall was long enough to test this
 
     const int length = tap.samplesWritten();
     REQUIRE (length > offAfter);
