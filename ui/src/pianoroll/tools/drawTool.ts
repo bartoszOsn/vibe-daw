@@ -1,0 +1,16 @@
+// Draw mode: a click on empty space adds a note of the grid length in the clicked grid cell.
+import { roundBeats, snapFloor } from "../noteEditing";
+import { type EditContext, type GridPress, type PointerGesture, beatPitchAt } from "./gesture";
+
+/** Velocity of notes drawn with the mouse. */
+const DRAWN_VELOCITY = 100;
+
+export function startDraw(context: EditContext, press: GridPress): PointerGesture | null {
+  const { clip, snapStep, commands } = context;
+  const [songBeat, pitch] = beatPitchAt(context, press);
+  if (songBeat < clip.start) return null;
+  const start = Math.max(0, roundBeats(snapFloor(songBeat, snapStep) - clip.start));
+  if (start >= clip.length) return null;
+  commands.addNotes([{ pitch, start, length: snapStep, velocity: DRAWN_VELOCITY }], "add the note");
+  return null;
+}
