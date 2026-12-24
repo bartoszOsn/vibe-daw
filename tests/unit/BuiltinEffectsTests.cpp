@@ -226,7 +226,12 @@ const std::map<std::string, std::vector<ExpectedParameter>>& expectedParameters(
           {"damping", "%", 0, 100, 50},
           {"width", "%", 0, 100, 100},
           {"mix", "%", 0, 100, 25}}},
-        {"delay", {{"time", "ms", 1, 2000, 250}, {"feedback", "%", 0, 95, 35}, {"mix", "%", 0, 100, 30}}},
+        {"delay",
+         {{"time", "ms", 1, 2000, 250},
+          {"sync", "", 0, 1, 0},
+          {"noteValue", "", 0, 17, 9},
+          {"feedback", "%", 0, 95, 35},
+          {"mix", "%", 0, 100, 30}}},
         {"chorus", {{"rate", "Hz", 0.05, 5, 0.8}, {"depth", "ms", 0, 10, 3}, {"mix", "%", 0, 100, 50}}},
         {"filter", {{"mode", "", 0, 1, 0}, {"cutoff", "Hz", 20, 20000, 1000}, {"resonance", "", 0.5, 10, 0.707}}},
     };

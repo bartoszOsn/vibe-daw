@@ -292,6 +292,8 @@ target_sources(vibe-tests PRIVATE unit/ReturnSendTests.cpp)
 target_sources(vibe-tests PRIVATE unit/DevicePresetTests.cpp)
 # T-046: built-in audio effects (goldens, EQ and compressor measurements, parameters).
 target_sources(vibe-tests PRIVATE unit/BuiltinEffectsTests.cpp)
+# T-146: tempo-synced delay (note values, tempo changes live and offline, old projects).
+target_sources(vibe-tests PRIVATE unit/DelaySyncTests.cpp)
 # T-045: built-in instruments (Sampler: sampler.setSounds, sampler.getSounds).
 target_sources(vibe-tests PRIVATE unit/SamplerTests.cpp)
 # T-044: plugin editor windows (device.openEditor / device.closeEditor) with a test editor host.

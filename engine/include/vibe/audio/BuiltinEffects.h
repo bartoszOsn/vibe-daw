@@ -186,11 +186,34 @@ private:
     juce::Reverb reverb; // audio thread, except setSampleRate() in initialise()
 };
 
+/** Length in beats (quarter notes) of a note value of the delay, by its index in the choices of `noteValue`: 1/1, 1/1
+    dotted, 1/1 triplet, 1/2, ... 1/32 triplet. */
+[[nodiscard]] constexpr double delayNoteBeats (std::size_t index) noexcept
+{
+    const auto straight = 4.0 / static_cast<double> (1 << (index / 3));
+    return index % 3 == 1 ? straight * 1.5 : index % 3 == 2 ? straight * 2.0 / 3.0 : straight;
+}
+
 /**
     "delay": stereo feedback delay (each channel its own line, linear interpolation between samples). Per sample:
-    delayed = line[t - time]; line[t] = in + feedback * delayed; out = (1 - mix) * in + mix * delayed. A time change
-    glides over 50 ms (the read position moves smoothly; no click), mix and feedback over 20 ms.
-    Parameters: time 1..2000 ms (default 250), feedback 0..95 % (default 35), mix 0..100 % (default 30).
+    delayed = line[t - time]; line[t] = in + feedback * delayed; out = (1 - mix) * in + mix * delayed.
+
+    The time is `time` in ms, or, with `sync` on, the length of `noteValue` at the project tempo (T-146): beats * 60000
+   / BPM, with the tempo at the start of each block. Both values stay stored whichever is in use.
+
+    Changes: `time` glides over 50 ms while sync is off (the read position moves smoothly; no click), mix and feedback
+    over 20 ms. With sync on, and when sync is switched, a new delay time (from the tempo or the note value) cross-fades
+    from the old read position to the new one over 50 ms: the steps are much larger there, and a glide would be heard as
+    a jump in pitch. What is in the line stays there and repeats at the new time. A change during a cross-fade waits for
+    its end.
+
+    The lines hold the longest note value at the slowest tempo a project allows (18 s: 6.9 MB per device at 48 kHz),
+    so there is no limit to report. They are allocated in full in initialise(), because sync, note value and tempo can
+    change on the audio thread (automation, tempo map).
+
+    Parameters: time 1..2000 ms (default 250), sync off / on (default off), noteValue 1/1 .. 1/32, each also dotted and
+    triplet (default 1/8; the stored value is the index in that list, so its order must never change), feedback 0..95 %
+    (default 35), mix 0..100 % (default 30).
 */
 class BuiltinDelayPlugin final : public BuiltinEffectPlugin
 {
@@ -205,9 +228,18 @@ public:
 
     static constexpr float maxTimeMs = 2000.0f;
 
+    static constexpr std::size_t numNoteValues = 18;
+    /** The slowest tempo of a project (schema: tempoBpm minimum). */
+    static constexpr double minTempoBpm = 20.0;
+    /** The longest delay: a dotted whole note at the slowest tempo. */
+    static constexpr double maxSyncedTimeMs = delayNoteBeats (1) * 60000.0 / minTempoBpm;
+    static_assert (maxSyncedTimeMs >= maxTimeMs);
+
     enum Parameter : std::size_t
     {
         time,
+        sync,
+        noteValue,
         feedback,
         mix
     };
@@ -222,8 +254,18 @@ private:
     double rate = 44100.0;
     static constexpr double timeRampSeconds = 0.05;
 
+    [[nodiscard]] bool isSynced() const noexcept { return value (sync) >= 0.5f; }
+    /** The set delay time, at this tempo if synced. */
+    [[nodiscard]] double timeMsAt (double bpm) const noexcept;
+
     std::array<std::vector<float>, 2> lines; // sized in initialise() (message thread)
     int writePosition = 0;
+    int written = 0; ///< samples written since the reset, at most the line length: older ones count as silence
+    // Cross-fade between two read positions (audio thread).
+    int fadeLength = 1;
+    int fadeRemaining = 0;                         ///< samples left; 0: only delaySamples is read
+    double fadedDelay = 1.0;                       ///< the read position that fades out
+    bool readingSynced = false;                    ///< whether delaySamples is (or fades to) a synced time
     juce::SmoothedValue<double> delaySamples{1.0}; ///< audio thread
     juce::SmoothedValue<float> feedbackGain{0.0f}; ///< audio thread
     juce::SmoothedValue<float> mixAmount{0.0f};    ///< audio thread
