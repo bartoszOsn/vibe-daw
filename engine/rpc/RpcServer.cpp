@@ -209,7 +209,7 @@ bool RpcServer::shouldHold (PendingRequest& request)
 {
     auto& context = dispatcher.context();
     auto* const project = context.project();
-    if (request.disconnected || project == nullptr || project->warpedAudio() == nullptr ||
+    if (request.disconnected || request.button || project == nullptr || project->warpedAudio() == nullptr ||
         !project->warpedAudio()->lacksCopies())
         return false;
 
@@ -248,6 +248,8 @@ std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::set<st
         if (held.count (candidate->client) > 0 || shouldHold (*candidate))
         {
             startWait (*candidate);
+            if (candidate->disconnected)
+                dispatcher.releaseLiveNotesOf (candidate->client); // T-125: its notes end now, not after the render
             held.insert (candidate->client);
             continue;
         }

@@ -88,7 +88,8 @@ struct RpcServerOptions
     Exception to the arrival order (T-132): a command that renders warped clips whose stretched audio is still being
     made waits in the queue, with all later requests of its client, while other clients' commands run. After
     StretchedAudioCache::waitLimitSeconds() it runs anyway and fails with still_stretching: commands started here never
-    wait themselves. If another client replaced the open project meanwhile, it fails with project_changed.
+    wait themselves. If another client replaced the open project meanwhile, the waiting requests that need an open
+    project fail with project_changed. Transport buttons (T-190) never wait.
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer

@@ -8,7 +8,7 @@
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
 #include "vibe/audio/LevelMeter.h"
-#include "vibe/audio/MidiControllers.h"
+#include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/LiveNotes.h"
 #include "vibe/model/StretchedAudio.h"
@@ -497,11 +497,12 @@ struct WarpedServer
     std::atomic<int> stretches{0};
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher{testEngine.engine()};
-    std::string clip;
+    std::string clip, track;
     std::unique_ptr<vibe::rpc::RpcServer> server;
     std::unique_ptr<Client> agent, user;
 
-    WarpedServer()
+    explicit WarpedServer (vibe::AudioDeviceMode audioDevice = vibe::AudioDeviceMode::none)
+        : testEngine (audioDevice)
     {
         ix::initNetSystem();
         cache().setHooksForTests ({[this] (const juce::File& source, const juce::File& destination, double,
@@ -545,7 +546,7 @@ struct WarpedServer
         const auto wav = file ("sine.wav");
         REQUIRE (vibe::test::writeWav (wav, vibe::test::sineBuffer (1.0, 440.0, 48000.0, 1), 48000.0, 24));
         run ("project.new", {{"tempoBpm", 90}});
-        const auto track = run ("track.create", {{"kind", "audio"}}).at ("track").at ("id");
+        track = run ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
         clip = run ("clip.importAudio", {{"trackId", track}, {"filePath", path ("sine.wav")}, {"start", 0}})
                    .at ("clip")
                    .at ("id")
@@ -676,13 +677,12 @@ TEST_CASE ("T-132 a waiting render fails when another client replaces the projec
     // At once, although nothing is stretched yet.
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 4; }));
     const auto responses = s.responses (*s.agent);
-    for (std::size_t i = 0; i < 3; ++i)
+    for (std::size_t i = 0; i < 4; ++i)
     {
         INFO (responses[i].dump());
         CHECK (responses[i].at ("id") == static_cast<int> (i) + 1);
         CHECK (s.errorCode (responses[i]) == "project_changed");
     }
-    CHECK (responses[3].contains ("result"));
     CHECK (old.loadFileAsString() == "the previous export");
     CHECK_FALSE (s.file ("new.wav").exists());
 
@@ -690,6 +690,128 @@ TEST_CASE ("T-132 a waiting render fails when another client replaces the projec
     s.released = true;
     s.succeeds (*s.agent, 5, "project.render", {{"path", s.path ("new.wav")}, {"start", 0}, {"end", 2}});
     CHECK (s.file ("new.wav").existsAsFile());
+}
+
+TEST_CASE ("T-132 requests behind a waiting render leave a project that another client opened alone",
+           "[rpc][server][clip-warp]")
+{
+    WarpedServer s;
+    s.run ("project.save", {{"path", s.path ("other.vibe")}});
+    const auto otherTrack = s.track;
+    s.newWarpedProject (100);
+    REQUIRE (s.track == otherTrack); // the same id in both projects, so the mix-up would go unnoticed
+
+    s.start();
+    const std::vector<std::pair<std::string, json>> requests{
+        {"project.render", {{"path", s.path ("out.wav")}}},
+        {"track.delete", {{"trackId", s.track}}},
+        {"edit.batch",
+         {{"commands", json::array ({{{"method", "track.delete"}, {"params", {{"trackId", s.track}}}}})}}},
+        {"project.save", {{"path", s.path ("mine.vibe")}}},
+        {"project.save", json::object()},
+        {"version.save", {{"name", "mine"}}},
+        {"project.get", json::object()},
+        {"settings.get", json::object()}, // not about the project
+    };
+    for (std::size_t i = 0; i < requests.size(); ++i)
+        s.send (*s.agent, static_cast<int> (i), requests[i].first, requests[i].second);
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    REQUIRE (s.responses (*s.agent).empty());
+    s.succeeds (*s.user, 1, "project.open", {{"path", s.path ("other.vibe")}});
+    const auto opened = s.run ("project.get");
+
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == requests.size(); }));
+    const auto responses = s.responses (*s.agent);
+    for (std::size_t i = 0; i < requests.size(); ++i)
+    {
+        INFO (requests[i].first << " -> " << responses[i].dump());
+        CHECK (responses[i].at ("id") == static_cast<int> (i));
+        CHECK (s.errorCode (responses[i]) == (requests[i].first == "settings.get" ? "none" : "project_changed"));
+    }
+    CHECK (s.run ("project.get") == opened);
+    CHECK (s.run ("version.list").at ("versions").empty());
+    CHECK_FALSE (s.file ("mine.vibe").exists());
+    CHECK_FALSE (s.file ("out.wav").exists());
+
+    s.succeeds (*s.agent, 100, "track.delete", {{"trackId", s.track}}); // sent now, so meant for this project
+}
+
+TEST_CASE ("T-132 a waiting client's own project.open decides which project its later requests are for",
+           "[rpc][server][clip-warp]")
+{
+    WarpedServer s;
+    s.run ("project.save", {{"path", s.path ("other.vibe")}});
+    s.newWarpedProject (100);
+    s.start();
+    s.send (*s.agent, 1, "project.render", {{"path", s.path ("out.wav")}});
+    s.send (*s.agent, 2, "project.open", {{"path", s.path ("missing.vibe")}});
+    s.send (*s.agent, 3, "track.delete", {{"trackId", s.track}});
+    s.send (*s.agent, 4, "project.open", {{"path", s.path ("other.vibe")}});
+    s.send (*s.agent, 5, "track.delete", {{"trackId", s.track}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    REQUIRE (s.responses (*s.agent).empty());
+    s.succeeds (*s.user, 1, "project.new");
+
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 5; }));
+    const auto responses = s.responses (*s.agent);
+    CAPTURE (responses);
+    CHECK (s.errorCode (responses[0]) == "project_changed");
+    CHECK (responses[1].contains ("error"));
+    CHECK (s.errorCode (responses[1]) != "project_changed");
+    CHECK (s.errorCode (responses[2]) == "project_changed"); // the open before it failed
+    CHECK (responses[3].contains ("result"));
+    CHECK (responses[4].contains ("result"));
+    CHECK (s.run ("project.get").at ("tracks").empty());
+}
+
+TEST_CASE ("T-132 transport buttons and live notes work at once while another client's render waits",
+           "[rpc][server][clip-warp][livenotes][midi][realtime]")
+{
+    WarpedServer s (vibe::AudioDeviceMode::test);
+    const auto synth = s.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    s.run ("device.addInstrument", {{"trackId", synth}});
+    REQUIRE (pumpUntil ([&] { return !s.run ("midi.listInputs").at ("inputs").empty(); }));
+    s.start();
+    auto& notes = s.dispatcher.context().project()->liveNotes();
+    const auto* meter = vibe::masterOutputMeter (s.testEngine.engine());
+    REQUIRE (meter != nullptr);
+    const auto playing = [&] { return s.run ("transport.get").at ("playing").get<bool>(); };
+    const auto press = [&] (std::uint8_t mmcCommand)
+    {
+        vibe::audio::TestMidiEvent event;
+        event.bytes = {0xF0, 0x7F, 0x7F, 0x06, mmcCommand, 0xF7};
+        event.size = 6;
+        const auto result = s.testEngine.engineHost().testDevices()->midiInput().inject ({&event, 1}, true);
+        INFO (result.error);
+        REQUIRE (result.error.empty());
+    };
+
+    s.send (*s.agent, 1, "track.noteOn", {{"trackId", synth}, {"pitch", 72}});
+    REQUIRE (pumpUntil ([&] { return notes.count() == 1; }));
+    s.send (*s.agent, 2, "project.render", {{"path", s.path ("out.wav")}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    REQUIRE (s.responses (*s.agent).size() == 1);
+
+    // The waiting client goes away: its note ends now, not when the render has run.
+    s.agent.reset();
+    REQUIRE (pumpUntil ([&] { return notes.count() == 0; }));
+    CHECK_FALSE (s.file ("out.wav").exists());
+    REQUIRE (pumpUntil ([&] { return meter->read().rms[0] < 1.0e-4f; }));
+
+    s.succeeds (*s.user, 1, "track.noteOn", {{"trackId", synth}, {"pitch", 60}});
+    CHECK (pumpUntil ([&] { return meter->read().peak[0] > 0.02f; }));
+    s.succeeds (*s.user, 2, "track.noteOff", {{"trackId", synth}, {"pitch", 60}});
+    CHECK (notes.count() == 0);
+
+    press (0x02); // MMC play
+    CHECK (pumpUntil (playing));
+    press (0x01); // MMC stop
+    CHECK (pumpUntil ([&] { return !playing(); }));
+
+    // All of that happened during the wait.
+    CHECK_FALSE (s.file ("out.wav").exists());
+    s.released = true;
+    CHECK (pumpUntil ([&] { return s.file ("out.wav").existsAsFile(); }));
 }
 
 TEST_CASE ("T-132 a client may render, open another project and render that one", "[rpc][server][clip-warp]")

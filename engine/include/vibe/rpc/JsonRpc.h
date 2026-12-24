@@ -46,7 +46,7 @@ namespace vibe::rpc
     | -32015 | dispatcher `version_not_found` (T-079)                                |
     | -32016 | dispatcher `ab_not_set` (T-080, version.toggleAB without a pair)      |
     | -32017 | dispatcher `still_stretching` (T-132, warped audio is not ready)       |
-    | -32018 | dispatcher `project_changed` (T-132, while a render waited)           |
+    | -32018 | dispatcher `project_changed` (T-132, while the request waited)        |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */

@@ -328,13 +328,15 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
         if (access == AccessLevel::read && it->second.spec.mutates)
             return permissionDenied (method);
 
-        // T-132: the request waited while another client replaced the project it was meant for.
+        // T-132: the request waited while another client replaced the project it was meant for. Commands that work
+        // without a project (project.new, project.open, recovery.*, devices, settings) do not depend on it.
         if (const auto expected = commandContext.expectedProjectGeneration();
-            expected && *expected != commandContext.projectGeneration() && rendersProject (method))
+            expected && *expected != commandContext.projectGeneration() &&
+            it->second.spec.project == ProjectRequirement::required)
             return CommandResult::failure (ErrorCode::projectChanged,
-                                           "Nothing was rendered: while " + std::string (method) +
-                                               " waited for warped clips, another client opened, created or switched "
-                                               "to another project or version");
+                                           std::string (method) +
+                                               " was not run: while it waited for a render of warped clips, another "
+                                               "client opened, created or switched to another project or version");
 
         if (!params.is_null() && !params.is_object())
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",

@@ -95,9 +95,9 @@ public:
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
 
-    /** T-132: the projectGeneration() a request was meant for, if it waited before it runs. A command that renders the
-        project fails with project_changed if another project is open now. rpc::RpcServer sets it around each command.
-     */
+    /** T-132: the projectGeneration() a request was meant for, if it waited before it runs. A command that needs an
+        open project (ProjectRequirement::required) fails with project_changed if another one is open now.
+        rpc::RpcServer sets it around each command. */
     [[nodiscard]] std::optional<std::uint64_t> expectedProjectGeneration() const noexcept { return expectedGeneration; }
     void setExpectedProjectGeneration (std::optional<std::uint64_t> generationToExpect) noexcept
     {
