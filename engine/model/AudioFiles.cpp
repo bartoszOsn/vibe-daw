@@ -4,6 +4,7 @@
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/ProjectFile.h"
+#include "vibe/model/TrackColours.h"
 #include "vibe/model/Tracks.h"
 
 #include <juce_cryptography/juce_cryptography.h>
@@ -251,6 +252,8 @@ tracktion::WaveAudioClip::Ptr insertRecordedAudioClip (tracktion::AudioTrack& tr
 
     auto* clip = tracktion::insertClipWithState (track, state, name, tracktion::TrackItem::Type::wave, {range, {}},
                                                  tracktion::DeleteExistingClips::yes, false);
+    if (clip != nullptr)
+        useTrackColour (*clip); // T-124
     return dynamic_cast<tracktion::WaveAudioClip*> (clip);
 }
 
@@ -275,6 +278,8 @@ tracktion::WaveAudioClip::Ptr insertAudioClip (tracktion::AudioTrack& track, con
 
     auto* clip = tracktion::insertClipWithState (track, state, name, tracktion::TrackItem::Type::wave, position,
                                                  tracktion::DeleteExistingClips::no, false);
+    if (clip != nullptr)
+        useTrackColour (*clip); // T-124
     return dynamic_cast<tracktion::WaveAudioClip*> (clip);
 }
 

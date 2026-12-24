@@ -125,7 +125,8 @@ Exceptions (T-066), because the generated names read badly: `analysis.analyze` i
 `analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`); likewise
 `export.audio` is `export_audio` (T-083), `recovery.list` is `list_recoveries` (T-086), and the device settings
 tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `set_midi_input_enabled` and
-`set_midi_input_controller` (T-190).
+`set_midi_input_controller` (T-190); the sample folder tools (T-148) are `get_sample_folders`, `add_sample_folder`,
+`remove_sample_folder` and `list_sample_subfolders`.
 
 - Description = command `description`; input schema = the command's params JSON Schema (with `$ref`s
   resolved); output schema = the result schema when it is an object. Queries (`mutates: false`) carry

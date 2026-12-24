@@ -207,7 +207,7 @@ describe("T-068 prepared project, bridge call log and checker against a running 
     const eq = keys(bridgeJson("get_project", {}, false) as Project).devices[1];
     bridgeJson("set_parameter_device", { deviceId: eq?.id, parameterId: "mid1Gain", value: 0 });
     const fixed = check();
-    expect(fixed.stdout).toContain(`PASS  ${FIXED}`);
+    expect(fixed.stdout, fixed.stderr).toContain(`PASS  ${FIXED}`);
     expect(fixed.stdout).toContain("Result: PASS");
     expect(fixed.status).toBe(0);
     bridgeJson("undo_edit");

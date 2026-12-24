@@ -295,6 +295,26 @@ describe("MCP server against a headless engine", () => {
     expect(await call(mcp(), "list_tracks")).toEqual(before);
   });
 
+  it("T-124 duplicate_track, set_color_track and adjust_mixer work on tracks, one undo step each", async () => {
+    await call(mcp(), "new_project");
+    const { track } = (await call(mcp(), "create_track", { kind: "midi", name: "Lead" })) as { track: Track };
+    await call(mcp(), "set_color_track", { trackId: track.id, color: "#3fa9f5" });
+    const { tracks } = (await call(mcp(), "duplicate_track", { trackIds: [track.id] })) as {
+      tracks: (Track & { color?: string })[];
+    };
+    expect(tracks).toMatchObject([{ name: "Lead", kind: "midi", color: "#3FA9F5" }]);
+    const copyId = tracks[0]?.id ?? "";
+    expect(copyId).not.toBe(track.id);
+
+    const trackIds = [track.id, copyId, "master"];
+    const { levels } = (await call(mcp(), "adjust_mixer", { trackIds, volumeDeltaDb: -3 })) as { levels: unknown };
+    expect(levels).toEqual(trackIds.map((trackId) => ({ trackId, volumeDb: -3, pan: 0 })));
+    await call(mcp(), "undo_edit");
+    await call(mcp(), "undo_edit");
+    const listed = (await call(mcp(), "list_tracks")) as { tracks: (Track & { volumeDb: number })[] };
+    expect(listed.tracks.map(({ id, volumeDb }) => ({ id, volumeDb }))).toEqual([{ id: track.id, volumeDb: 0 }]);
+  });
+
   it("T-010 AC2 tools/list contains exactly the schema commands marked mcp: true", async () => {
     const { tools } = await mcp().client.listTools();
     const names = tools.map((tool) => tool.name).sort();
@@ -590,6 +610,62 @@ describe("T-039 plugin catalogue tools", () => {
     } finally {
       await session.close();
       await engine.stop();
+    }
+  });
+
+  it("T-148 an agent adds a sample folder, waits for the scan, walks the tree and finds a sample", async () => {
+    const samples = mkdtempSync(join(tmpdir(), "vibe-samples-"));
+    const engine = await startEngine();
+    const session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+    try {
+      const { tools } = await session.client.listTools();
+      for (const [name, readOnly] of [
+        ["get_sample_folders", true],
+        ["add_sample_folder", false],
+        ["remove_sample_folder", false],
+        ["rescan_samples", true],
+        ["list_sample_subfolders", true],
+        ["search_samples", true],
+      ] as const) {
+        expect(tools.find((t) => t.name === name)?.annotations?.readOnlyHint, name).toBe(readOnly);
+      }
+
+      // A minimal WAV: 480 silent 16-bit mono samples at 48 kHz.
+      const wav = Buffer.alloc(44 + 960);
+      wav.write("RIFF", 0, "latin1");
+      wav.writeUInt32LE(36 + 960, 4);
+      wav.write("WAVEfmt ", 8, "latin1");
+      wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20);
+      wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(48000, 24);
+      wav.writeUInt32LE(96000, 28);
+      wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34);
+      wav.write("data", 36, "latin1");
+      wav.writeUInt32LE(960, 40);
+      mkdirSync(join(samples, "Drums"));
+      writeFileSync(join(samples, "Drums", "Kick 808.wav"), wav);
+
+      await call(session, "add_sample_folder", { path: samples });
+      await expect
+        .poll(async () => call(session, "get_sample_folders"), { timeout: 15_000 })
+        .toMatchObject({ scanning: false, folders: [{ state: "ready", fileCount: 1 }] });
+      const tree = (await call(session, "list_sample_subfolders", { path: samples })) as {
+        folders: { path: string }[];
+      };
+      expect(tree.folders).toMatchObject([{ name: "Drums", fileCount: 1, subfolderCount: 0 }]);
+      expect(await call(session, "search_samples", { query: "808 kick", folder: tree.folders[0]?.path })).toMatchObject(
+        {
+          total: 1,
+          files: [{ name: "Kick 808.wav", format: "wav", lengthSeconds: 0.01, sampleRate: 48000, channels: 1 }],
+        },
+      );
+      expect(await call(session, "remove_sample_folder", { path: samples })).toMatchObject({ folders: [] });
+    } finally {
+      await session.close();
+      await engine.stop();
+      rmSync(samples, { recursive: true, force: true });
     }
   });
 

@@ -1,0 +1,15 @@
+{
+  "name": "samples.getFolders",
+  "description": "List the folders with audio samples the user added, with the state of each folder's index: file count, whether a scan is running, whether the folder is missing or unreadable, and which files or subfolders were skipped. Use samples.listSubfolders to walk the folder tree and samples.search to find files. Read-only query; works without an open project.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/SampleFolders.json"
+  }
+}

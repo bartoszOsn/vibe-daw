@@ -113,7 +113,8 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
                        schema::TrackMonitor::auto_,
                        false,
                        {send},
-                       {automation}},
+                       {automation},
+                       "#3FA9F5"}, // T-124 color
                       {"t2",
                        "Vocals",
                        schema::TrackKind::audio,
@@ -127,6 +128,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
                        schema::TrackInput{std::vector<std::string>{"In 1", "In 2"}, {}, true},
                        schema::TrackMonitor::in,
                        true,
+                       {},
                        {},
                        {}},
                       // T-071: input, monitor, armed
@@ -144,6 +146,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
                        schema::TrackMonitor::auto_,
                        false,
                        {},
+                       {},
                        {}}};                              // T-048
     project.master = {"master", {synth}, -3.5, -0.5, {}}; // T-049
     project.dirty = true;                                 // T-034
@@ -154,7 +157,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff","color":"#3FA9F5","muted":true}],
         "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false,"monitor":"auto","armed":false,
         "sends":[{"returnTrackId":"t3","levelDb":-6.5,"preFader":true}],
-        "automation":[{"target":"volume","enabled":false,"pointCount":2,"pointsHash":"0123456789abcdef"}]},
+        "automation":[{"target":"volume","enabled":false,"pointCount":2,"pointsHash":"0123456789abcdef"}],"color":"#3FA9F5"},
         {"id":"t2","name":"Vocals","kind":"audio","parentId":"g1","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
         "fadeOut":0.5,"offset":0.25,"loop":{"start":0.0,"length":1.5,"offset":0.25}}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,

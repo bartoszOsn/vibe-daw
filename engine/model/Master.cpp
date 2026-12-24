@@ -6,7 +6,6 @@
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
 
-#include <cmath>
 #include <stdexcept>
 
 namespace vibe::model
@@ -27,12 +26,6 @@ float faderPositionFor (float volumeDb)
     const auto clamped =
         juce::jlimit (audio::TrackFaderPlugin::minVolumeDb, audio::TrackFaderPlugin::maxVolumeDb, volumeDb);
     return clamped <= audio::TrackFaderPlugin::minVolumeDb ? 0.0f : tracktion::decibelsToVolumeFaderPosition (clamped);
-}
-
-/** Rounds `value` to 1 / `scale`, as track values are reported (Tracks.cpp). */
-double roundTo (float value, double scale)
-{
-    return std::round (static_cast<double> (value) * scale) / scale + 0.0; // + 0.0: no -0
 }
 } // namespace
 
@@ -84,8 +77,8 @@ schema::Master toSchemaMaster (tracktion::Edit& edit)
     schema::Master result;
     result.id = std::string (masterId);
     result.devices = deviceList (edit.getMasterPluginList());
-    result.volumeDb = roundTo (masterVolumeDb (edit), 1.0e4);
-    result.pan = roundTo (masterPan (edit), 1.0e4);
+    result.volumeDb = reportedMixerValue (masterVolumeDb (edit));
+    result.pan = reportedMixerValue (masterPan (edit));
     result.automation = automationSummary (edit, nullptr);
     return result;
 }

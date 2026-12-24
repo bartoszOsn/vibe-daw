@@ -59,4 +59,9 @@ using GestureUndoRecorder = std::function<void()>;
    are recorded (the properties already hold the final values).
 */
 [[nodiscard]] GestureUndoRecorder storedValuesUndoRecorder (tracktion::Edit& edit, std::vector<StoredValue> values);
+
+/** T-124: adds an undo action to the open transaction, the creation step of a gesture (GestureSupport.h) that also
+    changes values that existed before. Undoing the step writes the current values of `values` (the gesture's start)
+    back, and redoing it the values they had when it was undone. */
+void coverStoredValues (tracktion::Edit& edit, const std::vector<StoredValue>& values);
 } // namespace vibe::model
