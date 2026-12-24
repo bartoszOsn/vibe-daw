@@ -138,6 +138,14 @@ export class LiveGesture<T, R> {
     if (end !== undefined) void this.send(startValue, end).catch(() => undefined);
   }
 
+  /** Sends `value` as an update now, without the rate limit and even while a call is in flight; ends the live updates.
+      Only for endTogether: the calls of a connection arrive in order, so the "end" that follows comes after it. */
+  flush(value: T): void {
+    const gesture: Gesture = { id: this.id, phase: "update" };
+    this.stop();
+    void this.send(value, gesture).catch(() => undefined);
+  }
+
   private stop(): void {
     this.finished = true;
     openGestures.delete(this);
@@ -174,4 +182,26 @@ export class LiveGesture<T, R> {
         this.pump();
       });
   }
+}
+
+/** One of several values that a single drag changes: its gesture and the value it ends at. */
+export interface GestureEnd<T> {
+  gesture: LiveGesture<T, unknown>;
+  value: T;
+}
+
+/**
+ * Ends the gestures of one drag that changes several values (T-163, e.g. frequency and gain of an EQ point) so that
+ * the engine records them as one undo step. Returns the gesture for each final call, as LiveGesture.finish does; the
+ * caller sends these calls at once, one after another, each with its `value`.
+ *
+ * It uses the engine's rule for overlapping gestures (T-102, T-107): the first "end" that arrives while others are
+ * open records the changes of all of them so far as one step. So every value must have its final state before that
+ * "end", which the extra updates see to; the "end" calls then find nothing more to record. The rule is pinned by the
+ * unit test "T-163 AC2 two gestures ..." in tests/unit/GestureTests.cpp.
+ */
+export function endTogether<T>(ends: readonly GestureEnd<T>[]): (Gesture | undefined)[] {
+  const open = ends.filter(({ gesture }) => gesture.begun);
+  if (open.length > 1) for (const { gesture, value } of open) gesture.flush(value);
+  return ends.map(({ gesture }) => gesture.finish());
 }

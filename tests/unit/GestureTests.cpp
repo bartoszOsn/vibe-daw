@@ -998,3 +998,54 @@ TEST_CASE ("T-107 AC2 without interleaving each T-101 gesture is still exactly o
     f.gestureCall (volume, -10, "read", "end");
     CHECK (f.undoSteps() == steps + 1);
 }
+
+// T-163: a point in a graph of the UI changes two parameters, each with its own gesture. The UI (endTogether in
+// ui/src/engine/liveGesture.ts) relies on the split rule for one undo step: the first "end" that arrives while the
+// other gesture is open records both, so both must have their final values by then.
+TEST_CASE ("T-163 AC2 two gestures that have their final values before the first end are one undo step",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    const auto eq = f.addEffect ("eq");
+    const auto frequency = f.deviceParameter (eq, "mid1Freq", "value");
+    const auto gain = f.deviceParameter (eq, "mid1Gain", "value");
+    const auto steps = f.undoSteps();
+    const auto drag = [&] (double toFrequency, double toGain)
+    {
+        f.gestureCall (frequency, 1000, "x", "begin");
+        f.gestureCall (gain, 3, "y", "begin");
+        f.gestureCall (frequency, 700, "x", "update");
+        f.gestureCall (frequency, toFrequency, "x", "update");
+        f.gestureCall (gain, toGain, "y", "update");
+        CHECK (f.undoSteps() == steps);
+        f.gestureCall (frequency, toFrequency, "x", "end");
+        f.gestureCall (gain, toGain, "y", "end");
+        CHECK (near (frequency.read(), toFrequency));
+        CHECK (near (gain.read(), toGain));
+    };
+
+    SECTION ("both changed")
+    {
+        drag (500, -6);
+        CHECK (f.undoSteps() == steps + 1);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (frequency.read(), 3000));
+        CHECK (near (gain.read(), 0));
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (frequency.read(), 500));
+        CHECK (near (gain.read(), -6));
+    }
+    SECTION ("one is back where it started")
+    {
+        drag (3000, -6);
+        CHECK (f.undoSteps() == steps + 1);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (frequency.read(), 3000));
+        CHECK (near (gain.read(), 0));
+    }
+    SECTION ("both are back where they started (a cancelled drag)")
+    {
+        drag (3000, 0);
+        CHECK (f.undoSteps() == steps);
+    }
+}

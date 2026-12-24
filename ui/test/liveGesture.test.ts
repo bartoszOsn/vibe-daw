@@ -1,7 +1,7 @@
 // T-101: live gesture calls from the UI (rate limit, latest value wins, phases).
 import type { Gesture } from "@vibe-daw/schema";
 import { describe, expect, it } from "vitest";
-import { LIVE_UPDATE_INTERVAL_MS, LiveGesture, newGestureId } from "../src/engine/liveGesture";
+import { endTogether, LIVE_UPDATE_INTERVAL_MS, LiveGesture, newGestureId } from "../src/engine/liveGesture";
 
 /** A manual clock: time only moves with advance(), which runs due timers. */
 class FakeClock {
@@ -144,5 +144,44 @@ describe("T-101 live gestures", () => {
     gesture.update(2);
     await clock.advance(LIVE_UPDATE_INTERVAL_MS);
     expect(sent).toEqual([1, 2]);
+  });
+});
+
+describe("T-163 one drag that changes several values", () => {
+  it("brings every value to its end before the first gesture ends", async () => {
+    const [a, b] = [engine(), engine()];
+    const clock = new FakeClock();
+    const x = new LiveGesture(a.send, LIVE_UPDATE_INTERVAL_MS, clock);
+    const y = new LiveGesture(b.send, LIVE_UPDATE_INTERVAL_MS, clock);
+    x.update(1);
+    y.update(10);
+    x.update(2); // queued: its value has not been sent
+    const ends = endTogether([
+      { gesture: x, value: 3 },
+      { gesture: y, value: 10 },
+    ]);
+    expect(ends).toEqual([
+      { id: x.id, phase: "end" },
+      { id: y.id, phase: "end" },
+    ]);
+    const updated = (value: number, id: string) => ({ value, gesture: { id, phase: "update" } });
+    expect(a.sent.slice(1)).toEqual([updated(3, x.id)]);
+    expect(b.sent.slice(1)).toEqual([updated(10, y.id)]);
+    await a.answer();
+    await clock.advance(1000);
+    expect(a.sent).toHaveLength(2); // nothing after the end
+  });
+
+  it("sends nothing extra when only one value changed", () => {
+    const [a, b] = [engine(), engine()];
+    const x = new LiveGesture(a.send);
+    const y = new LiveGesture(b.send);
+    x.update(1);
+    const ends = endTogether([
+      { gesture: x, value: 1 },
+      { gesture: y, value: 0 },
+    ]);
+    expect(ends).toEqual([{ id: x.id, phase: "end" }, undefined]);
+    expect([a.sent.length, b.sent.length]).toEqual([1, 0]);
   });
 });

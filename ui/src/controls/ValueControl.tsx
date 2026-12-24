@@ -4,6 +4,7 @@
 // - click on the number (or Enter): a text field; Escape cancels
 // - double-click, Delete or Backspace: the default
 // - arrow keys (Shift = fine), Page Up / Page Down, Home / End: one undo step per key press
+// - keys and the wheel do nothing while the mouse button is held
 // The caller owns the value (see usePendingValue) and sends the commands. Changes from the engine show up at once,
 // except while the caller previews a drag.
 import {
@@ -63,12 +64,13 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     preview,
     commit,
     live,
+    dragging: drag.dragging,
   });
 
   const pointerProps = {
-    ...drag,
+    ...drag.handlers,
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
-      drag.onPointerDown(event, finishWheel() ?? value);
+      drag.onPointerDown(event, [finishWheel() ?? value]);
     },
     onDoubleClick: (event: ReactMouseEvent) => {
       event.stopPropagation();
@@ -97,6 +99,9 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
       const resets = isResetKey(event);
       // Other keys (Shift for a finer wheel, shortcuts) leave a wheel gesture alone.
       if (!opens && !resets && sliderKeyValue(event, value, keys) === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (drag.dragging()) return; // the release would overwrite it (T-163)
       const from = finishWheel() ?? value;
       if (opens) {
         if (!event.repeat) setEditing(true);
@@ -107,8 +112,6 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
         const next = keyValue === undefined ? target : keyValue(target, from);
         if (next !== from) commit(next); // nothing is sent for no change
       }
-      event.preventDefault();
-      event.stopPropagation();
     },
   };
   const field = editing ? (

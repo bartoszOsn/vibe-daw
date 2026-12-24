@@ -1,0 +1,224 @@
+/* Graph of a device panel (T-163): plot, grid, live canvas, curves and points. */
+.graph {
+  position: relative;
+  min-width: 0;
+  min-height: 110px;
+  border: 1px solid var(--color-border-lcd);
+  border-radius: var(--radius-sm);
+  background: var(--color-lcd);
+}
+
+/* The numbers of the axes stand in the margins, and points at the edges reach into them. */
+.graph-plot {
+  position: absolute;
+  inset: 6px 10px 16px 26px;
+}
+
+.graph-grid,
+.graph-canvas,
+.graph-curve {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.graph-line {
+  position: absolute;
+  background: var(--color-grid-minor);
+}
+
+.graph-line[data-labelled="true"] {
+  background: var(--color-grid-tick);
+}
+
+.graph-line[data-zero="true"] {
+  background: var(--color-border-control);
+}
+
+.graph-line-x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.graph-line-y {
+  right: 0;
+  left: 0;
+  height: 1px;
+}
+
+.graph-line span {
+  position: absolute;
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.graph-line-x span {
+  top: calc(100% + 3px);
+  transform: translateX(-50%);
+}
+
+.graph-line-y span {
+  right: calc(100% + 4px);
+  transform: translateY(-50%);
+}
+
+.graph-spectrum {
+  --spectrum-output: #4fc3d955;
+  --spectrum-input: #d8d8d880;
+}
+
+.graph-curve {
+  overflow: hidden;
+}
+
+.graph-curve-line {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.graph-curve-fill {
+  fill: var(--color-accent);
+  opacity: 0.14;
+}
+
+/* The box is larger than the visible point, so it is easy to hit. */
+.graph-point {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.graph-point-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--point-color);
+  border-radius: 50%;
+  background: var(--color-lcd);
+  color: var(--point-color);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+}
+
+.graph-point:hover {
+  z-index: 2;
+}
+
+.graph-point:focus {
+  z-index: 3;
+}
+
+.graph-point:focus .graph-point-mark {
+  background: var(--point-color);
+  color: var(--color-text-on-accent);
+  box-shadow: 0 0 0 2px var(--color-text-strong);
+}
+
+.graph-point[data-dragging="true"] {
+  z-index: 4;
+  cursor: grabbing;
+}
+
+.graph-point[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* The numbers of a point stand in a corner of the graph: while it is dragged, under the pointer, or selected
+   with the pointer on the graph. */
+.graph-point-numbers {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  display: none;
+  padding: 2px var(--space-3);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text-strong);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.graph-point-numbers[data-below="true"] {
+  top: auto;
+  bottom: 0;
+}
+
+.graph-point-numbers[data-side="left"] {
+  left: 0;
+}
+
+.graph-point-numbers[data-side="right"] {
+  right: 0;
+}
+
+.graph-point:hover + .graph-point-numbers,
+.graph-point[data-dragging="true"] + .graph-point-numbers,
+.graph-plot:not(:has(.graph-point:hover)) .graph-point:focus-visible + .graph-point-numbers,
+.graph-plot:not(:has(.graph-point:hover)):hover .graph-point:focus + .graph-point-numbers {
+  display: block;
+}
+
+/* While one point is dragged, others it passes do not show theirs. */
+.graph-plot:has([data-dragging="true"]) .graph-point:not([data-dragging="true"]) + .graph-point-numbers {
+  display: none;
+}
+
+.point-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.point-name-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* The device is as wide as its panel, and the panel as high as the detail view. */
+.device[data-graphical="true"][data-collapsed="false"] {
+  width: auto;
+}
+
+.device-body {
+  box-sizing: border-box;
+}
+
+.device-parameters-graphical {
+  overflow-x: hidden;
+}

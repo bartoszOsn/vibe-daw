@@ -2,6 +2,8 @@
 // reason for a refused text. Used by the generic parameter list and meant for every other device panel: `numberProps`
 // go to a ValueSlider or ValueKnob, `change` and `restoreDefault` serve dropdowns, switches and other controls.
 //
+// A graph works with plain values (Hz, dB, ms) instead: `plain` has the same preview, live and commit in them (T-163).
+//
 // The value shown is the engine's (position and display text) except while a gesture is previewed and until a
 // parameter list newer than the command's answer arrives (ParameterClock), so agent and plugin-window changes show
 // up at once.
@@ -9,6 +11,7 @@ import type { Device, DeviceParameter, Gesture } from "@vibe-daw/schema";
 import { useRef } from "react";
 import { normalizeNumberText } from "../controls/numberText";
 import type { ValueControlProps } from "../controls/ValueControl";
+import type { GestureSender } from "../engine/liveGesture";
 import { type EngineClient, isTargetGone } from "../engine/rpcClient";
 import { usePendingValue } from "../mixer/useMixer";
 import {
@@ -33,18 +36,34 @@ export interface ParameterControlOptions {
 }
 
 export interface ParameterControl {
+  parameter: DeviceParameter;
   /** What the control shows now. */
   shown: ParameterDisplay;
   /** Position of the default, or null if the device reports none. */
   defaultValue: number | null;
   /** One change to a position, one undo step; nothing is sent when the control already shows it. */
   change: (normalized: number) => void;
+  /** What restoring the default sets, or null if there is none or it is shown already. */
+  defaultTarget: ParameterTarget | null;
   /** Restores the default as one undo step (does nothing if there is none, or if it is shown already). */
   restoreDefault: () => void;
   /** Props of every kind of control. */
   common: { label: string; enabled: boolean; testId: string };
   /** All props of a ValueSlider; a ValueKnob also needs its own (origin, showNumber). */
   numberProps: ValueControlProps;
+  /** The changes of `numberProps` in the parameter's plain unit; only for parameters with a plain `value`. */
+  plain: {
+    preview: (value: number | null) => void;
+    commit: (value: number, gesture?: Gesture) => void;
+    live: GestureSender<number, unknown> | undefined;
+  };
+}
+
+/** A new value as a position or as a plain value. */
+export type ParameterTarget = { normalized: number } | { value: number };
+
+function displayOf({ normalized, value, text }: DeviceParameter): ParameterDisplay {
+  return { normalized, value, text };
 }
 
 export function useParameterControl({
@@ -55,26 +74,28 @@ export function useParameterControl({
   canEdit,
   onError,
 }: ParameterControlOptions): ParameterControl {
-  const engineValue: ParameterDisplay = { normalized: parameter.normalized, text: parameter.text };
+  const engineValue = displayOf(parameter);
   const { value: shown, preview, commit } = usePendingValue(engineValue, parameter, clock);
-  // The gesture in progress: the previewed position and the engine's text for the last value it answered. Only the
-  // engine can format a value, so the text follows the live calls.
-  const gestureValue = useRef<{ normalized: number; text: string | null } | null>(null);
+  // The gesture in progress: the previewed value and the engine's last answer. Only the engine can format a value, or
+  // turn a position into a plain value and back, so what the preview does not know follows the live calls.
+  const gestureValue = useRef<{ target: ParameterTarget; answer: ParameterDisplay | null } | null>(null);
+  const displayFor = (target: ParameterTarget, answer: ParameterDisplay | null): ParameterDisplay => {
+    if ("value" in target) return { ...(answer ?? shown), ...target };
+    return {
+      value: answer?.value ?? shown.value,
+      ...target,
+      text: answer?.text ?? previewText(target.normalized),
+    };
+  };
 
-  const call = (
-    target: { normalized: number } | { value: number } | { text: string },
-    gesture?: Gesture,
-  ): Promise<ParameterDisplay> => {
+  const call = (target: ParameterTarget | { text: string }, gesture?: Gesture): Promise<ParameterDisplay> => {
     const params = { deviceId: device.id, parameterId: parameter.id, ...target };
     return client
       .call("device.setParameter", gesture === undefined ? params : { ...params, gesture })
-      .then(({ parameter: set }) => ({ normalized: set.normalized, text: set.text }));
+      .then(({ parameter: set }) => displayOf(set));
   };
   /** Sends a change; resolves to null if it failed, which is reported here. */
-  const send = (
-    target: { normalized: number } | { value: number },
-    gesture?: Gesture,
-  ): Promise<ParameterDisplay | null> =>
+  const send = (target: ParameterTarget, gesture?: Gesture): Promise<ParameterDisplay | null> =>
     call(target, gesture).catch((reason: unknown) => {
       // Live calls of a gesture (T-101) fail quietly: its "end" call reports the error. The end of a gesture whose
       // device was removed meanwhile is no error either: there is nothing left to set.
@@ -84,40 +105,49 @@ export function useParameterControl({
       return null;
     });
 
-  const sendValue = (normalized: number, gesture?: Gesture): void => {
-    const text = gestureValue.current?.text ?? previewText(normalized);
+  const sendValue = (target: ParameterTarget, gesture?: Gesture): void => {
+    const display = displayFor(target, gestureValue.current?.answer ?? null);
     gestureValue.current = null;
     if (!canEdit) return;
-    commit({ normalized, text }, send({ normalized }, gesture));
+    commit(display, send(target, gesture));
   };
-  const showPreview = (normalized: number | null): void => {
-    if (normalized === null) {
+  const showPreview = (target: ParameterTarget | null): void => {
+    if (target === null) {
       gestureValue.current = null;
       preview(null);
       return;
     }
-    const text = gestureValue.current?.text ?? null;
-    gestureValue.current = { normalized, text };
-    preview({ normalized, text: text ?? previewText(normalized) });
+    const answer = gestureValue.current?.answer ?? null;
+    gestureValue.current = { target, answer };
+    preview(displayFor(target, answer));
   };
-  const sendLive = async (normalized: number, gesture: Gesture): Promise<unknown> => {
-    const answer = await send({ normalized }, gesture);
+  const sendLive = async (target: ParameterTarget, gesture: Gesture): Promise<unknown> => {
+    const answer = await send(target, gesture);
     if (answer !== null && gestureValue.current !== null) {
-      gestureValue.current.text = answer.text;
-      preview({ normalized: gestureValue.current.normalized, text: answer.text });
+      gestureValue.current.answer = answer;
+      preview(displayFor(gestureValue.current.target, answer));
     }
     return answer;
   };
 
   const defaultValue = defaultOf(parameter);
-  const restoreDefault = (): void => {
-    if (!canEdit || defaultValue === null || defaultValue === shown.normalized) return;
-    // By its plain value where that is exact: 1000 Hz, not 999.99994 Hz from the position.
-    const target =
-      device.kind === "vst3" || parameter.defaultValue === undefined
+  // By its plain value where that is exact: 1000 Hz, not 999.99994 Hz from the position.
+  // Shown already only if the position and the plain value agree: right after a change one of them is still the old one.
+  const defaultShown =
+    shown.normalized === defaultValue &&
+    (parameter.defaultValue === undefined || shown.value === parameter.defaultValue);
+  const defaultTarget =
+    defaultValue === null || defaultShown
+      ? null
+      : device.kind === "vst3" || parameter.defaultValue === undefined
         ? { normalized: defaultValue }
         : { value: parameter.defaultValue };
-    commit({ normalized: defaultValue, text: previewText(defaultValue) }, send(target));
+  const restoreDefault = (): void => {
+    if (!canEdit || defaultValue === null || defaultTarget === null) return;
+    commit(
+      { normalized: defaultValue, value: parameter.defaultValue, text: previewText(defaultValue) },
+      send(defaultTarget),
+    );
   };
   const onText = async (typed: string): Promise<string | null> => {
     try {
@@ -136,10 +166,12 @@ export function useParameterControl({
     testId: `parameter-${device.id}-${parameter.id}`,
   };
   return {
+    parameter,
     shown,
     defaultValue,
+    defaultTarget,
     change: (normalized) => {
-      if (normalized !== shown.normalized) sendValue(normalized);
+      if (normalized !== shown.normalized) sendValue({ normalized });
     },
     restoreDefault,
     common,
@@ -159,11 +191,16 @@ export function useParameterControl({
       keyValue: snap,
       wheelStep: (from, direction, fine) => snap(from + direction * parameterStep(parameter, fine)),
       onReset: restoreDefault,
-      preview: showPreview,
-      commit: sendValue,
-      live: canEdit ? sendLive : undefined,
+      preview: (normalized) => showPreview(normalized === null ? null : { normalized }),
+      commit: (normalized, gesture) => sendValue({ normalized }, gesture),
+      live: canEdit ? (normalized, gesture) => sendLive({ normalized }, gesture) : undefined,
       onText,
       onRefused: onError,
+    },
+    plain: {
+      preview: (value) => showPreview(value === null ? null : { value }),
+      commit: (value, gesture) => sendValue({ value }, gesture),
+      live: canEdit ? (value, gesture) => sendLive({ value }, gesture) : undefined,
     },
   };
 }
