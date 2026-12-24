@@ -361,7 +361,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/cpm"
-          tar -xf - -C "$RUNNER_TEMP/cpm" < "build/$PRESET/test-sources.tar"
+          # cd, not tar -C: on Windows tar cannot open the backslash path in RUNNER_TEMP.
+          (cd "$RUNNER_TEMP/cpm" && tar -xf -) < "build/$PRESET/test-sources.tar"
           ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
       # Each shard runs every second test (ctest -I start,,stride); together they run the whole suite. Tests run in
@@ -399,7 +400,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/cpm"
-          tar -xf - -C "$RUNNER_TEMP/cpm" < "build/$PRESET/test-sources.tar"
+          # cd, not tar -C: on Windows tar cannot open the backslash path in RUNNER_TEMP.
+          (cd "$RUNNER_TEMP/cpm" && tar -xf -) < "build/$PRESET/test-sources.tar"
           ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
       # T-109 AC1: the spectrogram timing test (2 s bound) must pass 10 times in a row on MSVC Debug.
