@@ -9,6 +9,7 @@
 #include "vibe/model/Sampler.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -121,14 +122,16 @@ struct Fixture
 
     void startPlaying() { plugin().initialise ({tracktion::TimePosition(), rate, blockSize}); }
 
-    /** The next blocks of stereo output; the notes are switched on (velocity 127) or off at their start. */
-    juce::AudioBuffer<float> play (int blocks, const std::vector<int>& on = {}, const std::vector<int>& off = {})
+    /** The next blocks of stereo output; the notes are switched on (velocity 127) at sample `onAt` of the first block,
+       or off at its start. */
+    juce::AudioBuffer<float> play (int blocks, const std::vector<int>& on = {}, const std::vector<int>& off = {},
+                                   int onAt = 0)
     {
         juce::AudioBuffer<float> all (2, blocks * blockSize);
         juce::AudioBuffer<float> buffer (2, blockSize);
         tracktion::MidiMessageArray midi;
         for (const auto note : on)
-            midi.addMidiMessage (juce::MidiMessage::noteOn (1, note, static_cast<juce::uint8> (127)), 0.0, {});
+            midi.addMidiMessage (juce::MidiMessage::noteOn (1, note, static_cast<juce::uint8> (127)), onAt / rate, {});
         for (const auto note : off)
             midi.addMidiMessage (juce::MidiMessage::noteOff (1, note), 0.0, {});
         auto& sampled = plugin();
@@ -296,6 +299,47 @@ TEST_CASE ("T-147 AC1 updating sets only the given values; replacing the file ke
     CHECK (replaced.at ("startSeconds") == 0.2);
 }
 
+TEST_CASE ("T-147 AC1 sounds that share one file keep their own names", "[commands][sampler]")
+{
+    Fixture f;
+    const auto hit = f.write ("hit.wav", constant (0.25f, 0.5));
+    const auto a = f.add (hit, 40, {{"name", "A"}});
+    const auto b = f.add (hit, 41, {{"name", "B"}});
+    f.add (hit, 42, {{"name", "C"}});
+    const auto before = f.sounds();
+    const auto file = before[0].at ("audioFile");
+
+    // Its own file again: nothing changes, also for the sounds before the last.
+    const auto steps = f.undoSteps();
+    f.run ("sampler.updateSound", {{"soundId", a}, {"filePath", file}});
+    f.run ("sampler.updateSound", {{"soundId", b}, {"filePath", file}});
+    CHECK (f.sounds() == before);
+    CHECK (f.undoSteps() == steps);
+
+    const auto onKey = [&] (int key)
+    { return json{{"filePath", file}, {"rootNote", key}, {"lowNote", key}, {"highNote", key}}; };
+    const auto set = [&] (const json& sounds)
+    { return f.run ("sampler.setSounds", {{"sounds", sounds}}).at ("sounds"); };
+    CHECK (set ({onKey (40), onKey (41), onKey (42)}) == before);
+    CHECK (f.undoSteps() == steps);
+
+    // Another order, and one less: every sound still has its own name and id.
+    CHECK (set ({onKey (42), onKey (40), onKey (41)}) == json::array ({before[2], before[0], before[1]}));
+    f.call ("edit.undo");
+    CHECK (set (json::array ({onKey (41), onKey (42)})) == json::array ({before[1], before[2]}));
+    f.call ("edit.undo");
+
+    // With other settings they are matched in order; a given name wins.
+    auto named = onKey (51);
+    named["name"] = "Mine";
+    const auto moved = set ({onKey (50), named, onKey (52)});
+    CHECK (moved[0].at ("name") == "A");
+    CHECK (moved[1].at ("name") == "Mine");
+    CHECK (moved[2].at ("name") == "C");
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK (moved[i].at ("id") == before[i].at ("id"));
+}
+
 TEST_CASE ("T-147 AC1 a gesture on a sound is heard at once, without cutting any note, and is one undo step",
            "[commands][undo][gesture][sampler]")
 {
@@ -416,6 +460,56 @@ TEST_CASE ("T-147 a sound plays from its start to its end, without a click at th
     const auto end = f.play (2);
     CHECK (end.getSample (0, 0) > 0.29f);
     CHECK (juce::exactlyEqual (end.getMagnitude (0, blockSize + 1, blockSize - 1), 0.0f));
+}
+
+TEST_CASE ("T-147 a playing note does not jump when the end moves before its position", "[sampler]")
+{
+    Fixture f;
+    const auto id = f.add (f.write ("a.wav", constant (0.5f, 4.0)), 60);
+    f.startPlaying();
+    CHECK (juce::exactlyEqual (lastSample (f.play (5, {60})), 0.5f));
+
+    // From one sample, over less than the fade, to a range longer than two fades.
+    const auto end = GENERATE (0.00001, 0.001, 0.01, 0.03);
+    CAPTURE (end);
+    f.run ("sampler.updateSound", {{"soundId", id}, {"endSeconds", end}});
+    const auto audio = f.play (3);
+    auto previous = 0.5f;
+    auto largestStep = 0.0f;
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+    {
+        largestStep = std::max (largestStep, std::abs (audio.getSample (0, i) - previous));
+        previous = audio.getSample (0, i);
+    }
+    CHECK (largestStep < 0.0011f); // 0.5 over 10 ms is 0.00104 per sample
+    CHECK (juce::exactlyEqual (audio.getMagnitude (0, blockSize + 1, 2 * blockSize - 1), 0.0f));
+
+    // A new note ends where the sound ends now.
+    const auto next = f.play (5, {60});
+    const auto length = std::max (1, static_cast<int> (std::lround (end * rate)));
+    CHECK (juce::exactlyEqual (next.getMagnitude (0, length + 1, next.getNumSamples() - length - 1), 0.0f));
+}
+
+TEST_CASE ("T-147 a choke in the middle of a block starts at the note", "[sampler]")
+{
+    Fixture f;
+    f.add (f.write ("open.wav", constant (0.5f, 4.0)), 46, {{"chokeGroup", 1}});
+    f.add (f.write ("closed.wav", constant (0.25f, 4.0)), 42, {{"chokeGroup", 1}});
+    f.startPlaying();
+    f.play (1, {46});
+
+    constexpr int at = 150;
+    const auto audio = f.play (1, {42}, {}, at);
+    int wrongBefore = 0;
+    for (int i = 0; i < at; ++i)
+        wrongBefore += juce::exactlyEqual (audio.getSample (0, i), 0.5f) ? 0 : 1;
+    CHECK (wrongBefore == 0);
+    CHECK (isNear (audio.getSample (0, at), 0.25 + 0.5, 0.0025));        // softly
+    CHECK (isNear (audio.getSample (0, at + 119), 0.25 + 0.25, 0.0025)); // half-way through the 5 ms
+    int wrongAfter = 0;
+    for (int i = at + 241; i < blockSize; ++i)
+        wrongAfter += juce::exactlyEqual (audio.getSample (0, i), 0.25f) ? 0 : 1;
+    CHECK (wrongAfter == 0);
 }
 
 TEST_CASE ("T-147 in a choke group one sound cuts the others within 10 ms", "[sampler]")
@@ -686,6 +780,66 @@ TEST_CASE ("T-147 sound ids survive save and open and undo, and are not used aga
     CHECK (set[1].at ("id") == d);
     CHECK (set[0].at ("id") == b); // the same file
     CHECK (std::set<std::string>{a, b, c, d}.count (set[2].at ("id").get<std::string>()) == 0);
+}
+
+TEST_CASE ("T-147 a duplicated track keeps the sound ids; each sampler changes on its own", "[commands][sampler]")
+{
+    Fixture f;
+    const auto hit = f.write ("hit.wav", constant (0.25f, 0.5));
+    const auto a = f.add (hit, 40);
+    f.run ("sampler.removeSound", {{"soundId", f.add (hit, 41)}}); // s2 is used up
+    const auto before = f.sounds();
+
+    const auto track = f.call ("project.get").at ("tracks")[0].at ("id");
+    f.call ("track.duplicate", {{"trackIds", {track}}});
+    const auto tracks = f.call ("project.get").at ("tracks");
+    REQUIRE (tracks.size() == 2);
+    const auto original = f.sampler;
+    const auto copy = tracks[tracks[0].at ("id") == track ? 1 : 0].at ("devices")[0].at ("id").get<std::string>();
+    REQUIRE (copy != original);
+
+    f.sampler = copy;
+    CHECK (f.sounds() == before);
+    f.run ("sampler.updateSound", {{"soundId", a}, {"name", "Copy"}});
+    CHECK (f.add (hit, 42) == "s3");
+    CHECK (f.sounds()[0].at ("name") == "Copy");
+
+    f.sampler = original;
+    CHECK (f.sounds() == before);
+    CHECK (f.add (hit, 43) == "s3");
+    f.run ("sampler.removeSound", {{"soundId", a}});
+    f.sampler = copy;
+    CHECK (f.sounds().size() == 2);
+    CHECK (f.sounds()[0].at ("id") == a);
+}
+
+TEST_CASE ("T-147 version.switch brings back the sound ids of that version", "[commands][versions][sampler]")
+{
+    Fixture f;
+    const auto hit = f.write ("hit.wav", constant (0.25f, 0.5));
+    f.add (hit, 40);
+    const auto removed = f.add (hit, 41);
+    f.call ("project.save", {{"path", pathOf (f.files.file ("switch.vibe"))}});
+    const auto save = [&] (const char* name)
+    { return f.call ("version.save", {{"name", name}}).at ("version").at ("id"); };
+    const auto older = f.sounds();
+    const auto olderVersion = save ("older");
+    f.run ("sampler.removeSound", {{"soundId", removed}});
+    CHECK (f.add (hit, 42) == "s3");
+    const auto newer = f.sounds();
+    const auto newerVersion = save ("newer");
+
+    f.call ("version.switch", {{"id", olderVersion}});
+    CHECK (f.sounds() == older);
+    f.run ("sampler.updateSound", {{"soundId", removed}, {"name", "Back"}});
+    CHECK (f.sounds()[0] == older[0]);
+    CHECK (f.sounds()[1].at ("name") == "Back");
+    // The older version does not know the id that the newer one gave (ADR T-147-1); within the sampler it is new.
+    CHECK (f.add (hit, 43) == "s3");
+
+    f.call ("version.switch", {{"id", newerVersion}});
+    CHECK (f.sounds() == newer);
+    CHECK (f.add (hit, 44) == "s4");
 }
 
 TEST_CASE ("T-147 a project from before sound ids opens unchanged; its sounds keep the ids they are given",

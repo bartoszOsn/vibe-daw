@@ -500,7 +500,12 @@ void BuiltinSamplerPlugin::renderVoice (Voice& voice, float* left, float* right,
     for (int i = 0; i < numSamples; ++i)
     {
         if (voice.position >= fadeOutFrom)
-            releaseVoice (voice, fadeOutSeconds); // nothing if it fades out already
+        {
+            // More than one step past that point: the end was moved to before the note's position. It then plays on
+            // for a whole release, however short the sound is now. Nothing if it fades out already.
+            const auto endMoved = voice.position - fadeOutFrom > voice.increment;
+            releaseVoice (voice, endMoved ? releaseSeconds : fadeOutSeconds);
+        }
 
         const auto whole = static_cast<int> (voice.position);
         if (whole >= length)

@@ -169,17 +169,21 @@ double setFile (model::Project& project, audio::BuiltinSamplerPlugin& sampler,
 
     if (const auto storeName = storeFileNameOf (filePath))
     {
-        // A file the project's store already holds: reuse it (and the name of a current sound playing it).
+        // A file the project's store already holds: reuse it (and the name of a current sound playing it, first of all
+        // the one `sound` is).
         const auto stored =
             project.audioRoot().getChildFile (model::projectFiles::audioFolderName).getChildFile (*storeName);
         if (const auto probed = model::probeAudioFile (stored);
             const auto* problem = std::get_if<model::AudioFileFailure> (&probed))
             fail (*problem, filePathPath);
-        sound.audioFile = filePath;
-        sound.name = stored.getFileNameWithoutExtension().toStdString();
-        for (const auto& existing : current)
-            if (existing.audioFile == filePath)
-                sound.name = existing.name;
+        if (sound.audioFile != filePath)
+        {
+            sound.audioFile = filePath;
+            sound.name = stored.getFileNameWithoutExtension().toStdString();
+            for (const auto& existing : current)
+                if (existing.audioFile == filePath)
+                    sound.name = existing.name;
+        }
         return decodedLength (stored);
     }
 
@@ -215,6 +219,43 @@ schema::SamplerSound prepareSound (model::Project& project, audio::BuiltinSample
     setValues (sound, input, path); // the given name, not the file's
     setRange (sound, input, length, path);
     return sound;
+}
+
+/** sampler.setSounds: a sound given as a stored file without a name keeps the name of the current sound it stands for,
+    also when several sounds play that file: one with the same settings, else the next one with the same file. The ids
+    are matched in the same way (model::setSamplerSounds). */
+void keepNames (std::vector<schema::SamplerSound> current, const std::vector<schema::SamplerSoundInput>& inputs,
+                std::vector<schema::SamplerSound>& sounds)
+{
+    std::vector<bool> matched (sounds.size(), false);
+    const auto match = [&] (bool sameSettings)
+    {
+        for (std::size_t i = 0; i < sounds.size(); ++i)
+        {
+            if (matched[i])
+                continue;
+            const auto takesName = !inputs[i].name && inputs[i].filePath == sounds[i].audioFile;
+            const auto found = std::find_if (current.begin(), current.end(),
+                                             [&] (const schema::SamplerSound& old)
+                                             {
+                                                 if (!sameSettings)
+                                                     return old.audioFile == sounds[i].audioFile;
+                                                 auto wanted = sounds[i];
+                                                 wanted.id = old.id;
+                                                 if (takesName)
+                                                     wanted.name = old.name;
+                                                 return wanted == old;
+                                             });
+            if (found == current.end())
+                continue;
+            if (takesName)
+                sounds[i].name = found->name;
+            matched[i] = true;
+            current.erase (found);
+        }
+    };
+    match (true);
+    match (false);
 }
 
 /** limit_exceeded unless `count` more sounds fit. */
@@ -264,6 +305,7 @@ void registerSamplerCommands (CommandDispatcher& dispatcher)
             for (std::size_t i = 0; i < params.sounds.size(); ++i)
                 sounds.push_back (prepareSound (project, sampler, current, params.sounds[i],
                                                 "params.sounds[" + std::to_string (i) + "]"));
+            keepNames (current, params.sounds, sounds);
 
             model::setSamplerSounds (sampler, std::move (sounds));
             return schema::SamplerSetSoundsResult{params.deviceId, model::samplerSounds (sampler)};

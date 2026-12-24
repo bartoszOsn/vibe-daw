@@ -8,7 +8,7 @@
       "type": "string"
     },
     "audioFile": {
-      "description": "The stored copy in the project: path relative to the project folder, `audio/<sha256>.<wav|aiff|flac>` (as Clip.audioFile). Pass it back as `filePath` to sampler.setSounds to keep this sample when changing the sounds.",
+      "description": "The stored copy in the project: path relative to the project folder, `audio/<sha256>.<wav|aiff|flac>` (as Clip.audioFile). Pass it back as `filePath` to sampler.setSounds to keep this sample when changing the sounds, together with its other values: those left out return to their defaults (except the name).",
       "type": "string"
     },
     "name": {
