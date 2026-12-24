@@ -408,6 +408,16 @@ private:
             add (std::move (item));
         }
 
+        if (old->color != track.color)
+        {
+            auto item = change (Kind::trackColor, &channel,
+                                channel.capitalLabel() + " color changed from " + old->color.value_or ("default") +
+                                    " to " + track.color.value_or ("default"));
+            item.fromText = old->color;
+            item.toText = track.color;
+            add (std::move (item));
+        }
+
         mixerChanges (channel, old->volumeDb, track.volumeDb, old->pan, track.pan);
         if (old->muted != track.muted)
             mixerFlag (channel, "muted", old->muted, track.muted, track.muted ? "muted" : "unmuted");
@@ -948,6 +958,7 @@ std::string summaryOf (const std::vector<schema::VersionChange>& changes)
         {"trackRemoved", "track removed", "tracks removed"},
         {"trackRenamed", "track renamed", "tracks renamed"},
         {"trackMoved", "track moved", "tracks moved"},
+        {"trackColor", "track color change", "track color changes"},
         {"trackRegrouped", "track regrouped", "tracks regrouped"},
         {"mixer:volumeDb", "volume change", "volume changes"},
         {"mixer:pan", "pan change", "pan changes"},

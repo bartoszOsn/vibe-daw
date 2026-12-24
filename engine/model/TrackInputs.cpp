@@ -242,6 +242,11 @@ bool isTrackArmed (const tracktion::AudioTrack& track)
     return static_cast<bool> (track.state.getProperty (armedProperty, false)) && !trackInput (track).isNone();
 }
 
+void removeArmState (juce::ValueTree& copiedTrackState)
+{
+    copiedTrackState.removeProperty (armedProperty, nullptr);
+}
+
 void setTrackArmed (tracktion::AudioTrack& track, bool armed)
 {
     if (armed)

@@ -1,0 +1,39 @@
+{
+  "name": "track.duplicate",
+  "description": "Copy tracks with everything on them: clips, devices with their settings, sampler sounds, sends, automation, mixer settings, name, color and input. A group is copied with its tracks. The copy goes directly behind the original; copies of several tracks go together behind the last of them (per group, if they are in different groups). Copies have new ids and are not armed. The copy of a return track receives no sends yet. Undoable (one step). Fails with track_not_found, with invalid_params for an empty list or \"master\", and with limit_exceeded if there is no room for all copies.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackIds": {
+        "description": "Ids of the tracks to copy, in any order. Tracks in a listed group are copied with it, not again.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "trackIds"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "tracks": {
+        "description": "The copies, including the tracks in copied groups, in the order of the originals in the track list.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/Track.json"
+        }
+      }
+    },
+    "required": [
+      "tracks"
+    ],
+    "additionalProperties": false
+  }
+}

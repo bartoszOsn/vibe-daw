@@ -1,0 +1,11 @@
+{
+  "title": "SampleFolderState",
+  "description": "Result of the last scan of a sample folder: \"pending\" = the first scan has not finished (files found so far may already be listed), \"ready\" = scanned, \"missing\" = the folder does not exist now (e.g. the drive is not connected), \"unreadable\" = the path cannot be read or is not a folder, or the scan could not be started (see problems). A missing or unreadable folder stays in the settings, lists no files and is tried again by samples.rescan.",
+  "type": "string",
+  "enum": [
+    "pending",
+    "ready",
+    "missing",
+    "unreadable"
+  ]
+}

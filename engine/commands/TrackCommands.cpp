@@ -1,7 +1,12 @@
 #include "TrackCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/ClipEdits.h"
+#include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/Sends.h"
+#include "vibe/model/TrackColours.h"
+#include "vibe/model/TrackCopies.h"
 #include "vibe/model/TrackInputs.h"
 #include "vibe/model/Tracks.h"
 
@@ -118,16 +123,33 @@ tracktion::FolderTrack* requireMoveTarget (tracktion::Edit& edit, const tracktio
 /** Added to track.move's index errors when no parentId was given. */
 constexpr auto parentIdHint = "; without parentId the track stays in the group it is in (or in none)";
 
-/** T-071: the arrangement track for track.setInput/setMonitor/setArmed: not the master, a return track or a group. */
-tracktion::AudioTrack& requireInputTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& what)
+/** T-124: the tracks for track.duplicate, without those in a listed group (model::outermostTracks). */
+std::vector<tracktion::Track*> requireTracksToCopy (tracktion::Edit& edit, const std::vector<std::string>& trackIds)
 {
-    rejectMaster (trackId, "the master has no " + what);
+    if (trackIds.empty())
+        throw invalidParam ("params.trackIds", "must list at least one track id");
+    std::vector<tracktion::Track*> tracks;
+    for (std::size_t i = 0; i < trackIds.size(); ++i)
+    {
+        if (model::isMasterId (trackIds[i]))
+            throw invalidParam ("params.trackIds[" + std::to_string (i) + "]", "the master cannot be copied");
+        tracks.push_back (&requireTrack (edit, trackIds[i]));
+    }
+    return model::outermostTracks (edit, tracks);
+}
+
+/** T-071: the arrangement track for track.setInput/setMonitor/setArmed: not the master, a return track or a group. */
+tracktion::AudioTrack& requireInputTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& what,
+                                          const std::string& path = "params.trackId")
+{
+    if (model::isMasterId (trackId))
+        throw invalidParam (path, "the master has no " + what);
     auto& found = requireTrack (edit, trackId);
     auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
     if (track == nullptr)
-        throw invalidParam ("params.trackId", "a group has no " + what);
+        throw invalidParam (path, "a group has no " + what);
     if (model::trackKind (*track) == schema::TrackKind::return_)
-        throw invalidParam ("params.trackId", "a return track has no " + what);
+        throw invalidParam (path, "a return track has no " + what);
     return *track;
 }
 
@@ -258,6 +280,39 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
             return schema::TrackUngroupResult{model::trackList (edit)};
         });
 
+    // T-124: copies (TrackCopies.h) and colour (TrackColours.h).
+    dispatcher.registerHandler<sc::TrackDuplicate> (
+        [] (CommandContext& context, const schema::TrackDuplicateParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            const auto sources = requireTracksToCopy (edit, params.trackIds);
+            const auto count = static_cast<int> (model::withGroupContents (edit, sources).size());
+            if (const auto limit = model::maxArrangementTracks (edit);
+                model::displayTracks (edit).size() + count > limit)
+                throw CommandFailure (ErrorCode::limitExceeded,
+                                      "The project has no room for " + std::to_string (count) +
+                                          " more tracks (at most " + std::to_string (limit) + ")",
+                                      nlohmann::json{{"what", "tracks"}, {"limit", limit}});
+
+            const auto copies = model::duplicateTracks (edit, sources);
+            schema::TrackDuplicateResult result;
+            for (const auto* copy : model::withGroupContents (edit, copies))
+                result.tracks.push_back (model::toSchemaTrack (*copy));
+            return result;
+        });
+
+    dispatcher.registerHandler<sc::TrackSetColor> (
+        [] (CommandContext& context, const schema::TrackSetColorParams& params)
+        {
+            rejectMaster (params.trackId, "the master has no color");
+            auto& track = requireTrack (context.requireProject().edit(), params.trackId);
+            const auto colour = model::parseClipColour (params.color);
+            if (!colour)
+                throw invalidParam ("params.color", "must be \"#RRGGBB\" (hex digits)");
+            model::setTrackColour (track, *colour);
+            return schema::TrackSetColorResult{model::toSchemaTrack (track)};
+        });
+
     // T-071: track inputs, monitoring and arm (TrackInputs.h).
     dispatcher.registerHandler<sc::TrackSetInput> (
         [] (CommandContext& context, const schema::TrackSetInputParams& params)
@@ -289,12 +344,38 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::TrackSetArmedParams& params)
         {
             auto& project = context.requireProject();
-            auto& track = requireInputTrack (project.edit(), params.trackId, "arm");
-            if (params.armed && model::trackInput (track).isNone())
-                throw invalidParam ("params.armed", "the track has no input; choose one with track.setInput first");
-            model::setTrackArmed (track, params.armed);
+            if (params.trackId.has_value() == params.trackIds.has_value())
+                throw invalidParam ("params.trackId", "give either trackId or trackIds");
+            const auto ids = params.trackId ? std::vector<std::string>{*params.trackId} : *params.trackIds;
+            if (ids.empty())
+                throw invalidParam ("params.trackIds", "must list at least one track id");
+
+            // T-124: all tracks are checked before the first one changes (there is no undo to roll back).
+            std::vector<tracktion::AudioTrack*> tracks;
+            for (std::size_t i = 0; i < ids.size(); ++i)
+            {
+                const auto path = params.trackId ? "params.trackId" : "params.trackIds[" + std::to_string (i) + "]";
+                auto& track = requireInputTrack (project.edit(), ids[i], "arm", path);
+                if (params.armed && model::trackInput (track).isNone())
+                    throw invalidParam (params.trackId ? "params.armed" : path,
+                                        "the track has no input; choose one with track.setInput first");
+                if (std::find (tracks.begin(), tracks.end(), &track) == tracks.end())
+                    tracks.push_back (&track);
+            }
+            for (auto* track : tracks)
+                model::setTrackArmed (*track, params.armed);
             project.inputs().apply();
-            return schema::TrackSetArmedResult{model::toSchemaTrack (track)};
+
+            schema::TrackSetArmedResult result;
+            if (params.trackId)
+                result.track = model::toSchemaTrack (*tracks.front());
+            else
+            {
+                result.tracks.emplace();
+                for (const auto* track : tracks)
+                    result.tracks->push_back (model::toSchemaTrack (*track));
+            }
+            return result;
         });
 }
 } // namespace vibe::commands
