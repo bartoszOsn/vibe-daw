@@ -208,6 +208,8 @@ struct ControlledStretch
                     ++calls;
                     while (!released && !cancel)
                         juce::Thread::sleep (2);
+                    if (cancel)
+                        return vibe::audio::StretchResult{}; // the test may be writing the source again
                     if (throws)
                         throw std::bad_alloc();
                     const std::lock_guard guard (lock);

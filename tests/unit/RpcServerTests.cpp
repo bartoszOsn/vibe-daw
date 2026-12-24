@@ -512,6 +512,8 @@ struct WarpedServer
                                        while (!released && !cancel)
                                            std::this_thread::sleep_for (std::chrono::milliseconds (2));
                                        vibe::audio::StretchResult result;
+                                       if (cancel)
+                                           return result; // the test may be writing the source again
                                        if (failing)
                                            result.error = "no luck";
                                        else
