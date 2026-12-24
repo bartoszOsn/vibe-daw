@@ -55,10 +55,11 @@ inline constexpr double minLoopLengthBeats = 0.25;
     stored position. */
 [[nodiscard]] tracktion::TimePosition playheadTime (tracktion::Edit& edit);
 
-/** T-193: gives `edit` its playback graph before playback starts, and runs the rebuild that Tracktion asks for while it
-    builds the first graph of a context (its live MIDI nodes register with their tracks, which restarts playback from a
-    timer 1 ms later). Left to the timer, that rebuild comes right after the start, and an audio block that meets it is
-    silent (Tracktion's node player skips the block while its threads are updated). Message thread. */
+/** T-193: gives `edit` an up-to-date playback graph before playback starts, so that no rebuild follows the start: an
+    audio block that meets a rebuild can be silent (Tracktion's node player skips the block while its threads are
+    updated). Runs the rebuild that is pending after a change of the project. For a new context the graph is built once:
+    left alone, Tracktion asks for a second build while it builds the first (its live MIDI nodes register with their
+    tracks) and runs it from a timer 1 ms later. Message thread. */
 void allocatePlaybackContext (tracktion::Edit& edit);
 
 /** T-110: puts the playback context of `edit` (if any) in step with the audio device's stream time, as Tracktion means

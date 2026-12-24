@@ -87,11 +87,34 @@ tracktion::TimePosition playheadTime (tracktion::Edit& edit)
     return transport.getPosition();
 }
 
+namespace
+{
+/** Does nothing: see allocatePlaybackContext(). */
+struct TrackListener final : tracktion::AudioTrack::Listener
+{
+    void injectLiveMidiMessage (tracktion::AudioTrack&, const tracktion::MidiMessageWithSource&, bool&) override {}
+    void recordedMidiMessageSentToPlugins (tracktion::AudioTrack&, const juce::MidiMessage&) override {}
+};
+} // namespace
+
 void allocatePlaybackContext (tracktion::Edit& edit)
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    // Tracktion asks for the rebuild when a track gets its first listener. With a listener on every track, the nodes of
+    // the new graph are not the first ones. The requests made so far need no rebuild while there is no context.
+    TrackListener listener;
+    juce::Array<tracktion::AudioTrack*> tracks;
+    if (edit.getTransport().getCurrentPlaybackContext() == nullptr)
+    {
+        tracks = tracktion::getAudioTracks (edit);
+        for (auto* track : tracks)
+            track->addListener (&listener);
+        edit.dispatchPendingUpdatesSynchronously();
+    }
     edit.getTransport().ensureContextAllocated();
-    edit.dispatchPendingUpdatesSynchronously();
+    for (auto* track : tracks)
+        track->removeListener (&listener);
+    edit.dispatchPendingUpdatesSynchronously(); // a change of the project since the graph was built
 }
 
 void syncPlaybackContextToDevice (tracktion::Edit& edit)
@@ -499,8 +522,11 @@ void PlaybackController::record()
     const bool fromStop = !transport.isPlaying();
     recordStart = {};
     recordStart.fromStop = fromStop;
-    if (fromStop)
-        waitForCompressedAudio (edit, recordPlayHeadStart (edit, transport.getPosition())); // T-193
+    if (fromStop) // T-193
+    {
+        allocatePlaybackContext (edit);
+        waitForCompressedAudio (edit, recordPlayHeadStart (edit, transport.getPosition()));
+    }
     const bool placed = fromStop && placePlayHeadForRecord();
     {
         // T-116: engaged by recordingAboutToStart() inside performRecord(), released when record() returns.

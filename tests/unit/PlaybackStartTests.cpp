@@ -5,10 +5,12 @@
 #include "support/TestEngine.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/CompressedAudio.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Transport.h"
+#include "vibe/rpc/RpcServer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -92,8 +94,8 @@ juce::AudioBuffer<float> noise (int channels, double seconds, int seed)
 
 struct Rig
 {
-    explicit Rig (int bufferSize = 256)
-        : host (options (settings, bufferSize))
+    explicit Rig (int bufferSize = 256, vibe::AudioDeviceMode mode = vibe::AudioDeviceMode::nullRealtime)
+        : host (options (settings, bufferSize, mode))
         , dispatcher (host.engine())
     {
         REQUIRE (host.audioDeviceError().empty());
@@ -101,15 +103,38 @@ struct Rig
         // Its first scan for MIDI devices (5 ms after the engine start) restarts playback, so it must be over too.
         host.engine().getDeviceManager().dispatchPendingUpdates();
         pumpMessageLoop (100);
+        if (mode == vibe::AudioDeviceMode::test)
+            settleInputs();
         run ("project.new");
     }
 
-    static vibe::EngineHostOptions options (const vibe::test::TempDir& settingsDir, int bufferSize)
+    /** Waits for the test MIDI input, whose arrival rebuilds the device lists (RecordingTests.cpp, settleDevices()). */
+    void settleInputs()
+    {
+        auto& devices = host.engine().getDeviceManager();
+        auto& storage = host.engine().getPropertyStorage();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (15);
+        const auto settled = [&]
+        {
+            return devices.findMidiInputDeviceForID (vibe::audio::testMidiInputDeviceId()) != nullptr &&
+                   devices.getDefaultMidiInDeviceID() ==
+                       storage.getProperty (tracktion::SettingID::defaultMidiInDevice).toString() &&
+                   devices.getDefaultMidiOutDeviceID() ==
+                       storage.getProperty (tracktion::SettingID::defaultMidiOutDevice).toString();
+        };
+        while (!settled() && std::chrono::steady_clock::now() < deadline)
+            pumpMessageLoop (5);
+        REQUIRE (settled());
+        devices.dispatchPendingUpdates();
+    }
+
+    static vibe::EngineHostOptions options (const vibe::test::TempDir& settingsDir, int bufferSize,
+                                            vibe::AudioDeviceMode mode)
     {
         vibe::EngineHostOptions result;
         result.applicationName = "VibeDAWTests";
         result.settingsDirectory = settingsDir.path();
-        result.audioDevice = vibe::AudioDeviceMode::nullRealtime;
+        result.audioDevice = mode;
         result.sampleRate = sampleRate;
         result.bufferSize = bufferSize;
         return result;
@@ -165,6 +190,45 @@ struct Rig
                 if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (clip))
                     clips.push_back (wave);
         return clips;
+    }
+
+    /** A track that records the first test input, which never reaches the output. */
+    void armedTrack()
+    {
+        const auto track = audioTrack();
+        run ("track.setInput", {{"trackId", track}, {"audioChannels", json::array ({"Test In 1"})}});
+        run ("track.setMonitor", {{"trackId", track}, {"monitor", "off"}});
+        run ("track.setArmed", {{"trackId", track}, {"armed", true}});
+    }
+
+    /** transport.record, until the take has begun: the command leaves the start to the message loop. */
+    void startRecording()
+    {
+        run ("transport.record");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (15);
+        while (!edit().getTransport().isRecording() && std::chrono::steady_clock::now() < deadline)
+            pumpMessageLoop (1);
+        REQUIRE (edit().getTransport().isRecording());
+    }
+
+    /** A clip at beat 0 that plays its FLAC file from beat 16 (sample 384000) on, far behind the part that is
+        decompressed at once. `file`: 10 s. */
+    std::string importDeepFlac (const std::string& track, const juce::AudioBuffer<float>& audio)
+    {
+        const auto clip = import (track, write (audio, "flac"), 0.0);
+        run ("clip.resize", {{"clipId", clip}, {"length", 4.0}});
+        run ("clip.setOffset", {{"clipId", clip}, {"offset", 16.0}});
+        return clip;
+    }
+
+    /** The nodes of the playback graph that listen to a track: a new graph has new ones. */
+    std::vector<tracktion::AudioTrack::Listener*> graphNodes()
+    {
+        std::vector<tracktion::AudioTrack::Listener*> nodes;
+        for (auto* track : tracktion::getAudioTracks (edit()))
+            for (auto* listener : track->getListeners().getListeners())
+                nodes.push_back (listener);
+        return nodes;
     }
 
     /** Clips whose WAV file Tracktion has not opened: the audio thread would play silence. */
@@ -244,14 +308,15 @@ int samplesLost (const juce::AudioBuffer<float>& actual, const juce::AudioBuffer
     return -1;
 }
 
-void checkSame (const juce::AudioBuffer<float>& actual, const juce::AudioBuffer<float>& expected)
+/** `firstCompared`: samples before it only count for samplesLost(). */
+void checkSame (const juce::AudioBuffer<float>& actual, const juce::AudioBuffer<float>& expected, int firstCompared = 0)
 {
     CHECK (samplesLost (actual, expected) == 0);
     REQUIRE (actual.getNumSamples() == expected.getNumSamples());
     int different = 0;
     int firstDifferent = -1;
     int lastDifferent = -1;
-    for (int i = 0; i < actual.getNumSamples(); ++i)
+    for (int i = firstCompared; i < actual.getNumSamples(); ++i)
         if (std::abs (actual.getSample (0, i) - expected.getSample (0, i)) > 1.0e-4f ||
             std::abs (actual.getSample (1, i) - expected.getSample (1, i)) > 1.0e-4f)
         {
@@ -355,15 +420,68 @@ TEST_CASE ("T-193 AC1 a looped clip in the middle of a beat grid starts with its
     }
 }
 
-TEST_CASE ("T-193 AC2 playback of 100 clips starts with all their files open", "[playback-start][realtime]")
+namespace
 {
+/** Counts on which thread WAV files are opened for playback. */
+class CountingWavFormat final : public juce::WavAudioFormat
+{
+public:
+    /** Also notes which thread is the audio thread. */
+    struct Counts final : vibe::audio::OutputTap
+    {
+        void outputBlock (std::int64_t, const float* const*, int, int) noexcept override
+        {
+            audioThread.store (juce::Thread::getCurrentThreadId());
+        }
+        std::atomic<juce::Thread::ThreadID> audioThread{};
+        std::atomic<int> onMessageThread{0};
+        std::atomic<int> onAudioThread{0};
+    };
+
+    explicit CountingWavFormat (Counts& countsToUse)
+        : counts (countsToUse)
+    {
+    }
+
+    using juce::WavAudioFormat::createMemoryMappedReader;
+    juce::MemoryMappedAudioFormatReader* createMemoryMappedReader (const juce::File& file) override
+    {
+        if (juce::MessageManager::existsAndIsCurrentThread())
+            ++counts.onMessageThread;
+        else if (juce::Thread::getCurrentThreadId() == counts.audioThread.load())
+            ++counts.onAudioThread;
+        return juce::WavAudioFormat::createMemoryMappedReader (file);
+    }
+
+private:
+    Counts& counts;
+};
+} // namespace
+
+TEST_CASE ("T-193 AC2 the graph of 100 clips opens their files on the message thread before playback starts",
+           "[playback-start][realtime]")
+{
+    CountingWavFormat::Counts opened;
     Rig rig;
+    auto& formats = rig.host.engine().getAudioFileFormatManager().readFormatManager;
+    formats.clearFormats();
+    formats.registerFormat (std::make_unique<CountingWavFormat> (opened).release(), true); // the manager owns it
+    rig.device().setOutputTap (&opened);
+
     for (int i = 0; i < 100; ++i)
         rig.import (rig.audioTrack(), rig.write (noise (2, 0.2, i), "wav"), 0.0);
+    REQUIRE (opened.audioThread.load() != juce::Thread::ThreadID{});
+    opened.onMessageThread = 0;
     const auto start = std::chrono::steady_clock::now();
     rig.run ("transport.play");
     const auto total = millisecondsSince (start);
     CHECK (rig.closedFiles() == 0);
+    // Tracktion's own thread also polls and may open some of the files first; without the fix it opens all of them.
+    CHECK (opened.onMessageThread.load() > 0);
+    pumpMessageLoop (100);
+    CHECK (opened.onAudioThread.load() == 0);
+    CHECK (total < 1000.0); // about 30 ms; generous for a busy machine
+    rig.device().setOutputTap (nullptr);
 
     // What opening the files costs: the same calls as in the graph, for files that are not open.
     rig.run ("transport.stop");
@@ -431,6 +549,251 @@ TEST_CASE ("T-193 a FLAC clip that starts late in its file is decompressed befor
     REQUIRE (vibe::model::waitForCompressedAudio (edit, position (0.0), std::chrono::seconds (60)));
     const auto played = rig.captureStart (9600, [&] { rig.run ("transport.play"); });
     checkSame (played, rig.render (0, 9600));
+}
+
+namespace
+{
+/** Runs `start` and returns true if FLAC data may be missing although the engine waited for it: a start waits at most
+    100 ms (ADR T-193-2), which a busy machine can need. A start that did not take that long has no such excuse. */
+bool waitedInVain (Rig& rig, const std::function<void()>& start)
+{
+    const auto begin = std::chrono::steady_clock::now();
+    start();
+    const auto took = millisecondsSince (begin);
+    auto& edit = rig.edit();
+    return took >= static_cast<double> (vibe::model::maxCompressedAudioWait.count()) &&
+           !vibe::model::waitForCompressedAudio (edit, vibe::model::playheadTime (edit), std::chrono::milliseconds (0));
+}
+} // namespace
+
+TEST_CASE ("T-193 AC1 transport.play and transport.record wait for a FLAC clip that starts late in its file",
+           "[playback-start][realtime][recording][testdevices]")
+{
+    const std::string command = GENERATE ("transport.play", "transport.record");
+    CAPTURE (command);
+    Rig rig (256, vibe::AudioDeviceMode::test);
+    int compared = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        CAPTURE (i);
+        rig.run ("project.new");
+        if (command == "transport.record")
+            rig.armedTrack();
+        const auto track = rig.audioTrack();
+        const auto audio = noise (2, 10.0, i);
+        const auto start = [&] { command == "transport.record" ? rig.startRecording() : void (rig.run (command)); };
+        bool late = false;
+        const auto played = rig.captureStart (9600,
+                                              [&]
+                                              {
+                                                  // Directly before the start: an armed track has a playback graph
+                                                  // while stopped, which would decompress the file in the meantime.
+                                                  rig.importDeepFlac (track, audio);
+                                                  late = waitedInVain (rig, start);
+                                              });
+        if (late)
+            continue;
+        ++compared;
+        checkSame (played, rig.render (0, 9600));
+    }
+    CHECK (compared > 0);
+}
+
+TEST_CASE ("T-193 AC1 a version switch while playing waits for a FLAC clip that starts late in its file",
+           "[playback-start][realtime]")
+{
+    Rig rig;
+    int compared = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        CAPTURE (i);
+        // Version "with clips": a WAV clip on the left and a FLAC clip on the right, together from beat 0 on. The
+        // project goes on without them, so nothing has read the files before the switch.
+        rig.run ("project.new");
+        auto left = noise (2, 2.0, 10 + i);
+        left.clear (1, 0, left.getNumSamples());
+        auto right = noise (2, 10.0, 20 + i);
+        right.clear (0, 0, right.getNumSamples());
+        const auto wavClip = rig.import (rig.audioTrack(), rig.write (left, "wav"), 0.0);
+        const auto flacClip = rig.importDeepFlac (rig.audioTrack(), right);
+        const auto path = rig.files.file ("Switch" + juce::String (i) + ".vibe").getFullPathName().toStdString();
+        rig.run ("project.save", {{"path", path}});
+        const auto id = rig.run ("version.save", {{"name", "with clips"}}).at ("version").at ("id");
+        rig.run ("clip.delete", {{"clipId", wavClip}});
+        rig.run ("clip.delete", {{"clipId", flacClip}});
+        rig.run ("transport.play");
+
+        bool late = false;
+        const auto played = rig.captureStart (
+            2400, [&] { late = waitedInVain (rig, [&] { rig.run ("version.switch", {{"id", id}}); }); });
+        if (late)
+            continue;
+        ++compared;
+        int missing = 0;
+        while (missing < played.getNumSamples() && std::abs (played.getSample (1, missing)) <= 0.0f)
+            ++missing;
+        CHECK (missing == 0); // the right side starts with the left one
+    }
+    CHECK (compared > 0);
+}
+
+TEST_CASE ("T-193 AC1 a recording with count-in plays the clips under the count-in from their first sample",
+           "[playback-start][realtime][recording][testdevices]")
+{
+    Rig rig (256, vibe::AudioDeviceMode::test);
+    rig.armedTrack();
+    rig.import (rig.audioTrack(), rig.write (noise (2, 3.0, 1), "wav"), 0.0);
+    rig.run ("transport.setMetronome", {{"countInBars", 1}});
+    rig.run ("transport.setPosition", {{"position", 5.0}});
+    // The playhead starts 4.5 beats before the take: at beat 0.5, half a beat before the first click.
+    // Tracktion works out that position as a time, which can round to the next sample.
+    const auto played = rig.captureStart (9600, [&] { rig.startRecording(); });
+    const auto rounded = samplesLost (played, rig.render (samplesPerBeat / 2, 9600));
+    CHECK (rounded >= 0);
+    CHECK (rounded <= 1);
+    // After the jump to that position, Tracktion's resampler plays the first block up to 2 samples early (also without
+    // T-193), so only the presence of the first block is checked.
+    checkSame (played, rig.render (samplesPerBeat / 2 + rounded, 9600), 256);
+}
+
+TEST_CASE ("T-193 AC1 the play button of a MIDI keyboard starts a clip with its first sample",
+           "[playback-start][realtime][midi][testdevices]")
+{
+    Rig rig (256, vibe::AudioDeviceMode::test);
+    vibe::rpc::RpcServer server (rig.dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+    vibe::audio::TestMidiEvent play; // MIDI Machine Control "play"
+    play.bytes = {0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7};
+    play.size = 6;
+    for (int i = 0; i < 4; ++i)
+    {
+        CAPTURE (i);
+        rig.run ("project.new");
+        rig.import (rig.audioTrack(), rig.write (noise (2, 1.0, i), "wav"), 0.0);
+        const auto played =
+            rig.captureStart (9600,
+                              [&]
+                              {
+                                  const std::vector<vibe::audio::TestMidiEvent> events{play};
+                                  REQUIRE (rig.host.testDevices()->midiInput().inject (events, true).error.empty());
+                              });
+        checkSame (played, rig.render (0, 9600));
+    }
+}
+
+TEST_CASE ("T-193 no graph is built after the start of playback", "[playback-start][realtime][recording][testdevices]")
+{
+    const std::string command = GENERATE ("transport.play", "transport.record", "version.switch");
+    const bool again = GENERATE (false, true); // the playback context is there, with a change it has not seen
+    CAPTURE (command, again);
+    Rig rig (256, vibe::AudioDeviceMode::test);
+    json params = json::object();
+    const auto track = rig.audioTrack();
+    rig.import (track, rig.write (noise (1, 1.0, 1), "wav"), 0.0);
+    if (command == "transport.record")
+        rig.armedTrack();
+    if (command == "version.switch")
+    {
+        rig.run ("project.save", {{"path", rig.files.file ("Project.vibe").getFullPathName().toStdString()}});
+        params["id"] = rig.run ("version.save", {{"name", "first"}}).at ("version").at ("id");
+        rig.run ("transport.play");
+    }
+    else if (again)
+    {
+        rig.run ("transport.play");
+        rig.run ("transport.stop");
+        pumpMessageLoop (50);
+    }
+    if (again)
+        rig.import (track, rig.write (noise (1, 1.0, 2), "wav"), 4.0);
+
+    std::vector<tracktion::AudioTrack::Listener*> nodes;
+    if (command == "transport.record")
+    {
+        // The nodes that the take starts with; the command itself leaves the start to the message loop.
+        auto& playback = rig.dispatcher.context().project()->playback();
+        playback.setRecordStartHookForTesting ([&] (tracktion::InputDeviceInstance&) { nodes = rig.graphNodes(); });
+        rig.startRecording();
+        playback.setRecordStartHookForTesting ({});
+    }
+    else
+    {
+        rig.run (command, params);
+        nodes = rig.graphNodes();
+    }
+    CHECK_FALSE (nodes.empty());
+    pumpMessageLoop (100);
+    CHECK (rig.graphNodes() == nodes);
+    rig.run ("transport.stop");
+}
+
+namespace
+{
+/** Counts the playback graphs it becomes a part of. */
+class GraphCounter final : public tracktion::Plugin
+{
+public:
+    explicit GraphCounter (tracktion::PluginCreationInfo info)
+        : Plugin (info)
+    {
+    }
+    ~GraphCounter() override { notifyListenersOfDeletion(); }
+
+    static const char* getPluginName() { return "GraphCounter"; }
+    static inline const char* xmlTypeName = "graphCounter";
+
+    juce::String getName() const override { return getPluginName(); }
+    juce::String getPluginType() override { return xmlTypeName; }
+    juce::String getSelectableDescription() override { return getPluginName(); }
+    void initialise (const tracktion::PluginInitialisationInfo&) override { ++graphs; }
+    void initialiseWithoutStopping (const tracktion::PluginInitialisationInfo&) override { ++graphs; }
+    void deinitialise() override {}
+    void applyToBuffer (const tracktion::PluginRenderContext&) override {}
+
+    int graphs = 0;
+};
+} // namespace
+
+TEST_CASE ("T-193 AC2 the first start of playback builds one graph", "[playback-start][realtime]")
+{
+    Rig rig;
+    auto& plugins = rig.host.engine().getPluginManager();
+    plugins.createBuiltInType<GraphCounter>();
+    rig.import (rig.audioTrack(), rig.write (noise (1, 1.0, 1), "wav"), 0.0);
+    const auto plugin = rig.edit().getPluginCache().createNewPlugin (GraphCounter::xmlTypeName, {});
+    auto* counter = dynamic_cast<GraphCounter*> (plugin.get());
+    REQUIRE (counter != nullptr);
+    tracktion::getAudioTracks (rig.edit()).getFirst()->pluginList.insertPlugin (plugin, 0, nullptr);
+    // Not by command: the plugin was not added by one, which the next command would refuse.
+    auto& playback = rig.dispatcher.context().project()->playback();
+    playback.play();
+    pumpMessageLoop (100);
+    CHECK (counter->graphs == 1);
+    playback.stop();
+}
+
+TEST_CASE ("T-193 the metronome's first click is complete in every first playback",
+           "[playback-start][realtime][metronome]")
+{
+    Rig rig;
+    juce::AudioBuffer<float> expected;
+    int different = 0;
+    for (int i = 0; i < 40; ++i)
+    {
+        rig.run ("project.new");
+        // Several tracks: a start that meets a second graph loses a block more often.
+        for (int t = 0; t < 4; ++t)
+            rig.import (rig.audioTrack(), rig.write (noise (1, 0.1, t), "wav"), 16.0);
+        rig.run ("transport.setMetronome", {{"enabled", true}});
+        const auto played = rig.captureStart (2400, [&] { rig.run ("transport.play"); });
+        if (i == 0)
+            expected = played;
+        bool same = true;
+        for (int s = 0; s < played.getNumSamples(); ++s)
+            same = same && std::abs (played.getSample (0, s) - expected.getSample (0, s)) < 1.0e-4f;
+        different += same ? 0 : 1;
+    }
+    CHECK (different == 0);
 }
 
 TEST_CASE ("T-193 AC3 no audio block sounds twice in 400 starts", "[playback-start][realtime]")
