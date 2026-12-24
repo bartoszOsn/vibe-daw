@@ -128,6 +128,22 @@ describe("T-025 AC1 parity check", () => {
     expect(parityProblems(analysis, mutating)).toHaveLength(1);
   });
 
+  it("T-127 refuses a subscription whose counterpart for agents is missing, no MCP tool or no query", () => {
+    const analysis = analyzeUi([fixture("subscription")]);
+    const counterpart = realSchema.get("live.getData");
+    if (counterpart === undefined) throw new Error("no live.getData");
+    expect(new Set(subscriptions.values())).toEqual(new Set(["live.getData"]));
+    expect(counterpart).toMatchObject({ mcp: true, mutates: false });
+    const without = new Map(realSchema);
+    without.delete("live.getData");
+    const calls = ["live.watch", "live.unwatch"].length;
+    expect(parityProblems(analysis, without)).toHaveLength(calls);
+    for (const change of [{ mcp: false }, { mutates: true }])
+      expect(
+        parityProblems(analysis, new Map(realSchema).set("live.getData", { ...counterpart, ...change })),
+      ).toHaveLength(calls);
+  });
+
   it("T-025 AC1 fails when a command name is not statically known or the client method escapes", () => {
     const analysis = analyzeUi([fixture("dynamic")]);
     // Only the client's own edit.batch call (src/engine/batch.ts, imported by the fixture) is collected.

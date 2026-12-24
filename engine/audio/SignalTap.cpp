@@ -1,6 +1,7 @@
 #include "vibe/audio/SignalTap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace vibe::audio
@@ -18,6 +19,24 @@ void SignalTap::write (Channel channel, const float* source) noexcept
     std::copy_n (source + region.size1, region.size2, buffer + region.start2);
 }
 
+void SignalTap::noteDropped (std::atomic<float>& peak, const float* left, const float* right,
+                             int numSamples) const noexcept
+{
+    const auto first = region.size1 + region.size2;
+    if (first >= numSamples)
+        return;
+    float highest = 0.0f;
+    for (const auto* source : {left, right})
+        if (source != nullptr)
+            for (int i = first; i < numSamples; ++i)
+                if (std::isfinite (source[i]))
+                    highest = std::max (highest, std::abs (source[i]));
+    auto noted = peak.load (std::memory_order_relaxed);
+    while (noted < highest && !peak.compare_exchange_weak (noted, highest, std::memory_order_relaxed))
+    {
+    }
+}
+
 void SignalTap::captureInput (const float* left, const float* right, int numSamples) noexcept
 {
     inputCaptured = false;
@@ -26,6 +45,7 @@ void SignalTap::captureInput (const float* left, const float* right, int numSamp
     fifo.prepareToWrite (numSamples, region.start1, region.size1, region.start2, region.size2);
     write (inputLeft, left);
     write (inputRight, right);
+    noteDropped (droppedInputPeak, left, right, numSamples);
     inputCaptured = true;
 }
 
@@ -41,6 +61,7 @@ void SignalTap::captureOutput (const float* left, const float* right, int numSam
     jassert (region.size1 + region.size2 <= numSamples);
     write (outputLeft, left);
     write (outputRight, right);
+    noteDropped (droppedOutputPeak, left, right, numSamples);
     rate.store (sampleRate, std::memory_order_relaxed);
     fifo.finishedWrite (region.size1 + region.size2);
 }
@@ -53,12 +74,19 @@ void SignalTap::start()
     for (std::size_t channel = 0; channel < (hasInput() ? numChannels : 2); ++channel)
         buffers[channel].resize (static_cast<std::size_t> (capacityFrames)); // nothing to do after the first time
     fifo.finishedRead (fifo.getNumReady());
+    (void)takeDroppedPeaks();
     active.store (true, std::memory_order_release);
 }
 
 void SignalTap::stop() noexcept
 {
     active.store (false, std::memory_order_release);
+}
+
+SignalTap::Peaks SignalTap::takeDroppedPeaks() noexcept
+{
+    return {droppedOutputPeak.exchange (0.0f, std::memory_order_relaxed),
+            droppedInputPeak.exchange (0.0f, std::memory_order_relaxed)};
 }
 
 int SignalTap::read (std::array<std::vector<float>, numChannels>& destination)
@@ -107,17 +135,54 @@ std::shared_ptr<SignalTap> DeviceTaps::tapFor (const tracktion::Edit& edit, trac
     return tap;
 }
 
+void DeviceTaps::dropUnused (const tracktion::Edit& edit,
+                             const std::function<std::set<tracktion::EditItemID>()>& existing)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto entry = edits.find (&edit);
+    if (entry == edits.end())
+        return;
+    const auto unused = [] (const auto& tap) { return tap.second.use_count() == 1; };
+    if (!std::any_of (entry->second.begin(), entry->second.end(), unused))
+        return;
+    const auto ids = existing();
+    std::erase_if (entry->second, [&] (const auto& tap) { return unused (tap) && !ids.contains (tap.first); });
+}
+
 //==============================================================================
+namespace
+{
+/** Calls `capture` with the left and right channel and the number of samples. */
+template <typename Capture>
+void withStereo (const choc::buffer::ChannelArrayView<float>& audio, Capture&& capture) noexcept
+{
+    const auto channels = audio.getNumChannels();
+    const auto* const left = channels > 0 ? audio.getChannel (0).data.data : nullptr;
+    const auto* const right = channels > 1 ? audio.getChannel (1).data.data : left;
+    capture (left, right, static_cast<int> (audio.getNumFrames()));
+}
+} // namespace
+
+void captureTapInput (SignalTap& tap, choc::buffer::ChannelArrayView<float> audio) noexcept
+{
+    withStereo (audio, [&] (const float* left, const float* right, int numSamples)
+                { tap.captureInput (left, right, numSamples); });
+}
+
+void captureTapOutput (SignalTap& tap, choc::buffer::ChannelArrayView<float> audio, double sampleRate) noexcept
+{
+    withStereo (audio, [&] (const float* left, const float* right, int numSamples)
+                { tap.captureOutput (left, right, numSamples, sampleRate); });
+}
+
 namespace
 {
 class SignalTapNode final : public tracktion::graph::Node
 {
 public:
-    SignalTapNode (std::unique_ptr<tracktion::graph::Node> inputNode, std::shared_ptr<SignalTap> tapToFeed,
-                   TapSide sideToFeed)
+    SignalTapNode (std::unique_ptr<tracktion::graph::Node> inputNode, std::shared_ptr<SignalTap> tapToFeed)
         : input (std::move (inputNode))
         , tap (std::move (tapToFeed))
-        , side (sideToFeed)
     {
         setOptimisations ({tracktion::graph::ClearBuffers::no, tracktion::graph::AllocateAudioBuffer::no});
         reservedBuffer.reserve (reservedMessages);
@@ -127,8 +192,7 @@ public:
     {
         auto props = input->getNodeProperties();
         if (props.nodeID != 0)
-            tracktion::hash_combine (props.nodeID, static_cast<std::size_t> (0x5649425349475441ull) +
-                                                       static_cast<std::size_t> (side)); // "VIBSIGTA"
+            tracktion::hash_combine (props.nodeID, static_cast<std::size_t> (0x5649425349475441ull)); // "VIBSIGTA"
         return props;
     }
 
@@ -153,14 +217,8 @@ public:
             midi.swapWith (reservedBuffer);
         midi.copyFrom (source.midi);
 
-        const auto numFrames = static_cast<int> (source.audio.getNumFrames());
-        const auto channels = source.audio.getNumChannels();
-        const auto* const left = channels > 0 ? source.audio.getChannel (0).data.data : nullptr;
-        const auto* const right = channels > 1 ? source.audio.getChannel (1).data.data : left;
-        if (side == TapSide::input)
-            tap->captureInput (left, right, numFrames);
-        else
-            tap->captureOutput (left, right, numFrames, sampleRate);
+        captureTapInput (*tap, source.audio); // nothing for a tap without input
+        captureTapOutput (*tap, source.audio, sampleRate);
     }
 
 private:
@@ -168,7 +226,6 @@ private:
 
     std::unique_ptr<tracktion::graph::Node> input;
     std::shared_ptr<SignalTap> tap;
-    const TapSide side;
     double sampleRate = 48000.0;
     tracktion::MidiMessageArray reservedBuffer;
     bool bufferInstalled = false;
@@ -176,10 +233,10 @@ private:
 } // namespace
 
 std::unique_ptr<tracktion::graph::Node> makeSignalTapNode (std::unique_ptr<tracktion::graph::Node> input,
-                                                           std::shared_ptr<SignalTap> tap, TapSide side)
+                                                           std::shared_ptr<SignalTap> tap)
 {
     if (input == nullptr || tap == nullptr)
         return input;
-    return std::make_unique<SignalTapNode> (std::move (input), std::move (tap), side);
+    return std::make_unique<SignalTapNode> (std::move (input), std::move (tap));
 }
 } // namespace vibe::audio

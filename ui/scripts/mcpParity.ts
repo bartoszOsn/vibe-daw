@@ -65,13 +65,14 @@ export interface SchemaCommand {
 }
 
 /**
- * Commands the UI may use although they are `mcp: false`, with what an agent uses instead. Only for commands that start
- * or stop engine notifications: a tool call has one answer and cannot receive a stream. Never for anything that does
- * something in the engine (the check refuses an entry with `mutates: true`).
+ * Commands the UI may use although they are `mcp: false`, with the command that gives an agent the same data. Only for
+ * commands that start or stop engine notifications: a tool call has one answer and cannot receive a stream. Never for
+ * anything that does something in the engine. The check refuses an entry with `mutates: true`, and one whose
+ * counterpart is not a query with `mcp: true`.
  */
 export const subscriptions: ReadonlyMap<string, string> = new Map([
-  ["live.watch", "analysis.analyze and mixer.getMeters"],
-  ["live.unwatch", "analysis.analyze and mixer.getMeters"],
+  ["live.watch", "live.getData"],
+  ["live.unwatch", "live.getData"],
 ]);
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -319,6 +320,13 @@ function isInside(node: ts.Node, container: ts.Node | undefined): boolean {
   );
 }
 
+/** Whether `command` is a listed subscription, and an agent can query the same data. */
+function hasAgentCounterpart(command: SchemaCommand, commands: ReadonlyMap<string, SchemaCommand>): boolean {
+  if (command.mutates) return false;
+  const counterpart = commands.get(subscriptions.get(command.name) ?? "");
+  return counterpart !== undefined && counterpart.mcp && !counterpart.mutates;
+}
+
 /** One line per problem: unknown commands, `mcp: false` commands and findings. Empty when the check passes. */
 export function parityProblems(analysis: Analysis, commands: ReadonlyMap<string, SchemaCommand>): string[] {
   const problems: string[] = [];
@@ -329,7 +337,7 @@ export function parityProblems(analysis: Analysis, commands: ReadonlyMap<string,
       problems.push(
         `${where}: unknown command "${call.method}" (${call.kind}): no schema/commands/${call.method}.json`,
       );
-    else if (!command.mcp && (command.mutates || !subscriptions.has(command.name)))
+    else if (!command.mcp && !hasAgentCounterpart(command, commands))
       problems.push(
         `${where}: command "${call.method}" (${call.kind}) has mcp: false in schema/${command.file}; ` +
           "every UI operation must be available through MCP",

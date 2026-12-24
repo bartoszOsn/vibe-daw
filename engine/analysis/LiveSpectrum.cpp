@@ -39,6 +39,23 @@ std::vector<double> LiveSpectrum::frequencies()
     return result;
 }
 
+std::vector<double> LiveSpectrum::bandsOf (const std::vector<double>& spectrum)
+{
+    static_assert (numBins % binsPerBand == 0);
+    std::vector<double> bands;
+    for (auto first = spectrum.begin(); first != spectrum.end(); first += binsPerBand)
+        bands.push_back (*std::max_element (first, first + binsPerBand));
+    return bands;
+}
+
+std::vector<double> LiveSpectrum::bandFrequencies()
+{
+    std::vector<double> result;
+    for (int first = 0; first < numBins; first += binsPerBand)
+        result.push_back (std::round (frequencyAt (first + 0.5 * (binsPerBand - 1)) * 10.0) / 10.0);
+    return result;
+}
+
 LiveSpectrum::LiveSpectrum (double sampleRate)
     : rate (sampleRate)
     , fft (std::countr_zero (static_cast<unsigned int> (spectrumFftSize (sampleRate))))

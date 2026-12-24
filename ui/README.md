@@ -21,7 +21,8 @@ not in `schema/commands/` or has `mcp: false` there. It runs in `pnpm test` (Vit
 also from the repo root) and in CI; `pnpm --filter ui check:mcp-parity` runs it alone.
 
 The one exception are the commands in its list `subscriptions` (`live.watch`, `live.unwatch`, T-127): they only start and
-stop notifications, which a tool call cannot receive. The list names what an agent uses instead.
+stop notifications, which a tool call cannot receive. The list names the query that gives an agent the
+same data (`live.getData`); the check fails if that is not a command with `mcp: true` that changes nothing.
 
 Rules it enforces, so that no call escapes it:
 

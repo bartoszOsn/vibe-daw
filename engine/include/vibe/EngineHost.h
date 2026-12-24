@@ -75,13 +75,13 @@ enum class AudioDeviceMode
 [[nodiscard]] std::shared_ptr<audio::SignalTap> masterSignalTap (tracktion::Engine& engine) noexcept;
 
 /** T-127: called by Tracktion's playback graph builder (patched, cmake/Dependencies.cmake) in live graphs (not offline
-    renders) right before and right after it adds the node of a plugin in a plugin list. Adds the node that captures the
-    signal in front of the plugin (tapDeviceInput) or behind it (tapDeviceOutput) if it is a device of an open project.
-    Message thread. */
-[[nodiscard]] std::unique_ptr<tracktion::graph::Node> tapDeviceInput (tracktion::Plugin& plugin,
-                                                                      std::unique_ptr<tracktion::graph::Node> node);
-[[nodiscard]] std::unique_ptr<tracktion::graph::Node> tapDeviceOutput (tracktion::Plugin& plugin,
-                                                                       std::unique_ptr<tracktion::graph::Node> node);
+    renders) for the node of a plugin: the tap it hands its input and output to (audio::captureTapInput and
+    captureTapOutput), or nullptr if the plugin is not a device of an open project. Message thread. */
+[[nodiscard]] std::shared_ptr<audio::SignalTap> deviceSignalTap (tracktion::Plugin& plugin);
+/** T-127: likewise, for a plugin in a plugin list that gets no node (e.g. a hosted one that is still loading): adds one
+    that captures the signal the device passes on, if it is a device of an open project. */
+[[nodiscard]] std::unique_ptr<tracktion::graph::Node>
+tapUnprocessedDevice (tracktion::Plugin& plugin, std::unique_ptr<tracktion::graph::Node> node);
 
 /** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
     (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */

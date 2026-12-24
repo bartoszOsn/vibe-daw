@@ -1,6 +1,6 @@
 {
   "name": "live.watch",
-  "description": "Start the live.data notifications of one device or track for this connection, about 30 per second while there is signal: for the graphs of the UI. Give exactly one of deviceId and trackId. Watching the same target again changes nothing. A watch ends with live.unwatch, when the connection closes, and when the device, the track or the whole project goes away (live.ended). At most 32 watches per connection (limit_exceeded). Read-only: does not change the project. Fails with device_not_found or track_not_found.",
+  "description": "Start the live.data notifications of one device or track for this connection, about 30 per second while there is signal: for the graphs of the UI. For a single measurement use live.getData. Give exactly one of deviceId and trackId. Watching the same target again changes nothing. A watch ends with live.unwatch, when the connection closes, and when the device, the track or the whole project goes away (live.ended). At most 32 watches per connection (limit_exceeded). Each target gets fewer updates while more than 8 with signal are watched, by all connections together. Read-only: does not change the project. Fails with device_not_found or track_not_found.",
   "undoable": false,
   "mutates": false,
   "mcp": false,

@@ -5,6 +5,7 @@
 // AC3: no allocation on the audio thread; no samples copied and nothing sent without a watch. Over a connection (only
 //      the watching client gets messages, their rate, disconnect, live.ended): RpcServerTests.cpp ("T-127 ...").
 //      A client that does not read: tests/rpc/test_live_data.py.
+// live.getData: the same data for agents, measured once.
 // Also: the spectrum itself; bypass, latency, VST3 devices, groups and the master; silence; several clients; the end of
 // watches when the device, track or project goes away.
 
@@ -25,6 +26,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -357,7 +359,13 @@ TEST_CASE ("T-127 AC2 watching the compressor reports the gain reduction of its 
         CHECK (data.output.peakDb - data.input->peakDb == Approx (6.0 - expected).margin (1.0));
     }
 
+    // An agent sees the same without a watch.
     f.set (compressor, "threshold", -30.0);
+    f.updateFor (1.2);
+    f.call ("live.unwatch", {{"deviceId", compressor}});
+    const auto once = f.call ("live.getData", {{"deviceId", compressor}});
+    CHECK (once.at ("gainReductionDb").get<double>() == Approx (23.98 * 0.9).margin (1.0)); // ratio 10
+    f.call ("live.watch", {{"deviceId", compressor}});
     REQUIRE (f.updateUntil ([&] { return f.latest[compressor].gainReductionDb.value_or (0.0) > 10.0; }));
     SECTION ("bypassed: none")
     {
@@ -434,7 +442,7 @@ TEST_CASE ("T-127 AC3 the audio thread does not allocate while a client watches"
     constexpr int blockSize = 128;
     const auto tone = sine (1000.0, blockSize, 48000.0, 0.5f);
 
-    SECTION ("the tap nodes, with MIDI")
+    SECTION ("the tap node, with MIDI")
     {
         /** A node with two channels of sound and a few MIDI messages. */
         class SourceNode final : public tracktion::graph::Node
@@ -462,23 +470,20 @@ TEST_CASE ("T-127 AC3 the audio thread does not allocate while a client watches"
         const auto tap = std::make_shared<SignalTap> (SignalTap::Signals::inputAndOutput);
         auto sourceNode = std::make_unique<SourceNode>();
         tracktion::graph::Node& source = *sourceNode;
-        auto first = vibe::audio::makeSignalTapNode (std::move (sourceNode), tap, vibe::audio::TapSide::input);
-        tracktion::graph::Node& before = *first;
-        const auto after = vibe::audio::makeSignalTapNode (std::move (first), tap, vibe::audio::TapSide::output);
+        const auto after = vibe::audio::makeSignalTapNode (std::move (sourceNode), tap);
         tracktion::graph::NodeGraph graph;
         const tracktion::graph::PlaybackInitialisationInfo info{48000.0, blockSize, graph};
-        for (auto* node : {&source, &before, after.get()})
+        for (auto* node : {&source, after.get()})
             node->initialise (info);
         std::int64_t position = 0;
         const auto allocationsInBlock = [&]
         {
             const juce::Range<std::int64_t> range (position, position + blockSize);
             position += blockSize;
-            for (auto* node : {&source, &before, after.get()})
+            for (auto* node : {&source, after.get()})
                 node->prepareForNextBlock (range);
             source.process (blockSize, range);
             const vibe::test::ScopedAllocationCount count;
-            before.process (blockSize, range);
             after->process (blockSize, range);
             return count.count();
         };
@@ -814,4 +819,342 @@ TEST_CASE ("T-127 a watch ends when its device, track or project goes away", "[l
     CHECK (ended().empty());
     CHECK (f.watches().empty());
     CHECK_FALSE (vibe::masterSignalTap (f.testEngine.engine())->isActive());
+}
+
+TEST_CASE ("T-127 live.getData measures a device or track once, without a watch", "[live][realtime]")
+{
+    Fixture f (vibe::AudioDeviceMode::nullRealtime);
+    const auto track = f.track();
+    f.tone (track, 1000.0, 0.25f); // -12.04 dBFS
+    const auto eq = f.effect (track, "eq");
+    f.set (eq, "mid1Freq", 1000.0);
+    f.set (eq, "mid1Gain", 6.0);
+    const auto levels = [] (const json& signal) { return signal.at ("spectrum").get<std::vector<double>>(); };
+    const auto silent = [&] (const json& signal)
+    {
+        const auto spectrum = levels (signal);
+        return signal.at ("peakDb") == floorDb &&
+               std::all_of (spectrum.begin(), spectrum.end(), [] (double db) { return db <= floorDb; });
+    };
+
+    // Stopped: an answer all the same, and it says why it is silent.
+    const auto stopped = f.call ("live.getData", {{"deviceId", eq}});
+    CHECK (stopped.at ("playing") == false);
+    CHECK (silent (stopped.at ("input")));
+    CHECK (silent (stopped.at ("output")));
+
+    f.call ("transport.play");
+    pumpMessageLoop (300);
+    const auto history = f.call ("edit.getHistory");
+    const auto start = Clock::now();
+    const auto data = f.call ("live.getData", {{"deviceId", eq}});
+    CHECK (Clock::now() - start < std::chrono::seconds (2));
+    CHECK (data.at ("playing") == true);
+    CHECK (data.at ("deviceId") == eq);
+    CHECK_FALSE (data.contains ("trackId"));
+    CHECK_FALSE (data.contains ("gainReductionDb"));
+    CHECK (data.at ("input").at ("peakDb").get<double>() == Approx (-12.04).margin (0.2));
+    CHECK (data.at ("output").at ("peakDb").get<double>() == Approx (-6.04).margin (0.3));
+
+    // By default 30 third-octave bands.
+    const auto frequencies = data.at ("frequencies").get<std::vector<double>>();
+    const auto in = levels (data.at ("input"));
+    const auto out = levels (data.at ("output"));
+    REQUIRE (frequencies.size() == 30);
+    REQUIRE (in.size() == 30);
+    REQUIRE (out.size() == 30);
+    const auto loudest =
+        static_cast<std::size_t> (std::distance (out.begin(), std::max_element (out.begin(), out.end())));
+    INFO (data.dump());
+    CHECK (std::abs (std::log2 (frequencies[loudest] / 1000.0)) <= 1.0 / 6.0 + 0.01);
+    CHECK (in[loudest] == Approx (-12.04).margin (1.6));
+    CHECK (out[loudest] - in[loudest] == Approx (6.0).margin (0.3));
+    CHECK (data.dump().size() < 1200);
+
+    const auto full = f.call ("live.getData", {{"trackId", track}, {"fullSpectrum", true}});
+    CHECK (full.at ("trackId") == track);
+    CHECK_FALSE (full.contains ("input"));
+    CHECK (full.at ("frequencies").get<std::vector<double>>() == LiveSpectrum::frequencies());
+    CHECK (withinOneBin (peakBin (levels (full.at ("output"))), 1000.0));
+
+    // Nothing goes on listening, and nothing changed.
+    CHECK (f.watches().empty());
+    CHECK_FALSE (f.tapOf (eq)->isActive());
+    CHECK (f.call ("edit.getHistory") == history);
+
+    // A watched target: the client's stream gets every sample, too, and goes on.
+    f.call ("live.watch", {{"deviceId", eq}}, 3);
+    f.updateFor (0.4);
+    CHECK (f.call ("live.getData", {{"deviceId", eq}}).at ("output").at ("peakDb").get<double>() ==
+           Approx (-6.04).margin (0.3));
+    CHECK (f.tapOf (eq)->isActive());
+    f.update();
+    CHECK (f.latest[eq].output.peakDb == Approx (-6.04).margin (0.3));
+    f.call ("live.unwatch", {{"deviceId", eq}}, 3);
+
+    f.call ("track.setMute", {{"trackId", track}, {"muted", true}});
+    pumpMessageLoop (300);
+    const auto muted = f.call ("live.getData", {{"trackId", track}});
+    CHECK (muted.at ("playing") == true);
+    CHECK (silent (muted.at ("output")));
+
+    CHECK (f.errorOf ("live.getData", json::object()) == ErrorCode::invalidParams);
+    CHECK (f.errorOf ("live.getData", {{"deviceId", eq}, {"trackId", track}}) == ErrorCode::invalidParams);
+    CHECK (f.errorOf ("live.getData", {{"deviceId", track}}) == ErrorCode::deviceNotFound);
+    CHECK (f.errorOf ("live.getData", {{"trackId", eq}}) == ErrorCode::trackNotFound);
+}
+
+TEST_CASE ("T-127 live.getData says that there is no audio device", "[live][commands]")
+{
+    Fixture f;
+    const auto result = f.dispatcher.dispatch ("live.getData", {{"trackId", "master"}});
+    REQUIRE_FALSE (result.ok());
+    CHECK (result.error().code == ErrorCode::notSupported);
+    CHECK (result.error().data == json{{"reason", "no_audio_device"}});
+}
+
+TEST_CASE ("T-127 a measurement ends without an answer when its target goes away", "[live]")
+{
+    Fixture f;
+    const auto eq = f.effect (f.track(), "eq");
+    const vibe::model::LiveTarget target{vibe::model::LiveTarget::Kind::device, eq};
+    const auto tone = sine (1000.0, 1600);
+    int calls = 0;
+    const auto none = f.watches().capture (target,
+                                           [&]
+                                           {
+                                               feed (*f.tapOf (eq), tone, tone);
+                                               if (++calls == 2)
+                                                   f.watches().endAll();
+                                           });
+    CHECK_FALSE (none.has_value());
+    CHECK (calls == 2);
+    CHECK_FALSE (f.watches().isCapturing());
+
+    // It takes only samples from after its start: exactly one window of the new tone.
+    f.call ("live.watch", {{"deviceId", eq}});
+    const auto old = sine (100.0, 9600);
+    feed (*f.tapOf (eq), old, old);
+    const auto quiet = sine (1000.0, 960, 48000.0, 0.1f); // whole cycles
+    const auto data = f.watches().capture (target, [&] { feed (*f.tapOf (eq), quiet, quiet); });
+    REQUIRE (data.has_value());
+    CHECK (data->output.peakDb == Approx (-20.0).margin (0.1));
+    CHECK (data->output.spectrum[binOf (100.0)] < -60.0);
+    f.update();
+    CHECK (f.latest[eq].output.peakDb == Approx (0.0).margin (0.1)); // the watch has heard both
+}
+
+TEST_CASE ("T-127 the peak covers everything since the last update, however long ago", "[live]")
+{
+    Fixture f;
+    const auto eq = f.effect (f.track(), "eq");
+    f.call ("live.watch", {{"deviceId", eq}});
+    const auto tap = f.tapOf (eq);
+    const auto after = [&] (std::size_t samples, std::size_t spikeAt)
+    {
+        std::vector<float> input (samples, 0.01f);
+        auto output = input;
+        input[spikeAt] = -0.5f;
+        output[spikeAt] = 0.9f;
+        feed (*tap, input, output);
+        f.update();
+        REQUIRE (f.latest[eq].input.has_value());
+        CHECK (f.latest[eq].input->peakDb == Approx (-6.0).margin (0.05));
+        CHECK (f.latest[eq].output.peakDb == Approx (-0.9).margin (0.05));
+        // Once only.
+        const std::vector<float> quiet (512, 0.01f);
+        feed (*tap, quiet, quiet);
+        f.update();
+        CHECK (f.latest[eq].input->peakDb == Approx (-40.0).margin (0.05));
+        CHECK (f.latest[eq].output.peakDb == Approx (-40.0).margin (0.05));
+    };
+    after (30000, 100);                           // before the last spectrum window (8192 samples)
+    after (3 * SignalTap::capacityFrames, 70000); // longer than the FIFO: dropped, but not forgotten
+}
+
+TEST_CASE ("T-127 many targets share a fixed number of measurements per update", "[live]")
+{
+    Fixture f;
+    constexpr auto most = LiveWatches::maxMeasuredPerUpdate;
+    constexpr std::size_t numTargets = 2 * most + 4;
+    std::vector<std::string> devices;
+    std::string track;
+    for (std::size_t i = 0; i < numTargets; ++i)
+    {
+        if (i % 5 == 0)
+            track = f.track();
+        devices.push_back (f.effect (track, "eq"));
+        f.call ("live.watch", {{"deviceId", devices.back()}}, 1 + i % 3); // several clients
+    }
+    f.call ("live.watch", {{"trackId", "master"}}, 1); // silent
+    std::map<std::string, int> updates;
+    const auto update = [&]
+    {
+        std::size_t sent = 0;
+        f.watches().update (Clock::now(),
+                            [&] (const vibe::schema::LiveDataParams& data, const std::vector<LiveWatches::Owner>&)
+                            {
+                                if (data.output.peakDb > floorDb)
+                                {
+                                    ++sent;
+                                    ++updates[*data.deviceId];
+                                }
+                                return std::vector<LiveWatches::Owner>{};
+                            });
+        return sent;
+    };
+    const auto tone = sine (1000.0, 1600, 48000.0, 0.5f);
+    const auto play = [&] (std::size_t count)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+            feed (*f.tapOf (devices[i]), tone, tone);
+    };
+
+    constexpr std::size_t rounds = 10;
+    for (std::size_t i = 0; i < rounds; ++i)
+    {
+        play (numTargets);
+        CHECK (update() == most);
+    }
+    REQUIRE (updates.size() == numTargets); // each in its turn
+    for (const auto& [device, count] : updates)
+    {
+        INFO (device);
+        CHECK (count == static_cast<int> (rounds * most / numTargets));
+    }
+
+    // As many as fit get every update, however many silent ones there are.
+    f.watches().endAll();
+    for (std::size_t i = 0; i < numTargets; ++i)
+        f.call ("live.watch", {{"deviceId", devices[i]}}, 1);
+    for (int i = 0; i < 3; ++i)
+    {
+        play (most - 1);
+        CHECK (update() == most - 1);
+    }
+}
+
+TEST_CASE ("T-127 the buffers of a deleted device are freed", "[live][realtime]")
+{
+    const auto mode = GENERATE (vibe::AudioDeviceMode::none, vibe::AudioDeviceMode::nullRealtime);
+    Fixture f (mode);
+    const auto track = f.track();
+    const auto kept = f.effect (track, "eq");
+    const auto deleted = f.effect (track, "filter");
+    if (mode == vibe::AudioDeviceMode::nullRealtime)
+    {
+        f.tone (track, 1000.0);
+        f.call ("transport.play"); // a graph uses the taps
+        pumpMessageLoop (200);
+    }
+    f.call ("live.watch", {{"deviceId", deleted}});
+    f.call ("live.watch", {{"deviceId", kept}});
+    f.call ("live.unwatch", {{"deviceId", kept}});
+    const std::weak_ptr<SignalTap> deletedTap = f.tapOf (deleted);
+    const std::weak_ptr<SignalTap> keptTap = f.tapOf (kept);
+
+    f.call ("device.remove", {{"deviceId", deleted}});
+    if (mode == vibe::AudioDeviceMode::nullRealtime)
+    {
+        // Tracktion keeps a replaced graph until it replaces the next one.
+        pumpMessageLoop (200);
+        f.effect (track, "chorus");
+        pumpMessageLoop (200);
+        f.call ("edit.undo");
+    }
+    CHECK (f.updateUntil (
+        [&]
+        {
+            (void)f.dispatcher.context().takeEndedLiveWatches(); // after every command, and while a client watches
+            return deletedTap.expired();
+        }));
+    CHECK_FALSE (keptTap.expired());
+
+    // Undo brings the device back, with a tap that works.
+    f.call ("edit.undo");
+    f.call ("live.watch", {{"deviceId", deleted}});
+    if (mode == vibe::AudioDeviceMode::nullRealtime)
+        CHECK (f.updateUntil ([&] { return f.latest[deleted].output.peakDb > -40.0; }));
+}
+
+TEST_CASE ("T-127 a group is watched like a track: the sum behind its effects, volume and mute",
+           "[live][groups][realtime]")
+{
+    Fixture f (vibe::AudioDeviceMode::nullRealtime);
+    const auto a = f.track();
+    const auto b = f.track();
+    f.tone (a, 440.0, 0.25f);
+    f.tone (b, 3520.0, 0.25f);
+    const auto groupOf = [&] (const json& ids)
+    { return f.call ("track.group", {{"trackIds", ids}}).at ("group").at ("id").get<std::string>(); };
+    const auto inner = groupOf ({a, b});
+    const auto outer = groupOf ({inner});
+    const auto eq = f.effect (inner, "eq");
+    f.set (eq, "mid1Freq", 440.0);
+    f.set (eq, "mid1Gain", 6.0);
+    f.call ("mixer.setVolume", {{"trackId", inner}, {"volumeDb", -10.0}});
+    f.call ("mixer.setVolume", {{"trackId", outer}, {"volumeDb", -5.0}});
+    for (const auto& id : {a, b, inner, outer})
+        f.call ("live.watch", {{"trackId", id}});
+    f.call ("live.watch", {{"deviceId", eq}});
+    f.call ("transport.play");
+
+    constexpr double sineDb = -12.04;
+    const auto level = [&] (const std::string& id, double frequency)
+    {
+        const auto& spectrum = f.latest[id].output.spectrum;
+        return spectrum.empty() ? floorDb
+                                : *std::max_element (spectrum.begin() + static_cast<long> (binOf (frequency)) - 1,
+                                                     spectrum.begin() + static_cast<long> (binOf (frequency)) + 2);
+    };
+    const auto reads = [&] (const std::string& id, double frequency, double expected)
+    { return std::abs (level (id, frequency) - expected) <= 1.6; };
+    const auto settles = [&] (const std::string& id, double low, double high)
+    {
+        const auto settled = f.updateUntil ([&] { return reads (id, 440.0, low) && reads (id, 3520.0, high); });
+        INFO (id << ": " << level (id, 440.0) << " and " << level (id, 3520.0) << " dB, expected " << low << " and "
+                 << high);
+        CHECK (settled);
+    };
+    settles (inner, sineDb + 6.0 - 10.0, sineDb - 10.0);
+    settles (outer, sineDb + 6.0 - 15.0, sineDb - 15.0); // as heard: through both groups
+    CHECK (f.call ("live.getData", {{"trackId", inner}}).at ("output").at ("peakDb").get<double>() ==
+           Approx (f.latest[inner].output.peakDb).margin (0.5));
+
+    // As a meter, and unlike an analysis render: mute counts, also the group's own.
+    f.call ("track.setMute", {{"trackId", b}, {"muted", true}});
+    CHECK (f.updateUntil ([&] { return level (inner, 3520.0) < -60.0 && reads (inner, 440.0, sineDb - 4.0); }));
+    f.call ("track.setMute", {{"trackId", inner}, {"muted", true}});
+    CHECK (f.updateUntil (
+        [&]
+        {
+            return allAtFloor (f.latest[inner].output) && allAtFloor (f.latest[outer].output) &&
+                   allAtFloor (f.latest[a].output) && allAtFloor (f.latest[eq].output);
+        }));
+    f.call ("track.setMute", {{"trackId", inner}, {"muted", false}});
+
+    // Moved out of its group, a track keeps its watch and leaves the group's sum.
+    f.call ("track.setMute", {{"trackId", b}, {"muted", false}});
+    f.call ("track.move", {{"trackId", b}, {"index", 3}, {"parentId", nullptr}});
+    CHECK (f.dispatcher.context().takeEndedLiveWatches().empty());
+    CHECK (f.updateUntil ([&] { return level (inner, 3520.0) < -60.0 && reads (b, 3520.0, sineDb); }));
+    // The group with everything in it, out of the outer one: the EQ goes on.
+    f.call ("track.move", {{"trackId", inner}, {"index", 1}, {"parentId", nullptr}});
+    CHECK (f.dispatcher.context().takeEndedLiveWatches().empty());
+    CHECK (f.updateUntil (
+        [&]
+        {
+            return allAtFloor (f.latest[outer].output) && reads (eq, 440.0, sineDb + 6.0) &&
+                   reads (inner, 440.0, sineDb - 4.0);
+        }));
+
+    // Deleting a group deletes what is in it, and ends the watches of all of that.
+    f.call ("track.delete", {{"trackId", inner}});
+    std::vector<std::string> ended;
+    for (const auto& watch : f.dispatcher.context().takeEndedLiveWatches())
+        ended.push_back (watch.target.id);
+    std::sort (ended.begin(), ended.end());
+    std::vector<std::string> expected{a, eq, inner};
+    std::sort (expected.begin(), expected.end());
+    CHECK (ended == expected);
 }

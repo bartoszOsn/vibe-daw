@@ -75,8 +75,9 @@ struct RpcServerOptions
       broadcast from the same timer as project.changed with cause transport.record and a reason (T-110).
     - Live data (T-127): while a client watches a device or track (live.watch), `live.data` is sent every
       liveDataIntervalMilliseconds, to the clients that watch it only. The timer runs only while there are watches, and
-      does nothing while a command is running. A client that does not keep up misses messages. A client's watches end
-   when it disconnects; when a target or the project goes away, its watchers get `live.ended` after the project.changed.
+      does nothing while a command is running, except live.getData (its nested loop also lets the meters go on). A
+   client that does not keep up misses messages. A client's watches end when it disconnects; when a target or the
+   project goes away, its watchers get `live.ended` after the project.changed.
     - Live control gestures (T-101): commands run with the client id as CommandContext::caller(). When a client
       disconnects, its open gestures are closed (in order after its queued requests), and gestures idle for
       gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
@@ -145,6 +146,10 @@ private:
     void processQueue();
     /** T-127: sends live.ended for watches that ended, and lets the live timer run if there are any left. */
     void updateLiveWatches();
+    /** T-127: whether the running command is live.getData, which changes nothing while its nested loop runs. */
+    [[nodiscard]] bool isListening();
+    /** Recording progress and level meters to all clients. */
+    void sendMeters();
     /** T-127: live data tick. */
     void sendLiveData();
     /** T-190: runs the command of a transport button and broadcasts the result. */

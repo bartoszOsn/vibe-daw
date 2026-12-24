@@ -38,7 +38,7 @@ too. Queries (`project.get`) set `mutates: false`.
 `permission_denied` (-32012, `data.method`). Rule (ADR-021): `mutates: true` if the command changes the
 project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
 transport or recording. Writing engine-owned temp/cache files does not count. Neither do live notes (`track.noteOn`,
-`track.noteOff`, `track.playNote`, T-125): they only make sound. Watching (`live.watch`, T-127) only reads.
+`track.noteOff`, `track.playNote`, T-125): they only make sound. Watching and measuring live data (`live.watch`, `live.getData`, T-127) only reads.
 
 ## Notification file
 
@@ -72,8 +72,8 @@ take the engine ended by itself (or a recording that could not start) is announc
 `live.data` (T-127) is sent only to clients that watch a device or track with `live.watch`, about 30 times per second:
 input and output spectrum, peak levels and the compressor's gain reduction, for the graphs of the device panels. A slow
 client misses messages instead of being disconnected. `live.ended` tells it that its watch ended because the target or the
-project went away. `live.watch` and `live.unwatch` have `mcp: false`: an MCP tool call cannot receive a stream. An agent
-measures the same with `analysis.analyze` (spectrum and levels, e.g. with a device on and bypassed) and `mixer.getMeters`.
+project went away. `live.watch` and `live.unwatch` have `mcp: false`: an MCP tool call cannot receive a stream. Their
+counterpart for agents is the query `live.getData`: the same data of one target, measured once.
 
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array, or `["string", "null"]`), `properties`, `required`,

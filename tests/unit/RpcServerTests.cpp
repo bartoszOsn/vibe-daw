@@ -61,9 +61,9 @@ bool waitUntil (const std::function<bool()>& done, std::chrono::milliseconds tim
 class Client final
 {
 public:
-    explicit Client (int port)
+    explicit Client (int port, const std::string& query = {})
     {
-        socket.setUrl ("ws://127.0.0.1:" + std::to_string (port) + "/");
+        socket.setUrl ("ws://127.0.0.1:" + std::to_string (port) + (query.empty() ? "/" : query));
         socket.disableAutomaticReconnection();
         socket.setOnMessageCallback (
             [this] (const ix::WebSocketMessagePtr& message)
@@ -567,6 +567,16 @@ TEST_CASE ("T-127 AC3 only watching clients get live.data, about 30 per second, 
     const auto last = notificationsOf (*watcher, "live.data").size();
     pumpUntil ([] { return false; }, std::chrono::milliseconds (300));
     CHECK (notificationsOf (*watcher, "live.data").size() == last);
+
+    // live.getData waits for sound in a nested message loop: the stream and the answers of all clients go on.
+    Client agent (server.port(), "/?access=read");
+    REQUIRE (pumpUntil ([&] { return agent.open.load(); }));
+    const auto streamed = notificationsOf (other, "live.data").size();
+    const auto measured = resultOf (agent, 30, "live.getData", {{"deviceId", eq}});
+    CHECK (measured.at ("output").at ("peakDb") > -40.0);
+    CHECK (measured.at ("output").at ("spectrum").size() == 30);
+    CHECK (notificationsOf (other, "live.data").size() >= streamed + 2);
+    CHECK (notificationsOf (agent, "live.data").empty());
 
     // Disconnecting ends the client's watches, and only its own.
     resultOf (*watcher, 15, "live.watch", {{"deviceId", eq}});

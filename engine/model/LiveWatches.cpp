@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -22,6 +23,8 @@ namespace
 {
 constexpr double floorDb = analysis::LiveSpectrum::floorDb;
 constexpr double fallbackSampleRate = 48000.0;
+/** capture() answers with what it has after this time (a device that delivers far slower than real time). */
+constexpr std::chrono::seconds maxCaptureTime{2};
 
 /** 0.1 dB is finer than any graph shows and keeps the message short. */
 double rounded (double db)
@@ -49,14 +52,15 @@ bool isSilent (const schema::LiveDataParams& data)
            data.gainReductionDb.value_or (0.0) <= 0.0;
 }
 
-double peakDb (std::span<const float> left, std::span<const float> right)
+/** The highest absolute sample in both channels. */
+float peakOf (std::span<const float> left, std::span<const float> right)
 {
     float peak = 0.0f;
     for (const auto channel : {left, right})
         for (const auto sample : channel)
             if (std::isfinite (sample))
                 peak = std::max (peak, std::abs (sample));
-    return rounded (audio::levelToMeterDb (peak));
+    return peak;
 }
 
 audio::BuiltinCompressorPlugin* compressorOf (tracktion::Plugin* device)
@@ -162,7 +166,7 @@ bool LiveWatches::unwatch (const LiveTarget& target, Owner owner)
     const auto found = watches.find (target);
     if (found == watches.end() || found->second.owners.erase (owner) == 0)
         return false;
-    if (found->second.owners.empty())
+    if (found->second.owners.empty() && !found->second.captured)
     {
         end (target, found->second);
         watches.erase (found);
@@ -175,7 +179,7 @@ void LiveWatches::releaseOwner (Owner owner)
     JUCE_ASSERT_MESSAGE_THREAD
     for (auto& [target, watch] : watches)
         watch.owners.erase (owner);
-    endIf ([] (const LiveTarget&, const Watch& watch) { return watch.owners.empty(); });
+    endIf ([] (const LiveTarget&, const Watch& watch) { return watch.owners.empty() && !watch.captured; });
 }
 
 template <typename Predicate>
@@ -201,7 +205,23 @@ std::vector<LiveWatches::Ended> LiveWatches::endIf (Predicate&& ended)
 std::vector<LiveWatches::Ended> LiveWatches::removeGone()
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    return endIf ([this] (const LiveTarget& target, const Watch&) { return !exists (target); });
+    auto ended = endIf ([this] (const LiveTarget& target, const Watch&) { return !exists (target); });
+    if (auto* taps = deviceTaps (edit.engine))
+        taps->dropUnused (edit,
+                          [this]
+                          {
+                              std::set<tracktion::EditItemID> devices;
+                              const auto add = [&devices] (tracktion::PluginList& plugins)
+                              {
+                                  for (const auto* device : devicePlugins (plugins))
+                                      devices.insert (device->itemID);
+                              };
+                              for (auto* track : displayTracks (edit))
+                                  add (track->pluginList);
+                              add (edit.getMasterPluginList());
+                              return devices;
+                          });
+    return ended;
 }
 
 std::vector<LiveWatches::Ended> LiveWatches::endAll()
@@ -210,85 +230,152 @@ std::vector<LiveWatches::Ended> LiveWatches::endAll()
     return endIf ([] (const LiveTarget&, const Watch&) { return true; });
 }
 
-schema::LiveDataParams LiveWatches::measure (Watch& watch, const Source& source, int newFrames)
+std::size_t LiveWatches::latencyOf (const Source& source) const
 {
-    auto rate = watch.tap->sampleRate();
-    if (!(rate > 0.0))
-        rate = fallbackSampleRate;
+    if (!source.hasInput)
+        return 0;
+    const auto latency = std::max (0.0, std::round (source.device->getLatencySeconds() * spectrum->sampleRate()));
+    return std::min (static_cast<std::size_t> (spectrum->fftSize()), static_cast<std::size_t> (latency));
+}
+
+bool LiveWatches::listen (Watch& watch, const Source& source)
+{
+    attach (watch, source);
+    if (watch.tap == nullptr)
+        return false;
+    for (auto& channel : fresh)
+        channel.clear();
+    const auto frames = static_cast<std::size_t> (watch.tap->read (fresh));
+    if (frames == 0)
+        return false;
+
+    const auto rate = watch.tap->sampleRate() > 0.0 ? watch.tap->sampleRate() : fallbackSampleRate;
     if (spectrum == nullptr || !juce::exactlyEqual (spectrum->sampleRate(), rate))
         spectrum = std::make_unique<analysis::LiveSpectrum> (rate);
 
+    const auto latency = latencyOf (source);
+    const auto dropped = watch.tap->takeDroppedPeaks();
+    auto* const compressor = compressorOf (source.device);
+    const auto reduction = compressor != nullptr ? compressor->takeGainReductionDb() : 0.0f;
     // One window for the output, and as much again for an input that the device delays.
-    const auto window = static_cast<std::size_t> (spectrum->fftSize());
-    const auto kept = 2 * window;
-    for (auto& channel : watch.history)
-    {
-        if (channel.size() < kept)
-            channel.insert (channel.begin(), kept - channel.size(), 0.0f);
-        channel.erase (channel.begin(), channel.end() - static_cast<std::ptrdiff_t> (kept));
-    }
-    const auto frames = std::min (static_cast<std::size_t> (newFrames), window);
+    const auto kept = 2 * static_cast<std::size_t> (spectrum->fftSize());
 
-    const auto signalOf = [&] (audio::SignalTap::Channel left, audio::SignalTap::Channel right, std::size_t delay)
+    const auto add = [&] (Heard& heard)
     {
-        const auto latest = [&] (audio::SignalTap::Channel channel, std::size_t count)
-        { return std::span<const float> (watch.history[channel]).subspan (kept - delay - count, count); };
-        schema::LiveSignal signal;
-        signal.peakDb = peakDb (latest (left, frames), latest (right, frames));
-        signal.spectrum = spectrum->measure (latest (left, window), latest (right, window));
-        std::transform (signal.spectrum.begin(), signal.spectrum.end(), signal.spectrum.begin(), rounded);
-        return signal;
+        for (std::size_t i = 0; i < heard.history.size(); ++i)
+        {
+            auto& channel = heard.history[i];
+            channel.insert (channel.end(), fresh[i].begin(), fresh[i].end());
+            if (const auto needed = kept + frames; channel.size() < needed)
+                channel.insert (channel.begin(), needed - channel.size(), 0.0f);
+        }
+        const auto peak = [&] (audio::SignalTap::Channel left, audio::SignalTap::Channel right, std::size_t delay)
+        {
+            const auto news = [&] (audio::SignalTap::Channel channel)
+            {
+                const std::span<const float> samples (heard.history[channel]);
+                return samples.subspan (samples.size() - delay - frames, frames);
+            };
+            return peakOf (news (left), news (right));
+        };
+        heard.peaks.output = std::max ({heard.peaks.output, dropped.output,
+                                        peak (audio::SignalTap::outputLeft, audio::SignalTap::outputRight, 0)});
+        if (source.hasInput)
+            heard.peaks.input = std::max ({heard.peaks.input, dropped.input,
+                                           peak (audio::SignalTap::inputLeft, audio::SignalTap::inputRight, latency)});
+        for (auto& channel : heard.history)
+            channel.erase (channel.begin(), channel.end() - static_cast<std::ptrdiff_t> (kept));
+        heard.gainReductionDb = std::max (heard.gainReductionDb, reduction);
+        heard.frames += frames;
     };
+    add (watch.stream);
+    if (watch.captured)
+        add (*watch.captured);
+    return true;
+}
 
+schema::LiveDataParams LiveWatches::measure (Heard& heard, const LiveTarget& target, const Source& source, bool silent)
+{
     schema::LiveDataParams data;
-    data.output = signalOf (audio::SignalTap::outputLeft, audio::SignalTap::outputRight, 0);
-    if (source.hasInput)
+    if (silent)
     {
-        const auto latency = std::max (0.0, std::round (source.device->getLatencySeconds() * rate));
-        data.input = signalOf (audio::SignalTap::inputLeft, audio::SignalTap::inputRight,
-                               std::min (window, static_cast<std::size_t> (latency)));
+        for (auto& channel : heard.history)
+            channel.clear(); // the next sound does not start from an old one
+        data.output = silentSignal();
+        if (source.hasInput)
+            data.input = silentSignal();
     }
+    else
+    {
+        const auto window = static_cast<std::size_t> (spectrum->fftSize());
+        for (auto& channel : heard.history) // shorter if the sample rate changed since
+            if (channel.size() < 2 * window)
+                channel.insert (channel.begin(), 2 * window - channel.size(), 0.0f);
+        const auto signalOf =
+            [&] (audio::SignalTap::Channel left, audio::SignalTap::Channel right, std::size_t delay, float peak)
+        {
+            const auto latest = [&] (audio::SignalTap::Channel channel)
+            {
+                const std::span<const float> samples (heard.history[channel]);
+                return samples.subspan (samples.size() - delay - window, window);
+            };
+            schema::LiveSignal signal;
+            signal.peakDb = rounded (audio::levelToMeterDb (peak));
+            signal.spectrum = spectrum->measure (latest (left), latest (right));
+            std::transform (signal.spectrum.begin(), signal.spectrum.end(), signal.spectrum.begin(), rounded);
+            return signal;
+        };
+        data.output = signalOf (audio::SignalTap::outputLeft, audio::SignalTap::outputRight, 0, heard.peaks.output);
+        if (source.hasInput)
+            data.input = signalOf (audio::SignalTap::inputLeft, audio::SignalTap::inputRight, latencyOf (source),
+                                   heard.peaks.input);
+    }
+
+    if (compressorOf (source.device) != nullptr)
+        data.gainReductionDb = rounded (static_cast<double> (heard.gainReductionDb));
+    if (target.kind == LiveTarget::Kind::device)
+        data.deviceId = target.id;
+    else
+        data.trackId = target.id;
+    heard.frames = 0;
+    heard.peaks = {};
+    heard.gainReductionDb = 0.0f;
     return data;
 }
 
 void LiveWatches::update (Clock::time_point now, const Sender& send)
 {
     JUCE_ASSERT_MESSAGE_THREAD
-    for (auto& [target, watch] : watches)
+    std::size_t measured = 0;
+    auto entry = watches.upper_bound (lastUpdated);
+    for (std::size_t i = 0; i < watches.size() && measured < maxMeasuredPerUpdate; ++i, ++entry)
     {
+        if (entry == watches.end())
+            entry = watches.begin();
+        const auto& target = entry->first;
+        auto& watch = entry->second;
+        lastUpdated = target;
         const auto source = sourceOf (target);
         if (!source)
             continue; // removeGone() ends it
-        attach (watch, *source);
 
-        const auto frames = watch.tap != nullptr ? watch.tap->read (watch.history) : 0;
-        schema::LiveDataParams data;
-        if (frames > 0)
-        {
+        if (listen (watch, *source))
             watch.lastSamples = now;
-            data = measure (watch, *source, frames);
-        }
-        else
+        if (watch.owners.empty())
+            continue; // capture() only
+        const bool nothingNew = watch.stream.frames == 0;
+        if (nothingNew)
         {
             const bool everyoneKnows =
                 std::all_of (watch.owners.begin(), watch.owners.end(), [] (const auto& owner) { return owner.second; });
             if (everyoneKnows || (watch.lastSamples && now - *watch.lastSamples < staleAfter))
                 continue;
-            for (auto& channel : watch.history)
-                channel.clear(); // the next sound does not start from an old one
-            data.output = silentSignal();
-            if (source->hasInput)
-                data.input = silentSignal();
         }
-
-        if (auto* compressor = compressorOf (source->device))
-            data.gainReductionDb = rounded (static_cast<double> (compressor->takeGainReductionDb()));
-        if (target.kind == LiveTarget::Kind::device)
-            data.deviceId = target.id;
-        else
-            data.trackId = target.id;
+        const auto data = measure (watch.stream, target, *source, nothingNew);
 
         const bool silent = isSilent (data);
+        if (!silent)
+            ++measured;
         std::vector<Owner> receivers;
         for (const auto& [owner, knowsSilence] : watch.owners)
             if (!silent || !knowsSilence)
@@ -298,6 +385,67 @@ void LiveWatches::update (Clock::time_point now, const Sender& send)
         const auto missed = send (data, receivers);
         for (const auto owner : receivers)
             watch.owners[owner] = silent && std::find (missed.begin(), missed.end(), owner) == missed.end();
+    }
+}
+
+std::optional<schema::LiveDataParams> LiveWatches::capture (const LiveTarget& target, const std::function<void()>& wait)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    jassert (!capturing);
+    const auto first = sourceOf (target);
+    if (!first || capturing)
+        return std::nullopt;
+
+    /** Ends the capture, and with it the watch if no client has one. */
+    struct Scope
+    {
+        LiveWatches& owner;
+        const LiveTarget& captured;
+        ~Scope()
+        {
+            owner.capturing = false;
+            const auto entry = owner.watches.find (captured);
+            if (entry == owner.watches.end())
+                return;
+            entry->second.captured.reset();
+            if (!entry->second.owners.empty())
+                return;
+            owner.end (captured, entry->second);
+            owner.watches.erase (entry);
+        }
+    };
+    capturing = true;
+    const Scope scope{*this, target};
+
+    auto& started = watches[target];
+    listen (started, *first); // what a watch has not read yet is older than this call
+    started.captured.emplace();
+
+    auto lastSamples = Clock::now();
+    const auto deadline = lastSamples + maxCaptureTime;
+    std::size_t seen = 0;
+    for (;;)
+    {
+        wait();
+        const auto now = Clock::now();
+        const auto entry = watches.find (target);
+        const auto source = sourceOf (target);
+        if (entry == watches.end() || !entry->second.captured || !source)
+            return std::nullopt;
+        auto& watch = entry->second;
+        auto& heard = *watch.captured;
+
+        if (listen (watch, *source))
+            watch.lastSamples = now;
+        if (heard.frames > seen) // update() may have read them, too
+            lastSamples = now;
+        seen = heard.frames;
+
+        const bool stopped = now - lastSamples >= staleAfter;
+        const bool complete =
+            heard.frames > 0 && heard.frames >= static_cast<std::size_t> (spectrum->fftSize()) + latencyOf (*source);
+        if (stopped || complete || now >= deadline)
+            return measure (heard, target, *source, stopped || heard.frames == 0);
     }
 }
 } // namespace vibe::model

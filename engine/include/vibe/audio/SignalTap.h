@@ -6,8 +6,10 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace vibe::audio
@@ -16,8 +18,9 @@ namespace vibe::audio
     Copies the stereo signal at one place of the playback graph to the message thread (T-127), through a lock-free FIFO:
     the signal behind a device and, for a device tap, also the signal in front of it, sample by sample in step.
 
-    While nobody listens (isActive() false, the default) the audio thread only reads one atomic per call, and there is
-   no buffer. If the reader falls behind by more than capacityFrames, new samples are dropped until it has read.
+    While nobody listens (isActive() false, the default) a call only reads one atomic, and there is no buffer. If the
+    reader falls behind by more than capacityFrames, new samples are dropped until it has read; only their peak is kept
+    (takeDroppedPeaks()).
 
     Threading: one writer (the audio thread) and one reader (the message thread). captureInput() and captureOutput() do
     not allocate, lock, log or do I/O. The buffers are allocated by the first start() and stay until the tap goes: the
@@ -66,6 +69,15 @@ public:
         touched if hasInput()) and returns the number of frames. Message thread. */
     int read (std::array<std::vector<float>, numChannels>& destination);
 
+    struct Peaks
+    {
+        float output = 0.0f;
+        float input = 0.0f;
+    };
+    /** The highest absolute samples among those dropped since the last call or start(); 0 if none were. Message thread.
+     */
+    [[nodiscard]] Peaks takeDroppedPeaks() noexcept;
+
     /** Sample rate of the last captured block; 0 before the first one. Any thread. */
     [[nodiscard]] double sampleRate() const noexcept { return rate.load (std::memory_order_relaxed); }
 
@@ -80,18 +92,23 @@ private:
     };
 
     void write (Channel channel, const float* source) noexcept;
+    /** Notes the peak of the samples of this block that have no place in the FIFO. */
+    void noteDropped (std::atomic<float>& peak, const float* left, const float* right, int numSamples) const noexcept;
 
     const Signals signals;
     juce::AbstractFifo fifo{capacityFrames};
     std::array<std::vector<float>, numChannels> buffers; ///< written by the audio thread, read inside FIFO regions only
     std::atomic<bool> active{false};
     std::atomic<double> rate{0.0};
+    std::atomic<float> droppedOutputPeak{0.0f};
+    std::atomic<float> droppedInputPeak{0.0f};
 
     // Audio thread only.
     Region region;
     bool inputCaptured = false;
 
     static_assert (std::atomic<double>::is_always_lock_free);
+    static_assert (std::atomic<float>::is_always_lock_free);
 };
 
 /** The taps of the devices of an engine's open projects (T-127), by device id, so that a tap outlives the playback
@@ -106,17 +123,23 @@ public:
     /** The device's tap, created on first use; nullptr for an Edit that takes no part. */
     [[nodiscard]] std::shared_ptr<SignalTap> tapFor (const tracktion::Edit& edit, tracktion::EditItemID deviceId);
 
+    /** Drops the taps of deleted devices: those that nothing else holds (no playback graph, no watch; Tracktion keeps a
+       replaced graph until it replaces the next one) and whose id is not among the ones `existing` returns, which is
+       only called if there is a candidate. */
+    void dropUnused (const tracktion::Edit& edit, const std::function<std::set<tracktion::EditItemID>()>& existing);
+
 private:
     std::map<const tracktion::Edit*, std::map<tracktion::EditItemID, std::shared_ptr<SignalTap>>> edits;
 };
 
-/** A graph node that passes audio and MIDI through unchanged and captures the audio as the tap's input or output.
-    Returns `input` if there is no tap. */
-enum class TapSide
-{
-    input,
-    output
-};
+/** Hand a block of a graph node to the tap: what the node gets, and then what it puts out. Tracktion's node of every
+    device calls them in live playback graphs (patched, cmake/Dependencies.cmake), so an unwatched device costs two
+    atomic reads per block and no graph node. Audio thread. */
+void captureTapInput (SignalTap& tap, choc::buffer::ChannelArrayView<float> audio) noexcept;
+void captureTapOutput (SignalTap& tap, choc::buffer::ChannelArrayView<float> audio, double sampleRate) noexcept;
+
+/** A graph node that passes audio and MIDI through unchanged and captures the audio as the tap's output and, if it has
+    one, input: for the master, and for a device without a node. Returns `input` if there is no tap. */
 [[nodiscard]] std::unique_ptr<tracktion::graph::Node> makeSignalTapNode (std::unique_ptr<tracktion::graph::Node> input,
-                                                                         std::shared_ptr<SignalTap> tap, TapSide side);
+                                                                         std::shared_ptr<SignalTap> tap);
 } // namespace vibe::audio

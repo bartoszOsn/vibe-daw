@@ -263,28 +263,18 @@ std::shared_ptr<audio::SignalTap> masterSignalTap (tracktion::Engine& engine) no
     return behaviour != nullptr ? behaviour->masterTap : nullptr;
 }
 
-namespace
-{
-std::unique_ptr<tracktion::graph::Node> tapDevice (tracktion::Plugin& plugin,
-                                                   std::unique_ptr<tracktion::graph::Node> node, audio::TapSide side)
+std::shared_ptr<audio::SignalTap> deviceSignalTap (tracktion::Plugin& plugin)
 {
     auto* taps = deviceTaps (plugin.edit.engine);
     if (taps == nullptr || !model::isDevice (plugin))
-        return node;
-    return audio::makeSignalTapNode (std::move (node), taps->tapFor (plugin.edit, plugin.itemID), side);
-}
-} // namespace
-
-std::unique_ptr<tracktion::graph::Node> tapDeviceInput (tracktion::Plugin& plugin,
-                                                        std::unique_ptr<tracktion::graph::Node> node)
-{
-    return tapDevice (plugin, std::move (node), audio::TapSide::input);
+        return nullptr;
+    return taps->tapFor (plugin.edit, plugin.itemID);
 }
 
-std::unique_ptr<tracktion::graph::Node> tapDeviceOutput (tracktion::Plugin& plugin,
-                                                         std::unique_ptr<tracktion::graph::Node> node)
+std::unique_ptr<tracktion::graph::Node> tapUnprocessedDevice (tracktion::Plugin& plugin,
+                                                              std::unique_ptr<tracktion::graph::Node> node)
 {
-    return tapDevice (plugin, std::move (node), audio::TapSide::output);
+    return audio::makeSignalTapNode (std::move (node), deviceSignalTap (plugin));
 }
 
 audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept
@@ -340,10 +330,7 @@ EngineHost::EngineHost (EngineHostOptions options)
     // place.
     tracktion::EditNodeBuilder::insertOptionalLastStageNode =
         [masterMeter, masterTap] (std::unique_ptr<tracktion::graph::Node> node)
-    {
-        return audio::makeSignalTapNode (audio::makeLevelMeterNode (std::move (node), masterMeter), masterTap.lock(),
-                                         audio::TapSide::output);
-    };
+    { return audio::makeSignalTapNode (audio::makeLevelMeterNode (std::move (node), masterMeter), masterTap.lock()); };
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();

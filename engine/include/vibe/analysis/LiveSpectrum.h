@@ -32,6 +32,13 @@ public:
     /** The centre frequency of every bin. */
     [[nodiscard]] static std::vector<double> frequencies();
 
+    /** A third of an octave: this many of our bins. */
+    static constexpr int binsPerBand = 8;
+    /** The spectrum in 30 third-octave bands (live.getData): the strongest bin of each. */
+    [[nodiscard]] static std::vector<double> bandsOf (const std::vector<double>& spectrum);
+    /** The centre frequency of each of these bands. */
+    [[nodiscard]] static std::vector<double> bandFrequencies();
+
     explicit LiveSpectrum (double sampleRate);
 
     [[nodiscard]] double sampleRate() const noexcept { return rate; }

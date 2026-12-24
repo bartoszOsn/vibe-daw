@@ -134,6 +134,36 @@ describe("MCP server against a headless engine", () => {
     expect(meters.master.channels).toHaveLength(2);
   });
 
+  it("T-127 get_live_data measures a device while a note sounds, and is silent afterwards", async () => {
+    const { track } = (await call(mcp(), "create_track", { kind: "midi", name: "Live" })) as { track: Track };
+    await call(mcp(), "add_instrument_device", { trackId: track.id });
+    const { device } = (await call(mcp(), toolNameForCommand("device.addEffect"), {
+      trackId: track.id,
+      pluginId: "compressor",
+    })) as { device: { id: string } };
+    interface LiveData {
+      playing: boolean;
+      frequencies: number[];
+      input: { peakDb: number; spectrum: number[] };
+      output: { peakDb: number; spectrum: number[] };
+      gainReductionDb: number;
+    }
+    const measure = async (): Promise<LiveData> =>
+      (await call(mcp(), "get_live_data", { deviceId: device.id })) as LiveData;
+
+    await call(mcp(), "note_on_track", { trackId: track.id, pitch: 69, velocity: 127 });
+    const loud = await measure();
+    expect(loud.playing).toBe(false); // a live note, not the transport
+    expect(loud.frequencies).toHaveLength(30);
+    expect(loud.input.spectrum).toHaveLength(30);
+    expect(loud.input.peakDb).toBeGreaterThan(-40);
+    expect(loud.output.peakDb).toBeGreaterThan(-40);
+    expect(loud.gainReductionDb).toBeGreaterThanOrEqual(0);
+
+    await call(mcp(), "note_off_track", { trackId: track.id, pitch: 69 });
+    await expect.poll(async () => (await measure()).output.peakDb, { timeout: 10_000 }).toBe(-160);
+  });
+
   it("T-041 device parameter tools list, set and undo a parameter of the built-in synth", async () => {
     const created = (await call(mcp(), "create_track", { kind: "midi", name: "Params" })) as { track: Track };
     const added = (await call(mcp(), "add_instrument_device", { trackId: created.track.id })) as {

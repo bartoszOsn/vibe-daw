@@ -152,9 +152,16 @@ void RpcServer::timerCallback()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
-    // Inside a running command (nested dispatch loop of an offline render) the project may be mid-change.
-    if (transport == nullptr || processing)
+    if (transport == nullptr)
         return;
+    // Inside a running command (nested dispatch loop of an offline render) the project may be mid-change, except while
+    // live.getData listens: then the meters go on.
+    if (processing)
+    {
+        if (isListening())
+            sendMeters();
+        return;
+    }
 
     // T-101: abandoned gestures (no call for a while) are closed.
     if (dispatcher.context().gestures().size() > 0)
@@ -166,6 +173,11 @@ void RpcServer::timerCallback()
 
     updateButtonLights(); // T-190
 
+    sendMeters();
+}
+
+void RpcServer::sendMeters()
+{
     if (transport->clientCount() == 0)
         return;
 
@@ -271,14 +283,21 @@ void RpcServer::updateLiveWatches()
         liveTimer.startTimer (std::max (1, options.liveDataIntervalMilliseconds));
 }
 
+bool RpcServer::isListening()
+{
+    const auto* project = dispatcher.context().project();
+    return project != nullptr && project->liveWatches().isCapturing();
+}
+
 void RpcServer::sendLiveData()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
-    // As in timerCallback(): not while a command's nested dispatch loop runs.
-    if (transport == nullptr || processing)
+    // As in timerCallback(): not while a command's nested dispatch loop runs, except live.getData's.
+    if (transport == nullptr || (processing && !isListening()))
         return;
-    updateLiveWatches(); // the engine may have changed the project on its own
+    if (!processing)
+        updateLiveWatches(); // the engine may have changed the project on its own
     auto* project = dispatcher.context().project();
     if (project == nullptr)
         return;
