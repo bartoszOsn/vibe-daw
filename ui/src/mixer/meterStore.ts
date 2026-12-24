@@ -59,11 +59,16 @@ export class MeterStore {
 
 /**
  * The level to display after `elapsedMs`: the target at once if it is higher, otherwise falling from the
- * shown level at METER_DECAY_DB_PER_S, never below the target.
+ * shown level at `decayDbPerS`, never below the target.
  */
-export function decayedLevel(shownDb: number, targetDb: number, elapsedMs: number): number {
+export function decayedLevel(
+  shownDb: number,
+  targetDb: number,
+  elapsedMs: number,
+  decayDbPerS = METER_DECAY_DB_PER_S,
+): number {
   if (targetDb >= shownDb) return targetDb;
-  return Math.max(targetDb, shownDb - (METER_DECAY_DB_PER_S * Math.max(0, elapsedMs)) / 1000);
+  return Math.max(targetDb, shownDb - (decayDbPerS * Math.max(0, elapsedMs)) / 1000);
 }
 
 /** Creates the meter store for `client` and feeds it every mixer.meters notification. */

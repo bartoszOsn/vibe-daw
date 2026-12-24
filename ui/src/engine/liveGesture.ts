@@ -23,6 +23,10 @@ export function newGestureId(): string {
 /** The engine closes a gesture after this long without a call (commands::gestureIdleTimeout). */
 export const GESTURE_IDLE_TIMEOUT_MS = 30_000;
 
+/** How often a resting gesture is repeated while its drag goes on (keepAlive). Much shorter than the idle timeout, so
+    that all gestures of a drag also become idle at nearly the same time. */
+export const KEEP_ALIVE_INTERVAL_MS = 1000;
+
 /** The gestures that have sent a call and are not finished yet. */
 const openGestures = new Set<{ readonly open: boolean }>();
 
@@ -119,6 +123,14 @@ export class LiveGesture<T, R> {
   }
 
   /**
+   * Repeats `value`, the last one given to update(), if nothing was sent for KEEP_ALIVE_INTERVAL_MS. Called for a value
+   * that rests while the same drag changes another one (T-163). Does nothing before the first update.
+   */
+  keepAlive(value: T): void {
+    if (this.started && this.clock.now() - this.lastSentAt >= KEEP_ALIVE_INTERVAL_MS) this.update(value);
+  }
+
+  /**
    * Stops sending updates (a queued one is dropped) and returns the gesture to put on the final call
    * (phase "end", sent by the caller with the final value), or undefined if nothing was sent: then the final
    * call is an ordinary change without a gesture.
@@ -136,6 +148,14 @@ export class LiveGesture<T, R> {
   cancel(startValue: T): void {
     const end = this.finish();
     if (end !== undefined) void this.send(startValue, end).catch(() => undefined);
+  }
+
+  /** Sends `value` as an update now, without the rate limit and even while a call is in flight; ends the live updates.
+      Only for endTogether: the calls of a connection arrive in order, so the "end" that follows comes after it. */
+  flush(value: T): void {
+    const gesture: Gesture = { id: this.id, phase: "update" };
+    this.stop();
+    void this.send(value, gesture).catch(() => undefined);
   }
 
   private stop(): void {
@@ -174,4 +194,26 @@ export class LiveGesture<T, R> {
         this.pump();
       });
   }
+}
+
+/** One of several values that a single drag changes: its gesture and the value it ends at. */
+export interface GestureEnd<T> {
+  gesture: LiveGesture<T, unknown>;
+  value: T;
+}
+
+/**
+ * Ends the gestures of one drag that changes several values (T-163, e.g. frequency and gain of an EQ point) so that
+ * the engine records them as one undo step. Returns the gesture for each final call, as LiveGesture.finish does; the
+ * caller sends these calls at once, one after another, each with its `value`.
+ *
+ * It uses the engine's rule for overlapping gestures (T-102, T-107): the first "end" that arrives while others are
+ * open records the changes of all of them so far as one step. So every value must have its final state before that
+ * "end", which the extra updates see to; the "end" calls then find nothing more to record. The rule is pinned by the
+ * unit test "T-163 AC2 two gestures ..." in tests/unit/GestureTests.cpp.
+ */
+export function endTogether<T>(ends: readonly GestureEnd<T>[]): (Gesture | undefined)[] {
+  const open = ends.filter(({ gesture }) => gesture.begun);
+  if (open.length > 1) for (const { gesture, value } of open) gesture.flush(value);
+  return ends.map(({ gesture }) => gesture.finish());
 }
