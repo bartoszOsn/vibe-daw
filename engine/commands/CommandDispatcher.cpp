@@ -25,6 +25,7 @@
 #include "TrackCommands.h"
 #include "TransportCommands.h"
 #include "VersionCommands.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Recording.h"
 
 #include <algorithm>
@@ -144,6 +145,10 @@ std::string_view toString (ErrorCode code) noexcept
         return "version_not_found";
     case ErrorCode::abNotSet: // T-080
         return "ab_not_set";
+    case ErrorCode::stillStretching: // T-132
+        return "still_stretching";
+    case ErrorCode::projectChanged: // T-132
+        return "project_changed";
     }
     return "internal_error";
 }
@@ -310,6 +315,16 @@ std::vector<std::string> CommandDispatcher::registeredCommands() const
     return names;
 }
 
+namespace
+{
+/** Commands that render the open project, so they need the stretched audio of its warped clips (T-132). */
+bool rendersProject (std::string_view method)
+{
+    return method == schema::commands::ProjectRender::name || method == schema::commands::ExportAudio::name ||
+           method == schema::commands::AnalysisAnalyze::name;
+}
+} // namespace
+
 CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohmann::json& params,
                                            AccessLevel access) noexcept
 {
@@ -335,6 +350,16 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
         // T-024: checked before params and project, so a read-only caller learns nothing but the refusal.
         if (access == AccessLevel::read && it->second.spec.mutates)
             return permissionDenied (method);
+
+        // T-132: the request waited while another client replaced the project it was meant for. Commands that work
+        // without a project (project.new, project.open, recovery.*, devices, settings) do not depend on it.
+        if (const auto expected = commandContext.expectedProjectGeneration();
+            expected && *expected != commandContext.projectGeneration() &&
+            it->second.spec.project == ProjectRequirement::required)
+            return CommandResult::failure (ErrorCode::projectChanged,
+                                           std::string (method) +
+                                               " was not run: while it waited for a render of warped clips, another "
+                                               "client opened, created or switched to another project or version");
 
         if (!params.is_null() && !params.is_object())
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",
@@ -584,6 +609,12 @@ void CommandDispatcher::collectEngineChanges()
     auto* const project = commandContext.project();
     if (project == nullptr)
         return;
+    // T-132: a stretched copy was finished or failed. Not a change of the saved project: no undo step, no autosave.
+    if (auto* warp = project->warpedAudio(); warp != nullptr && warp->takeStateChange())
+        engineChanges.push_back (
+            {std::string (schema::commands::ClipSetWarp::name),
+             schema::ProjectChangeReason{schema::ProjectChangeReasonCode::warpStateChanged,
+                                         "The stretched audio of a warped clip changed state (clip.warp.state)."}});
     auto reason = project->recorder().takeUnannouncedChange();
     if (!reason)
         return;
@@ -591,6 +622,23 @@ void CommandDispatcher::collectEngineChanges()
     fingerprintAfterLastCommand = undoFingerprint();
     commandContext.autosave().noteCommand (project, commandContext.projectGeneration(),
                                            std::chrono::steady_clock::now());
+}
+
+bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    auto* const project = commandContext.project();
+    if (project == nullptr || project->warpedAudio() == nullptr || !rendersProject (method))
+        return false;
+    std::optional<std::vector<std::string>> trackIds; // of analysis.analyze and export.audio
+    if (const auto ids = params.find ("trackIds"); ids != params.end() && ids->is_array())
+    {
+        trackIds.emplace();
+        for (const auto& id : *ids)
+            if (id.is_string())
+                trackIds->push_back (id.get<std::string>());
+    }
+    return project->warpedAudio()->shouldWaitBeforeRender (trackIds, firstCheck);
 }
 
 std::vector<EngineChange> CommandDispatcher::takeEngineChanges()

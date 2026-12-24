@@ -145,6 +145,10 @@ TEST_CASE ("T-007 JSON-RPC protocol errors", "[rpc]")
         CHECK (vibe::commands::toString (ErrorCode::versionNotFound) == "version_not_found");
         CHECK (rpc::toJsonRpcErrorCode (ErrorCode::abNotSet) == -32016); // T-080
         CHECK (vibe::commands::toString (ErrorCode::abNotSet) == "ab_not_set");
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::stillStretching) == -32017); // T-132
+        CHECK (vibe::commands::toString (ErrorCode::stillStretching) == "still_stretching");
+        CHECK (rpc::toJsonRpcErrorCode (ErrorCode::projectChanged) == -32018); // T-132
+        CHECK (vibe::commands::toString (ErrorCode::projectChanged) == "project_changed");
     }
 }
 
