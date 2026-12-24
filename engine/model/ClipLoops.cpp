@@ -1,6 +1,7 @@
 #include "vibe/model/ClipLoops.h"
 
 #include "vibe/model/AudioClipEdits.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
 
@@ -201,7 +202,7 @@ std::vector<StoredClipLoop> storedClipLoops (tracktion::Edit& edit)
     std::vector<StoredClipLoop> result;
     for (auto* track : arrangementTracks (edit))
         for (auto* clip : track->getClips())
-            if (const auto loop = clipLoop (*clip))
+            if (const auto loop = clipLoop (*clip); loop && !warpSourceBpm (*clip)) // warped: storedWarpedClips()
             {
                 const auto span = clipSpan (*clip);
                 result.push_back ({clip, span.start, span.end, *loop, beatsPerSecondAt (*clip)});

@@ -1,0 +1,10 @@
+Vibe DAW contains the Rubber Band Library, an audio time-stretching and pitch-shifting library.
+Copyright 2007-2024 Particular Programs Ltd. https://breakfastquay.com/rubberband/
+
+Licence: GNU General Public License, version 2 or (at your option) any later version. Vibe DAW uses it under
+version 3, the licence of Vibe DAW itself (RUBBERBAND-GPL-3.0.txt).
+
+Version: 4.0.0, unmodified
+Source:  https://github.com/breakfastquay/rubberband
+Commit:  1d95888bec3ae0a17c0c4af791810d5a63f6bc35 (tag v4.0.0)
+Build scripts: cmake/Dependencies.cmake and third_party/rubberband/CMakeLists.txt in the Vibe DAW sources.

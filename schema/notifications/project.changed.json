@@ -5,7 +5,7 @@
     "type": "object",
     "properties": {
       "cause": {
-        "description": "Name of the command that changed the project, e.g. project.new or edit.undo; transport.record also when the engine ended a recording by itself or could not start it (see transport.record and reason).",
+        "description": "Name of the command that changed the project, e.g. project.new or edit.undo; transport.record also when the engine ended a recording by itself or could not start it (see transport.record and reason), and clip.setWarp when the stretched audio of a clip changed state.",
         "type": "string"
       },
       "version": {
@@ -18,7 +18,7 @@
         "$ref": "../types/Project.json"
       },
       "reason": {
-        "description": "Only when the engine changed the project on its own, between commands (cause transport.record): why, e.g. a device-list rebuild that discarded the take in progress.",
+        "description": "Only when the engine changed the project on its own, between commands (cause transport.record or clip.setWarp): why, e.g. a device-list rebuild that discarded the take in progress.",
         "$ref": "../types/ProjectChangeReason.json"
       }
     },

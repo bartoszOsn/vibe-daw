@@ -1,6 +1,6 @@
 {
   "name": "transport.setTempo",
-  "description": "Set the project tempo and return the transport state. Clip, note and loop positions and audio clip fade lengths stay at the same beats (their times in seconds change), as in Ableton Live; the playhead also keeps its beat position. Setting the current tempo changes nothing and adds no undo step. Undoable.",
+  "description": "Set the project tempo and return the transport state. Clip, note and loop positions and audio clip fade lengths stay at the same beats (their times in seconds change), as in Ableton Live; warped audio clips (clip.setWarp) are stretched to follow, other audio clips keep their natural speed, so their length in beats changes; the playhead also keeps its beat position. Setting the current tempo changes nothing and adds no undo step. Undoable.",
   "undoable": true,
   "mutates": true,
   "mcp": true,

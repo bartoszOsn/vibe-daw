@@ -4,12 +4,12 @@
   "type": "object",
   "properties": {
     "start": {
-      "description": "Where the loop begins in the clip's content. MIDI clips: in the same beats as the note starts of notes.list. Audio clips: a position in the audio file. After a tempo change an audio clip still loops from the same place in its file, so this value in beats changes.",
+      "description": "Where the loop begins in the clip's content. MIDI clips: in the same beats as the note starts of notes.list. Audio clips: a position in the audio file. After a tempo change an audio clip still loops from the same place in its file, so this value in beats changes (not in a warped clip: its audio follows the tempo).",
       "type": "number",
       "minimum": 0
     },
     "length": {
-      "description": "Length of one repeat. It stays the same in beats when the tempo changes, so repeats stay on the grid; audio keeps its natural speed, so after a tempo change each repeat plays less or more of the file (silence after the end of the file).",
+      "description": "Length of one repeat. It stays the same in beats when the tempo changes, so repeats stay on the grid; audio keeps its natural speed unless the clip is warped (clip.setWarp), so after a tempo change each repeat plays less or more of the file (silence after the end of the file).",
       "type": "number",
       "minimum": 0
     },
