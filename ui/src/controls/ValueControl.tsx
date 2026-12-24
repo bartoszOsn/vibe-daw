@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useRef,
   useState,
@@ -40,28 +41,38 @@ export interface ValueControlProps extends Omit<ValueDragOptions, "axis"> {
   wheelStep?: WheelOptions["step"];
 }
 
+/** Why a typed value was not set while the control is disabled. */
+const NOT_CONNECTED = "Not connected to the engine, so the value was not set.";
+
 const NUMBER_CLASS = "value-number";
 
 function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown: boolean) {
   const { value, enabled, keys, keyValue, onReset, preview, commit, live } = props;
   const sliderRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
-  /** Keys and double-click compare with the shown value; nothing is sent for no change. */
-  const change = (next: number): void => {
-    if (enabled && next !== value) commit(next);
-  };
   const drag = useValueDrag({ ...props, axis }, sliderRef, (pressed) => {
     // A knob without a number shows it only in the field, so a click on the knob opens it.
     if (!numberShown || (pressed instanceof Element && pressed.closest(`.${NUMBER_CLASS}`) !== null)) {
       setEditing(true);
     }
   });
-  useWheelGesture(sliderRef, { value, enabled, step: props.wheelStep, preview, commit, live });
+  const finishWheel = useWheelGesture(sliderRef, {
+    value,
+    enabled,
+    step: props.wheelStep,
+    preview,
+    commit,
+    live,
+  });
 
   const pointerProps = {
     ...drag,
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      drag.onPointerDown(event, finishWheel() ?? value);
+    },
     onDoubleClick: (event: ReactMouseEvent) => {
       event.stopPropagation();
+      finishWheel();
       onReset();
     },
   };
@@ -82,12 +93,20 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     onKeyDown: (event: ReactKeyboardEvent) => {
       if (!enabled) return;
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-      const next = sliderKeyValue(event, value, keys);
-      if (plain && event.key === "Enter") {
+      const opens = plain && event.key === "Enter";
+      const resets = isResetKey(event);
+      // Other keys (Shift for a finer wheel, shortcuts) leave a wheel gesture alone.
+      if (!opens && !resets && sliderKeyValue(event, value, keys) === null) return;
+      const from = finishWheel() ?? value;
+      if (opens) {
         if (!event.repeat) setEditing(true);
-      } else if (isResetKey(event)) onReset();
-      else if (next !== null) change(keyValue === undefined ? next : keyValue(next, value));
-      else return;
+      } else if (resets) {
+        onReset();
+      } else {
+        const target = sliderKeyValue(event, from, keys) ?? from;
+        const next = keyValue === undefined ? target : keyValue(target, from);
+        if (next !== from) commit(next); // nothing is sent for no change
+      }
       event.preventDefault();
       event.stopPropagation();
     },
@@ -96,7 +115,8 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     <NumberField
       label={props.label}
       initial={props.text}
-      onText={props.onText}
+      // Checked here for every control: a disabled one sends nothing, and the typed text must not be lost silently.
+      onText={(text) => (enabled ? props.onText(text) : Promise.resolve(NOT_CONNECTED))}
       onRefused={props.onRefused}
       onReset={onReset}
       onClose={(restoreFocus) => {

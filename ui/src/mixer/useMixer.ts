@@ -6,7 +6,7 @@
 // until a snapshot newer than the command's answer is rendered (see usePendingValue).
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Gesture } from "@vibe-daw/schema";
-import type { EngineClient } from "../engine/rpcClient";
+import { type EngineClient, isTargetGone } from "../engine/rpcClient";
 import type { MeterStore } from "./meterStore";
 import { SnapshotClock, type SnapshotOrder } from "./snapshotClock";
 
@@ -87,7 +87,8 @@ export function useMixer({
     ): Promise<R | null> => {
       if (!latest.current.canEdit) return Promise.resolve(null);
       return call().then(pick, (reason: unknown) => {
-        if (gesture === undefined || gesture.phase === "end") {
+        // The end of a drag whose track was deleted meanwhile is no error either: there is nothing left to set.
+        if (gesture === undefined || (gesture.phase === "end" && !isTargetGone(reason))) {
           latest.current.onError(`${label}: ${errorText(reason)}`);
         }
         return null;
