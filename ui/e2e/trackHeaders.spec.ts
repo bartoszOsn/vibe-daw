@@ -1,8 +1,8 @@
 // T-029 track headers: add (menu, shortcuts), rename (double-click), delete (menu, Delete key), reorder
 // (drag) — each checked against the engine's track.list — and RPC renames reaching the header.
-import type { Page } from "@playwright/test";
+import type { Page, WebSocketRoute } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
-import { expect, openUi, test } from "./fixtures";
+import { engineUrl, expect, openUi, test } from "./fixtures";
 
 const rows = (page: Page) => page.getByRole("list", { name: "Tracks" }).getByRole("listitem");
 // The row text also holds the mixer controls (T-055); names are compared on the name labels.
@@ -218,4 +218,144 @@ test("T-048 a return track created via RPC shows its header with the return icon
   // The mixer controls work on a return track like on any track.
   await page.getByRole("button", { name: "Mute Reverb" }).click();
   await expect.poll(async () => (await agent.call("project.get", {})).tracks[1]?.muted).toBe(true);
+});
+
+/** What of a track command's outcome reaches the UI late: its reply, or the project.changed event. */
+type Late = "reply" | "event";
+
+/**
+ * Holds back the replies to the UI's `method` requests, or the project.changed events, from hold() to
+ * release(). Must be called before openUi.
+ */
+async function lateMessages(page: Page, method: string, late: Late) {
+  let holding = false;
+  const held: { ws: WebSocketRoute; message: string | Buffer }[] = [];
+  const ids = new Set<unknown>();
+  const parse = (message: string | Buffer): Record<string, unknown> | null =>
+    typeof message === "string" ? (JSON.parse(message) as Record<string, unknown>) : null;
+  await page.routeWebSocket(engineUrl(), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = parse(message);
+      if (request?.["method"] === method) ids.add(request["id"]);
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const answer = parse(message);
+      const matches =
+        answer !== null &&
+        (late === "event" ? answer["method"] === "project.changed" : ids.has(answer["id"]));
+      if (holding && matches) held.push({ ws, message });
+      else ws.send(message);
+    });
+  });
+  return {
+    hold: (): void => {
+      holding = true;
+    },
+    heldCount: (): number => held.length,
+    /** Delivers what was held, in order, and gives the UI time to (wrongly) react to it. */
+    release: async (): Promise<void> => {
+      holding = false;
+      for (const { ws, message } of held.splice(0)) ws.send(message);
+      await page.waitForTimeout(200);
+    },
+  };
+}
+
+for (const late of ["reply", "event"] as const) {
+  test(`T-201 AC1 the track moved last with Alt+Arrow keeps the focus when the ${late} comes late`, async ({
+    page,
+    agent,
+  }) => {
+    const [aId, , , dId, eId] = await createTracks(agent, ["A", "B", "C", "D", "E"]);
+    if (aId === undefined || dId === undefined || eId === undefined) throw new Error("tracks not created");
+    const { group } = await agent.call("track.group", { trackIds: [aId], name: "G" }); // G A B C D E
+    const messages = await lateMessages(page, "track.move", late);
+    await openUi(page);
+    const names = async (): Promise<string[]> => (await trackNames(agent)).map(({ name }) => name);
+
+    // The user moves a group and goes on to a track; only then the rest of the group's move arrives. The
+    // focus stays on the track, so the next key press moves the track and not the group again.
+    messages.hold();
+    await header(page, group.id).focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect.poll(names).toEqual(["B", "G", "A", "C", "D", "E"]);
+    await expect(header(page, group.id)).toBeFocused();
+    await header(page, eId).focus();
+    await expect.poll(messages.heldCount).toBe(1);
+    await messages.release();
+    await expect(rowNames(page)).toHaveText(["B", "G", "A", "C", "D", "E"]);
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(header(page, eId)).toBeFocused();
+    await expect(header(page, eId)).toHaveAttribute("data-selected", "true");
+    await expect.poll(names).toEqual(["B", "G", "A", "C", "E", "D"]);
+    await expect(rowNames(page)).toHaveText(["B", "G", "A", "C", "E", "D"]);
+
+    // Several quick presses, without waiting for anything; the next press still moves the same track.
+    messages.hold();
+    for (let press = 0; press < 3; press++) await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(messages.heldCount).toBeGreaterThan(0);
+    await messages.release();
+    await expect(header(page, eId)).toBeFocused();
+    const before = await names();
+    await expect(rowNames(page)).toHaveText(before);
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect.poll(async () => (await names()).indexOf("E")).toBeGreaterThan(before.indexOf("E"));
+    await expect(header(page, eId)).toBeFocused();
+  });
+
+  for (const { method, key } of [
+    { method: "track.move", key: "Alt+ArrowUp" },
+    { method: "track.delete", key: "Delete" },
+  ]) {
+    test(`T-201 AC2 ${method} does not take the focus from another element when the ${late} comes late`, async ({
+      page,
+      agent,
+    }) => {
+      const [, bId] = await createTracks(agent, ["A", "B", "C"]);
+      if (bId === undefined) throw new Error("tracks not created");
+      const messages = await lateMessages(page, method, late);
+      await openUi(page);
+      await header(page, bId).focus();
+      messages.hold();
+      await page.keyboard.press(key);
+      const tempo = page.getByRole("group", { name: "Transport" }).getByLabel("Tempo");
+      await tempo.focus();
+      await expect.poll(messages.heldCount).toBe(1);
+      await messages.release();
+      await expect(rowNames(page)).toHaveText(method === "track.move" ? ["B", "A", "C"] : ["A", "C"]);
+      await expect(tempo).toBeFocused();
+    });
+  }
+
+  test(`T-201 Delete focuses the next track when the ${late} comes late`, async ({ page, agent }) => {
+    const [, bId, cId] = await createTracks(agent, ["A", "B", "C"]);
+    if (bId === undefined || cId === undefined) throw new Error("tracks not created");
+    const messages = await lateMessages(page, "track.delete", late);
+    await openUi(page);
+    await header(page, bId).focus();
+    messages.hold();
+    await page.keyboard.press("Delete");
+    await expect.poll(messages.heldCount).toBe(1);
+    await messages.release();
+    await expect(rowNames(page)).toHaveText(["A", "C"]);
+    await expect(header(page, cId)).toBeFocused();
+  });
+}
+
+test("T-201 AC2 ending a rename with a click on another element leaves the focus there", async ({
+  page,
+  agent,
+}) => {
+  const [aId] = await createTracks(agent, ["A"]);
+  if (aId === undefined) throw new Error("track not created");
+  await openUi(page);
+  await header(page, aId).dblclick();
+  await page.getByRole("textbox", { name: "Rename A" }).fill("B");
+  const tempo = page.getByRole("group", { name: "Transport" }).getByLabel("Tempo");
+  await tempo.click();
+  await expect(rowNames(page)).toHaveText(["B"]);
+  await page.waitForTimeout(200);
+  await expect(tempo).toBeFocused();
 });
