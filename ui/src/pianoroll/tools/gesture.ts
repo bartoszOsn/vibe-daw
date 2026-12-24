@@ -5,6 +5,7 @@
 import type { Clip, Note } from "@vibe-daw/schema";
 import type { Dispatch, SetStateAction } from "react";
 import type { DragEdit } from "../noteEditing";
+import type { NotePreview } from "../notePreview";
 import { TOP_PITCH } from "../pianoRollMath";
 import type { NoteCommands } from "../useNoteCommands";
 
@@ -42,6 +43,8 @@ export interface EditContext {
   setDrag: Dispatch<SetStateAction<DragEdit | null>>;
   setBox: Dispatch<SetStateAction<SelectionBox | null>>;
   commands: NoteCommands;
+  /** Plays notes; null while the headphones switch is off. */
+  preview: NotePreview | null;
 }
 
 /** Position in px from the top-left corner of the element the gesture started on. */

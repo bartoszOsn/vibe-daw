@@ -3,6 +3,7 @@ import type { Note, NoteInput, NoteUpdate } from "@vibe-daw/schema";
 import { type Dispatch, type RefObject, type SetStateAction, useMemo } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import { clampMove, moveUpdates } from "./noteEditing";
+import type { NotePreview } from "./notePreview";
 import type { PendingNotes } from "./usePendingNotes";
 
 export interface NoteCommands {
@@ -11,7 +12,7 @@ export interface NoteCommands {
   /** Changes notes; the change is shown at once. Sends nothing for an empty list. */
   updateNotes: (updates: NoteUpdate[], what: string) => void;
   removeSelected: () => void;
-  /** Moves the selected notes, limited to the clip and the pitch range. */
+  /** Moves the selected notes, limited to the clip and the pitch range. A new pitch sounds (one note only). */
   moveSelected: (beats: number, semitones: number) => void;
   /** Quantizes the selected notes, or all notes when nothing is selected, to the grid (as in Ableton). */
   quantize: () => void;
@@ -19,6 +20,17 @@ export interface NoteCommands {
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+/** The note that is heard when several move together: the first one, of a chord the highest. */
+function leadNote(notes: readonly Note[]): Note | null {
+  return notes.reduce<Note | null>(
+    (lead, note) =>
+      lead === null || note.start < lead.start || (note.start === lead.start && note.pitch > lead.pitch)
+        ? note
+        : lead,
+    null,
+  );
 }
 
 export function useNoteCommands({
@@ -30,6 +42,7 @@ export function useNoteCommands({
   setSelected,
   currentNotes,
   addPending,
+  preview,
   onError,
 }: {
   client: EngineClient;
@@ -41,6 +54,7 @@ export function useNoteCommands({
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
   currentNotes: () => readonly Note[];
   addPending: PendingNotes["addPending"];
+  preview: NotePreview | null;
   onError: (message: string) => void;
 }): NoteCommands {
   return useMemo(() => {
@@ -68,6 +82,10 @@ export function useNoteCommands({
         const targets = currentNotes().filter((note) => ids.has(note.id));
         const delta = clampMove(targets, { beats, semitones }, clipLength, snapStep);
         updateNotes(moveUpdates(targets, delta), "move the notes");
+        const lead = leadNote(targets);
+        if (lead !== null && delta.semitones !== 0) {
+          preview?.slide(lead.pitch + delta.semitones, lead.velocity);
+        }
       },
       quantize() {
         const ids = [...selectedRef.current];
@@ -75,5 +93,16 @@ export function useNoteCommands({
         client.call("notes.quantize", params).catch(fail("quantize the notes"));
       },
     };
-  }, [client, clipId, clipLength, snapStep, selectedRef, setSelected, currentNotes, addPending, onError]);
+  }, [
+    client,
+    clipId,
+    clipLength,
+    snapStep,
+    selectedRef,
+    setSelected,
+    currentNotes,
+    addPending,
+    preview,
+    onError,
+  ]);
 }

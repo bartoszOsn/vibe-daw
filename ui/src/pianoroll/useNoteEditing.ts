@@ -17,6 +17,7 @@ import {
 import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 import { type DragEdit, applyUpdates, dragUpdates } from "./noteEditing";
+import type { NotePreview } from "./notePreview";
 import { isReservedKey, runNoteShortcut } from "./noteShortcuts";
 import { startBoxSelect } from "./tools/boxSelectTool";
 import { startDraw } from "./tools/drawTool";
@@ -60,6 +61,8 @@ export interface NoteEditingInput {
   onError: (message: string) => void;
   /** The focusable note editor; a press in the note area or velocity lane focuses it for the shortcuts. */
   editorRef: RefObject<HTMLElement | null>;
+  /** Plays drawn and moved notes; null while the headphones switch is off. */
+  preview: NotePreview | null;
 }
 
 export interface NoteEditing {
@@ -111,6 +114,7 @@ export function useNoteEditing({
   rangeStart,
   onError,
   editorRef,
+  preview,
 }: NoteEditingInput): NoteEditing {
   const engineNotes = notes ?? EMPTY_NOTES;
   const [selectedIds, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
@@ -145,6 +149,7 @@ export function useNoteEditing({
     setSelected,
     currentNotes,
     addPending,
+    preview,
     onError,
   });
 
@@ -170,8 +175,21 @@ export function useNoteEditing({
             setDrag,
             setBox,
             commands,
+            preview,
           };
-  }, [clip, notes, snapStep, pixelsPerBeat, rowHeight, rangeStart, mode, currentNotes, selected, commands]);
+  }, [
+    clip,
+    notes,
+    snapStep,
+    pixelsPerBeat,
+    rowHeight,
+    rangeStart,
+    mode,
+    currentNotes,
+    selected,
+    commands,
+    preview,
+  ]);
 
   useEffect(
     () => () => {

@@ -1,7 +1,17 @@
 // Press on a note: selects it; a drag moves the selected notes, or resizes them from the right edge. The drag
 // is kept as a change relative to the dragged notes (DragEdit) and applied to the latest notes, for the
 // preview and for the command sent on release.
-import { type DragEdit, dragUpdates, roundBeats, sameDragEdit, snapNearest } from "../noteEditing";
+//
+// Of the moved notes only the pressed one sounds, once for every new pitch (T-170).
+import {
+  type DragEdit,
+  type NoteDelta,
+  clampMove,
+  dragUpdates,
+  roundBeats,
+  sameDragEdit,
+  snapNearest,
+} from "../noteEditing";
 import { type EditContext, type GridPress, type PointerGesture, dragDetector } from "./gesture";
 
 export function startNoteDrag(context: EditContext, press: GridPress): PointerGesture | null {
@@ -18,6 +28,19 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
   const isDrag = dragDetector(press);
   let dragged = false;
   let edit: DragEdit | null = null;
+  let heardPitch = anchor.pitch;
+
+  const soundNewPitch = (now: EditContext, delta: NoteDelta): void => {
+    const moved = now.currentNotes().filter((note) => ids.has(note.id));
+    const grabbed = moved.find((note) => note.id === anchor.id);
+    if (grabbed === undefined) return;
+    // Limited to the pitch range like the notes themselves.
+    const pitch = grabbed.pitch + clampMove(moved, delta, now.clip.length, now.snapStep).semitones;
+    if (pitch === heardPitch) return;
+    heardPitch = pitch;
+    now.preview?.slide(pitch, grabbed.velocity);
+  };
+
   return {
     move(now, point) {
       if (!isDrag(point)) return;
@@ -43,6 +66,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
       if (sameDragEdit(edit, next)) return;
       edit = next;
       now.setDrag(next);
+      if (next.kind === "move") soundNewPitch(now, next.delta);
     },
     end(now, commit) {
       now.setDrag(null);
