@@ -3,6 +3,7 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipLoops.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Metronome.h"
 
@@ -43,8 +44,9 @@ std::optional<std::pair<double, double>> storedLoopBeats (tracktion::Edit& edit)
 
 /** Runs `change` (a tempo or time signature change) while keeping everything that is placed in beats at its
     beat position: clips and automation (Tracktion's EditTimecodeRemapperSnapshot, recorded in the UndoManager
-    via the clips' state), clip loops and audio clip fade lengths (restoreClipLoops, restoreFadeBeats, recorded
-   likewise) and the playhead (not project state, not recorded). The loop follows through LoopTimeSync. */
+    via the clips' state), clip loops, the content of warped clips and audio clip fade lengths (restoreClipLoops,
+    restoreWarpedClips, restoreFadeBeats, recorded likewise) and the playhead (not project state, not recorded). The
+    loop follows through LoopTimeSync. */
 template <typename Change>
 void changeTempoMapKeepingBeats (tracktion::Edit& edit, Change&& change)
 {
@@ -52,12 +54,14 @@ void changeTempoMapKeepingBeats (tracktion::Edit& edit, Change&& change)
 
     const auto fades = storedFadeBeats (edit);
     const auto loops = storedClipLoops (edit);
+    const auto warped = storedWarpedClips (edit);
     tracktion::EditTimecodeRemapperSnapshot snapshot;
     snapshot.savePreChangeState (edit);
     change();
-    snapshot.remapEdit (edit); // also calls TempoSequence::updateTempoData()
-    restoreClipLoops (loops);  // T-119; before the fades, which need the clips at their final place
-    restoreFadeBeats (fades);  // Tracktion keeps fades in seconds; keep them in beats (T-094)
+    snapshot.remapEdit (edit);   // also calls TempoSequence::updateTempoData()
+    restoreClipLoops (loops);    // T-119; before the fades, which need the clips at their final place
+    restoreWarpedClips (warped); // T-132; likewise
+    restoreFadeBeats (fades);    // Tracktion keeps fades in seconds; keep them in beats (T-094)
 
     syncLoopTimes (edit);
     setPlayheadBeats (edit, playheadBeats);

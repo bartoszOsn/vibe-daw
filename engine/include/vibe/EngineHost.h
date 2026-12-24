@@ -23,6 +23,10 @@ class NullRealtimeAudioIODevice;
 class SignalTap;
 class TestDevices;
 } // namespace audio
+namespace model
+{
+class StretchedAudioCache;
+} // namespace model
 
 /** Which audio device the EngineHost opens. */
 enum class AudioDeviceMode
@@ -86,6 +90,10 @@ tapUnprocessedDevice (tracktion::Plugin& plugin, std::unique_ptr<tracktion::grap
 /** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
     (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
 [[nodiscard]] audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept;
+
+/** T-132: the stretched copies of audio files that warped clips play (vibe/model/StretchedAudio.h), of an engine
+   created by an EngineHost; nullptr otherwise. Message thread. */
+[[nodiscard]] model::StretchedAudioCache* stretchedAudioCache (tracktion::Engine& engine) noexcept;
 
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */
@@ -262,6 +270,7 @@ private:
     std::unique_ptr<tracktion::Engine> trackEngine;
     std::unique_ptr<audio::TestDevices> testDeviceSet;           // T-069, AudioDeviceMode::test only
     std::unique_ptr<audio::AudioDeviceSettings> deviceSelection; // T-070, every mode but none
+    std::unique_ptr<model::StretchedAudioCache> stretchedAudio;  // T-132
     std::unique_ptr<audio::MidiControllers> controllers;         // T-190, every mode but none
     bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
