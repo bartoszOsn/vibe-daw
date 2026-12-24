@@ -33,9 +33,11 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
                   const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {});
 
-/** Records the steps of `gestures` (in this order) as one undo step; split gestures (OpenGesture) restart at their next
-    call. Returns the gestures that recorded anything (none if recording failed). */
-std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures);
+/** Records the steps of `gestures` (oldest start first) as one undo step; split gestures (OpenGesture) restart at their
+    next call. Returns the gestures that recorded anything (none if recording failed). Several undo steps recorded one
+    after the other for gestures that were open together share one `recording` (T-197). */
+std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures,
+                                                    model::GestureRecording& recording);
 
 /** T-124: splits every open gesture (OpenGesture) from inside a live call of `method` that is about to record an undo
     step which depends on values other gestures may be changing (the dispatcher splits nothing before live calls).

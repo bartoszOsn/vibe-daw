@@ -320,6 +320,8 @@ target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
+# T-197: undo and redo of random overlapping gestures of several clients (fixed seeds).
+target_sources(vibe-tests PRIVATE unit/GestureRandomTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MixerAdjustTests.cpp)
 # T-102: live breakpoint gestures on automation.setPoints.
 target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
