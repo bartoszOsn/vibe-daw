@@ -35,7 +35,7 @@ tracktion::AuxReturnPlugin* returnPluginOf (tracktion::AudioTrack& track)
     return track.pluginList.findFirstPluginOfType<tracktion::AuxReturnPlugin>();
 }
 
-std::vector<tracktion::AuxSendPlugin*> sendsOf (tracktion::AudioTrack& track)
+std::vector<tracktion::AuxSendPlugin*> sendsOf (tracktion::Track& track)
 {
     std::vector<tracktion::AuxSendPlugin*> result;
     for (auto* plugin : track.pluginList)
@@ -82,7 +82,7 @@ tracktion::AudioTrack* findReturnTrack (tracktion::Edit& edit, int busNumber)
     return nullptr;
 }
 
-tracktion::AuxSendPlugin* findSend (tracktion::AudioTrack& track, int busNumber)
+tracktion::AuxSendPlugin* findSend (tracktion::Track& track, int busNumber)
 {
     for (auto* send : sendsOf (track))
         if (send->busNumber.get() == busNumber)
@@ -98,14 +98,14 @@ float sendLevelDb (tracktion::AuxSendPlugin& send)
 
 bool isPreFaderSend (tracktion::AuxSendPlugin& send)
 {
-    auto* track = dynamic_cast<tracktion::AudioTrack*> (send.getOwnerTrack());
+    auto* track = send.getOwnerTrack();
     if (track == nullptr)
         return false;
     auto* fader = findFader (*track);
     return fader != nullptr && track->pluginList.indexOf (&send) < track->pluginList.indexOf (fader);
 }
 
-std::vector<schema::Send> sendList (tracktion::AudioTrack& track)
+std::vector<schema::Send> sendList (tracktion::Track& track)
 {
     std::vector<schema::Send> result;
     for (auto* send : sendsOf (track))
@@ -122,7 +122,7 @@ std::vector<schema::Send> sendList (tracktion::AudioTrack& track)
     return result;
 }
 
-bool canAddSend (tracktion::AudioTrack& track)
+bool canAddSend (tracktion::Track& track)
 {
     const auto limit = track.edit.engine.getEngineBehaviour().getEditLimits().maxPluginsOnTrack;
     // One more for the fader if the track has none yet (addSend adds it).
@@ -130,7 +130,7 @@ bool canAddSend (tracktion::AudioTrack& track)
     return track.pluginList.size() + needed <= limit;
 }
 
-tracktion::AuxSendPlugin& addSend (tracktion::AudioTrack& track, tracktion::AudioTrack& returnTrack, float levelDb,
+tracktion::AuxSendPlugin& addSend (tracktion::Track& track, tracktion::AudioTrack& returnTrack, float levelDb,
                                    bool preFader)
 {
     // The fader must exist before the send so the send can be placed relative to it (Mixer.h).
@@ -178,7 +178,7 @@ void removeSend (tracktion::AuxSendPlugin& send)
 
 void removeSendsTo (tracktion::Edit& edit, int busNumber)
 {
-    for (auto* track : arrangementTracks (edit))
+    for (auto* track : displayTracks (edit))
         while (auto* send = findSend (*track, busNumber))
         {
             const tracktion::Plugin::Ptr keepAlive = send;

@@ -131,6 +131,44 @@ class GeneratorTests(unittest.TestCase):
         self.assertIn('export type ClipMakeParamsMode = "a-b" | "c";', ts)
         self.assertIn('"clip.make": { params: ClipMakeParams; result: ClipMakeResult };', ts)
 
+    def test_nullable_string_tells_null_from_absent(self) -> None:
+        nullable = {"type": ["string", "null"]}
+        params = {"type": "object", "properties": {"parent": nullable}, "additionalProperties": False}
+        self.ws.add("commands/a.b.json", command("a.b", params=params))
+        model = self.ws.parse()
+        self.assertIn("std::optional<std::optional<std::string>> parent;", gen.generate_cpp_header(model))
+        self.assertIn("  parent?: string | null;", gen.generate_ts(model))
+        main = """
+#include "vibe/schema/Commands.h"
+#include "vibe/schema/Samples.h"
+int main()
+{
+    using Params = vibe::schema::ABParams;
+    const auto parse = [] (const char* text) { return nlohmann::json::parse (text).get<Params>(); };
+    const auto absent = parse ("{}");
+    const auto null = parse (R"({"parent": null})");
+    const auto given = parse (R"({"parent": "g"})");
+    const bool parsed = ! absent.parent && null.parent && ! *null.parent && given.parent && *given.parent == "g";
+    const bool written = nlohmann::json (absent).dump() == "{}" && nlohmann::json (null).dump() == R"({"parent":null})"
+                         && nlohmann::json (given).dump() == R"({"parent":"g"})";
+    const auto sample = vibe::schema::samples::full<Params>();
+    return parsed && written && sample.parent && *sample.parent ? 0 : 1;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            run = compile_and_run(model, main, Path(tmp))
+        if run is not None:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+        params["required"] = ["parent"]
+        self.ws.add("commands/a.b.json", command("a.b", params=params))
+        with self.assertRaises(gen.SchemaError):
+            self.ws.parse()
+        array = {"type": "object", "properties": {"parents": {"type": "array", "items": nullable}}}
+        self.ws.add("commands/a.b.json", command("a.b", params=array))
+        with self.assertRaises(gen.SchemaError):
+            self.ws.parse()
+
     def test_ref_to_shared_type_is_generated_once_and_resolved_in_ts_schema(self) -> None:
         self.ws.add(
             "types/Thing.json",

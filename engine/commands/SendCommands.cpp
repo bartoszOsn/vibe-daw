@@ -34,22 +34,18 @@ std::string kindName (schema::TrackKind kind)
     return nlohmann::json (kind).get<std::string>();
 }
 
-/** The sending track: a MIDI or audio track (not the master, not a return track). */
-tracktion::AudioTrack& requireSendingTrack (tracktion::Edit& edit, const std::string& trackId)
+/** The sending track: a MIDI or audio track or a group (not the master, not a return track). */
+tracktion::Track& requireSendingTrack (tracktion::Edit& edit, const std::string& trackId)
 {
     if (model::isMasterId (trackId))
-        throw invalidParam ("params.trackId", "the master cannot send (only MIDI and audio tracks have sends)");
-    auto& found = requireTrack (edit, trackId);
-    auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
-    if (track == nullptr)
-        throw invalidParam ("params.trackId", "track \"" + trackId +
-                                                  "\" is a group; sends from groups are not supported yet (add the "
-                                                  "send to the tracks in the group)");
-    if (model::trackKind (*track) == schema::TrackKind::return_)
+        throw invalidParam ("params.trackId",
+                            "the master cannot send (only MIDI and audio tracks and groups have sends)");
+    auto& track = requireTrack (edit, trackId);
+    if (model::trackKind (track) == schema::TrackKind::return_)
         throw invalidParam ("params.trackId", "track \"" + trackId +
                                                   "\" is a return track; return tracks cannot send (only MIDI and "
-                                                  "audio tracks have sends)");
-    return *track;
+                                                  "audio tracks and groups have sends)");
+    return track;
 }
 
 /** The return track `returnTrackId` (track_not_found if unknown, invalid_params if it is not a return track). */
