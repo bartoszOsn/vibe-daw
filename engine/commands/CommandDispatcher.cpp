@@ -16,6 +16,7 @@
 #include "ProjectFileCommands.h"
 #include "RecoveryCommands.h"
 #include "RenderCommands.h"
+#include "SampleCommands.h"
 #include "SamplerCommands.h"
 #include "SendCommands.h"
 #include "TrackCommands.h"
@@ -221,6 +222,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerVersionCommands (*this);      // T-079
     registerRecoveryCommands (*this);     // T-086
     registerAudioDeviceCommands (*this);  // T-070
+    registerSampleCommands (*this);       // T-148
 
     // T-028: edit.batch runs other handlers, so the dispatcher itself implements it.
     [[maybe_unused]] const bool added = addHandler (

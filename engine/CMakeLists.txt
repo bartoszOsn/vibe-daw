@@ -11,6 +11,7 @@ target_sources(
   vibe_engine_lib
   PRIVATE src/EngineInfo.cpp
           src/Paths.cpp
+          src/SettingsFile.cpp
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp
@@ -74,6 +75,9 @@ target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginC
 
 # T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
+
+# T-148: the user's sample folders and the index of their files (samples.*).
+target_sources(vibe_engine_lib PRIVATE samples/SampleLibrary.cpp samples/FoldCase.cpp commands/SampleCommands.cpp)
 
 # T-099: app.getMcpInfo (engine URL and MCP server location for the "Connect AI" dialog).
 target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)
