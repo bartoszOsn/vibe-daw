@@ -83,7 +83,7 @@
         "$ref": "../types/AnalysisSpectrum.json"
       },
       "description": {
-        "description": "Plain-English summary of the result, by the same rules as analysis.analyze's description. For \"drumSynth\" followed by one sentence with every drum at full velocity: pitch (kick, toms) or centre of the spectrum (others), length and peak.",
+        "description": "Plain-English summary of the result, by the same rules as analysis.analyze's description. For \"drumSynth\" followed by one sentence with every drum at full velocity: pitch (kick, toms) or centre of the spectrum (others), length and peak. The pitch is the strongest frequency of the whole hit, its sweep included, so a short tom reads higher than the pitch it settles on (its Tune parameter). The peak is measured before pan: panned, one channel can be up to 3 dB louder.",
         "type": "string"
       },
       "reference": {

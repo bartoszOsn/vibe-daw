@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <random>
@@ -1117,6 +1118,100 @@ TEST_CASE ("T-145 AC1 no kit clips at velocity 127 with all drums at once", "[de
     }
 }
 
+TEST_CASE ("T-145 AC1 no kit clips at velocity 127 with all drums up to 30 ms apart", "[devices][presets][drumsynth]")
+{
+    // The drums are only added up (BuiltinDrumSynth.h), so hits recorded one drum at a time can be mixed with thousands
+    // of different offsets.
+    constexpr int numHits = 8; // each has another noise
+    constexpr int spacing = 9600;
+    constexpr int window = 2880; // 60 ms: the highest peaks are at the start
+    constexpr int maxOffset = 1440;
+    Fixture f;
+    const auto kits = listKits (f);
+    for (std::size_t k = 1; k < kits.size(); ++k) // "Init" is the default sound of T-144 and goes over
+    {
+        loadKit (f, kits[k]);
+        std::vector<Stereo> drums;
+        for (const int note : drumNotes)
+        {
+            std::vector<NoteEvent> events;
+            for (int i = 0; i < numHits; ++i)
+                events.push_back ({i * spacing, note, 1.0f});
+            drums.push_back (f.play (numHits * spacing, events));
+        }
+
+        std::mt19937 random (145);
+        float highest = 0.0f;
+        for (int trial = 0; trial < 2000; ++trial)
+        {
+            Samples left (window + maxOffset, 0.0f);
+            Samples right (window + maxOffset, 0.0f);
+            for (const auto& drum : drums)
+            {
+                const auto from = std::size_t (random() % numHits) * spacing;
+                const auto offset = std::size_t (random() % maxOffset);
+                const auto add = [from, offset] (Samples& mix, const Samples& hits)
+                {
+                    const auto* source = hits.data() + from;
+                    auto* target = mix.data() + offset;
+                    for (int i = 0; i < window; ++i)
+                        target[i] += source[i];
+                };
+                add (left, drum.left);
+                add (right, drum.right);
+            }
+            highest = std::max ({highest, peak (left), peak (right)});
+        }
+        INFO (kits[k].at ("name") << ": " << db (double (highest)) << " dBFS");
+        CHECK (highest < 1.0f);
+    }
+}
+
+TEST_CASE ("T-145 the kick of every kit follows the velocity, and Hard Industrial's is driven hardest",
+           "[devices][presets][drumsynth]")
+{
+    Fixture f;
+    std::map<std::string, double> drive;
+    for (const auto& kit : listKits (f))
+    {
+        loadKit (f, kit);
+        const auto name = kit.at ("name").get<std::string>();
+        const auto fall = db (double (peak (f.hit (kick)))) - db (double (peak (f.hit (kick, 1.0, 50.0f / 127.0f))));
+        INFO (name << ": velocity 50 peaks " << fall << " dB below 127");
+        CHECK (fall >= 6.0);
+        for (const auto& parameter : f.parameters())
+            if (parameter.at ("id").get<std::string>() == "kickDrive")
+                drive[name] = parameter.at ("value").get<double>();
+    }
+    for (const auto& [name, value] : drive)
+        if (name != "Hard Industrial")
+            CHECK (value < drive.at ("Hard Industrial"));
+}
+
+TEST_CASE ("T-145 a hit needs only the values of the parameters, so another thread can render it",
+           "[devices][drumsynth]")
+{
+    Fixture f;
+    loadKit (f, listKits (f).back());
+    const auto values = f.plugin().setValues();
+    auto worker =
+        std::async (std::launch::async,
+                    [&values]
+                    {
+                        std::vector<Samples> hits;
+                        for (std::size_t i = 0; i < numDrums; ++i)
+                            hits.push_back (BuiltinDrumSynthPlugin::renderHit (static_cast<Drum> (i), values));
+                        return hits;
+                    });
+    const auto hits = worker.get();
+    for (std::size_t i = 0; i < numDrums; ++i)
+    {
+        INFO (drumNames[i]);
+        CHECK (peak (hits[i]) > 0.0f);
+        CHECK (same (hits[i], f.plugin().renderHit (static_cast<Drum> (i))));
+    }
+}
+
 TEST_CASE ("T-145 the kits only name parameters of the drum synth, once and within their range",
            "[devices][presets][drumsynth]")
 {
@@ -1166,10 +1261,12 @@ TEST_CASE ("T-145 AC2 the audition of each kit describes it, and the kits differ
         CHECK (result.at ("levels").at ("truePeakDb").get<double>() < -3.0);
     }
 
-    // About equally loud, so an agent compares the sound and not the level.
-    const auto [quietest, loudest] = std::minmax_element (loudness.begin(), loudness.end());
-    INFO ("integrated loudness " << *quietest << " to " << *loudest << " LUFS");
-    CHECK (*loudest - *quietest < 1.5);
+    // The kits are equally loud, so an agent compares the sound and not the level. "Init" is louder: it has less
+    // headroom than the kits (see the test with the drums up to 30 ms apart).
+    const auto [quietest, loudest] = std::minmax_element (loudness.begin() + 1, loudness.end());
+    INFO ("integrated loudness " << *quietest << " to " << *loudest << " LUFS, Init " << loudness.front());
+    CHECK (*loudest - *quietest < 1.0);
+    CHECK (std::abs (loudness.front() - *quietest) < 3.0);
 
     // Every two kits: most of the drums differ. (Without "Init", the neutral start for an own kit.)
     for (std::size_t a = 1; a < kits.size(); ++a)

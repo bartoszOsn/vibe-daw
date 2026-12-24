@@ -284,6 +284,7 @@ struct AuditionMeasurements
 {
     Measurements output;
     std::optional<Measurements> reference;
+    std::string drums; ///< describeDrumKit(), for the drum synth only
 };
 } // namespace
 
@@ -429,15 +430,23 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             std::optional<analysis::SpectrogramOptions> spectrogram;
             if (params.spectrogram)
                 spectrogram = spectrogramOptions (*params.spectrogram, 0.0);
-            // The drum synth's description also names every drum (T-145).
-            std::vector<std::vector<float>> drumHits;
+            // The drum synth's description also names every drum (T-145). Its values are read here, on the message
+            // thread: the worker must not touch the plugin or its Edit.
+            std::optional<audio::BuiltinDrumSynthPlugin::Values> drumValues;
             if (const auto* drums = dynamic_cast<const audio::BuiltinDrumSynthPlugin*> (plugin.get()))
-                for (std::size_t drum = 0; drum < audio::numDrums; ++drum)
-                    drumHits.push_back (drums->renderHit (static_cast<audio::Drum> (drum)));
+                drumValues = drums->setValues();
             const auto measured = runOffMessageThread (
                 [&]
                 {
-                    AuditionMeasurements m{measure (rendered.audio, rendered.sampleRate, window, spectrogram), {}};
+                    AuditionMeasurements m{measure (rendered.audio, rendered.sampleRate, window, spectrogram), {}, {}};
+                    if (drumValues)
+                    {
+                        std::vector<std::vector<float>> hits;
+                        for (std::size_t drum = 0; drum < audio::numDrums; ++drum)
+                            hits.push_back (audio::BuiltinDrumSynthPlugin::renderHit (static_cast<audio::Drum> (drum),
+                                                                                      *drumValues));
+                        m.drums = analysis::describeDrumKit (hits, audio::BuiltinDrumSynthPlugin::renderHitSampleRate);
+                    }
                     if (!instrument)
                     {
                         // The dry signal over the same length (the tail is silence), measured the same way.
@@ -461,9 +470,8 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             result.levels = toSchema (measured.output.levels);
             result.spectrum = toSchema (measured.output.spectrum);
             result.description = analysis::describeAnalysis (measured.output.levels, measured.output.spectrum);
-            if (!drumHits.empty())
-                result.description +=
-                    " " + analysis::describeDrumKit (drumHits, audio::BuiltinDrumSynthPlugin::renderHitSampleRate);
+            if (!measured.drums.empty())
+                result.description += " " + measured.drums;
             if (measured.reference)
                 result.reference = schema::AuditionReference{
                     toSchema (measured.reference->levels), toSchema (measured.reference->spectrum),
