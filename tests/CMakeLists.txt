@@ -213,6 +213,11 @@ add_test(NAME "T-086 recovery.restore keeps unsaved changes (RPC integration)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recovery.py"
                  $<TARGET_FILE:vibe-engine> -k test_restore)
 set_tests_properties("T-086 recovery.restore keeps unsaved changes (RPC integration)" PROPERTIES TIMEOUT 120)
+add_test(NAME "T-191 AC1 the engine shuts down cleanly after its parent died (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recovery.py"
+                 $<TARGET_FILE:vibe-engine> -k test_t191)
+set_tests_properties("T-191 AC1 the engine shuts down cleanly after its parent died (RPC integration)"
+                     PROPERTIES TIMEOUT 120)
 
 # T-024 AC1: read-only connections against a real `vibe-engine --headless --port 0`, iterating schema/commands.
 add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"

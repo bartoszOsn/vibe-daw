@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   const readOnly = values["read-only"] === true;
   const access: EngineAccess = readOnly ? "read" : "full";
 
-  let engine: CommandTransport & { close(): void };
+  let engine: CommandTransport & { close(): void | Promise<void> };
   let engineUrl: string;
   const spawnPath = values["spawn-engine"] ?? process.env["VIBE_SPAWN_ENGINE"];
   if (spawnPath) {
@@ -74,8 +74,8 @@ async function main(): Promise<void> {
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
-    engine.close();
-    void server.close().finally(() => process.exit(0));
+    // The process ends only after a spawned engine has: whoever waits for this server may rely on that (T-191).
+    void Promise.allSettled([engine.close(), server.close()]).finally(() => process.exit(0));
   };
   server.onclose = shutdown;
   process.stdin.on("end", shutdown);
