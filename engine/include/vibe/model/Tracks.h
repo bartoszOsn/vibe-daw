@@ -19,6 +19,9 @@ namespace vibe::model
     tracks with clips and inputs. What every channel has (devices, fader, meter, sends, mute, solo, automation) takes a
     tracktion::Track.
 
+    The layers of an instrument (T-137, vibe/audio/InstrumentLayers.h) are tracktion::AudioTracks inside a track; they
+    are not tracks here and in none of these lists.
+
     MIDI, audio and return tracks are all AudioTracks in Tracktion. Their kind is our metadata: the property
     trackKindProperty() ("vibeKind" = "midi" | "audio" | "return") on the track's ValueTree, so it is saved with the
     Edit. A track without the property (e.g. from a foreign Edit) is an audio track.
