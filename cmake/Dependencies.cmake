@@ -244,25 +244,123 @@ string(REPLACE "#include \"@VIBE_TE_DIR@/vibe_patched/tracktion_CrashTracer.cpp\
 string(REPLACE "@VIBE_TE_DIR@" "${_vibe_te_module_dir}" _vibe_te_utils "${_vibe_te_utils}")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${_vibe_te_utils}")
 
-# Look the unity file up by its normalised path, whatever slash form JUCE stored it with.
-get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
-set(_vibe_te_index -1)
-set(_vibe_te_i 0)
-foreach(_vibe_te_source IN LISTS _vibe_te_sources)
-  file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
-  if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/tracktion_engine_utils.cpp")
-    set(_vibe_te_index ${_vibe_te_i})
-    break()
-  endif()
-  math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+# Local patch (T-123): the resampler never uses a sample that was not read. After blocks of another size it can need more
+# file samples than readResampling() reads for a block of a few samples (the end of a transport loop); it then took
+# whatever the scratch buffer held after them. Now the last sample read is repeated there, and at least one is read.
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_WaveNode.cpp" _vibe_te_wave)
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "AudioScratchBuffer fileData ((int) numChannels, numSourceFramesToRead);"
+                          "const int numFramesRead = std::max (1, numSourceFramesToRead), numFramesHeld = 8; // Vibe DAW patch (T-123)
+        AudioScratchBuffer fileData ((int) numChannels, numFramesRead + numFramesHeld);")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "auto fileDataView = toBufferView (fileData.buffer);"
+                          "auto fileDataView = toBufferView (fileData.buffer).getStart ((choc::buffer::FrameCount) numFramesRead); // Vibe DAW patch (T-123)")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const bool ok = sourceReader.readSamples (fileDataView);"
+                          "const bool ok = sourceReader.readSamples (fileDataView);
+        for (int ch = 0; ch < (int) numChannels; ++ch) // Vibe DAW patch (T-123)
+            juce::FloatVectorOperations::fill (fileData.buffer.getWritePointer (ch, numFramesRead), fileData.buffer.getSample (ch, numFramesRead - 1), numFramesHeld);")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
+
+# Copies the module's unity file <unity> to the patched folder. It includes the patched files (<dir>/<name>, any number)
+# from there and every other file of the module at its original absolute path; other includes are found on the include
+# path as before.
+function(vibe_write_patched_tracktion_unity unity)
+  file(READ "${_vibe_te_module_dir}/${unity}" _text)
+  foreach(_patched IN LISTS ARGN)
+    get_filename_component(_name "${_patched}" NAME)
+    vibe_replace_exactly_once(${unity} _text "#include \"${_patched}\"" "#include \"vibe_patched/${_name}\"")
+  endforeach()
+  string(REGEX MATCHALL "#include \"[^\"]+\"" _includes "${_text}")
+  list(REMOVE_DUPLICATES _includes)
+  foreach(_include IN LISTS _includes)
+    string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _path "${_include}")
+    if(_path MATCHES "^vibe_patched/(.+)$")
+      string(REPLACE "${_include}" "#include \"${CMAKE_MATCH_1}\"" _text "${_text}")
+    elseif(EXISTS "${_vibe_te_module_dir}/${_path}")
+      string(REPLACE "${_include}" "#include \"${_vibe_te_module_dir}/${_path}\"" _text "${_text}")
+    endif()
+  endforeach()
+  vibe_write_if_different("${_vibe_te_patched_dir}/${unity}" "${_text}")
+endfunction()
+
+vibe_write_patched_tracktion_unity(tracktion_engine_playback.cpp playback/graph/tracktion_WaveNode.cpp)
+
+# Local patch (T-123), same technique: a failed read from the audio file cache gives silence in every channel.
+# Unpatched, AudioFileCache::Reader::readSamples returns false while a file is not open yet (the first milliseconds of
+# its first playback) and leaves the second channel of a mono file unwritten: it is copied from the first one only
+# after a successful read. WaveNodeRealTime's resampler reads into a pooled buffer that is never cleared and plays its
+# content whatever the result, so the right channel gets whatever memory held: another track's audio, or noise of any
+# level (+173 dBFS with the fill pattern of the MSVC debug heap, 0xCDCDCDCD). A read of an integer file that fails
+# half way (a loop) also left samples that were not converted to float. Clearing covers both; no lock, no allocation.
+file(READ "${_vibe_te_module_dir}/audio_files/tracktion_AudioFileCache.cpp" _vibe_te_cache)
+foreach(_vibe_te_channels IN ITEMS numSourceChans 2)
+  set(_vibe_te_read "readSamples ((int**) chans, ${_vibe_te_channels}, 0, numSamples, timeoutMs)")
+  vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache "if (${_vibe_te_read})"
+                            "if (! ${_vibe_te_read}) destBuffer.clear (startOffsetInDestBuffer, numSamples); else // Vibe DAW patch (T-123)")
 endforeach()
-if(_vibe_te_index EQUAL -1)
-  message(FATAL_ERROR "tracktion_engine: tracktion_engine_utils.cpp not found in the module's sources; "
-                      "update the local patch in cmake/Dependencies.cmake")
-endif()
-list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
-list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/tracktion_engine_utils.cpp")
+# Two places forgot the offset into the destination buffer: the copy of a mono file's channel into the other one, and
+# the silence before the file start. Both left samples unwritten when a caller passed an offset.
+foreach(_vibe_te_channels IN ITEMS "0;1" "1;0")
+  list(GET _vibe_te_channels 0 _vibe_te_to)
+  list(GET _vibe_te_channels 1 _vibe_te_from)
+  vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache
+                            "copy (destBuffer.getWritePointer (${_vibe_te_to}), chans[${_vibe_te_from}], numSamples);"
+                            "copy (destBuffer.getWritePointer (${_vibe_te_to}, startOffsetInDestBuffer), chans[${_vibe_te_from}], numSamples); // Vibe DAW patch (T-123)")
+endforeach()
+vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache "clear ((float*) destSamples[i], silence);"
+                          "clear ((float*) destSamples[i] + startOffsetInDestBuffer, silence); // Vibe DAW patch (T-123)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AudioFileCache.cpp" "${_vibe_te_cache}")
+
+# Local patch (T-123): BufferedAudioReader (FLAC and other compressed files) honours startOffsetInDestBuffer. Unpatched,
+# a read that begins before the file start (a clip that does not start on an audio block boundary) wrote the audio too
+# early by that offset, left as many samples at the end of the block unwritten and reported success. Loops that wrap
+# inside a block have the same offset. Channels that the file does not have are cleared, as JUCE's readers do.
+file(READ "${_vibe_te_module_dir}/audio_files/tracktion_BufferedAudioReader.cpp" _vibe_te_buffered)
+vibe_replace_exactly_once(tracktion_BufferedAudioReader.cpp _vibe_te_buffered
+                          "const auto destSize = choc::buffer::Size::create (numChannelsToRead, numSamples);"
+                          "const auto destSize = choc::buffer::Size::create (numChannelsToRead, numSamples);
+    const auto destOffset = static_cast<FrameCount> (startOffsetInDestBuffer); // Vibe DAW patch (T-123)
+
+    for (int i = static_cast<int> (numChannelsToRead); i < numDestChannels; ++i)
+        if (destSamples[i] != nullptr)
+            juce::FloatVectorOperations::clear (reinterpret_cast<float*> (destSamples[i]) + startOffsetInDestBuffer, numSamples);
+")
+vibe_replace_exactly_once(tracktion_BufferedAudioReader.cpp _vibe_te_buffered "destSize.getFrameRange().size());"
+                          "destSize.getFrameRange().size() + destOffset).fromFrame (destOffset); // Vibe DAW patch (T-123)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_BufferedAudioReader.cpp" "${_vibe_te_buffered}")
+
+vibe_write_patched_tracktion_unity(tracktion_engine_audio_files.cpp audio_files/tracktion_AudioFileCache.cpp
+                                   audio_files/tracktion_BufferedAudioReader.cpp)
+
+# Replace the unity files. They are looked up by their normalised path, whatever slash form JUCE stored them with.
+get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
+foreach(_vibe_te_unity IN ITEMS tracktion_engine_utils.cpp tracktion_engine_playback.cpp
+                               tracktion_engine_audio_files.cpp)
+  set(_vibe_te_index -1)
+  set(_vibe_te_i 0)
+  foreach(_vibe_te_source IN LISTS _vibe_te_sources)
+    file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
+    if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/${_vibe_te_unity}")
+      set(_vibe_te_index ${_vibe_te_i})
+      break()
+    endif()
+    math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
+  endforeach()
+  if(_vibe_te_index EQUAL -1)
+    message(FATAL_ERROR "tracktion_engine: ${_vibe_te_unity} not found in the module's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
+  list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/${_vibe_te_unity}")
+endforeach()
 set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sources})
+unset(_vibe_te_unity)
+unset(_vibe_te_wave)
+unset(_vibe_te_cache)
+unset(_vibe_te_buffered)
+unset(_vibe_te_channels)
+unset(_vibe_te_to)
+unset(_vibe_te_from)
+unset(_vibe_te_read)
 unset(_vibe_te_module_dir)
 unset(_vibe_te_patched_dir)
 unset(_vibe_te_tracer)
