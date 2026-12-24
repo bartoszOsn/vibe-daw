@@ -1,6 +1,6 @@
 // Mouse wheel on a slider (T-054, T-101): it changes the value while the slider has the focus (otherwise the wheel
 // scrolls the list around it), live like a drag; the gesture ends, as one undo step, when the wheel rests
-// or another change of the control begins. A control disabled meanwhile (connection lost) gives the gesture up.
+// or another change of the control begins. A wheel notch during a drag is ignored (T-163). A control disabled meanwhile (connection lost) gives the gesture up.
 import type { Gesture } from "@vibe-daw/schema";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { type GestureSender, LiveGesture } from "../engine/liveGesture";
@@ -16,7 +16,16 @@ export interface WheelOptions {
   preview: (value: number | null) => void;
   commit: (value: number, gesture?: Gesture) => void;
   live?: GestureSender<number, unknown> | undefined;
+  /** True while the control is dragged: the wheel then does nothing. */
+  dragging?: (() => boolean) | undefined;
+  /** For the points of a graph (T-163): the graph whose wheel events the control takes, instead of only its own. A
+      point turns with the wheel when the pointer is over it (it then takes the focus), or anywhere else on the
+      graph when it has the focus. */
+  area?: RefObject<HTMLElement | null> | undefined;
 }
+
+/** Marks the controls that share an `area`. */
+export const WHEEL_CONTROL_ATTRIBUTE = "data-wheel-control";
 
 interface WheelState {
   start: number;
@@ -38,7 +47,7 @@ export function useWheelGesture(
   useLayoutEffect(() => {
     latest.current = options;
   });
-  const { enabled, preview } = options;
+  const { enabled, preview, area } = options;
   // Connection lost: the engine keeps the last value it got and closes the gesture itself, so nothing is sent.
   useLayoutEffect(() => {
     if (enabled || wheel.current === null) return;
@@ -62,10 +71,19 @@ export function useWheelGesture(
   useEffect(() => {
     const element = ref.current;
     if (element === null) return;
+    const target = area?.current ?? element;
+    /** The control the event is for; see WheelOptions.area. */
+    const isOurs = (event: WheelEvent): boolean => {
+      const over = event.target instanceof Element ? event.target : null;
+      const pointed = target === element ? null : over?.closest(`[${WHEEL_CONTROL_ATTRIBUTE}]`);
+      return pointed ? pointed === element : document.activeElement === element;
+    };
     const onWheel = (event: WheelEvent): void => {
-      const { enabled, step, value: shown, preview, live } = latest.current;
-      if (!enabled || step === undefined || document.activeElement !== element || event.deltaY === 0) return;
+      const { enabled, step, value: shown, preview, live, dragging } = latest.current;
+      if (!enabled || step === undefined || event.deltaY === 0 || !isOurs(event)) return;
       event.preventDefault();
+      if (dragging?.() === true) return;
+      if (document.activeElement !== element) element.focus();
       const current = wheel.current;
       const from = current?.value ?? shown;
       const value = step(from, event.deltaY < 0 ? 1 : -1, event.shiftKey);
@@ -88,13 +106,13 @@ export function useWheelGesture(
       if (value !== from) gesture?.update(value);
     };
     // A native listener, because React's wheel listener is passive.
-    element.addEventListener("wheel", onWheel, { passive: false });
+    target.addEventListener("wheel", onWheel, { passive: false });
     element.addEventListener("blur", finish);
     return () => {
-      element.removeEventListener("wheel", onWheel);
+      target.removeEventListener("wheel", onWheel);
       element.removeEventListener("blur", finish);
       finish();
     };
-  }, [ref, finish]);
+  }, [ref, area, finish]);
   return finish;
 }

@@ -22,6 +22,8 @@ import { firstIsInstrument } from "../browser/pluginCatalog";
 import { DevicePanel } from "../devices/DevicePanel";
 import type { EditorAvailability } from "../devices/useEditorAvailability";
 import type { EngineClient } from "../engine/rpcClient";
+import { panelDefinitionOf } from "../panels/panelRegistry";
+import type { TransportStore } from "../transport/transportStore";
 import { type ReorderMarker, keyboardTarget, reorderMarker, reorderTarget } from "./deviceChainModel";
 
 function errorText(reason: unknown): string {
@@ -47,6 +49,7 @@ export function DeviceChain({
   plugins,
   canEdit,
   editors,
+  transport,
   collapsed,
   onToggleCollapsed,
   takeFocus,
@@ -62,6 +65,8 @@ export function DeviceChain({
   canEdit: boolean;
   /** Which devices can open a plugin window (T-054). */
   editors: EditorAvailability;
+  /** Tempo and sample rate for the graphical panels (T-163). */
+  transport: TransportStore;
   /** Ids of the folded devices. */
   collapsed: ReadonlySet<string>;
   onToggleCollapsed: (deviceId: string) => void;
@@ -191,6 +196,7 @@ export function DeviceChain({
                 data-testid={`device-${device.id}`}
                 data-bypassed={device.bypassed}
                 data-collapsed={folded}
+                data-graphical={panelDefinitionOf(device) === null ? undefined : true}
                 data-dragging={dragged?.deviceId === device.id ? "true" : undefined}
                 data-drop-edge={marker}
                 tabIndex={0}
@@ -264,6 +270,7 @@ export function DeviceChain({
                     device={device}
                     canEdit={canEdit}
                     editors={editors}
+                    transport={transport}
                     onError={onError}
                   />
                 )}

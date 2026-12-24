@@ -166,7 +166,6 @@ const Lane = memo(function Lane({
 /** Track rows: lane on the left (scrolls with the timeline), header on the right (stays in view). */
 export const TrackList = memo(function TrackList({
   tracks,
-  loaded,
   notes,
   peaks,
   pixelsPerBeat,
@@ -177,7 +176,6 @@ export const TrackList = memo(function TrackList({
   automationShown,
 }: {
   tracks: readonly Track[];
-  loaded: boolean;
   notes: NotesByClip;
   peaks: PeaksByClip;
   pixelsPerBeat: number;
@@ -218,7 +216,6 @@ export const TrackList = memo(function TrackList({
           </li>
         ))}
       </ul>
-      {loaded && tracks.length === 0 ? <p className="tracks-empty">No tracks yet</p> : null}
     </div>
   );
 });
