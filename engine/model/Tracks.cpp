@@ -6,10 +6,10 @@
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/TrackColours.h"
 #include "vibe/model/TrackInputs.h"
 
 #include <algorithm>
-#include <cmath>
 #include <stdexcept>
 
 namespace vibe::model
@@ -33,12 +33,6 @@ std::string_view kindValue (schema::TrackKind kind)
         break;
     }
     return audioKindValue;
-}
-
-/** Rounds `value` to 1 / `scale` (mixer values are reported with a few decimals, not float noise). */
-double roundTo (float value, double scale)
-{
-    return std::round (static_cast<double> (value) * scale) / scale + 0.0; // + 0.0: no -0
 }
 
 /** Before a track or group is removed. ADR-063: a hosted plugin's tree may hold older state than the plugin (state
@@ -129,6 +123,7 @@ schema::Track toSchemaTrack (const tracktion::Track& track)
     result.id = track.itemID.toString().toStdString();
     result.name = track.getName().toStdString();
     result.kind = trackKind (track);
+    result.color = trackColourString (track);
     if (const auto* group = parentGroup (track))
         result.parentId = group->itemID.toString().toStdString();
     auto& mutableTrack = const_cast<tracktion::Track&> (track);              // Tracktion's accessors are not const
@@ -136,8 +131,8 @@ schema::Track toSchemaTrack (const tracktion::Track& track)
     if (audioTrack != nullptr)
         result.clips = clipList (*audioTrack);
     result.devices = deviceList (mutableTrack);
-    result.volumeDb = roundTo (trackVolumeDb (mutableTrack), 1.0e4);
-    result.pan = roundTo (trackPan (mutableTrack), 1.0e4);
+    result.volumeDb = reportedMixerValue (trackVolumeDb (mutableTrack));
+    result.pan = reportedMixerValue (trackPan (mutableTrack));
     result.muted = isTrackMuted (track);
     result.soloed = isTrackSoloed (track);
     // T-071: input, monitoring and arm (a return track and a group have none of them)

@@ -78,6 +78,57 @@ private:
     const juce::var oldValue;
     const juce::var newValue;
 };
+
+/** Undo action of coverStoredValues(). */
+class CoveredValuesAction final : public juce::UndoableAction
+{
+public:
+    CoveredValuesAction (tracktion::Edit& editToUse, std::vector<StoredValue> valuesToCover)
+        : edit (editToUse)
+        , values (std::move (valuesToCover))
+        , starts (read())
+    {
+    }
+
+    bool perform() override
+    {
+        write (finals); // none yet when it is recorded
+        return true;
+    }
+
+    bool undo() override
+    {
+        finals = read();
+        write (starts);
+        return true;
+    }
+
+    int getSizeInUnits() override
+    {
+        return static_cast<int> (sizeof (*this) + values.size() * (sizeof (StoredValue) + 2 * sizeof (juce::var)));
+    }
+
+private:
+    [[nodiscard]] std::vector<juce::var> read() const
+    {
+        std::vector<juce::var> result;
+        result.reserve (values.size());
+        for (const auto& value : values)
+            result.push_back (readStoredValue (edit, value));
+        return result;
+    }
+
+    void write (const std::vector<juce::var>& newValues)
+    {
+        for (std::size_t i = 0; i < newValues.size(); ++i)
+            writeStoredValue (edit, values[i], newValues[i], nullptr);
+    }
+
+    tracktion::Edit& edit; // the UndoManager holding this action belongs to the Edit
+    const std::vector<StoredValue> values;
+    const std::vector<juce::var> starts;
+    std::vector<juce::var> finals;
+};
 } // namespace
 
 juce::var readStoredValue (tracktion::Edit& edit, const StoredValue& value)
@@ -102,6 +153,11 @@ void writeStoredValue (tracktion::Edit& edit, const StoredValue& value, const ju
     }
     auto tree = value.tree;
     tree.setProperty (value.property, newValue, undoManager);
+}
+
+void coverStoredValues (tracktion::Edit& edit, const std::vector<StoredValue>& values)
+{
+    edit.getUndoManager().perform (std::make_unique<CoveredValuesAction> (edit, values).release());
 }
 
 GestureUndoRecorder storedValuesUndoRecorder (tracktion::Edit& edit, std::vector<StoredValue> values)

@@ -41,6 +41,9 @@ audio::TrackFaderPlugin& ensureFader (tracktion::Track& track);
 [[nodiscard]] float trackVolumeDb (tracktion::Track& track);
 [[nodiscard]] float trackPan (tracktion::Track& track);
 
+/** A volume in dB or a pan as the API reports it: rounded to 4 decimals, not float noise. */
+[[nodiscard]] double reportedMixerValue (float value);
+
 void setTrackVolumeDb (tracktion::Track& track, float volumeDb, ChangeMode mode = ChangeMode::undoable);
 void setTrackPan (tracktion::Track& track, float pan, ChangeMode mode = ChangeMode::undoable);
 

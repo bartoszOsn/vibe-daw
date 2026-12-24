@@ -1,0 +1,55 @@
+{
+  "name": "mixer.adjust",
+  "description": "Change the volume and/or pan of several tracks by the same amount, so their balance stays (mixer.setVolume and mixer.setPan set one value). Each value stops at its limit (-100 to 6 dB, -1 to 1). In a gesture the changes count from the values before it, so tracks that reached a limit get their distance back when the change comes back. Undoable (one step for all tracks and the whole gesture). Fails with track_not_found, and with invalid_params for an empty list or no delta.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackIds": {
+        "description": "Track ids of any kind and/or \"master\". Exactly these faders move: list a group or the tracks in it, not both.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "volumeDeltaDb": {
+        "description": "Change in dB, e.g. -3.",
+        "type": "number",
+        "minimum": -106,
+        "maximum": 106
+      },
+      "panDelta": {
+        "description": "Change of the pan, negative = to the left.",
+        "type": "number",
+        "minimum": -2,
+        "maximum": 2
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is part of a drag (see Gesture). Each call then gives the total change since the gesture began, with the same trackIds and the same deltas present."
+      }
+    },
+    "required": [
+      "trackIds"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "levels": {
+        "description": "The changed channels.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/MixerLevel.json"
+        }
+      }
+    },
+    "required": [
+      "levels"
+    ],
+    "additionalProperties": false
+  }
+}
