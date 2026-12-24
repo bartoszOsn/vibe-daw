@@ -5,6 +5,7 @@
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/CompressedAudio.h"
 #include "vibe/model/Metronome.h"
 
 #include <tracktion_graph/tracktion_graph.h>
@@ -88,6 +89,51 @@ tracktion::TimePosition playheadTime (tracktion::Edit& edit)
             return context->getPosition();
 
     return transport.getPosition();
+}
+
+namespace
+{
+/** Listens to every track of `edit` while it exists, and does nothing: see allocatePlaybackContext(). */
+class ScopedTrackListener final : tracktion::AudioTrack::Listener
+{
+public:
+    explicit ScopedTrackListener (tracktion::Edit& edit)
+        : tracks (tracktion::getAudioTracks (edit))
+    {
+        for (auto* track : tracks)
+            track->addListener (this);
+    }
+    ~ScopedTrackListener() override
+    {
+        for (auto* track : tracks)
+            track->removeListener (this);
+    }
+    ScopedTrackListener (const ScopedTrackListener&) = delete;
+    ScopedTrackListener& operator= (const ScopedTrackListener&) = delete;
+
+private:
+    void injectLiveMidiMessage (tracktion::AudioTrack&, const tracktion::MidiMessageWithSource&, bool&) override {}
+    void recordedMidiMessageSentToPlugins (tracktion::AudioTrack&, const juce::MidiMessage&) override {}
+
+    const juce::Array<tracktion::AudioTrack*> tracks;
+};
+} // namespace
+
+void allocatePlaybackContext (tracktion::Edit& edit)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    // Tracktion asks for the rebuild when a track gets its first listener. With a listener on every track, the nodes of
+    // the new graph are not the first ones. The requests made so far need no rebuild while there is no context.
+    {
+        std::optional<ScopedTrackListener> listener;
+        if (edit.getTransport().getCurrentPlaybackContext() == nullptr)
+        {
+            listener.emplace (edit);
+            edit.dispatchPendingUpdatesSynchronously();
+        }
+        edit.getTransport().ensureContextAllocated();
+    }
+    edit.dispatchPendingUpdatesSynchronously(); // a change of the project since the graph was built
 }
 
 void syncPlaybackContextToDevice (tracktion::Edit& edit)
@@ -440,6 +486,27 @@ PlaybackController::~PlaybackController()
 
 void PlaybackController::play()
 {
+    if (auto& transport = edit.getTransport(); !isSuspended() && !transport.isPlaying())
+    {
+        allocatePlaybackContext (edit); // its graph starts the decompression
+        // With the loop on, performPlay() starts at the loop start from outside the loop and from its last 0.1 s.
+        const auto position = transport.getPosition();
+        const auto loop = transport.getLoopRange();
+        const bool atLoopStart =
+            transport.looping.get() &&
+            (position < loop.getStart() || position > loop.getEnd() - tracktion::TimeDuration::fromSeconds (0.1));
+        waitForCompressedAudio (atLoopStart ? loop.getStart() : position);
+    }
+    begin (std::nullopt);
+}
+
+void PlaybackController::waitForCompressedAudio (tracktion::TimePosition position)
+{
+    compressedAudioReady = model::waitForCompressedAudio (edit, position);
+}
+
+void PlaybackController::begin (std::optional<tracktion::TimePosition> keepPosition)
+{
     if (isSuspended())
         return; // engine code has the Edit detached from the device on purpose (e.g. an offline render)
 
@@ -449,13 +516,23 @@ void PlaybackController::play()
     auto& transport = edit.getTransport();
     if (!transport.isPlaying())
     {
-        transport.ensureContextAllocated();
-        transport.play (false);
+        allocatePlaybackContext (edit);
+        startTransport (keepPosition);
     }
-    // After transport.play(): with the loop on, performPlay() may have moved the position to the loop start.
+    else if (keepPosition)
+        keepLoopPosition (*keepPosition);
+    // After the start: with the loop on, performPlay() may have moved the position to the loop start.
     if (starting)
         playbackStartBeats = toBeats (edit, transport.getPosition());
     startTimer (keepPlayingIntervalMs);
+}
+
+void PlaybackController::startTransport (std::optional<tracktion::TimePosition> keepPosition)
+{
+    const juce::ScopedLock audioCallback (edit.engine.getDeviceManager().deviceManager.getAudioCallbackLock());
+    edit.getTransport().play (false);
+    if (keepPosition)
+        keepLoopPosition (*keepPosition);
 }
 
 void PlaybackController::record()
@@ -469,6 +546,11 @@ void PlaybackController::record()
     const bool fromStop = !transport.isPlaying();
     recordStart = {};
     recordStart.fromStop = fromStop;
+    if (fromStop) // T-193
+    {
+        allocatePlaybackContext (edit);
+        waitForCompressedAudio (recordPlayHeadStart (edit, transport.getPosition()));
+    }
     const bool placed = fromStop && placePlayHeadForRecord();
     {
         // T-116: engaged by recordingAboutToStart() inside performRecord(), released when record() returns.
@@ -601,8 +683,7 @@ void PlaybackController::playFrom (tracktion::TimePosition position, std::option
 {
     edit.getTransport().setPosition (position);
     const bool starting = !isRunning();
-    play();
-    keepLoopPosition (position);
+    begin (position);
     if (startBeats)
         playbackStartBeats = *startBeats;
     else if (starting)
@@ -613,8 +694,8 @@ void PlaybackController::keepLoopPosition (tracktion::TimePosition position)
 {
     // With the loop on, performPlay() moves a position within 0.1 s of the loop end to the loop start. Put it back
     // right away: while playing, setPosition() only clamps into the loop range. Both positions are posted to the
-    // play head (one pending slot, the audio thread applies the latest at its next block), so the loop start does
-    // not sound unless an audio block starts between the two posts.
+    // play head (one pending slot, the audio thread applies the latest at its next block); a start does it under the
+    // audio callback lock, so no audio block runs between the two posts.
     auto& transport = edit.getTransport();
     const auto loop = transport.getLoopRange();
     if (transport.isPlaying() && transport.looping.get() && position >= loop.getStart() && position < loop.getEnd() &&
@@ -733,9 +814,8 @@ void PlaybackController::keepPlaying()
     if (transport.isPlaying())
         transport.stop (false, false);
     const auto position = transport.getPosition();
-    transport.ensureContextAllocated();
-    transport.play (false);
-    keepLoopPosition (position);
+    allocatePlaybackContext (edit);
+    startTransport (position);
 
     if (isActuallyPlaying (edit))
         failedRestarts = 0;

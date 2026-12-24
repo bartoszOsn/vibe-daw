@@ -3,13 +3,15 @@
 Edited only by the orchestrator of team A. "Now": at most 15 lines, always current. Log: newest first, one line per task.
 
 ## Now
-- In progress: T-132 (verified; conflicts with T-127 to resolve. Commit 466b25a says feat(T-132) by mistake: it holds only a progress note, the code is not on develop yet), T-193 (review round 2), T-194 (review approved; verification), T-201 + T-202 (small UI fixes; T-202 reported by the PM)
-- Hotfix of the burst for the MVP: PR 10 to `main` from `claude/project-thread-zqzib1`, for the PM to merge; macOS jobs often get no runner
-- Next: T-195 (cause fixed in T-193; needs Windows repeats), T-198, T-197, T-196, T-120, T-133, T-137, T-136
-- Until 2026-12-24 06:00 UTC the two C++ test jobs of CI skipped about a quarter of the tests (random list order); fixed in 4a4aca6
-- Nightly CI did not start on 2026-12-24. A manual run was green on all three systems (51495724447). Check the next night
+- In progress: T-193 (review of the last change + verification; goes in first: other branches fail on Windows CI from the lost start block that it fixes), T-194 (verified, waits for T-193), T-201 (approved, waits for T-193), T-202 (approved), T-137 (review)
+- Next: T-138, T-195 (after T-193), T-198 (plus the loop range change while playing, see the T-193 review), T-197, T-196, T-120, T-133, T-136, T-204
+- PR 10 (burst hotfix) merged to `main` by the PM on 2026-12-24
+- Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-24 — T-197 done: undo and redo are exact when several gestures overlap.
+- 2026-12-24 — T-193 done: playback starts complete (no lost first note, click or clip start, no doubled block), and rebuilding the graph while playing costs no audio block.
+- 2026-12-24 — T-202 done: no gap above the add-track buttons in an empty project (reported by the PM).
 - 2026-12-24 — T-132 done: warped audio clips follow the project tempo (Rubber Band, stretched copies in the background).
 - 2026-12-24 — T-124 done: track.duplicate, mixer.adjust (relative change of several tracks), track.setColor, track.setArmed for several tracks. Also fixes MCP tests failing at random while the bundle is rebuilt.
 - 2026-12-24 — T-123 done: groups in every track feature (move, delete, sends, meters, analysis, export, automation, diff). Also fixes loud bursts from audio memory that was not read yet (Tracktion patches).

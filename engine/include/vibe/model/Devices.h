@@ -52,6 +52,9 @@ struct BuiltinParameterId
     schema::ParameterType type = schema::ParameterType::continuous; ///< T-126
 };
 
+/** Catalogue id of the built-in drum synth (T-144). */
+inline constexpr std::string_view drumSynthPluginId = "drumSynth";
+
 /** A built-in device clients can add, by pluginId. */
 struct BuiltinDeviceType
 {

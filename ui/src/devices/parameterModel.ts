@@ -12,9 +12,10 @@ export const PARAMETER_STEP = 0.01;
 export const PARAMETER_FINE_STEP = 0.001;
 export const PARAMETER_PAGE_STEP = 0.1;
 
-/** What a parameter control shows: its position and the text next to it. */
+/** What a parameter control shows: its position, its plain value (if the parameter has one) and the text next to it. */
 export interface ParameterDisplay {
   normalized: number;
+  value: number | undefined;
   text: string;
 }
 

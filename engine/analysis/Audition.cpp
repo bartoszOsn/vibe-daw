@@ -1,5 +1,6 @@
 #include "vibe/analysis/Audition.h"
 
+#include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
@@ -131,6 +132,46 @@ const std::vector<schema::NoteInput>& auditionReferencePhrase()
         note (67, 7.0, 0.9, 96),
     };
     return phrase;
+}
+
+const std::vector<schema::NoteInput>& auditionDrumPattern()
+{
+    using audio::Drum;
+    static const auto pattern = []
+    {
+        std::vector<schema::NoteInput> notes;
+        const auto hit = [&notes] (Drum drum, double beat, int velocity)
+        {
+            notes.push_back (
+                note (audio::drumNotes[static_cast<std::size_t> (drum)], auditionDrumRestBeats + beat, 0.5, velocity));
+        };
+        for (int eighth = 0; eighth < 12; ++eighth) // up to the fill; an open hat on the "and" of beat 4
+            if (eighth != 7)
+                hit (Drum::closedHat, 0.5 * eighth, eighth % 2 == 0 ? 95 : 75);
+        hit (Drum::openHat, 3.5, 100);
+        hit (Drum::cymbal, 0.0, 100);
+        // Bar 1.
+        hit (Drum::kick, 0.0, 120);
+        hit (Drum::snare, 1.0, 115);
+        hit (Drum::kick, 1.5, 95);
+        hit (Drum::kick, 2.5, 110);
+        hit (Drum::snare, 3.0, 115);
+        // Bar 2.
+        hit (Drum::kick, 4.0, 120);
+        hit (Drum::clap, 5.0, 115);
+        hit (Drum::kick, 5.5, 95);
+        hit (Drum::highTom, 6.0, 105);
+        hit (Drum::kick, 6.5, 110);
+        hit (Drum::lowTom, 7.0, 110);
+        hit (Drum::lowTom, 7.5, 90);
+        return notes;
+    }();
+    return pattern;
+}
+
+const std::vector<schema::NoteInput>& auditionNotesFor (std::string_view pluginId)
+{
+    return pluginId == model::drumSynthPluginId ? auditionDrumPattern() : auditionReferencePhrase();
 }
 
 double phraseEndBeats (const std::vector<schema::NoteInput>& notes)

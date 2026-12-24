@@ -55,6 +55,13 @@ inline constexpr double minLoopLengthBeats = 0.25;
     stored position. */
 [[nodiscard]] tracktion::TimePosition playheadTime (tracktion::Edit& edit);
 
+/** T-193: gives `edit` an up-to-date playback graph before playback starts, so that no rebuild follows the start: an
+    audio block that meets a rebuild can be silent (Tracktion's node player skips the block while its threads are
+    updated). Runs the rebuild that is pending after a change of the project. For a new context the graph is built once:
+    left alone, Tracktion asks for a second build while it builds the first (its live MIDI nodes register with their
+    tracks) and runs it from a timer 1 ms later. Message thread. */
+void allocatePlaybackContext (tracktion::Edit& edit);
+
 /** T-110: puts the playback context of `edit` (if any) in step with the audio device's stream time, as Tracktion means
     to when it creates a context (DeviceManager::addContext: the reference sample range of the next block starts
     one block after that block's device stream time; the input of a block is mapped to the timeline through it, so
@@ -222,14 +229,27 @@ public:
     PlaybackController (const PlaybackController&) = delete;
     PlaybackController& operator= (const PlaybackController&) = delete;
 
-    /** Starts playback from the current playhead position (no-op while playing; ignored while suspended). */
+    /** Starts playback from the current playhead position (no-op while playing; ignored while suspended). First waits
+        a moment for compressed audio at that position (waitForCompressedAudio(), T-193).
+
+        T-193: performPlay() starts the play head at once and then posts the position. An audio block between the two
+        plays the start, and the next block, which applies the post, plays it again (with the loop on: the loop start
+        first). So every start holds the audio callback lock around it, like record() (T-116): the audio thread is
+        then between blocks. The playback graph is built before that, without the lock. */
     void play();
+
+    /** T-193: waits a moment for compressed audio at `position` (CompressedAudio.h). play() and record() do it; before
+        playFrom() it is for the caller. */
+    void waitForCompressedAudio (tracktion::TimePosition position);
+    /** The result of the latest of these waits: false if it ended before the audio was ready. */
+    [[nodiscard]] bool wasCompressedAudioReady() const noexcept { return compressedAudioReady; }
 
     /** T-104: starts playback at `position` (if already playing, moves the play head there). With the loop on, a
         position inside the loop [start, end) is kept, also within the last 0.1 s before the loop end, where
         Tracktion's performPlay() would move it to the loop start; a position outside the loop starts at the loop
-        start (Tracktion). While suspended only the position is set. `startBeats` (T-189): playback that goes on in
-        another version keeps the start it had there (startBeats()) instead of starting anew. */
+        start (Tracktion). While suspended only the position is set. Does not wait for compressed audio (T-193): the
+        caller does that before it works out a position that depends on the time. `startBeats` (T-189): playback that
+       goes on in another version keeps the start it had there (startBeats()) instead of starting anew. */
     void playFrom (tracktion::TimePosition position, std::optional<double> startBeats = std::nullopt);
 
     /** T-073: starts recording (tracktion::TransportControl::record; from the playhead after Tracktion's count-in when
@@ -313,6 +333,11 @@ private:
     /** Playback is requested or the transport runs. */
     [[nodiscard]] bool isRunning() const;
     void endPlayRequest();
+    bool compressedAudioReady = true;
+    /** play() and playFrom(). `keepPosition`: see keepLoopPosition(). */
+    void begin (std::optional<tracktion::TimePosition> keepPosition);
+    /** Starts the stopped transport under the audio callback lock (T-193, see play()). Its context is allocated. */
+    void startTransport (std::optional<tracktion::TimePosition> keepPosition);
     /** After starting the transport: undoes Tracktion's jump to the loop start for a `position` in the loop. */
     void keepLoopPosition (tracktion::TimePosition position);
     /** record(), stopped: moves the play head (not the stored position) to where Tracktion will start it. False if

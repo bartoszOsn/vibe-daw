@@ -9,7 +9,10 @@
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "vibe/audio/TrackFader.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Mixer.h"
+#include "vibe/model/Tracks.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -997,4 +1000,229 @@ TEST_CASE ("T-107 AC2 without interleaving each T-101 gesture is still exactly o
     call (f.dispatcher, "project.get");
     f.gestureCall (volume, -10, "read", "end");
     CHECK (f.undoSteps() == steps + 1);
+}
+
+// T-163: a point in a graph of the UI changes two parameters, each with its own gesture. The UI (endTogether in
+// ui/src/engine/liveGesture.ts) relies on the split rule for one undo step: the first "end" that arrives while the
+// other gesture is open records both, so both must have their final values by then.
+TEST_CASE ("T-163 AC2 two gestures that have their final values before the first end are one undo step",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    const auto eq = f.addEffect ("eq");
+    const auto frequency = f.deviceParameter (eq, "mid1Freq", "value");
+    const auto gain = f.deviceParameter (eq, "mid1Gain", "value");
+    const auto steps = f.undoSteps();
+    const auto drag = [&] (double toFrequency, double toGain)
+    {
+        f.gestureCall (frequency, 1000, "x", "begin");
+        f.gestureCall (gain, 3, "y", "begin");
+        f.gestureCall (frequency, 700, "x", "update");
+        f.gestureCall (frequency, toFrequency, "x", "update");
+        f.gestureCall (gain, toGain, "y", "update");
+        CHECK (f.undoSteps() == steps);
+        f.gestureCall (frequency, toFrequency, "x", "end");
+        f.gestureCall (gain, toGain, "y", "end");
+        CHECK (near (frequency.read(), toFrequency));
+        CHECK (near (gain.read(), toGain));
+    };
+
+    SECTION ("both changed")
+    {
+        drag (500, -6);
+        CHECK (f.undoSteps() == steps + 1);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (frequency.read(), 3000));
+        CHECK (near (gain.read(), 0));
+        call (f.dispatcher, "edit.redo");
+        CHECK (near (frequency.read(), 500));
+        CHECK (near (gain.read(), -6));
+    }
+    SECTION ("one is back where it started")
+    {
+        drag (3000, -6);
+        CHECK (f.undoSteps() == steps + 1);
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (frequency.read(), 3000));
+        CHECK (near (gain.read(), 0));
+    }
+    SECTION ("both are back where they started (a cancelled drag)")
+    {
+        drag (3000, 0);
+        CHECK (f.undoSteps() == steps);
+    }
+    SECTION ("a repeated value keeps a resting gesture from closing as idle (LiveGesture::keepAlive)")
+    {
+        f.gestureCall (gain, 3, "y", "begin");
+        const auto rested = std::chrono::steady_clock::now();
+        pumpMessageLoop (5);
+        f.gestureCall (gain, 3, "y", "update");
+        CHECK (f.dispatcher.closeIdleGestures (rested + vibe::commands::gestureIdleTimeout).empty());
+        CHECK (f.dispatcher.context().gestures().size() == 1);
+        CHECK (f.undoSteps() == steps);
+        f.gestureCall (gain, 3, "y", "end");
+        CHECK (f.undoSteps() == steps + 1);
+    }
+}
+
+// T-197: gestures of several clients that are open on the same value start from different values, but the value has one
+// change (vibe::model::GestureRecording). GestureRandomTests.cpp covers every gesture command with random sequences.
+TEST_CASE ("T-197 AC1 undo ends at the first start when a value is back there while two gestures are open on it",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    const auto volume = f.trackVolume (f.midi);
+    const auto steps = f.undoSteps();
+    const auto as = [&f] (GestureOwner client, const Control& control, double value, const std::string& phase)
+    {
+        f.dispatcher.context().setCaller (client);
+        f.gestureCall (control, value, "drag", phase);
+        f.dispatcher.context().setCaller (0);
+    };
+
+    as (1, volume, -10, "begin");
+    as (2, volume, 0, "begin");
+
+    SECTION ("split by an ordinary edit")
+    {
+        call (f.dispatcher, "track.rename", {{"trackId", f.midi}, {"name", "Renamed"}});
+        CHECK (f.undoSteps() == steps + 1); // the volume has not changed: only the new name
+        SECTION ("both end where the first one started")
+        {
+            as (1, volume, 0, "end");
+            as (2, volume, 0, "end");
+            CHECK (f.undoSteps() == steps + 1);
+            checkValueHistory (f, volume, {0, 0});
+        }
+        SECTION ("they end at other values")
+        {
+            as (1, volume, -4, "end");
+            as (2, volume, -6, "end");
+            CHECK (f.undoSteps() == steps + 3);
+            checkValueHistory (f, volume, {0, 0, -4, -6});
+        }
+    }
+    SECTION ("split at another value: one change from the first start")
+    {
+        as (2, volume, -5, "update");
+        call (f.dispatcher, "track.rename", {{"trackId", f.midi}, {"name", "Renamed"}});
+        CHECK (f.undoSteps() == steps + 2);
+        as (1, volume, -5, "end");
+        as (2, volume, -5, "end");
+        checkValueHistory (f, volume, {0, -5, -5});
+    }
+    SECTION ("closed together: the first start counts, not the order of the last calls")
+    {
+        as (2, volume, -5, "update");
+        as (1, volume, -7, "update");
+        const auto closed =
+            f.dispatcher.closeIdleGestures (std::chrono::steady_clock::now() + vibe::commands::gestureIdleTimeout);
+        CHECK (closed == std::vector<std::string>{"mixer.setVolume"});
+        CHECK (f.undoSteps() == steps + 1);
+        checkValueHistory (f, volume, {0, -7});
+    }
+}
+
+// Found by the random sequences: a gesture that ends where it started also has to leave what the redo steps rely on.
+TEST_CASE ("T-197 AC2 a gesture that ends where it started keeps the steps that can be redone",
+           "[commands][gestures][undo]")
+{
+    Fixture f;
+    // An ordinary step may add a property that a default value does without; the gesture must not leave it behind.
+    for (const auto& control : {f.trackPan (f.midi), f.sendLevel(), f.clipGain(), f.fade ("fadeIn"),
+                                f.deviceParameter (f.synth, "level", "value")})
+    {
+        INFO (control.method);
+        const auto start = control.read();
+        call (f.dispatcher, control.method, control.params (0.5));
+        call (f.dispatcher, "edit.undo");
+        f.gestureCall (control, 1, "back", "begin");
+        f.gestureCall (control, start, "back", "end");
+        CHECK (near (control.read(), start));
+        CHECK (call (f.dispatcher, "edit.redo").at ("applied") == true);
+        CHECK (near (control.read(), 0.5));
+        call (f.dispatcher, "edit.undo");
+        CHECK (near (control.read(), start));
+    }
+}
+
+TEST_CASE ("T-197 AC2 a gesture that clears a curve and fills it again keeps the order of the plugin's curves",
+           "[commands][gestures][undo][automation]")
+{
+    Fixture f;
+    const auto noPan = f.lane (f.midi, "pan");
+    const auto volume = f.automate (f.midi, "volume", -20, -10);
+    const auto pan = f.automate (f.midi, "pan", -1, 1); // its undo step finds the curve by its index
+    const auto drag = [&f] (const json& points, const std::string& phase)
+    {
+        call (f.dispatcher, "automation.setPoints",
+              {{"trackId", f.midi},
+               {"target", "volume"},
+               {"start", 0},
+               {"end", 4},
+               {"points", points},
+               {"gesture", gesture ("drag", phase)}});
+        pumpMessageLoop (5);
+    };
+    const auto step = [&f] (const std::string& method)
+    {
+        call (f.dispatcher, method);
+        pumpMessageLoop (5);
+    };
+    // A curve is saved only while it is part of its plugin's state (the lanes would not show the difference).
+    const auto volumeIsSaved = [&f]
+    {
+        auto* track = vibe::model::findTrack (f.dispatcher.context().project()->edit(), f.midi);
+        REQUIRE (track != nullptr);
+        return vibe::model::ensureFader (*track).volumeParameter().getCurve().state.getParent().isValid();
+    };
+    drag (json::array(), "begin");
+
+    SECTION ("at another value")
+    {
+        drag (json::array ({json{{"beat", 2}, {"value", -6}}}), "end");
+        const auto changed = f.lane (f.midi, "volume");
+        step ("edit.undo");
+        CHECK (f.lane (f.midi, "volume") == volume);
+        step ("edit.undo");
+        CHECK (f.lane (f.midi, "volume") == volume);
+        CHECK (f.lane (f.midi, "pan") == noPan);
+        CHECK (volumeIsSaved());
+        step ("edit.redo");
+        CHECK (f.lane (f.midi, "pan") == pan);
+        step ("edit.redo");
+        CHECK (f.lane (f.midi, "volume") == changed);
+    }
+    SECTION ("left empty")
+    {
+        drag (json::array(), "end");
+        CHECK (f.lane (f.midi, "volume").at ("points").empty());
+        CHECK (f.lane (f.midi, "pan") == pan);
+        step ("edit.undo");
+        CHECK (f.lane (f.midi, "volume") == volume);
+        step ("edit.undo");
+        CHECK (f.lane (f.midi, "volume") == volume);
+        CHECK (f.lane (f.midi, "pan") == noPan);
+        CHECK (volumeIsSaved());
+        step ("edit.redo");
+        step ("edit.redo");
+        CHECK (f.lane (f.midi, "volume").at ("points").empty());
+        CHECK (f.lane (f.midi, "pan") == pan);
+    }
+}
+
+TEST_CASE ("T-197 AC2 undoing the first point of a VST3 parameter gives the value that was set at once",
+           "[commands][gestures][undo][automation][vst3]")
+{
+    Fixture f (true);
+    const auto control = f.deviceParameter (f.gain, f.gainParameter, "normalized");
+    const auto start = control.read();
+    call (f.dispatcher, "automation.setPoints",
+          {{"trackId", f.midi},
+           {"target", "device:" + f.gain + ":" + f.gainParameter},
+           {"points", {{{"beat", 0}, {"value", 0.1}}}}});
+    pumpMessageLoop (100); // Tracktion passes the point's value to the plugin
+    CHECK (near (control.read(), start));
+    call (f.dispatcher, "edit.undo");
+    CHECK (near (control.read(), start));
 }

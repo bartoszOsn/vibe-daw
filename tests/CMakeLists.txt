@@ -68,6 +68,8 @@ target_sources(vibe-tests PRIVATE unit/VersionABTests.cpp)
 target_sources(vibe-tests PRIVATE unit/VersionDiffTests.cpp)
 # T-144: bypass, mute, seek and loop of the built-in instruments in the real playback graph.
 target_sources(vibe-tests PRIVATE unit/InstrumentPlaybackTests.cpp)
+# T-163: measured response of the EQ (table shared with the UI's curve).
+target_sources(vibe-tests PRIVATE unit/EqResponseTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
@@ -161,6 +163,9 @@ target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT
 
 # T-123: reads from audio files that are not open yet.
 target_sources(vibe-tests PRIVATE unit/AudioFileReadTests.cpp)
+
+# T-193: the first samples after playback starts.
+target_sources(vibe-tests PRIVATE unit/PlaybackStartTests.cpp)
 
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
@@ -318,6 +323,8 @@ target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
+# T-197: undo and redo of random overlapping gestures of several clients (fixed seeds).
+target_sources(vibe-tests PRIVATE unit/GestureRandomTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MixerAdjustTests.cpp)
 # T-102: live breakpoint gestures on automation.setPoints.
 target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
