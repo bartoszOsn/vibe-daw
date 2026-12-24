@@ -1,6 +1,6 @@
 {
   "name": "analysis.audition",
-  "description": "Listen to a plugin or preset before using it (the agent's \"ears\" for sounds, not for the project): plays the plugin alone in a temporary edit and returns analysis.analyze-style results (levels, seven band energies, plain-English description and, on request, a spectrogram PNG). Instruments play a built-in reference phrase at 120 BPM, 4/4 (2 bars: bar 1 a bass note C2 with a C major chord C4-E4-G4, bar 2 a bass note F2 with a short melody A4 C5 A4 G4), or the notes given in `phrase`. Effects process a built-in 4 s stereo reference signal (drum-like transients on every beat with noise bursts on beats 2 and 4, pink noise, a sustained sine chord C3-G3-E4); the result's `reference` holds the analysis of that dry signal, so the effect's change is `levels`/`spectrum` minus `reference`. The render runs at 48 kHz and includes 2 s after the phrase or signal (release and reverb tails), measured with it. Optional presetId (a factory program \"program:<index>\" or a preset file id, as listed in the result's `presets`) is loaded first, then `parameters` are set in order (as device.setParameter). The open project, its undo history and playback are never touched, and no project needs to be open. Takes a few seconds; not undoable. Errors: invalid_params for a pluginId not in plugins.list, a presetId the plugin does not have, an unknown parameter or a bad value (data.path points at the entry), `phrase` with an effect, an empty phrase, more than 1024 notes, or notes ending after beat 64; not_found if a VST3 plugin's file or a preset file in its preset folders is gone; internal_error if the plugin cannot be loaded or the render fails.",
+  "description": "Listen to a plugin or preset before using it (the agent's \"ears\" for sounds, not for the project): plays the plugin alone in a temporary edit and returns analysis.analyze-style results (levels, seven band energies, plain-English description and, on request, a spectrogram PNG). Instruments play a built-in reference phrase at 120 BPM, 4/4 (2 bars: bar 1 a bass note C2 with a C major chord C4-E4-G4, bar 2 a bass note F2 with a short melody A4 C5 A4 G4), or the notes given in `phrase`. The built-in \"drumSynth\" plays a drum pattern instead (half a beat of rest, then 2 bars with all eight drums), and its `description` ends with the pitch or spectral centre, length and peak of every drum, so its kits can be compared by text. Effects process a built-in 4 s stereo reference signal (drum-like transients on every beat with noise bursts on beats 2 and 4, pink noise, a sustained sine chord C3-G3-E4); the result's `reference` holds the analysis of that dry signal, so the effect's change is `levels`/`spectrum` minus `reference`. The render runs at 48 kHz and includes 2 s after the phrase or signal (release and reverb tails), measured with it. Optional presetId (a factory program \"program:<index>\" or a preset file id, as listed in the result's `presets`) is loaded first, then `parameters` are set in order (as device.setParameter). The open project, its undo history and playback are never touched, and no project needs to be open. Takes a few seconds; not undoable. Errors: invalid_params for a pluginId not in plugins.list, a presetId the plugin does not have, an unknown parameter or a bad value (data.path points at the entry), `phrase` with an effect, an empty phrase, more than 1024 notes, or notes ending after beat 64; not_found if a VST3 plugin's file or a preset file in its preset folders is gone; internal_error if the plugin cannot be loaded or the render fails.",
   "undoable": false,
   "mutates": false,
   "mcp": true,
@@ -25,7 +25,7 @@
         }
       },
       "phrase": {
-        "description": "Instruments only: notes to play instead of the reference phrase, with start in beats from the phrase start (120 BPM). 1 to 1024 notes, every note ending by beat 64 (32 s).",
+        "description": "Instruments only: notes to play instead of the reference phrase (or drum pattern), with start in beats from the phrase start (120 BPM). 1 to 1024 notes, every note ending by beat 64 (32 s).",
         "type": "array",
         "items": {
           "$ref": "../types/NoteInput.json"
@@ -83,7 +83,7 @@
         "$ref": "../types/AnalysisSpectrum.json"
       },
       "description": {
-        "description": "Plain-English summary of the result, by the same rules as analysis.analyze's description.",
+        "description": "Plain-English summary of the result, by the same rules as analysis.analyze's description. For \"drumSynth\" followed by one sentence with every drum at full velocity: pitch (kick, toms) or centre of the spectrum (others), length and peak. The pitch is the strongest frequency of the whole hit, its sweep included, so a short tom reads higher than the pitch it settles on (its Tune parameter). The peak is measured before pan: panned, one channel can be up to 3 dB louder.",
         "type": "string"
       },
       "reference": {
