@@ -1,12 +1,13 @@
 // Options > Preferences… (T-076, Ctrl/Cmd+, as in Ableton Live): the engine's audio device and MIDI inputs. Audio:
 // driver type, output and input device, sample rate and buffer size of the open device, with the buffer and
-// input/output/overall latency. MIDI: every input with an enable toggle. Each change is applied at once through
-// audio.setDevice / midi.setInputEnabled (ADR-099; engine settings, not part of the project, not undoable) and the
+// input/output/overall latency. MIDI: every input with an enable toggle and a switch that
+// makes it a controller (T-190: the transport buttons of a keyboard, no notes). Each change is applied at once through
+// audio.setDevice / midi.setInputEnabled / midi.setInputController (ADR-099; engine settings, not part of the project, not undoable) and the
 // dialog then shows what the engine reports; a failed change shows the engine's error and re-reads the devices (the
 // engine may have reopened the previous device or fallen back to Vibe Null). No polling: audio.getDevices rescans
 // every driver, so the dialog reads it when it opens, after a change and on "Rescan".
 import type { AudioDevices, MidiInput } from "@vibe-daw/schema";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { EngineClient } from "../engine/rpcClient";
 import { DialogFrame } from "../files/DialogFrame";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
@@ -22,6 +23,7 @@ import {
   singleDeviceHasInputs,
   withCurrent,
 } from "./audioSettings";
+import "./midiInputs.css";
 
 /** Opening a device can take a while (a type switch opens it twice, ADR-099). */
 const DEVICE_TIMEOUT_MS = 30_000;
@@ -201,11 +203,14 @@ function MidiSection({
   inputs,
   disabled,
   onToggle,
+  onController,
 }: {
   inputs: readonly MidiInput[];
   disabled: boolean;
   onToggle: (input: MidiInput, enabled: boolean) => void;
+  onController: (input: MidiInput, controller: boolean) => void;
 }) {
+  const nameId = useId();
   return (
     <fieldset className="export-group" disabled={disabled}>
       <legend>MIDI inputs</legend>
@@ -213,21 +218,36 @@ function MidiSection({
         <p className="dialog-hint">No MIDI inputs found.</p>
       ) : (
         <ul className="prefs-midi-list" aria-label="MIDI inputs">
-          {inputs.map((input) => (
-            <li key={input.id}>
+          {inputs.map((input, index) => (
+            <li key={input.id} className="prefs-midi-input">
               <label className="export-check" title={input.id}>
                 <input
                   type="checkbox"
                   checked={input.enabled}
                   onChange={(event) => onToggle(input, event.target.checked)}
                 />
-                {input.name}
+                <span id={`${nameId}-${String(index)}`}>{input.name}</span>
               </label>
+              <label className="export-check" title="Its play, stop and record buttons control playback">
+                <input
+                  type="checkbox"
+                  checked={input.controller}
+                  aria-describedby={`${nameId}-${String(index)}`}
+                  onChange={(event) => onController(input, event.target.checked)}
+                />
+                Controller
+              </label>
+              {input.controllerError !== undefined ? (
+                <p className="prefs-midi-error">{input.controllerError}</p>
+              ) : null}
             </li>
           ))}
         </ul>
       )}
-      <p className="dialog-hint">Only enabled inputs can be monitored and recorded.</p>
+      <p className="dialog-hint">
+        Only enabled inputs can be monitored and recorded. A controller is the control port of a keyboard: its
+        play, stop and record buttons work here, and it plays no notes.
+      </p>
     </fieldset>
   );
 }
@@ -364,6 +384,26 @@ function PreferencesDialog({
     );
   };
 
+  const changeController = (input: MidiInput, controller: boolean): void => {
+    if (!canEdit) return;
+    // A port is either a controller or a normal input (the engine enables it for notes).
+    setMidiInputs(
+      (inputs) =>
+        inputs?.map((entry) =>
+          entry.id === input.id
+            ? { id: entry.id, name: entry.name, enabled: !controller, controller }
+            : entry,
+        ) ?? null,
+    );
+    void run(
+      `Could not change ${input.name}`,
+      async () => {
+        await client.call("midi.setInputController", { id: input.id, controller });
+      },
+      loadMidi,
+    );
+  };
+
   const loading =
     devices === null && midiInputs === null && audioLoadError === null && midiLoadError === null;
   return (
@@ -387,7 +427,12 @@ function PreferencesDialog({
           {midiLoadError}
         </p>
       ) : midiInputs !== null ? (
-        <MidiSection inputs={midiInputs} disabled={busy || !canEdit} onToggle={toggleMidi} />
+        <MidiSection
+          inputs={midiInputs}
+          disabled={busy || !canEdit}
+          onToggle={toggleMidi}
+          onController={changeController}
+        />
       ) : null}
       {canEdit ? null : (
         <p className="dialog-hint">Read-only connection: the settings are shown but cannot be changed.</p>

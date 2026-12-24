@@ -1,6 +1,9 @@
 #include "vibe/rpc/RpcServer.h"
 
 #include "WebSocketTransport.h"
+#include "vibe/EngineHost.h"
+#include "vibe/audio/MidiControllers.h"
+#include "vibe/commands/TransportButtonCommands.h"
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
 
@@ -57,6 +60,8 @@ std::optional<std::string> RpcServer::start()
 
     transport = std::move (newTransport);
     dispatcher.context().setRpcPort (transport->port()); // app.getMcpInfo (T-099)
+    if (auto* controllers = midiControllers (dispatcher.context().engine()))
+        controllers->setButtonHandler ([this] (audio::TransportButton button) { submitTransportButton (button); });
     startTimer (std::max (1, options.meterIntervalMilliseconds));
     return std::nullopt;
 }
@@ -68,7 +73,11 @@ void RpcServer::stop()
     stopTimer();
     // Joins the network threads first, so nothing is enqueued afterwards.
     if (transport != nullptr)
+    {
         dispatcher.context().setRpcPort (0);
+        if (auto* controllers = midiControllers (dispatcher.context().engine()))
+            controllers->setButtonHandler ({});
+    }
     transport.reset();
     cancelPendingUpdate();
 
@@ -121,6 +130,16 @@ void RpcServer::submitLocalCommand (std::string_view method, const nlohmann::jso
     triggerAsyncUpdate();
 }
 
+void RpcServer::submitTransportButton (audio::TransportButton button)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    {
+        const std::lock_guard lock (queueMutex);
+        queue.push_back (PendingRequest{localClient, commands::AccessLevel::full, {}, false, button});
+    }
+    triggerAsyncUpdate();
+}
+
 void RpcServer::handleAsyncUpdate()
 {
     processQueue();
@@ -141,6 +160,8 @@ void RpcServer::timerCallback()
 
     // T-073: a take Tracktion ended on its own, or a recording that could not start (one project.changed each).
     broadcastEngineChanges (dispatcher.takeEngineChanges());
+
+    updateButtonLights(); // T-190
 
     if (transport->clientCount() == 0)
         return;
@@ -199,6 +220,14 @@ void RpcServer::processQueue()
             continue;
         }
 
+        if (request->button)
+        {
+            runTransportButton (*request->button);
+            if (transport == nullptr)
+                break;
+            continue;
+        }
+
         dispatcher.context().setCaller (request->client); // T-101: gesture ids are per client
         auto outcome = handleJsonRpcMessage (request->message, dispatcher, request->access);
         dispatcher.context().setCaller (0);
@@ -220,6 +249,39 @@ void RpcServer::processQueue()
     }
 
     processing = false;
+}
+
+void RpcServer::runTransportButton (audio::TransportButton button)
+{
+    const auto command = commands::commandForTransportButton (dispatcher, button);
+    if (!command)
+        return;
+
+    const auto result = dispatcher.dispatch (*command);
+    if (transport == nullptr)
+        return;
+
+    std::string notification;
+    if (result.ok())
+        notification = makeProjectChangedNotification (dispatcher, *command, ++version);
+    else
+        notification = makeButtonRefusedNotification (*command, result.error());
+    if (!notification.empty())
+        transport->broadcast (std::move (notification));
+}
+
+void RpcServer::updateButtonLights()
+{
+    auto* controllers = midiControllers (dispatcher.context().engine());
+    if (controllers == nullptr)
+        return;
+    audio::TransportLights lights;
+    if (auto* project = dispatcher.context().project())
+    {
+        lights.playing = model::isActuallyPlaying (project->edit());
+        lights.recording = project->recorder().state().active;
+    }
+    controllers->updateLights (lights);
 }
 
 void RpcServer::broadcastEngineChanges (const std::vector<commands::EngineChange>& changes)

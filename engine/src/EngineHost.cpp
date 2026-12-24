@@ -8,6 +8,7 @@
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/LiveNoteInput.h"
+#include "vibe/audio/MidiControllers.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
@@ -127,6 +128,8 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
     audio::AudioDeviceSettings* deviceSettings = nullptr;
     /** The live notes of this engine's open projects (T-125); see liveNoteInputs(). */
     audio::LiveNoteInputs liveNotes;
+    /** T-190, owned by the EngineHost; see midiControllers(). */
+    audio::MidiControllers* controllers = nullptr;
 
 private:
     const bool systemAudioDevices;
@@ -243,6 +246,12 @@ std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrac
                                     std::move (trackPlays));
 }
 
+audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->controllers : nullptr;
+}
+
 const char* defaultSystemAudioDeviceType() noexcept
 {
 #if JUCE_WINDOWS
@@ -304,6 +313,7 @@ EngineHost::EngineHost (EngineHostOptions options)
     // in AudioDeviceMode::test (also removes a leftover of a test-device run that crashed).
     // T-070: a test-device engine keeps the input's device settings (enabled) of the previous test-device run.
     audio::setTestMidiInputRegistered (*trackEngine, false, options.audioDevice == AudioDeviceMode::test);
+    audio::setTestMidiPortsRegistered (*trackEngine, {}); // T-190
     // T-069 review: a test-device run also persists its "Vibe Test" device setup; without test devices that stored
     // setup is ignored (removed before DeviceManager::initialise), so the engine starts from its normal device.
     if (options.audioDevice != AudioDeviceMode::test)
@@ -323,11 +333,15 @@ EngineHost::EngineHost (EngineHostOptions options)
 
         if (input != nullptr)
         {
-            testDeviceSet = std::make_unique<audio::TestDevices> (*trackEngine, std::move (input));
+            juce::StringArray midiPorts;
+            for (const auto& name : options.testMidiPorts)
+                midiPorts.add (juce::String::fromUTF8 (name.c_str()));
+            testDeviceSet = std::make_unique<audio::TestDevices> (*trackEngine, std::move (input), midiPorts);
             testDeviceSet->setSimulatedLatency (options.testInputLatencySamples, options.testOutputLatencySamples);
             testDeviceSet->setSimulatedWakeGranularity (options.testDeviceWakeGranularityMicroseconds);
             // Before initialise(): its MIDI scan creates the virtual MIDI device from the settings.
             audio::setTestMidiInputRegistered (*trackEngine, true);
+            audio::setTestMidiPortsRegistered (*trackEngine, midiPorts);
             initialiseDeviceManager();
             testDeviceSet->attach (trackEngine->getDeviceManager()); // after Tracktion's own callback
             if (!openStoredDevice ({audio::testDeviceTypeName, audio::nullDeviceTypeName}))
@@ -355,6 +369,8 @@ void EngineHost::initialiseDeviceManager()
             std::make_unique<audio::NullRealtimeAudioIODeviceType> (testDeviceSet->deviceOptions()));
 
     prepareMidiDeviceSettings (*trackEngine); // T-110: before initialise() creates Tracktion's MIDI devices
+    controllers = std::make_unique<audio::MidiControllers> (
+        *trackEngine, testDeviceSet != nullptr ? &testDeviceSet->midiInput() : nullptr); // T-190: likewise
 
     // No inputs except the test device's (T-069), stereo output. Opens the stored (or a default) device; the caller
     // then selects the device explicitly, so stored device settings never decide which device is used.
@@ -374,7 +390,10 @@ void EngineHost::initialiseDeviceManager()
     // T-070: device selection commands work on the device manager initialised here.
     deviceSelection = std::make_unique<audio::AudioDeviceSettings> (*trackEngine, testDeviceSet != nullptr);
     if (auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+    {
         behaviour->deviceSettings = deviceSelection.get();
+        behaviour->controllers = controllers.get();
+    }
 }
 
 bool EngineHost::openStoredDevice (const juce::StringArray& acceptedTypes)
@@ -636,6 +655,9 @@ EngineHost::~EngineHost()
     stopBackgroundJobThreads();
     stopThumbnailCacheThread();
     stopAudioFileReaderThreads();
+    if (auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+        behaviour->controllers = nullptr;
+    controllers.reset(); // before the test ports and Tracktion's MIDI devices it uses
     if (testDeviceSet != nullptr)
     {
         // T-069: the virtual MIDI input must not outlive this run in the settings. Close the device first, so the
@@ -644,6 +666,7 @@ EngineHost::~EngineHost()
         testDeviceSet->detach();
         // T-070: its device settings (enabled) stay for the next test-device run.
         audio::setTestMidiInputRegistered (*trackEngine, false, true);
+        audio::setTestMidiPortsRegistered (*trackEngine, {});
         testDeviceSet.reset();
     }
     if (auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))

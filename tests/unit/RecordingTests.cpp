@@ -1394,11 +1394,26 @@ TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording]
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    for (const auto* name :
-         {"audio.setDevice", "edit.redo", "edit.undo", "export.audio", "midi.setInputEnabled", "plugins.scan",
-          "project.new", "project.open", "project.render", "recovery.restore", "transport.pause", "transport.setLoop",
-          "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
-          "version.setAB", "version.switch", "version.toggleAB"})
+    for (const auto* name : {"audio.setDevice",
+                             "edit.redo",
+                             "edit.undo",
+                             "export.audio",
+                             "midi.setInputController",
+                             "midi.setInputEnabled",
+                             "plugins.scan",
+                             "project.new",
+                             "project.open",
+                             "project.render",
+                             "recovery.restore",
+                             "transport.pause",
+                             "transport.setLoop",
+                             "transport.setPosition",
+                             "transport.setTempo",
+                             "transport.setTimeSignature",
+                             "transport.stop",
+                             "version.setAB",
+                             "version.switch",
+                             "version.toggleAB"})
         CHECK (dispatcher.hasHandler (name));
 }
 

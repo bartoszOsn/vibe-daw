@@ -28,8 +28,8 @@ function track(overrides: Partial<Track>): Track {
 const devices = {
   audioChannels: ["Test In 1", "Test In 2"],
   midiInputs: [
-    { id: "virt-1", name: "Vibe Test MIDI In", enabled: true },
-    { id: "hw-2", name: "Keys", enabled: false },
+    { id: "virt-1", name: "Vibe Test MIDI In", enabled: true, controller: false },
+    { id: "hw-2", name: "Keys", enabled: false, controller: false },
   ],
 };
 

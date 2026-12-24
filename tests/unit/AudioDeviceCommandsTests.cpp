@@ -176,7 +176,10 @@ TEST_CASE ("T-070 AC2 the device choice and MIDI input state persist across an e
         call (dispatcher, "audio.setDevice", {{"sampleRate", 96000}, {"bufferSize", 1024}});
         REQUIRE (waitForTestMidiInput (dispatcher));
         const auto disabled = call (dispatcher, "midi.setInputEnabled", {{"id", midiId}, {"enabled", false}});
-        CHECK (disabled == json ({{"id", midiId}, {"name", vibe::audio::testMidiInputName}, {"enabled", false}}));
+        CHECK (
+            disabled ==
+            json (
+                {{"id", midiId}, {"name", vibe::audio::testMidiInputName}, {"enabled", false}, {"controller", false}}));
         CHECK (findMidiInput (call (dispatcher, "midi.listInputs"), midiId).at ("enabled") == false);
     }
 

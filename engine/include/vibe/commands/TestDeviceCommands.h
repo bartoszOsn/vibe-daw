@@ -20,7 +20,8 @@ namespace vibe::commands
       sample n mod length at device stream sample n). Lets integration tests check which devices exist with and without
    the flag.
     - `test.injectMidi` (only with `--test-devices`; mutates: false, it changes neither the project nor settings):
-      params {events: [{sampleTime: integer, bytes: [1-3 integers]}], relative?: boolean}; queues the events on the
+      params {events: [{sampleTime: integer, bytes: [1-8 integers]}], relative?: boolean, port?: string (the name of a
+      `--test-midi-port`, T-190)}; queues the events on the
       virtual MIDI input "Vibe Test MIDI In" (audio::TestMidiInput). sampleTime is a stream sample of the test audio
       device (see test.getDevices streamSample), or an offset from the current block start with relative: true.
       Result {queued, referenceSample}. Fails with invalid_params for a malformed event, not_supported when the test
