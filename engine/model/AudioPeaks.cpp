@@ -1,6 +1,7 @@
 #include "vibe/model/AudioPeaks.h"
 
 #include "vibe/model/AudioClipEdits.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
 
 #include <algorithm>
@@ -138,8 +139,10 @@ ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary,
     result.minima.assign (channels, std::vector<double> (static_cast<std::size_t> (points), 0.0));
     result.maxima.assign (channels, std::vector<double> (static_cast<std::size_t> (points), 0.0));
 
-    // Sample position in the file of a beat position in the clip (single tempo, ADR-040).
-    const auto sampleAt = [&] (double beat) { return (offsetSeconds + beat / beatsPerSecond) * summary.sampleRate; };
+    // Sample position in the file of a beat position in the clip (single tempo, ADR-040). Song time is `stretch` times
+    // file time in a warped clip (T-132).
+    const auto samplesPerSecond = summary.sampleRate / contentStretch (clip);
+    const auto sampleAt = [&] (double beat) { return (offsetSeconds + beat / beatsPerSecond) * samplesPerSecond; };
 
     for (std::int64_t i = 0; i < points; ++i)
     {

@@ -7,6 +7,7 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/CompressedAudio.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Transport.h"
@@ -16,6 +17,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -549,6 +551,74 @@ TEST_CASE ("T-193 a FLAC clip that starts late in its file is decompressed befor
     REQUIRE (vibe::model::waitForCompressedAudio (edit, position (0.0), std::chrono::seconds (60)));
     const auto played = rig.captureStart (9600, [&] { rig.run ("transport.play"); });
     checkSame (played, rig.render (0, 9600));
+}
+
+TEST_CASE ("T-193 AC1 the first playback of a warped clip equals the offline render and never waits for its own file",
+           "[playback-start][realtime][clip-warp]")
+{
+    const std::string format = GENERATE ("wav", "flac");
+    const bool deep = GENERATE (false, true);
+    CAPTURE (format, deep);
+    Rig rig;
+    const auto clip = rig.import (rig.audioTrack(), rig.write (noise (1, 16.0, 1), format), 0.0);
+    rig.run ("clip.setWarp", {{"clipId", clip}, {"enabled", true}, {"sourceBpm", 100.0}}); // project: 120 BPM
+    rig.run ("clip.resize", {{"clipId", clip}, {"length", 2.0}});
+    if (deep) // beat 20 of the file is sample 576000, far behind the part that is decompressed at once
+        rig.run ("clip.setOffset", {{"clipId", clip}, {"offset", 20.0}});
+    auto& warped = *rig.dispatcher.context().project()->warpedAudio();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (120);
+    // Not isStretching(): the clip learns of its finished copy a moment later, with the next message.
+    while (warped.lacksCopies() && std::chrono::steady_clock::now() < deadline)
+        pumpMessageLoop (5);
+    REQUIRE_FALSE (warped.lacksCopies());
+
+    // Nothing has played the file itself, so no part of it that lies this deep is decompressed.
+    CHECK (vibe::model::waitForCompressedAudio (rig.edit(), tracktion::TimePosition(), std::chrono::milliseconds (0)));
+    const auto played = rig.captureStart (9600, [&] { rig.run ("transport.play"); });
+    CHECK (rig.dispatcher.context().project()->playback().wasCompressedAudioReady());
+    checkSame (played, rig.render (0, 9600));
+}
+
+TEST_CASE ("T-193 a warped FLAC clip whose stretching is unfinished is waited for and plays its own file in time",
+           "[playback-start][realtime][clip-warp]")
+{
+    const bool looped = GENERATE (false, true);
+    CAPTURE (looped);
+    Rig rig;
+    // Each sample tells its place within its second of the file. 4 minutes: stretching outlasts this test.
+    constexpr int period = 48000;
+    const auto valueAt = [] (int fileSample)
+    { return 0.1f + 0.8f * static_cast<float> (fileSample % period) / period; };
+    juce::AudioBuffer<float> audio (1, 240 * period);
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        audio.setSample (0, i, valueAt (i));
+    const auto clip = rig.import (rig.audioTrack(), rig.write (audio, "flac"), 0.0);
+    // Half the project tempo: the file plays at double speed. Beat 200 of the song's grid is second 200 of the file.
+    rig.run ("clip.setWarp", {{"clipId", clip}, {"enabled", true}, {"sourceBpm", 60.0}});
+    rig.run ("clip.resize", {{"clipId", clip}, {"length", 2.0}});
+    if (looped)
+        rig.run ("clip.setLoop", {{"clipId", clip}, {"enabled", true}, {"loopStart", 200.0}, {"loopLength", 1.0}});
+    else
+        rig.run ("clip.setOffset", {{"clipId", clip}, {"offset", 200.0}});
+    constexpr int firstFileSample = 200 * period;
+    auto& edit = rig.edit();
+    edit.getTransport().ensureContextAllocated();
+
+    CHECK_FALSE (vibe::model::waitForCompressedAudio (edit, tracktion::TimePosition(), std::chrono::milliseconds (0)));
+    REQUIRE (vibe::model::waitForCompressedAudio (edit, tracktion::TimePosition(), std::chrono::seconds (60)));
+    // The wait was for the part that plays, at the speed at which it plays.
+    const auto reader = edit.engine.getBufferedAudioFileManager().get (rig.audioClips().front()->getOriginalFile());
+    REQUIRE (reader != nullptr);
+    float value = 0.0f;
+    const std::array<int*, 1> destination{reinterpret_cast<int*> (&value)};
+    CHECK (reader->readSamples (destination.data(), 1, 0, firstFileSample + period - 1, 1));
+
+    const auto played = rig.captureStart (9600, [&] { rig.run ("transport.play"); });
+    REQUIRE (rig.dispatcher.context().project()->warpedAudio()->isStretching());
+    float worst = 0.0f;
+    for (int i = 0; i < played.getNumSamples(); ++i)
+        worst = std::max (worst, std::abs (played.getSample (0, i) - valueAt (firstFileSample + 2 * i)));
+    CHECK (worst < 0.001f); // 60 samples of the file, 0.6 ms
 }
 
 namespace

@@ -87,7 +87,7 @@ const TrackStrip = memo(function TrackStrip({
         )}
       </div>
       <div className="mixer-strip-row">
-        <PanKnob channel={track} snapshot={track} mixer={mixer} testIdPrefix="mixer" />
+        <PanKnob channel={track} snapshot={track} mixer={mixer} testIdPrefix="mixer" showNumber />
         <DevicesButton
           name={track.name}
           channelId={track.id}
@@ -135,7 +135,7 @@ const MasterStrip = memo(function MasterStrip({
         ))}
       </div>
       <div className="mixer-strip-row">
-        <PanKnob channel={channel} snapshot={master} mixer={mixer} testIdPrefix="mixer" />
+        <PanKnob channel={channel} snapshot={master} mixer={mixer} testIdPrefix="mixer" showNumber />
         <DevicesButton
           name={MASTER_NAME}
           channelId={MASTER_ID}

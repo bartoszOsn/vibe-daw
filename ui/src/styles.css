@@ -1001,6 +1001,26 @@ button:disabled {
   pointer-events: none;
 }
 
+/* T-132: the stretched audio of a warped clip is being made, or could not be made */
+.clip-warp-sign {
+  position: absolute;
+  bottom: 0;
+  left: var(--space-2);
+  max-width: calc(100% - 2 * var(--space-2));
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-warp-sign[data-state="failed"] {
+  color: var(--color-bad);
+}
+
 /* Modal dialog (T-033: import audio by path in browser mode) */
 .dialog-backdrop {
   position: fixed;
@@ -1409,83 +1429,6 @@ button:disabled {
   color: var(--color-text-on-accent);
 }
 
-.mixer-volume {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: var(--size-mixer-control);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-sm);
-  background: linear-gradient(
-    to right,
-    var(--color-mixer-volume-fill) var(--mixer-fill, 0%),
-    var(--color-lcd) var(--mixer-fill, 0%)
-  );
-  cursor: ew-resize;
-  touch-action: none;
-}
-
-.mixer-volume-text {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-strong);
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.mixer-pan {
-  flex: none;
-  display: inline-flex;
-  width: var(--size-mixer-control);
-  height: var(--size-mixer-control);
-  border-radius: 50%;
-  cursor: ns-resize;
-  touch-action: none;
-}
-
-.mixer-pan svg {
-  width: 100%;
-  height: 100%;
-}
-
-.mixer-pan-track,
-.mixer-pan-value {
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-
-.mixer-pan-track {
-  stroke: var(--color-border-control);
-}
-
-.mixer-pan-value {
-  stroke: var(--color-mixer-pan);
-}
-
-.mixer-pan-pointer {
-  stroke: var(--color-text-strong);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-
-.mixer-volume:focus-visible,
-.mixer-pan:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-.mixer-volume[aria-disabled="true"],
-.mixer-pan[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.45;
-}
-
 .mixer-meter {
   grid-row: 1 / span 2;
   grid-column: 2;
@@ -1749,25 +1692,6 @@ button:disabled {
   font-weight: var(--font-weight-bold);
 }
 
-.mixer-send-value {
-  flex: 1;
-  min-width: 0;
-  color: var(--color-text-dim);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.mixer-send-knob:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-.mixer-send-knob[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.45;
-}
-
 .mixer-strip-row {
   display: flex;
   align-items: center;
@@ -1796,10 +1720,6 @@ button:disabled {
   --size-mixer-meter-height: 100%;
   --size-mixer-meter-bar: var(--size-mixer-strip-meter-bar);
   height: 100%;
-}
-
-.mixer-strip .mixer-volume {
-  flex: none;
 }
 
 .mixer-add {
@@ -1932,9 +1852,9 @@ button:disabled {
   font-size: var(--font-size-sm);
 }
 
-/* T-054: device panel - preset menu, plugin window button and one compact slider per parameter. */
+/* T-054: device panel - preset menu, plugin window button and one compact control per parameter. */
 .device[data-collapsed="false"] {
-  width: 220px;
+  width: 236px;
 }
 
 .device-panel-bar {
@@ -1985,46 +1905,6 @@ button:disabled {
   color: var(--color-text-dim);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.device-parameter-slider {
-  position: relative;
-  height: var(--size-mixer-control);
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-sm);
-  background: linear-gradient(
-    to right,
-    var(--color-mixer-volume-fill) var(--parameter-fill, 0%),
-    var(--color-lcd) var(--parameter-fill, 0%)
-  );
-  cursor: ew-resize;
-  touch-action: none;
-}
-
-.device-parameter-slider:focus-visible,
-.device-parameter-slider:focus {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-.device-parameter-slider[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.device-parameter-text {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  padding: 0 var(--space-2);
-  color: var(--color-text-strong);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: calc(var(--size-mixer-control) - 2px);
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: none;
 }
 
 /* A folded device: a narrow strip with its controls stacked and the name written vertically. */

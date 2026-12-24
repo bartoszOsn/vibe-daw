@@ -28,6 +28,11 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "samples.addFolder": "add_sample_folder", // generated: add_folder_samples (T-148)
   "samples.removeFolder": "remove_sample_folder", // generated: remove_folder_samples (T-148)
   "samples.listSubfolders": "list_sample_subfolders", // generated: list_subfolders_samples (T-148)
+  "sampler.addSound": "add_sampler_sound", // generated: add_sound_sampler (T-147)
+  "sampler.addKit": "add_sampler_kit", // generated: add_kit_sampler (T-147)
+  "sampler.updateSound": "update_sampler_sound", // generated: update_sound_sampler (T-147)
+  "sampler.removeSound": "remove_sampler_sound", // generated: remove_sound_sampler (T-147)
+  "sampler.getPeaks": "get_sampler_peaks", // generated: get_peaks_sampler (T-147)
   "midi.setInputController": "set_midi_input_controller", // generated: set_input_controller_midi (T-190)
   "midi.setInputEnabled": "set_midi_input_enabled", // generated: set_input_enabled_midi (T-070)
 };

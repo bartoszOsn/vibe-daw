@@ -4,6 +4,7 @@
 // parameter is always the engine's display text, except while a drag or wheel gesture is previewed: the
 // engine cannot format a value it has not been given, so the preview shows the position in percent.
 import type { DeviceParameter } from "@vibe-daw/schema";
+import { RpcError } from "../engine/rpcClient";
 import type { SnapshotOrder } from "../mixer/snapshotClock";
 
 /** Continuous parameters: arrow step, Shift fine step and Page step, in normalized units. */
@@ -51,6 +52,30 @@ export function parameterPageStep(parameter: Pick<DeviceParameter, "steps">): nu
 /** Text shown while a gesture is previewed (before the engine formats the value): the position in percent. */
 export function previewText(normalized: number): string {
   return `${(normalized * 100).toFixed(1)} %`;
+}
+
+/** A plain value for a message: at most two decimals. */
+const plainNumber = (value: number): string => String(Math.round(value * 100) / 100);
+
+/**
+ * Why a typed text was refused, for the user. The engine's own message is written for agents (it names command
+ * members), so a refused value is explained here; any other failure is passed on.
+ */
+export function refusedText(
+  parameter: Pick<DeviceParameter, "name" | "text" | "unit" | "minValue" | "maxValue">,
+  typed: string,
+  reason: unknown,
+): string {
+  if (!(reason instanceof RpcError) || reason.engineCode !== "invalid_params") {
+    return `Could not set ${parameter.name}: ${reason instanceof Error ? reason.message : String(reason)}`;
+  }
+  const { minValue, maxValue } = parameter;
+  const unit = parameter.unit === "" ? "" : ` ${parameter.unit}`;
+  const hint =
+    minValue !== undefined && maxValue !== undefined
+      ? `Type a number from ${plainNumber(minValue)} to ${plainNumber(maxValue)}${unit}.`
+      : `Type a value as the device shows it, for example ${parameter.text}.`;
+  return `${parameter.name} cannot be set to \u201c${typed.trim()}\u201d. ${hint}`;
 }
 
 /** The value a double-click or Delete resets to: the device's default, or null if it reports none. */

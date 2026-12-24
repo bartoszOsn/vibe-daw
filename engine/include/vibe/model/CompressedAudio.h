@@ -19,7 +19,8 @@ inline constexpr std::chrono::milliseconds maxCompressedAudioWait{100};
    for any further. Returns whether everything was ready.
 
     Call after allocatePlaybackContext() (Transport.h). WAV and AIFF files need no wait: they are opened when the
-    graph is built (cmake/Dependencies.cmake, T-193). Message thread.
+    graph is built (cmake/Dependencies.cmake, T-193). That includes the stretched copy that a warped clip plays; until
+    the copy is ready, a warped FLAC clip plays its own file and is waited for like any other. Message thread.
 */
 bool waitForCompressedAudio (tracktion::Edit& edit, tracktion::TimePosition position,
                              std::chrono::milliseconds maxWait = maxCompressedAudioWait);

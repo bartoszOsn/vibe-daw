@@ -95,6 +95,12 @@ test("T-054 keys, wheel and double-click each send one change; double-click rese
   page,
   agent,
 }) => {
+  let endedGestures = 0;
+  page.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload === "string" && payload.includes('"phase":"end"')) endedGestures += 1;
+    }),
+  );
   const { deviceId, gain, slider } = await gainOnTrack(page, agent);
   const value = async () => (await engineParameter(agent, deviceId, gain.id)).normalized;
   // VibeTestGain: -60..+12 dB, linear, so 1 % of the range is 0.72 dB.
@@ -109,6 +115,8 @@ test("T-054 keys, wheel and double-click each send one change; double-click rese
   for (let notch = 0; notch < 3; notch++) await page.mouse.wheel(0, -100);
   await expect.poll(value).toBeCloseTo(gain.normalized + 0.04, 4);
   await expect(slider).toHaveText("2.9 dB");
+  // T-161: the engine's text shows already while the wheel turns, so wait for the gesture to end before undoing it.
+  await expect.poll(() => endedGestures).toBe(1);
   await agent.call("edit.undo", {});
   await expect.poll(value).toBeCloseTo(gain.normalized + 0.01, 4); // the whole wheel gesture undone
   await expect(slider).toHaveText("0.7 dB"); // keys act on the shown value, so wait for the undo to show

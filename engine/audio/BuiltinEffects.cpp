@@ -43,8 +43,19 @@ const std::array<ParameterSpec, 4> reverbSpecs{{
     {"mix", "Mix", "%", 0.0f, 100.0f, 25.0f, 0.0f, 0},
 }};
 
-const std::array<ParameterSpec, 3> delaySpecs{{
+constexpr std::array<const char*, 2> offOn{"Off", "On"};
+
+// Projects store the index: never reorder. delayNoteBeats() follows this order.
+constexpr std::array<const char*, BuiltinDelayPlugin::numNoteValues> noteValues{
+    "1/1", "1/1 dotted", "1/1 triplet", "1/2",  "1/2 dotted",  "1/2 triplet",  "1/4",  "1/4 dotted",  "1/4 triplet",
+    "1/8", "1/8 dotted", "1/8 triplet", "1/16", "1/16 dotted", "1/16 triplet", "1/32", "1/32 dotted", "1/32 triplet"};
+constexpr float defaultNoteValue = 9.0f; // 1/8
+
+const std::array<ParameterSpec, 5> delaySpecs{{
     {"time", "Time", "ms", 1.0f, BuiltinDelayPlugin::maxTimeMs, 250.0f, 250.0f, 1},
+    {"sync", "Sync", "", 0.0f, 1.0f, 0.0f, 0.0f, 0, offOn, schema::ParameterType::toggle},
+    {"noteValue", "Note value", "", 0.0f, static_cast<float> (noteValues.size() - 1), defaultNoteValue, 0.0f, 0,
+     noteValues, schema::ParameterType::choice},
     {"feedback", "Feedback", "%", 0.0f, 95.0f, 35.0f, 0.0f, 0},
     {"mix", "Mix", "%", 0.0f, 100.0f, 30.0f, 0.0f, 0},
 }};
@@ -293,22 +304,38 @@ BuiltinDelayPlugin::~BuiltinDelayPlugin()
     notifyListenersOfDeletion();
 }
 
+double BuiltinDelayPlugin::timeMsAt (double bpm) const noexcept
+{
+    if (!isSynced())
+        return static_cast<double> (value (time));
+    const auto index = std::clamp (std::lround (value (noteValue)), 0L, static_cast<long> (numNoteValues) - 1);
+    return delayNoteBeats (static_cast<std::size_t> (index)) * 60000.0 / std::max (bpm, minTempoBpm);
+}
+
 double BuiltinDelayPlugin::getTailLength() const
 {
+    // The slowest tempo in the song gives the longest tail.
+    const auto& tempos = edit.tempoSequence.getTempos();
+    auto slowest = tempos.isEmpty() ? minTempoBpm : tempos.getFirst()->getBpm();
+    for (const auto* tempo : tempos)
+        slowest = std::min (slowest, tempo->getBpm());
+
     // Until the repeats fall below -60 dB: n repeats with feedback^n = 0.001.
     const auto feedbackGain = std::clamp (static_cast<double> (value (feedback)) / 100.0, 0.0, 0.95);
     const auto repeats = feedbackGain > 0.0 ? std::ceil (std::log (0.001) / std::log (feedbackGain)) : 1.0;
-    return static_cast<double> (value (time)) * 0.001 * repeats;
+    return timeMsAt (slowest) * 0.001 * repeats;
 }
 
 void BuiltinDelayPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
 {
     rate = info.sampleRate > 0.0 ? info.sampleRate : 44100.0;
-    const auto length = static_cast<std::size_t> (std::ceil (maxTimeMs * 0.001 * rate)) + 2;
-    // Message thread; the audio thread does not run this plugin while it is initialised.
+    const auto length = static_cast<std::size_t> (std::ceil (maxSyncedTimeMs * 0.001 * rate)) + 2;
+    // Message thread; the audio thread does not run this plugin while it is initialised. The reset below forgets old
+    // contents, so lines of the right size are kept.
     for (auto& line : lines)
-        line.assign (length, 0.0f);
-    writePosition = 0;
+        if (line.size() != length)
+            line.assign (length, 0.0f);
+    fadeLength = std::max (1, static_cast<int> (std::lround (timeRampSeconds * rate)));
     delaySamples.reset (rate, timeRampSeconds);
     feedbackGain.reset (rate, gainRampSeconds);
     mixAmount.reset (rate, gainRampSeconds);
@@ -320,28 +347,83 @@ void BuiltinDelayPlugin::reset()
     resetRequested.store (true);
 }
 
+namespace
+{
+/** Where a delay line is read for one sample, between two stored samples. */
+struct ReadTap
+{
+    std::size_t index = 0;
+    std::size_t next = 0;
+    float fraction = 0.0f;
+    bool indexWritten = false; ///< false: not written since the reset, i.e. silence
+    bool nextWritten = false;
+
+    ReadTap (int writePosition, double delay, int length, int written) noexcept
+    {
+        // Linear interpolation between two samples: a gliding time moves the read position smoothly.
+        auto readPosition = static_cast<double> (writePosition) - delay;
+        if (readPosition < 0.0)
+            readPosition += length;
+        auto position = static_cast<int> (readPosition);
+        if (position >= length) // readPosition rounded up to length
+            position -= length;
+        fraction = static_cast<float> (readPosition - std::floor (readPosition));
+        index = static_cast<std::size_t> (position);
+        next = position + 1 == length ? 0 : index + 1;
+        const auto age = static_cast<int> (std::ceil (delay)); // of the sample at index; the next is one younger
+        indexWritten = age <= written;
+        nextWritten = age - 1 <= written && age > 1;
+    }
+
+    [[nodiscard]] float read (const std::vector<float>& line) const noexcept
+    {
+        const auto a = indexWritten ? line[index] : 0.0f;
+        const auto b = nextWritten ? line[next] : 0.0f;
+        return a + fraction * (b - a);
+    }
+};
+} // namespace
+
 void BuiltinDelayPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
 {
     if (context.destBuffer == nullptr || lines[0].empty())
         return;
 
     const auto length = static_cast<int> (lines[0].size());
+    const auto synced = isSynced();
+    // (The tempo map changes only under the audio callback's lock; reading it neither allocates nor locks.)
+    const auto bpm =
+        synced ? edit.tempoSequence.getInternalSequence().getBpmAt (context.editTime.getStart()) : minTempoBpm;
     // (time * rate / 1000: whole samples stay exact, e.g. 100 ms at 48 kHz = 4800.)
-    const auto targetDelay =
-        std::clamp (static_cast<double> (value (time)) * rate / 1000.0, 1.0, static_cast<double> (length - 2));
+    const auto targetDelay = std::clamp (timeMsAt (bpm) * rate / 1000.0, 1.0, static_cast<double> (length - 2));
     const auto targetFeedback = value (feedback) / 100.0f;
     const auto targetMix = value (mix) / 100.0f;
     if (resetRequested.exchange (false))
     {
-        for (auto& line : lines)
-            std::fill (line.begin(), line.end(), 0.0f);
+        // Not cleared: the lines are too long for the audio thread to fill at once.
+        written = 0;
         writePosition = 0;
+        fadeRemaining = 0;
+        readingSynced = synced;
         // Start at the set values: no ramp after initialise or reset.
         delaySamples.setCurrentAndTargetValue (targetDelay);
         feedbackGain.setCurrentAndTargetValue (targetFeedback);
         mixAmount.setCurrentAndTargetValue (targetMix);
     }
-    delaySamples.setTargetValue (targetDelay);
+    if (!synced && !readingSynced)
+    {
+        delaySamples.setTargetValue (targetDelay);
+    }
+    else if (fadeRemaining == 0)
+    {
+        if (!juce::exactlyEqual (targetDelay, delaySamples.getTargetValue()))
+        {
+            fadedDelay = delaySamples.getCurrentValue();
+            delaySamples.setCurrentAndTargetValue (targetDelay);
+            fadeRemaining = fadeLength;
+        }
+        readingSynced = synced;
+    }
     feedbackGain.setTargetValue (targetFeedback);
     mixAmount.setTargetValue (targetMix);
 
@@ -352,15 +434,10 @@ void BuiltinDelayPlugin::applyToBuffer (const tracktion::PluginRenderContext& co
     const auto start = context.bufferStartSample;
     for (int i = 0; i < context.bufferNumSamples; ++i)
     {
-        // Linear interpolation between two samples: a gliding time moves the read position smoothly.
-        auto readPosition = static_cast<double> (writePosition) - delaySamples.getNextValue();
-        if (readPosition < 0.0)
-            readPosition += length;
-        auto index = static_cast<int> (readPosition);
-        if (index >= length) // readPosition rounded up to length
-            index -= length;
-        const auto fraction = static_cast<float> (readPosition - std::floor (readPosition));
-        const auto next = index + 1 == length ? 0 : index + 1;
+        const ReadTap tap (writePosition, delaySamples.getNextValue(), length, written);
+        const auto fading = fadeRemaining > 0;
+        const auto fadedTap = fading ? ReadTap (writePosition, fadedDelay, length, written) : tap;
+        const auto fadedGain = static_cast<float> (fadeRemaining) / static_cast<float> (fadeLength);
         const auto feedbackNow = feedbackGain.getNextValue();
         const auto wet = mixAmount.getNextValue();
         const auto dry = 1.0f - wet;
@@ -369,14 +446,18 @@ void BuiltinDelayPlugin::applyToBuffer (const tracktion::PluginRenderContext& co
         {
             auto& line = lines[static_cast<std::size_t> (ch)];
             auto* data = buffer.getWritePointer (ch, start);
-            const auto a = line[static_cast<std::size_t> (index)];
-            const auto delayed = a + fraction * (line[static_cast<std::size_t> (next)] - a);
+            auto delayed = tap.read (line);
+            if (fading)
+                delayed += fadedGain * (fadedTap.read (line) - delayed);
             const auto input = data[i];
             line[static_cast<std::size_t> (writePosition)] = input + feedbackNow * delayed;
             data[i] = dry * input + wet * delayed;
         }
+        if (fading)
+            --fadeRemaining;
         if (++writePosition == length)
             writePosition = 0;
+        written = std::min (written + 1, length);
     }
 }
 

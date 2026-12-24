@@ -241,6 +241,12 @@ AnalysisRenderResult renderEditForAnalysis (tracktion::Edit& edit, tracktion::Ti
     renderOptions.useMasterPlugins = useMasterPlugins;
 
     const auto rendered = renderToWav (edit, range, destination, renderOptions);
+    if (rendered.pendingStretch)
+    {
+        auto result = failure (AnalysisRenderError::stretching, rendered.error);
+        result.pendingStretch = rendered.pendingStretch;
+        return result;
+    }
     if (!rendered.ok)
         return failure (AnalysisRenderError::renderFailed, rendered.error);
 

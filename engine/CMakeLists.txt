@@ -60,6 +60,11 @@ target_sources(vibe_engine_lib PRIVATE model/AudioFiles.cpp commands/AudioClipCo
 target_sources(vibe_engine_lib PRIVATE model/AudioClipEdits.cpp)
 # T-119: clip looping (clip.setLoop).
 target_sources(vibe_engine_lib PRIVATE model/ClipLoops.cpp)
+# T-132: audio warp (clip.setWarp): time stretching with Rubber Band, off the audio thread. cmake/patches has the
+# interface shared with the patched Tracktion graph builder.
+target_sources(vibe_engine_lib PRIVATE audio/TimeStretch.cpp model/StretchedAudio.cpp model/ClipWarp.cpp)
+target_include_directories(vibe_engine_lib PRIVATE "${PROJECT_SOURCE_DIR}/cmake/patches")
+target_link_libraries(vibe_engine_lib PRIVATE vibe::rubberband)
 # T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).
@@ -80,7 +85,7 @@ target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)
 target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginCatalogue.cpp
                                        commands/PluginCommands.cpp)
 
-# T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
+# T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.*).
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
 
 # T-144: built-in drum synth and drumSynth.getWaveform.

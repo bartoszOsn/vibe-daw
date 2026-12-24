@@ -1,6 +1,6 @@
 // Shared test helpers: an "agent" RPC client (Node, same typed client as the UI) and a page opened on
 // the UI connected to the test engine.
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { EngineClient, RpcError } from "../src/engine/rpcClient";
 import { exitedMessage, explainEngineFailure, rejectedMessage } from "./engineMonitor";
 
@@ -77,6 +77,38 @@ export async function openUi(page: Page): Promise<void> {
     if (exited !== undefined) throw new Error(`${exited}\n\n${String(error)}`, { cause: error });
     throw error;
   }
+}
+
+/**
+ * Routes the UI's engine connection through Playwright so a test can cut it: while offline every socket
+ * (and every reconnect attempt) is closed at once. Must be called before openUi.
+ */
+export async function controllableConnection(page: Page): Promise<{ setOffline(offline: boolean): void }> {
+  let offline = false;
+  const open = new Map<WebSocketRoute, WebSocketRoute>();
+  await page.routeWebSocket(engineUrl(), (ws) => {
+    if (offline) {
+      void ws.close();
+      return;
+    }
+    const server = ws.connectToServer();
+    open.set(ws, server);
+    ws.onClose(() => {
+      open.delete(ws);
+      void server.close();
+    });
+  });
+  return {
+    setOffline: (next) => {
+      offline = next;
+      if (!next) return;
+      for (const [ws, server] of open) {
+        void ws.close();
+        void server.close();
+      }
+      open.clear();
+    },
+  };
 }
 
 export const test = base.extend<{ agent: EngineClient }>({

@@ -1,0 +1,23 @@
+{
+  "title": "ClipWarp",
+  "description": "Warp of an audio clip: its file is stretched so that one beat of the file lasts one beat of the project, at any project tempo and without changing the pitch.",
+  "type": "object",
+  "properties": {
+    "sourceBpm": {
+      "description": "Tempo of the audio file in BPM. The clip plays at its natural speed when the project tempo is the same.",
+      "type": "number",
+      "minimum": 20,
+      "maximum": 999
+    },
+    "state": {
+      "$ref": "ClipWarpState.json",
+      "description": "Not saved and not part of undo. A change is announced with project.changed."
+    },
+    "error": {
+      "description": "Only with state \"failed\": the reason. The stretch is tried again when the clip or the tempo changes, when disk space becomes free, by a render, and by clip.setWarp with the same values.",
+      "type": "string"
+    }
+  },
+  "required": ["sourceBpm", "state"],
+  "additionalProperties": false
+}
