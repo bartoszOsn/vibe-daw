@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/audio/AutomationState.h"
+#include "vibe/audio/SkippedBlocks.h"
 #include "vibe/schema/Commands.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -35,7 +36,7 @@ struct ParameterSpec
     Base of the built-in devices whose parameters come from a table: readable ids, plain values in the unit shown,
     each attached to a property of the plugin state with the Edit's UndoManager (undoable, saved with the Edit). A
     property always exists (written without undo when the plugin is created), so a project saved before a parameter
-    was added opens with that parameter's default.
+    was added opens with that parameter's default. Instruments ask blocksSkipped() when to drop their voices.
 */
 class BuiltinParameterPlugin : public tracktion::Plugin, public StoredParameterValues
 {
@@ -63,6 +64,7 @@ public:
     juce::String getSelectableDescription() override { return displayName; }
 
     void restorePluginStateFromValueTree (const juce::ValueTree& source) override;
+    void prepareForNextBlock (tracktion::TimePosition) override { skippedBlocks.prepared(); }
 
     /** T-077: the state value each parameter is attached to (AutomationState.h). */
     [[nodiscard]] juce::CachedValue<float>* storedValueOf (const tracktion::AutomatableParameter& parameter) override;
@@ -73,7 +75,15 @@ protected:
 
     void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override;
 
+    /** Audio thread, once in every applyToBuffer(): true if the plugin was bypassed or its track silenced since the
+       last call. See SkippedBlocks. */
+    [[nodiscard]] bool blocksSkipped (const tracktion::PluginRenderContext& context) noexcept
+    {
+        return skippedBlocks.skipped (context.isRendering);
+    }
+
 private:
+    SkippedBlocks skippedBlocks;
     std::vector<ParameterSpec> specs;
     std::vector<juce::Identifier> properties;
     std::vector<std::unique_ptr<juce::CachedValue<float>>> values;

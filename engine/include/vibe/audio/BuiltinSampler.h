@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/audio/SkippedBlocks.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <array>
@@ -27,7 +29,7 @@ namespace vibe::audio
     the end of the file. A note-off fades the note's voices out linearly over releaseSeconds. A mono file plays on
     both output channels; a stereo file plays left/right (further file channels are ignored). Voice pool: maxVoices
     preallocated voices; when all are busy the oldest one is stolen (cut). Output is deterministic (depends only on
-    MIDI, sounds and sample rate), as the golden renders need.
+    MIDI, sounds and sample rate), as the golden renders need. Bypass and mute end every note (SkippedBlocks.h).
 
     Threading:
     - Message thread: state changes mark the sounds dirty (AsyncUpdater); loadPendingSounds() / reloadSounds() then
@@ -93,6 +95,7 @@ public:
     void deinitialise() override;
     void reset() override;
     void midiPanic() override;
+    void prepareForNextBlock (tracktion::TimePosition) override { skippedBlocks.prepared(); }
     void applyToBuffer (const tracktion::PluginRenderContext& context) override;
 
 private:
@@ -156,6 +159,7 @@ private:
     int idleCollectTicks = 0; ///< timer ticks in a row with nothing handed back
 
     // Shared.
+    SkippedBlocks skippedBlocks;
     std::atomic<SoundSet*> pending{nullptr};
     std::array<SoundSet*, retireCapacity> retireSlots{};
     juce::AbstractFifo retireFifo{retireCapacity};
