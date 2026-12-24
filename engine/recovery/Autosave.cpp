@@ -74,23 +74,6 @@ std::optional<std::string> projectFileHash (const juce::File& projectFolder)
     return hash.toHexString().toStdString();
 }
 
-/** Deletes the file that juce::InterProcessLock creates for the lock of `id` on POSIX (it never deletes it itself).
-    Call only after releasing the lock. Windows uses a named mutex (no file). */
-void deleteLockFile (const std::string& id)
-{
-#if JUCE_MAC
-    juce::File ("~/Library/Caches/com.juce.locks").getChildFile (lockName (id)).deleteFile();
-    juce::File ("/tmp/com.juce.locks").getChildFile (lockName (id)).deleteFile();
-#elif JUCE_LINUX || JUCE_BSD
-    juce::File tempFolder ("/var/tmp");
-    if (!tempFolder.isDirectory())
-        tempFolder = juce::File ("/tmp");
-    tempFolder.getChildFile (lockName (id)).deleteFile();
-#else
-    juce::ignoreUnused (id);
-#endif
-}
-
 std::filesystem::path toPath (const juce::File& file)
 {
 #if JUCE_WINDOWS
@@ -186,7 +169,7 @@ void releaseLock (std::unique_ptr<juce::InterProcessLock>& lock, const std::stri
     if (lock == nullptr)
         return;
     lock.reset();
-    deleteLockFile (id);
+    vibe::deleteLockFile (lockName (id));
 }
 
 int intField (const nlohmann::json& json, const char* key, int fallback, int minimum, int maximum)

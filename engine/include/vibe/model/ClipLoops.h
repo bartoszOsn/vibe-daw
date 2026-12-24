@@ -21,6 +21,8 @@ namespace vibe::model
     Storage. MIDI: Tracktion's loopStartBeats / loopLengthBeats and the clip offset (seconds). Audio without warp:
     loopStart / loopLength / offset in seconds, because the file plays at its natural speed. Across a tempo change
     the length and the offset keep their beats and an audio loop keeps its start in the file (restoreClipLoops()).
+    A warped audio clip (ClipWarp.h) stores the same three values in seconds of its stretched file; all of them keep
+    their beats (restoreWarpedClips()).
 
     The offset of a clip that is not looped keeps its old meaning (audio: position in the file; MIDI: always 0).
 
@@ -66,7 +68,7 @@ std::vector<std::string> removeClipLoop (tracktion::Clip& clip);
     position. */
 void setLoopedClipStart (tracktion::Clip& clip, double startBeats);
 
-/** A looped clip's place and loop in beats, taken before a tempo map change. */
+/** A looped clip's place and loop in beats, taken before a tempo map change (warped clips: see ClipWarp.h). */
 struct StoredClipLoop
 {
     tracktion::Clip::Ptr clip;
