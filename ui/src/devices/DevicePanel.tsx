@@ -1,20 +1,22 @@
 // Body of an expanded device in the device chain (T-054, Ableton's generic device panel): a preset menu
 // (device.listPresets, hidden when the device has none), an "Edit" button that opens the plugin's own
 // window (device.openEditor, VST3 only, hidden once the engine says it cannot show one) and one compact
-// slider per parameter. The engine lists only the plugin's automatable parameters (ADR-066); a plugin
+// control per parameter. The engine lists only the plugin's automatable parameters (ADR-066); a plugin
 // with hundreds of them gets a scrolling list.
 //
-// The sliders reuse the track mixer's drag, keyboard and pending-value logic (ADR-064): a drag and a wheel
-// gesture send their value live as they move (T-101: device.setParameter calls with `gesture`, so the
-// change is audible at once) and end when released / when the wheel rests; every key press sends one
-// change, a double-click (or Delete) one that resets to the device's default; each is one undo step. The
-// value shown is the engine's (position and display text) except while a gesture is previewed (position
-// in percent: the engine formats a value only once it is set) and until a parameter list newer than the
-// command's answer arrives (ParameterClock), so agent and plugin-window changes show up at once.
+// T-161: the control fits the parameter's type: a dropdown for a choice, a switch for on/off, else a slider with
+// its number inside. Dragging, typing, reset and keys are the shared rules of controls/ValueControl; a drag and a
+// wheel gesture send their value live (device.setParameter calls with `gesture`), and each gesture, key press or
+// typed value is one undo step. Double-clicking the name restores the default of every kind of control.
+//
+// The value shown is the engine's (position and display text) except while a gesture is previewed and until a
+// parameter list newer than the command's answer arrives (ParameterClock), so agent and plugin-window changes show
+// up at once.
 import type { Device, DeviceParameter, Gesture } from "@vibe-daw/schema";
-import { type CSSProperties, useEffect, useRef } from "react";
-import { sliderKeyValue, useValueDrag } from "../arrangement/TrackMixer";
-import { LiveGesture } from "../engine/liveGesture";
+import { type ReactNode, useRef } from "react";
+import { normalizeNumberText } from "../controls/numberText";
+import { ChoiceControl, ToggleControl } from "../controls/OptionControls";
+import { ValueSlider } from "../controls/ValueControl";
 import type { EngineClient } from "../engine/rpcClient";
 import { usePendingValue } from "../mixer/useMixer";
 import type { EditorAvailability } from "./useEditorAvailability";
@@ -26,17 +28,13 @@ import {
   parameterPageStep,
   parameterStep,
   previewText,
+  refusedText,
   snapNormalized,
 } from "./parameterModel";
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
-
-/** Shift drags ten times finer. */
-const FINE_DRAG_FACTOR = 0.1;
-/** A wheel gesture ends (and is sent) after the wheel rested this long. */
-const WHEEL_IDLE_MS = 300;
 
 export function DevicePanel({
   client,
@@ -56,11 +54,11 @@ export function DevicePanel({
   const showEditor = device.kind === "vst3" && editors.available(device.id);
   const setParameter = (
     parameterId: string,
-    normalized: number,
+    target: { normalized: number } | { value: number },
     gesture?: Gesture,
   ): Promise<ParameterDisplay | null> => {
     if (!canEdit) return Promise.resolve(null);
-    const params = { deviceId: device.id, parameterId, normalized };
+    const params = { deviceId: device.id, parameterId, ...target };
     return client.call("device.setParameter", gesture === undefined ? params : { ...params, gesture }).then(
       ({ parameter }) => ({ normalized: parameter.normalized, text: parameter.text }),
       (reason: unknown) => {
@@ -123,16 +121,30 @@ export function DevicePanel({
         // A group, not a list: the chain's list items are the devices.
         <div className="device-parameters" role="group" aria-label={`${device.name} parameters`}>
           {parameters.map((parameter) => (
-            <div key={parameter.id} className="device-parameter">
-              <ParameterSlider
-                deviceName={device.name}
-                parameter={parameter}
-                clock={clock}
-                enabled={canEdit}
-                testId={`parameter-${device.id}-${parameter.id}`}
-                send={(normalized, gesture) => setParameter(parameter.id, normalized, gesture)}
-              />
-            </div>
+            <ParameterRow
+              key={parameter.id}
+              deviceName={device.name}
+              parameter={parameter}
+              clock={clock}
+              enabled={canEdit}
+              testId={`parameter-${device.id}-${parameter.id}`}
+              send={(normalized, gesture) => setParameter(parameter.id, { normalized }, gesture)}
+              sendDefault={(normalized) =>
+                // By its plain value where that is exact: 1000 Hz, not 999.99994 Hz from the position.
+                setParameter(
+                  parameter.id,
+                  device.kind === "vst3" || parameter.defaultValue === undefined
+                    ? { normalized }
+                    : { value: parameter.defaultValue },
+                )
+              }
+              sendText={(text) =>
+                client
+                  .call("device.setParameter", { deviceId: device.id, parameterId: parameter.id, text })
+                  .then(({ parameter: set }) => ({ normalized: set.normalized, text: set.text }))
+              }
+              onError={onError}
+            />
           ))}
         </div>
       )}
@@ -140,14 +152,17 @@ export function DevicePanel({
   );
 }
 
-/** One parameter: its name and a horizontal slider showing the value text. */
-function ParameterSlider({
+/** One parameter: its name and the control that fits its type (T-126 `type`, T-161). */
+function ParameterRow({
   deviceName,
   parameter,
   clock,
   enabled,
   testId,
   send,
+  sendDefault,
+  sendText,
+  onError,
 }: {
   deviceName: string;
   parameter: DeviceParameter;
@@ -155,131 +170,127 @@ function ParameterSlider({
   enabled: boolean;
   testId: string;
   send: (normalized: number, gesture?: Gesture) => Promise<ParameterDisplay | null>;
+  /** Restores the default, whose position is `normalized`. */
+  sendDefault: (normalized: number) => Promise<ParameterDisplay | null>;
+  /** Sets a typed text; rejects with the engine's error if it is refused. */
+  sendText: (text: string) => Promise<ParameterDisplay>;
+  onError: (message: string) => void;
 }) {
   const engineValue: ParameterDisplay = { normalized: parameter.normalized, text: parameter.text };
   const { value: shown, preview, commit } = usePendingValue(engineValue, parameter, clock);
-  const sendValue = (normalized: number, gesture?: Gesture): void => {
-    if (!enabled) return;
-    commit({ normalized, text: previewText(normalized) }, send(normalized, gesture));
-  };
-  /** Keys, double-click and wheel compare with the shown value; nothing is sent for no change. */
-  const sendChange = (normalized: number): void => {
-    const snapped = snapNormalized(normalized, parameter);
-    if (snapped !== shown.normalized) sendValue(snapped);
-  };
-  const showPreview = (normalized: number | null): void =>
-    preview(normalized === null ? null : { normalized, text: previewText(normalized) });
-  const drag = useValueDrag({
-    value: shown.normalized,
-    enabled,
-    valueAt: (state, event) => {
-      // Relative horizontal drag: the slider's width is the whole range.
-      const width = event.currentTarget.getBoundingClientRect().width || 1;
-      const factor = event.shiftKey ? FINE_DRAG_FACTOR : 1;
-      return snapNormalized(state.startValue + ((event.clientX - state.startX) / width) * factor, parameter);
-    },
-    preview: showPreview,
-    commit: sendValue,
-    live: enabled ? (normalized, gesture) => send(normalized, gesture) : undefined,
-  });
+  // The gesture in progress: the previewed position and the engine's text for the last value it answered. Only the
+  // engine can format a value, so the text follows the live calls.
+  const gestureValue = useRef<{ normalized: number; text: string | null } | null>(null);
 
-  // Wheel: changes the value while the slider has the focus (otherwise the wheel scrolls the list), live
-  // like a drag (T-101); the gesture ends when the wheel rests. A native listener, because React's wheel
-  // listener is passive.
-  const sliderRef = useRef<HTMLDivElement>(null);
-  const wheel = useRef<{
-    start: number;
-    value: number;
-    timer: number;
-    gesture: LiveGesture<number, unknown>;
-  } | null>(null);
-  const latest = useRef({ shown: shown.normalized, parameter, enabled, sendValue, showPreview, send });
-  useEffect(() => {
-    latest.current = { shown: shown.normalized, parameter, enabled, sendValue, showPreview, send };
-  });
-  useEffect(() => {
-    const element = sliderRef.current;
-    if (element === null) return;
-    const finish = (): void => {
-      const gesture = wheel.current;
-      if (gesture === null) return;
-      window.clearTimeout(gesture.timer);
-      wheel.current = null;
-      // Like a drag: compared with the value the gesture started from (the shown value is the preview); a
-      // started live gesture is always ended.
-      const end = gesture.gesture.finish();
-      if (gesture.value !== gesture.start || end !== undefined) latest.current.sendValue(gesture.value, end);
-      else latest.current.showPreview(null);
-    };
-    const onWheel = (event: WheelEvent): void => {
-      const now = latest.current;
-      if (!now.enabled || document.activeElement !== element || event.deltaY === 0) return;
-      event.preventDefault();
-      const start = wheel.current?.start ?? now.shown;
-      const from = wheel.current?.value ?? now.shown;
-      const step = parameterStep(now.parameter, event.shiftKey);
-      const value = snapNormalized(from + (event.deltaY < 0 ? step : -step), now.parameter);
-      const live =
-        wheel.current?.gesture ?? new LiveGesture((n: number, g: Gesture) => latest.current.send(n, g));
-      if (wheel.current !== null) window.clearTimeout(wheel.current.timer);
-      wheel.current = { start, value, timer: window.setTimeout(finish, WHEEL_IDLE_MS), gesture: live };
-      now.showPreview(value);
-      if (value !== from) live.update(value);
-    };
-    element.addEventListener("wheel", onWheel, { passive: false });
-    element.addEventListener("blur", finish);
-    return () => {
-      element.removeEventListener("wheel", onWheel);
-      element.removeEventListener("blur", finish);
-      finish();
-    };
-  }, []);
+  const sendValue = (normalized: number, gesture?: Gesture): void => {
+    const text = gestureValue.current?.text ?? previewText(normalized);
+    gestureValue.current = null;
+    if (!enabled) return;
+    commit({ normalized, text }, send(normalized, gesture));
+  };
+  const showPreview = (normalized: number | null): void => {
+    if (normalized === null) {
+      gestureValue.current = null;
+      preview(null);
+      return;
+    }
+    const text = gestureValue.current?.text ?? null;
+    gestureValue.current = { normalized, text };
+    preview({ normalized, text: text ?? previewText(normalized) });
+  };
+  const sendLive = async (normalized: number, gesture: Gesture): Promise<unknown> => {
+    const answer = await send(normalized, gesture);
+    if (answer !== null && gestureValue.current !== null) {
+      gestureValue.current.text = answer.text;
+      preview({ normalized: gestureValue.current.normalized, text: answer.text });
+    }
+    return answer;
+  };
+  /** One change; nothing is sent when the control already shows it. */
+  const change = (normalized: number): void => {
+    if (normalized !== shown.normalized) sendValue(normalized);
+  };
 
   const reset = defaultOf(parameter);
+  const restoreDefault = (): void => {
+    if (!enabled || reset === null || reset === shown.normalized) return;
+    commit({ normalized: reset, text: previewText(reset) }, sendDefault(reset));
+  };
+  const common = { label: `${deviceName} ${parameter.name}`, enabled, testId };
+  const { choices } = parameter;
+  const control = (): ReactNode => {
+    if (choices !== undefined && choices.length >= 2) {
+      const last = choices.length - 1;
+      const selected = Math.round(shown.normalized * last);
+      const title = `${parameter.name}: ${choices[selected] ?? ""}${reset === null ? "" : ". Delete for the default"}`;
+      if (parameter.type === "toggle") {
+        return (
+          <ToggleControl
+            {...common}
+            title={title}
+            on={selected === last}
+            text={choices[selected] ?? ""}
+            onToggle={(on) => change(on ? 1 : 0)}
+            onReset={() => restoreDefault()}
+          />
+        );
+      }
+      return (
+        <ChoiceControl
+          {...common}
+          title={title}
+          options={choices}
+          selected={selected}
+          onSelect={(index) => change(index / last)}
+          onReset={() => restoreDefault()}
+        />
+      );
+    }
+    const snap = (normalized: number): number => snapNormalized(normalized, parameter);
+    return (
+      <ValueSlider
+        {...common}
+        value={shown.normalized}
+        text={shown.text}
+        title={`${parameter.name}: ${shown.text}. Drag (Shift = fine), click the number to type, wheel when focused${reset === null ? "" : ", double-click for the default"}`}
+        scale={{ toPosition: (normalized) => normalized, toValue: snap }}
+        keys={{
+          min: 0,
+          max: 1,
+          step: parameterStep(parameter, false),
+          fine: parameterStep(parameter, true),
+          page: parameterPageStep(parameter),
+        }}
+        keyValue={snap}
+        wheelStep={(from, direction, fine) => snap(from + direction * parameterStep(parameter, fine))}
+        onReset={restoreDefault}
+        preview={showPreview}
+        commit={sendValue}
+        live={enabled ? sendLive : undefined}
+        onText={async (typed) => {
+          try {
+            const answer = await sendText(normalizeNumberText(typed));
+            commit(answer, Promise.resolve(answer));
+            return null;
+          } catch (reason: unknown) {
+            return refusedText(parameter, typed, reason);
+          }
+        }}
+        onRefused={onError}
+      />
+    );
+  };
   const unit = parameter.unit === "" ? "" : ` (${parameter.unit})`;
   return (
-    <>
-      <span className="device-parameter-name" title={`${parameter.name}${unit}`}>
+    <div className="device-parameter" data-parameter-type={parameter.type}>
+      <span
+        className="device-parameter-name"
+        title={`${parameter.name}${unit}${reset === null ? "" : ". Double-click for the default"}`}
+        onDoubleClick={() => restoreDefault()}
+      >
         {parameter.name}
       </span>
-      <div
-        ref={sliderRef}
-        className="device-parameter-slider"
-        role="slider"
-        tabIndex={enabled ? 0 : -1}
-        aria-label={`${deviceName} ${parameter.name}`}
-        aria-valuemin={0}
-        aria-valuemax={1}
-        aria-valuenow={shown.normalized}
-        aria-valuetext={shown.text}
-        aria-disabled={!enabled}
-        aria-keyshortcuts={reset === null ? undefined : "Delete"}
-        data-testid={testId}
-        data-parameter-id={parameter.id}
-        title={`${parameter.name}: ${shown.text}. Drag (Shift = fine), wheel when focused${reset === null ? "" : ", double-click for the default"}`}
-        style={{ "--parameter-fill": `${String(shown.normalized * 100)}%` } as CSSProperties}
-        {...drag}
-        onDoubleClick={(event) => {
-          event.stopPropagation();
-          if (reset !== null) sendChange(reset);
-        }}
-        onKeyDown={(event) => {
-          const next = sliderKeyValue(event, shown.normalized, {
-            min: 0,
-            max: 1,
-            step: parameterStep(parameter, false),
-            fine: parameterStep(parameter, true),
-            page: parameterPageStep(parameter),
-            reset: reset ?? shown.normalized,
-          });
-          if (next === null) return;
-          event.preventDefault();
-          event.stopPropagation();
-          sendChange(next);
-        }}
-      >
-        <span className="device-parameter-text">{shown.text}</span>
-      </div>
-    </>
+      {control()}
+    </div>
   );
 }

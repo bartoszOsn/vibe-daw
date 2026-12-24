@@ -32,6 +32,8 @@ export interface MixerActions {
     exists: boolean,
     gesture?: Gesture,
   ): Promise<number | null>;
+  /** Shows a message of a mixer control in the app's error banner (e.g. why a typed value was refused). */
+  reportError(message: string): void;
 }
 
 export interface Mixer {
@@ -137,6 +139,7 @@ export function useMixer({
           ({ track }) => track.sends.find((send) => send.returnTrackId === returnTrackId)?.levelDb ?? null,
           gesture,
         ),
+      reportError: (message) => latest.current.onError(message),
     };
   }, []);
 
