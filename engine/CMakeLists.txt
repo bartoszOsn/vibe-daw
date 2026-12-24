@@ -75,6 +75,9 @@ target_sources(vibe_engine_lib PRIVATE plugins/PluginScanner.cpp plugins/PluginC
 # T-045: built-in Sampler (Vibe BuiltinSamplerPlugin) and its commands (sampler.setSounds, sampler.getSounds).
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cpp commands/SamplerCommands.cpp)
 
+# T-144: built-in drum synth and drumSynth.getWaveform.
+target_sources(vibe_engine_lib PRIVATE audio/DrumVoices.cpp audio/BuiltinDrumSynth.cpp commands/DrumSynthCommands.cpp)
+
 # T-099: app.getMcpInfo (engine URL and MCP server location for the "Connect AI" dialog).
 target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)
 # T-044: plugin editor windows (device.openEditor/closeEditor; the windows themselves are made by the desktop app).

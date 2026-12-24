@@ -96,6 +96,12 @@ class PermissionTests(unittest.TestCase):
         self.drain_changed(full)
         sampler = self.result(full, "device.addInstrument", {"trackId": sampler_track["track"]["id"], "pluginId": "sampler"})
         self.drain_changed(full)
+        drum_track = self.result(full, "track.create", {"kind": "midi"})  # T-144
+        self.drain_changed(full)
+        drum_synth = self.result(
+            full, "device.addInstrument", {"trackId": drum_track["track"]["id"], "pluginId": "drumSynth"}
+        )
+        self.drain_changed(full)
         # T-079: version.list needs a saved project.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -107,6 +113,7 @@ class PermissionTests(unittest.TestCase):
             "audioClipId": audio_clip["clip"]["id"],
             "deviceId": device["device"]["id"],
             "samplerId": sampler["device"]["id"],
+            "drumSynthId": drum_synth["device"]["id"],
         }
 
     def query_params(self, method: str, ids: dict) -> dict:
@@ -122,6 +129,8 @@ class PermissionTests(unittest.TestCase):
             return {"trackId": ids["trackId"], "pitch": 60}
         if method == "sampler.getSounds":
             return {"deviceId": ids["samplerId"]}
+        if method == "drumSynth.getWaveform":  # T-144
+            return {"deviceId": ids["drumSynthId"], "drum": "kick"}
         if method == "analysis.audition":
             return {"pluginId": "synth"}
         if method == "automation.listTargets":  # T-077

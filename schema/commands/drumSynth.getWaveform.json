@@ -1,0 +1,55 @@
+{
+  "name": "drumSynth.getWaveform",
+  "description": "Shape of one drum of a drum synth (pluginId \"drumSynth\") with its set parameters, for drawing: the lowest and highest sample in each of `points` equal parts of one hit at full velocity, volume included, pan not. Plays nothing. To judge a sound use analysis.audition.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the drum synth device.",
+        "type": "string"
+      },
+      "drum": { "$ref": "../types/DrumSynthDrum.json" },
+      "points": {
+        "description": "Default 256.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2048
+      }
+    },
+    "required": ["deviceId", "drum"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The drum synth.",
+        "type": "string"
+      },
+      "drum": { "$ref": "../types/DrumSynthDrum.json" },
+      "note": {
+        "description": "MIDI key that plays the drum.",
+        "type": "integer"
+      },
+      "lengthMs": {
+        "description": "Length of the hit; the points cover all of it.",
+        "type": "number"
+      },
+      "min": {
+        "description": "Lowest sample per part (1 = full scale).",
+        "type": "array",
+        "items": { "type": "number" }
+      },
+      "max": {
+        "description": "Highest sample per part.",
+        "type": "array",
+        "items": { "type": "number" }
+      }
+    },
+    "required": ["deviceId", "drum", "note", "lengthMs", "min", "max"],
+    "additionalProperties": false
+  }
+}

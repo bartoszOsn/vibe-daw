@@ -3,6 +3,7 @@
 #include "vibe/EngineInfo.h"
 #include "vibe/Paths.h"
 #include "vibe/audio/AudioDeviceSettings.h"
+#include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSampler.h"
 #include "vibe/audio/BuiltinSynth.h"
@@ -301,9 +302,10 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();
-    trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>();     // T-047 track fader
-    trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSamplerPlugin>(); // T-045 sampler
-    audio::registerBuiltinEffects (trackEngine->getPluginManager());                  // T-046 built-in effects
+    trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>();       // T-047 track fader
+    trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSamplerPlugin>();   // T-045 sampler
+    trackEngine->getPluginManager().createBuiltInType<audio::BuiltinDrumSynthPlugin>(); // T-144
+    audio::registerBuiltinEffects (trackEngine->getPluginManager());                    // T-046 built-in effects
 
     // T-072: Tracktion persists its engine-wide record count-in mode; only ScopedCountIn sets it (model/Metronome.h).
     // Clears what a run that crashed during a record() may have left.
