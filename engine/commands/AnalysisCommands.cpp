@@ -5,9 +5,11 @@
 #include "vibe/analysis/AnalysisDescription.h"
 #include "vibe/analysis/AnalysisRender.h"
 #include "vibe/analysis/Audition.h"
+#include "vibe/analysis/DrumKitDescription.h"
 #include "vibe/analysis/LevelStats.h"
 #include "vibe/analysis/Spectrogram.h"
 #include "vibe/analysis/SpectrumStats.h"
+#include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/DeviceParameters.h"
@@ -354,7 +356,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
                                                          "signal, only instruments play a phrase");
             if (params.phrase)
                 validatePhrase (*params.phrase);
-            const auto& notes = params.phrase ? *params.phrase : analysis::auditionReferencePhrase();
+            const auto& notes = params.phrase ? *params.phrase : analysis::auditionNotesFor (entry.info.id);
 
             auto& outputs = context.analysisOutputs();
             if (!outputs.ensureFolder())
@@ -422,6 +424,11 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             std::optional<analysis::SpectrogramOptions> spectrogram;
             if (params.spectrogram)
                 spectrogram = spectrogramOptions (*params.spectrogram, 0.0);
+            // The drum synth's description also names every drum (T-145).
+            std::vector<std::vector<float>> drumHits;
+            if (const auto* drums = dynamic_cast<const audio::BuiltinDrumSynthPlugin*> (plugin.get()))
+                for (std::size_t drum = 0; drum < audio::numDrums; ++drum)
+                    drumHits.push_back (drums->renderHit (static_cast<audio::Drum> (drum)));
             const auto measured = runOffMessageThread (
                 [&]
                 {
@@ -449,6 +456,9 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             result.levels = toSchema (measured.output.levels);
             result.spectrum = toSchema (measured.output.spectrum);
             result.description = analysis::describeAnalysis (measured.output.levels, measured.output.spectrum);
+            if (!drumHits.empty())
+                result.description +=
+                    " " + analysis::describeDrumKit (drumHits, audio::BuiltinDrumSynthPlugin::renderHitSampleRate);
             if (measured.reference)
                 result.reference = schema::AuditionReference{
                     toSchema (measured.reference->levels), toSchema (measured.reference->spectrum),

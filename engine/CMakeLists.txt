@@ -123,6 +123,8 @@ target_sources(vibe_engine_lib PRIVATE analysis/AnalysisOutputs.cpp commands/Ana
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisDescription.cpp)
 # T-065: analysis.audition (a plugin or preset alone in a temporary edit); device helpers shared with it.
 target_sources(vibe_engine_lib PRIVATE analysis/Audition.cpp commands/DeviceCommandSupport.cpp)
+# T-145: the drum synth's kits and their description in analysis.audition.
+target_sources(vibe_engine_lib PRIVATE model/DrumSynthKits.cpp analysis/DrumKitDescription.cpp)
 # T-083: export.audio (WAV export: bit depth, effect tail, normalize, TPDF dither).
 target_sources(vibe_engine_lib PRIVATE analysis/AudioExport.cpp)
 
