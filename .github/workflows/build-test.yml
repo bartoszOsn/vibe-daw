@@ -268,9 +268,11 @@ jobs:
         if: runner.os != 'macOS'
         shell: bash
         run: |
-          # The CTest files include Catch2's test discovery script from the dependency sources. It travels with the
-          # build tree, because GitHub can evict the sources from the cache before the test jobs start.
-          (cd "$CPM_SOURCE_CACHE" && tar -cf - catch2/*/extras) > "build/$PRESET/catch2-extras.tar"
+          # The tests need two parts of the dependency sources: Catch2's test discovery script (included by the CTest
+          # files) and the nlohmann/json headers (T-004 codegen test). They travel with the build tree, because GitHub can
+          # evict the sources from the cache before the test jobs start.
+          (cd "$CPM_SOURCE_CACHE" && tar -cf - catch2/*/extras nlohmann_json/*/include nlohmann_json/*/single_include) \
+            > "build/$PRESET/test-sources.tar"
           tar -cf - \
             --exclude='*.o' --exclude='*.obj' --exclude='*.a' --exclude='*.lib' --exclude='*.pdb' --exclude='*.ilk' \
             "build/$PRESET" | zstd -T0 -3 -q -o build-tree.tar.zst
@@ -354,12 +356,13 @@ jobs:
         shell: bash
         run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
-      # The CTest files include Catch2's test discovery script at the path of the build job's dependency sources.
-      - name: Put Catch2's test discovery script in place
+      # At the same path as in the build job, see "Pack the build tree".
+      - name: Unpack the dependency sources that the tests need
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/cpm"
-          tar -xf - -C "$RUNNER_TEMP/cpm" < "build/$PRESET/catch2-extras.tar"
+          # cd, not tar -C: on Windows tar cannot open the backslash path in RUNNER_TEMP.
+          (cd "$RUNNER_TEMP/cpm" && tar -xf -) < "build/$PRESET/test-sources.tar"
           ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
       # Each shard runs every second test (ctest -I start,,stride); together they run the whole suite. Tests run in
@@ -392,12 +395,13 @@ jobs:
         shell: bash
         run: zstd -dc "$RUNNER_TEMP/build-tree/build-tree.tar.zst" | tar -xf -
 
-      # The CTest files include Catch2's test discovery script at the path of the build job's dependency sources.
-      - name: Put Catch2's test discovery script in place
+      # At the same path as in the build job, see "Pack the build tree".
+      - name: Unpack the dependency sources that the tests need
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/cpm"
-          tar -xf - -C "$RUNNER_TEMP/cpm" < "build/$PRESET/catch2-extras.tar"
+          # cd, not tar -C: on Windows tar cannot open the backslash path in RUNNER_TEMP.
+          (cd "$RUNNER_TEMP/cpm" && tar -xf -) < "build/$PRESET/test-sources.tar"
           ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
       # T-109 AC1: the spectrogram timing test (2 s bound) must pass 10 times in a row on MSVC Debug.
