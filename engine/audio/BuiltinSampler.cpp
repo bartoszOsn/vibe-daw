@@ -434,7 +434,8 @@ void BuiltinSamplerPlugin::applyToBuffer (const tracktion::PluginRenderContext& 
 
     SCOPED_REALTIME_CHECK
 
-    if (resetRequested.exchange (false))
+    const auto skipped = skippedBlocks.skipped (context.isRendering);
+    if (resetRequested.exchange (false) || skipped)
     {
         resetVoices();
         const auto rate = requestedSampleRate.load();

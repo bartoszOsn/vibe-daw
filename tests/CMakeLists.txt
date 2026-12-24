@@ -66,6 +66,8 @@ target_sources(vibe-tests PRIVATE unit/AutosaveTests.cpp)
 target_sources(vibe-tests PRIVATE unit/VersionABTests.cpp)
 # T-081: version diff.
 target_sources(vibe-tests PRIVATE unit/VersionDiffTests.cpp)
+# T-144: bypass, mute, seek and loop of the built-in instruments in the real playback graph.
+target_sources(vibe-tests PRIVATE unit/InstrumentPlaybackTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
@@ -275,6 +277,8 @@ target_sources(vibe-tests PRIVATE unit/MasterChannelTests.cpp)
 target_sources(vibe-tests PRIVATE unit/DeviceParameterTests.cpp)
 # T-128: the synth's oscillators, envelopes, filter and presets.
 target_sources(vibe-tests PRIVATE unit/SynthTests.cpp)
+# T-144: the drum synth and drumSynth.getWaveform.
+target_sources(vibe-tests PRIVATE unit/DrumSynthTests.cpp)
 # T-126: parameter types, choices, defaults and values given as text (built-in devices, VibeTestTypes).
 target_sources(vibe-tests PRIVATE unit/ParameterTypeTests.cpp)
 # T-048: return tracks and sends.
