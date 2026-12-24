@@ -10,7 +10,10 @@
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Tracks.h"
 
+#include <algorithm>
+#include <map>
 #include <string>
+#include <vector>
 
 namespace vibe::commands
 {
@@ -42,6 +45,180 @@ bool createFader (tracktion::Track& track)
         return false;
     model::ensureFader (track);
     return true;
+}
+
+/** T-124: a track, group or return track, or the master (`track` is nullptr), whose fader mixer.adjust moves. */
+struct Channel
+{
+    std::string id;
+    tracktion::Track* track = nullptr;
+
+    [[nodiscard]] tracktion::PluginList& plugins (tracktion::Edit& edit) const
+    {
+        return track != nullptr ? track->pluginList : edit.getMasterPluginList();
+    }
+    [[nodiscard]] float volumeDb (tracktion::Edit& edit) const
+    {
+        return track != nullptr ? model::trackVolumeDb (*track) : model::masterVolumeDb (edit);
+    }
+    [[nodiscard]] float pan (tracktion::Edit& edit) const
+    {
+        return track != nullptr ? model::trackPan (*track) : model::masterPan (edit);
+    }
+    void setVolumeDb (tracktion::Edit& edit, float volumeDb, model::ChangeMode mode) const
+    {
+        if (track != nullptr)
+            model::setTrackVolumeDb (*track, volumeDb, mode);
+        else
+            model::setMasterVolumeDb (edit, volumeDb, mode);
+    }
+    void setPan (tracktion::Edit& edit, float pan, model::ChangeMode mode) const
+    {
+        if (track != nullptr)
+            model::setTrackPan (*track, pan, mode);
+        else
+            model::setMasterPan (edit, pan, mode);
+    }
+};
+
+/** T-124: mixer.adjust. A gesture adds the change of each call to the values from before its first call
+    (OpenGesture::startValues), so a fader that reaches a limit and comes back keeps its distance to the others. */
+schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::MixerAdjustParams& params)
+{
+    auto& edit = context.requireProject().edit();
+    const auto invalid = [] (const std::string& path, const std::string& reason)
+    { return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}}); };
+    if (params.trackIds.empty())
+        throw invalid ("params.trackIds", "must list at least one track id");
+    if (!params.volumeDeltaDb && !params.panDelta)
+        throw invalid ("params.volumeDeltaDb", "give volumeDeltaDb, panDelta or both");
+
+    std::vector<std::string> ids; // without repeats
+    for (const auto& id : params.trackIds)
+        if (std::find (ids.begin(), ids.end(), id) == ids.end())
+            ids.push_back (id);
+    auto sortedIds = ids; // the calls of a gesture may list them in any order
+    std::sort (sortedIds.begin(), sortedIds.end());
+    std::string target =
+        std::string ("adjust") + (params.volumeDeltaDb ? ":volume" : "") + (params.panDelta ? ":pan" : "");
+    for (const auto& id : sortedIds)
+        target += ":" + id;
+
+    // The start of the gesture this call belongs to, also if the engine closed it meanwhile because it was idle.
+    auto& gestures = context.gestures();
+    const std::map<std::string, double>* begun = nullptr;
+    if (params.gesture)
+    {
+        if (const auto* open = gestures.find (context.caller(), params.gesture->id))
+            begun = open->target == target ? &open->startValues : nullptr;
+        else if (params.gesture->phase != schema::GesturePhase::begin)
+            begun = gestures.keptStartValues (context.caller(), params.gesture->id, target);
+    }
+
+    std::vector<Channel> channels;
+    for (const auto& id : ids)
+    {
+        if (model::isMasterId (id))
+            channels.push_back ({id, nullptr});
+        else if (auto* track = model::findTrack (edit, id))
+            channels.push_back ({id, track});
+        else if (begun == nullptr) // a track that was deleted during the gesture is left out
+            requireTrack (edit, id);
+    }
+
+    const auto volumeKey = [] (const Channel& channel) { return channel.id + ":volume"; };
+    const std::string masterPositionKey = "master:position"; // the stored value of the master volume
+    const auto panKey = [] (const Channel& channel) { return channel.id + ":pan"; };
+    std::map<std::string, double> starts;
+    if (begun != nullptr)
+        starts = *begun;
+    else
+        for (const auto& channel : channels)
+        {
+            starts[volumeKey (channel)] = channel.volumeDb (edit);
+            starts[panKey (channel)] = channel.pan (edit);
+            if (channel.track == nullptr)
+                starts[masterPositionKey] = model::readStoredValue (edit, model::masterVolumeValue (edit));
+        }
+
+    // The master's volume is not in a fader of ours (Master.h).
+    const auto needsFader = [&] (const Channel& channel) { return channel.track != nullptr || params.panDelta; };
+    const auto storedValues = [&]
+    {
+        std::vector<model::StoredValue> values;
+        for (const auto& channel : channels)
+        {
+            if (params.volumeDeltaDb)
+                values.push_back (channel.track != nullptr
+                                      ? model::faderVolumeValue (model::ensureFader (channel.plugins (edit)))
+                                      : model::masterVolumeValue (edit));
+            if (params.panDelta)
+                values.push_back (model::faderPanValue (model::ensureFader (channel.plugins (edit))));
+        }
+        return values;
+    };
+
+    gesture_support::applyChange (
+        context, params.gesture, sc::MixerAdjust::name, target,
+        [&] { return model::storedValuesUndoRecorder (edit, storedValues()); },
+        [&] (model::ChangeMode mode)
+        {
+            for (const auto& channel : channels)
+            {
+                if (params.volumeDeltaDb)
+                {
+                    const auto start = starts.at (volumeKey (channel));
+                    const auto volumeDb = static_cast<float> (std::clamp (
+                        start + *params.volumeDeltaDb, static_cast<double> (audio::TrackFaderPlugin::minVolumeDb),
+                        static_cast<double> (audio::TrackFaderPlugin::maxVolumeDb)));
+                    // The master's stored fader position does not always survive the way to dB and back, which would
+                    // leave an undo step that changes nothing.
+                    if (channel.track == nullptr && juce::exactlyEqual (volumeDb, static_cast<float> (start)))
+                        model::writeStoredValue (edit, model::masterVolumeValue (edit), starts.at (masterPositionKey),
+                                                 model::undoManagerFor (edit, mode));
+                    else
+                        channel.setVolumeDb (edit, volumeDb, mode);
+                }
+                if (params.panDelta)
+                    channel.setPan (
+                        edit,
+                        static_cast<float> (std::clamp (starts.at (panKey (channel)) + *params.panDelta, -1.0, 1.0)),
+                        mode);
+            }
+        },
+        [&]
+        {
+            const bool missing =
+                std::any_of (channels.begin(), channels.end(), [&] (const Channel& channel)
+                             { return needsFader (channel) && model::findFader (channel.plugins (edit)) == nullptr; });
+            if (missing)
+            {
+                // Adds the missing faders. The step covers the values of all of them, so what other open gestures
+                // changed so far has to be a step before it.
+                gesture_support::splitOpenGestures (context, sc::MixerAdjust::name);
+                model::coverStoredValues (edit, storedValues());
+            }
+            return missing;
+        });
+
+    if (params.gesture)
+    {
+        if (auto* open = gestures.find (context.caller(), params.gesture->id))
+            open->startValues = std::move (starts);
+        gestures.forgetStartValues (context.caller(), params.gesture->id); // open again, or ended
+    }
+
+    schema::MixerAdjustResult result;
+    for (const auto& channel : channels)
+    {
+        schema::MixerLevel level;
+        level.trackId = channel.id;
+        // Not toSchemaTrack: that also describes the clips and devices, and a drag calls this about 30 times a second.
+        level.volumeDb = model::reportedMixerValue (channel.volumeDb (edit));
+        level.pan = model::reportedMixerValue (channel.pan (edit));
+        result.levels.push_back (std::move (level));
+    }
+    return result;
 }
 } // namespace
 
@@ -113,6 +290,8 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
             result.track = model::toSchemaTrack (track);
             return result;
         });
+
+    dispatcher.registerHandler<sc::MixerAdjust> (adjustMixer);
 
     dispatcher.registerHandler<sc::TrackSetMute> (
         [] (CommandContext& context, const schema::TrackSetMuteParams& params)

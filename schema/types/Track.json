@@ -66,6 +66,11 @@
       "description": "The track's automated targets (automation.setPoints), in automation.listTargets order: volume, pan, sends, then device parameters in chain order. Empty if nothing is automated.",
       "type": "array",
       "items": { "$ref": "AutomationSummary.json" }
+    },
+    "color": {
+      "description": "Color as \"#RRGGBB\", set with track.setColor; absent if none was set (clients then show a default color).",
+      "type": "string",
+      "examples": ["#3FA9F5"]
     }
   },
   "required": [

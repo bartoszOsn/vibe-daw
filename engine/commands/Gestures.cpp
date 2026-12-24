@@ -41,7 +41,44 @@ void GestureRegistry::closeForReplacement (std::chrono::steady_clock::time_point
     forgetIdleClosed (now);
     for (const auto& [key, gesture] : gestures)
         closedByReplacement.insert_or_assign (key, now);
+    for (const auto& [key, start] : keptStarts) // their callers may go on, too
+        closedByReplacement.insert_or_assign (key, now);
     gestures.clear();
+    keptStarts.clear();
+}
+
+void GestureRegistry::keepStartValues (const OpenGesture& gesture)
+{
+    if (gesture.startValues.empty())
+        return;
+    const auto isOwners = [&gesture] (const auto& entry) { return entry.first.first == gesture.owner; };
+    if (static_cast<std::size_t> (std::count_if (keptStarts.begin(), keptStarts.end(), isOwners)) >= maxOpenGestures)
+    {
+        auto oldest = keptStarts.end();
+        for (auto it = keptStarts.begin(); it != keptStarts.end(); ++it)
+            if (isOwners (*it) && (oldest == keptStarts.end() || it->second.order < oldest->second.order))
+                oldest = it;
+        keptStarts.erase (oldest);
+    }
+    keptStarts.insert_or_assign ({gesture.owner, gesture.id},
+                                 KeptStart{gesture.target, gesture.startValues, nextStartSerial()});
+}
+
+const std::map<std::string, double>* GestureRegistry::keptStartValues (GestureOwner owner, const std::string& id,
+                                                                       const std::string& target) const
+{
+    const auto it = keptStarts.find ({owner, id});
+    return it != keptStarts.end() && it->second.target == target ? &it->second.values : nullptr;
+}
+
+void GestureRegistry::forgetStartValues (GestureOwner owner, const std::string& id)
+{
+    keptStarts.erase ({owner, id});
+}
+
+void GestureRegistry::forgetStartValuesOf (GestureOwner owner)
+{
+    std::erase_if (keptStarts, [owner] (const auto& entry) { return entry.first.first == owner; });
 }
 
 bool GestureRegistry::isClosedByReplacement (GestureOwner owner, const std::string& id,
@@ -146,6 +183,53 @@ model::GestureUndoRecorder unlessCreationIsNewest (CommandContext& context, mode
     };
 }
 } // namespace
+
+std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures)
+{
+    std::vector<const OpenGesture*> recorded;
+    auto* const project = context.project();
+    if (project == nullptr || gestures.empty())
+        return recorded;
+
+    auto& undoManager = project->undoManager();
+    undoManager.beginNewTransaction (juce::String (gestures.front()->method));
+    try
+    {
+        for (auto* gesture : gestures)
+        {
+            const auto before = undoManager.getNumActionsInCurrentTransaction();
+            gesture->recordUndoStep();
+            if (undoManager.getNumActionsInCurrentTransaction() > before)
+                recorded.push_back (gesture);
+        }
+        project->settlePendingChanges();
+    }
+    catch (...)
+    {
+        undoManager.undoCurrentTransactionOnly();
+        return {};
+    }
+    if (undoManager.getNumActionsInCurrentTransaction() > 0)
+        project->savePoint().stepAdded();
+    // Split gestures (still open) restart at their next call (OpenGesture); closed ones are discarded anyway.
+    for (auto* gesture : gestures)
+    {
+        gesture->recordUndoStep = {};
+        gesture->restartPending = true;
+    }
+    return recorded;
+}
+
+void splitOpenGestures (CommandContext& context, std::string_view method)
+{
+    const auto open = context.gestures().splittable();
+    if (open.empty())
+        return;
+    auto& undoManager = context.requireProject().undoManager();
+    jassert (undoManager.getNumActionsInCurrentTransaction() == 0); // their step comes before the command's
+    recordGestureSteps (context, open);
+    undoManager.beginNewTransaction (juce::String (std::string (method)));
+}
 
 void openAfterCreation (CommandContext& context, const schema::Gesture& gesture, std::string_view method,
                         const std::string& target, model::GestureUndoRecorder recorder)

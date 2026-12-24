@@ -1,0 +1,41 @@
+{
+  "name": "track.setColor",
+  "description": "Set the color of a track or group. New clips on the track get it too; existing clips keep theirs (clip.update changes them). Undoable (one step). Fails with track_not_found, and with invalid_params for \"master\" or a color that is not \"#RRGGBB\".",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track.",
+        "type": "string"
+      },
+      "color": {
+        "description": "\"#RRGGBB\" hex (case-insensitive; reported in uppercase).",
+        "type": "string",
+        "examples": [
+          "#3FA9F5"
+        ]
+      }
+    },
+    "required": [
+      "trackId",
+      "color"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The track after the change."
+      }
+    },
+    "required": [
+      "track"
+    ],
+    "additionalProperties": false
+  }
+}

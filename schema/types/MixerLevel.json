@@ -1,0 +1,25 @@
+{
+  "title": "MixerLevel",
+  "description": "Volume and pan of one channel.",
+  "type": "object",
+  "properties": {
+    "trackId": {
+      "description": "Track id, or \"master\".",
+      "type": "string"
+    },
+    "volumeDb": {
+      "description": "As Track.volumeDb.",
+      "type": "number"
+    },
+    "pan": {
+      "description": "As Track.pan.",
+      "type": "number"
+    }
+  },
+  "required": [
+    "trackId",
+    "volumeDb",
+    "pan"
+  ],
+  "additionalProperties": false
+}

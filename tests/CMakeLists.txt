@@ -148,6 +148,7 @@ target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 
 # T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
+target_sources(vibe-tests PRIVATE unit/TrackDuplicateTests.cpp)
 target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # T-123: reads from audio files that are not open yet.
@@ -295,6 +296,7 @@ target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
+target_sources(vibe-tests PRIVATE unit/MixerAdjustTests.cpp)
 # T-102: live breakpoint gestures on automation.setPoints.
 target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
 # T-072: metronome and count-in
