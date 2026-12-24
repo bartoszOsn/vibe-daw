@@ -32,6 +32,7 @@ export function startVelocityDrag(
   };
   context.setDrag(edit);
   return {
+    kind: "velocity",
     move(now, point) {
       const velocity = velocityAt(point.y, lane.clientHeight);
       if (velocity === edit.velocity) return;
@@ -41,10 +42,7 @@ export function startVelocityDrag(
     end(now, commit) {
       now.setDrag(null);
       if (!commit) return;
-      now.commands.updateNotes(
-        dragUpdates(edit, now.currentNotes(), now.clip.length, now.snapStep),
-        "change the velocity",
-      );
+      now.commands.updateNotes(dragUpdates(edit, now.currentNotes(), now.clip.length), "change the velocity");
     },
   };
 }

@@ -2,7 +2,7 @@
 // and the pointer and key events of the note area and the velocity lane. What a press does is decided by the
 // tools in tools/, what a key does by noteShortcuts.ts, what is sent by useNoteCommands.ts. A drag shows a
 // local preview and sends a single command on release, so each gesture is exactly one undo step (ADR-032).
-import type { Clip, Note } from "@vibe-daw/schema";
+import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -18,19 +18,18 @@ import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 import { type DragEdit, applyUpdates, dragUpdates } from "./noteEditing";
 import type { NotePreview } from "./notePreview";
+import { lastNoteLength } from "./lastNoteLength";
 import { isReservedKey, runNoteShortcut } from "./noteShortcuts";
-import { startBoxSelect } from "./tools/boxSelectTool";
-import { startDraw } from "./tools/drawTool";
 import type {
   EditContext,
   EditMode,
-  GridPress,
+  NoteZone,
   PointerGesture,
   PointerPoint,
   Press,
   SelectionBox,
 } from "./tools/gesture";
-import { startNoteDrag } from "./tools/noteDragTool";
+import { type ClickMemory, startGridTool } from "./tools/gridTool";
 import { startVelocityDrag } from "./tools/velocityTool";
 import { useNoteCommands } from "./useNoteCommands";
 import { usePendingNotes } from "./usePendingNotes";
@@ -43,6 +42,8 @@ interface ActiveGesture {
   element: HTMLElement;
   clientX: number;
   clientY: number;
+  /** Alt is held. */
+  altKey: boolean;
 }
 
 export interface NoteEditingInput {
@@ -68,6 +69,8 @@ export interface NoteEditingInput {
 export interface NoteEditing {
   /** Notes to show: the engine's notes with the pending edits and the current drag applied. */
   displayNotes: readonly Note[];
+  /** New notes the engine does not have yet: the one being drawn and those just sent. */
+  drafts: readonly NoteInput[];
   selected: ReadonlySet<string>;
   mode: EditMode;
   setMode: (mode: EditMode) => void;
@@ -85,22 +88,26 @@ const EMPTY_NOTES: readonly Note[] = [];
 const NO_SELECTION: ReadonlySet<string> = new Set();
 
 /** Pointer position relative to an element's top-left corner (the element scrolls with its content). */
-function localPoint(point: { clientX: number; clientY: number }, element: Element): PointerPoint {
+function localPoint(
+  point: { clientX: number; clientY: number; altKey: boolean },
+  element: Element,
+): PointerPoint {
   const box = element.getBoundingClientRect();
-  return { x: point.clientX - box.left, y: point.clientY - box.top };
+  return { x: point.clientX - box.left, y: point.clientY - box.top, free: point.altKey };
 }
 
 function readPress(event: ReactPointerEvent<HTMLElement>): Press {
   return {
     ...localPoint(event, event.currentTarget),
     additive: event.shiftKey || event.ctrlKey || event.metaKey,
+    time: event.timeStamp,
   };
 }
 
-/** The tool for a press in the note area. */
-function startGridTool(context: EditContext, press: GridPress): PointerGesture | null {
-  if (press.noteId !== null) return startNoteDrag(context, press);
-  return context.mode === "draw" ? startDraw(context, press) : startBoxSelect(context, press);
+/** The zone of a note that an element inside it stands for (Notes.tsx). */
+function noteZone(target: Element | null): NoteZone {
+  const zone = target?.closest<HTMLElement>("[data-note-zone]")?.dataset["noteZone"];
+  return zone === "start" || zone === "end" ? zone : "body";
 }
 
 export function useNoteEditing({
@@ -120,18 +127,18 @@ export function useNoteEditing({
   const [selectedIds, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [mode, setMode] = useState<EditMode>("select");
   const [drag, setDrag] = useState<DragEdit | null>(null);
+  const [draft, setDraft] = useState<NoteInput | null>(null);
   const [box, setBox] = useState<SelectionBox | null>(null);
   const active = useRef<ActiveGesture | null>(null);
   const frame = useRef<number | null>(null);
+  const clicks = useRef<ClickMemory>({ last: null });
 
-  const { baseNotes, currentNotes, addPending } = usePendingNotes(engineNotes, notesRequestedAt);
+  const { baseNotes, addedNotes, currentNotes, addPending } = usePendingNotes(engineNotes, notesRequestedAt);
   const displayNotes = useMemo(
-    () =>
-      drag === null
-        ? baseNotes
-        : applyUpdates(baseNotes, dragUpdates(drag, baseNotes, clip.length, snapStep)),
-    [baseNotes, drag, clip.length, snapStep],
+    () => (drag === null ? baseNotes : applyUpdates(baseNotes, dragUpdates(drag, baseNotes, clip.length))),
+    [baseNotes, drag, clip.length],
   );
+  const drafts = useMemo(() => (draft === null ? addedNotes : [...addedNotes, draft]), [addedNotes, draft]);
   // Ids of deleted notes drop out of the selection.
   const selected = useMemo(() => {
     const ids = new Set<string>();
@@ -173,8 +180,10 @@ export function useNoteEditing({
             selected,
             setSelected,
             setDrag,
+            setDraft,
             setBox,
             commands,
+            newNoteLength: () => lastNoteLength() ?? snapStep,
             preview,
           };
   }, [
@@ -200,9 +209,10 @@ export function useNoteEditing({
 
   /** Takes the pointer for a gesture a tool started. */
   const begin = useCallback((event: ReactPointerEvent<HTMLElement>, gesture: PointerGesture) => {
-    const { currentTarget: element, pointerId, clientX, clientY } = event;
+    const { currentTarget: element, pointerId, clientX, clientY, altKey } = event;
     element.setPointerCapture(pointerId);
-    active.current = { gesture, pointerId, element, clientX, clientY };
+    element.dataset["gesture"] = gesture.kind;
+    active.current = { gesture, pointerId, element, clientX, clientY, altKey };
   }, []);
 
   const onGridPointerDown = useCallback(
@@ -212,11 +222,15 @@ export function useNoteEditing({
       const target = event.target instanceof Element ? event.target : null;
       event.preventDefault();
       editorRef.current?.focus({ preventScroll: true });
-      const gesture = startGridTool(context, {
-        ...readPress(event),
-        noteId: target?.closest<HTMLElement>("[data-note-id]")?.dataset["noteId"] ?? null,
-        onEdge: target?.closest(".pianoroll-note-edge") != null,
-      });
+      const gesture = startGridTool(
+        context,
+        {
+          ...readPress(event),
+          noteId: target?.closest<HTMLElement>("[data-note-id]")?.dataset["noteId"] ?? null,
+          zone: noteZone(target),
+        },
+        clicks.current,
+      );
       if (gesture !== null) begin(event, gesture);
     },
     [editorRef, begin],
@@ -241,20 +255,46 @@ export function useNoteEditing({
     if (context !== null) current.gesture.move(context, localPoint(current, current.element));
   }, []);
 
-  // Pointer moves only record the position; it is processed once per animation frame.
+  /** Processes the recorded position once per animation frame. */
+  const schedule = useCallback(() => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      if (active.current !== null) process(active.current);
+    });
+  }, [process]);
+
+  // Alt pressed or released during a drag takes effect without a mouse move. Where a single Alt opens a menu
+  // (Windows), that is prevented while the note editor is in use, or the next key press would go to the menu.
+  useEffect(() => {
+    const onAlt = (event: KeyboardEvent): void => {
+      if (event.key !== "Alt") return;
+      const current = active.current;
+      if (current === null && document.activeElement !== editorRef.current) return;
+      event.preventDefault();
+      if (current === null) return;
+      current.altKey = event.type === "keydown";
+      schedule();
+    };
+    window.addEventListener("keydown", onAlt, true);
+    window.addEventListener("keyup", onAlt, true);
+    return () => {
+      window.removeEventListener("keydown", onAlt, true);
+      window.removeEventListener("keyup", onAlt, true);
+    };
+  }, [editorRef, schedule]);
+
+  // Pointer moves only record the position.
   const onPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       const current = active.current;
       if (current === null || current.pointerId !== event.pointerId) return;
       current.clientX = event.clientX;
       current.clientY = event.clientY;
-      if (frame.current !== null) return;
-      frame.current = requestAnimationFrame(() => {
-        frame.current = null;
-        if (active.current !== null) process(active.current);
-      });
+      current.altKey = event.altKey;
+      schedule();
     },
-    [process],
+    [schedule],
   );
 
   const finish = useCallback(
@@ -262,6 +302,7 @@ export function useNoteEditing({
       const current = active.current;
       if (current === null || current.pointerId !== event.pointerId) return;
       active.current = null;
+      delete current.element.dataset["gesture"];
       if (frame.current !== null) {
         cancelAnimationFrame(frame.current);
         frame.current = null;
@@ -273,6 +314,7 @@ export function useNoteEditing({
         // The release position counts like a last move.
         current.clientX = event.clientX;
         current.clientY = event.clientY;
+        current.altKey = event.altKey;
         process(current);
       }
       if (contextRef.current !== null) current.gesture.end(contextRef.current, commit);
@@ -304,6 +346,7 @@ export function useNoteEditing({
 
   return {
     displayNotes,
+    drafts,
     selected,
     mode,
     setMode,

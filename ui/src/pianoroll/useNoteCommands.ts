@@ -7,10 +7,11 @@ import type { NotePreview } from "./notePreview";
 import type { PendingNotes } from "./usePendingNotes";
 
 export interface NoteCommands {
-  /** Adds notes and selects them. `what` completes "Could not ..." in the error message. */
+  /** Adds notes and selects them; they are shown at once. `what` completes "Could not ..." in the error message. */
   addNotes: (notes: NoteInput[], what: string) => void;
   /** Changes notes; the change is shown at once. Sends nothing for an empty list. */
   updateNotes: (updates: NoteUpdate[], what: string) => void;
+  removeNotes: (ids: string[], what: string) => void;
   removeSelected: () => void;
   /** Moves the selected notes, limited to the clip and the pitch range. A new pitch sounds (one note only). */
   moveSelected: (beats: number, semitones: number) => void;
@@ -62,20 +63,23 @@ export function useNoteCommands({
     const updateNotes = (updates: NoteUpdate[], what: string): void => {
       if (updates.length === 0) return;
       const sent = client.call("notes.update", { clipId, notes: updates });
-      addPending(updates, sent);
+      addPending({ updates }, sent);
       sent.catch(fail(what));
+    };
+    const removeNotes = (ids: string[], what: string): void => {
+      if (ids.length === 0) return;
+      client.call("notes.remove", { clipId, noteIds: ids }).catch(fail(what));
     };
     return {
       updateNotes,
       addNotes(notes, what) {
-        client
-          .call("notes.add", { clipId, notes })
-          .then(({ noteIds }) => setSelected(new Set(noteIds)), fail(what));
+        const sent = client.call("notes.add", { clipId, notes });
+        addPending({ added: notes }, sent);
+        sent.then(({ noteIds }) => setSelected(new Set(noteIds)), fail(what));
       },
+      removeNotes,
       removeSelected() {
-        const ids = [...selectedRef.current];
-        if (ids.length === 0) return;
-        client.call("notes.remove", { clipId, noteIds: ids }).catch(fail("delete the notes"));
+        removeNotes([...selectedRef.current], "delete the notes");
       },
       moveSelected(beats, semitones) {
         const ids = selectedRef.current;

@@ -2,9 +2,9 @@
 // area or the velocity lane and returns the gesture it starts, or null if the press is done at once or not for
 // it. useNoteEditing owns the pointer (capture, one step per animation frame, release, cancel) and calls the
 // gesture with the latest EditContext, so a gesture never works with values from an older render.
-import type { Clip, Note } from "@vibe-daw/schema";
+import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
 import type { Dispatch, SetStateAction } from "react";
-import type { DragEdit } from "../noteEditing";
+import type { DragEdit, GridStep } from "../noteEditing";
 import type { NotePreview } from "../notePreview";
 import { TOP_PITCH } from "../pianoRollMath";
 import type { NoteCommands } from "../useNoteCommands";
@@ -41,31 +41,47 @@ export interface EditContext {
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
   /** Preview of a drag on top of the notes (null = none). */
   setDrag: Dispatch<SetStateAction<DragEdit | null>>;
+  /** The note being drawn (null = none). */
+  setDraft: Dispatch<SetStateAction<NoteInput | null>>;
   setBox: Dispatch<SetStateAction<SelectionBox | null>>;
   commands: NoteCommands;
+  /** Length of the next clicked note: the last used one (lastNoteLength.ts), at first one grid step. */
+  newNoteLength: () => number;
   /** Plays notes; null while the headphones switch is off. */
   preview: NotePreview | null;
 }
 
 /** Position in px from the top-left corner of the element the gesture started on. */
-export interface PointerPoint {
+export interface Position {
   x: number;
   y: number;
+}
+
+export interface PointerPoint extends Position {
+  /** Alt is held: nothing snaps to the grid. */
+  free: boolean;
 }
 
 export interface Press extends PointerPoint {
   /** Shift, Ctrl or Cmd: add to the selection. */
   additive: boolean;
+  /** Time of the press in ms (Event.timeStamp). */
+  time: number;
 }
+
+/** The part of a note a press hits. */
+export type NoteZone = "start" | "body" | "end";
 
 export interface GridPress extends Press {
   /** The pressed note, or null on empty space. */
   noteId: string | null;
-  /** True on the right edge grip of the note. */
-  onEdge: boolean;
+  /** Where the note was pressed: on one of its edge grips or between them. */
+  zone: NoteZone;
 }
 
 export interface PointerGesture {
+  /** What the mouse does; the note area shows the cursor for it during the whole gesture (pianoRoll.css). */
+  kind: "select" | "draw" | "move" | "resize" | "velocity";
   /** A new pointer position; also called with the release position before end(commit = true). */
   move: (context: EditContext, point: PointerPoint) => void;
   /** The press ended: released (`commit`) or cancelled. Clears the gesture's preview. */
@@ -73,7 +89,7 @@ export interface PointerGesture {
 }
 
 /** Tells a drag from a click: false until the pointer has moved DRAG_THRESHOLD_PX away, then true for good. */
-export function dragDetector(start: PointerPoint): (point: PointerPoint) => boolean {
+export function dragDetector(start: Position): (point: Position) => boolean {
   let dragging = false;
   return ({ x, y }) => {
     dragging ||= Math.hypot(x - start.x, y - start.y) >= DRAG_THRESHOLD_PX;
@@ -81,8 +97,13 @@ export function dragDetector(start: PointerPoint): (point: PointerPoint) => bool
   };
 }
 
+/** The grid step at a point of a gesture: null while Alt is held. */
+export function gridStep(context: EditContext, point: PointerPoint): GridStep {
+  return point.free ? null : context.snapStep;
+}
+
 /** Song beat and pitch under a point in note-area px. */
-export function beatPitchAt(context: EditContext, { x, y }: PointerPoint): [number, number] {
+export function beatPitchAt(context: EditContext, { x, y }: Position): [number, number] {
   const pitch = TOP_PITCH - Math.floor(y / context.rowHeight);
   return [context.rangeStart + x / context.pixelsPerBeat, Math.min(TOP_PITCH, Math.max(0, pitch))];
 }

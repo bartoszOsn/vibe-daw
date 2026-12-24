@@ -1,15 +1,73 @@
-// Draw mode: a click on empty space adds a note of the grid length in the clicked grid cell, and sounds it.
-import { roundBeats, snapFloor } from "../noteEditing";
+// Adding notes with the mouse. In draw mode a press on empty space shows a note in the pressed grid cell and
+// sounds it. Released at once it has the last used length; a drag to the right or left sets the length, which
+// is then the last used one. A double click in select mode adds the same note as a click in draw mode (T-172).
+import type { NoteInput } from "@vibe-daw/schema";
+import { rememberNoteLength } from "../lastNoteLength";
+import { type DrawAnchor, drawnSpan, roundBeats, snapFloor } from "../noteEditing";
 import { DEFAULT_VELOCITY } from "../notePreview";
-import { type EditContext, type GridPress, type PointerGesture, beatPitchAt } from "./gesture";
+import {
+  type EditContext,
+  type GridPress,
+  type PointerGesture,
+  beatPitchAt,
+  dragDetector,
+  gridStep,
+} from "./gesture";
 
-export function startDraw(context: EditContext, press: GridPress): PointerGesture | null {
-  const { clip, snapStep, commands } = context;
+/** The grid cell of a press relative to the clip start (with Alt only its position); null outside the clip. */
+function pressedCell(context: EditContext, press: GridPress): (DrawAnchor & { pitch: number }) | null {
+  const { clip } = context;
   const [songBeat, pitch] = beatPitchAt(context, press);
   if (songBeat < clip.start) return null;
-  const start = Math.max(0, roundBeats(snapFloor(songBeat, snapStep) - clip.start));
+  const step = gridStep(context, press);
+  const cellStart = step === null ? songBeat : snapFloor(songBeat, step);
+  const start = Math.max(0, roundBeats(cellStart - clip.start));
   if (start >= clip.length) return null;
-  commands.addNotes([{ pitch, start, length: snapStep, velocity: DEFAULT_VELOCITY }], "add the note");
+  return { pitch, start, end: roundBeats(start + (step ?? 0)) };
+}
+
+/** Adds a note of the last used length at a press; nothing outside the clip. */
+export function addNoteAt(context: EditContext, press: GridPress): void {
+  const cell = pressedCell(context, press);
+  if (cell === null) return;
+  const { pitch, start } = cell;
+  const length = context.newNoteLength();
+  context.commands.addNotes([{ pitch, start, length, velocity: DEFAULT_VELOCITY }], "add the note");
   context.preview?.strike(pitch, DEFAULT_VELOCITY);
-  return null;
+}
+
+export function startDraw(context: EditContext, press: GridPress): PointerGesture | null {
+  const cell = pressedCell(context, press);
+  if (cell === null) return null;
+  const { pitch } = cell;
+  let note: NoteInput = {
+    pitch,
+    start: cell.start,
+    length: context.newNoteLength(),
+    velocity: DEFAULT_VELOCITY,
+  };
+  context.setDraft(note);
+  context.preview?.strike(pitch, DEFAULT_VELOCITY);
+
+  const isDrag = dragDetector(press);
+  let dragged = false;
+  return {
+    kind: "draw",
+    move(now, point) {
+      // Only the distance along the time axis counts: the note stays in the pressed row.
+      if (!isDrag({ x: point.x, y: press.y })) return;
+      dragged = true;
+      const [songBeat] = beatPitchAt(now, point);
+      const span = drawnSpan(cell, songBeat - now.clip.start, now.clip.start, gridStep(now, point));
+      if (span.start === note.start && span.length === note.length) return;
+      note = { ...note, ...span };
+      now.setDraft(note);
+    },
+    end(now, commit) {
+      now.setDraft(null);
+      if (!commit) return;
+      if (dragged) rememberNoteLength(note.length);
+      now.commands.addNotes([note], "add the note");
+    },
+  };
 }
