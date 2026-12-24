@@ -8,6 +8,7 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 - Next step: T-192, then the device panels, sampler and piano roll.
 
 ## Log
+- 2026-12-24 — T-199 done: the T-104 loop-end tests no longer depend on machine speed; Windows repeats include them.
 - 2026-12-24 — T-144 done: drum synth with eight drums; no hanging notes after bypass or mute in all built-in instruments.
 - 2026-12-24 — T-148 done: sample folders, background index and search; engine settings written by one thread with a journal.
 - 2026-12-24 — T-128 done: editable synth with 22 parameters and 8 presets, old sound unchanged at the defaults.
