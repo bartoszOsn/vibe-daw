@@ -78,7 +78,12 @@ export function useParameterControl({
   const { value: shown, preview, commit } = usePendingValue(engineValue, parameter, clock);
   // The gesture in progress: the previewed value and the engine's last answer. Only the engine can format a value, or
   // turn a position into a plain value and back, so what the preview does not know follows the live calls.
-  const gestureValue = useRef<{ target: ParameterTarget; answer: ParameterDisplay | null } | null>(null);
+  // `start` is the engine's value from before the gesture.
+  const gestureValue = useRef<{
+    target: ParameterTarget;
+    answer: ParameterDisplay | null;
+    start: ParameterDisplay;
+  } | null>(null);
   const displayFor = (target: ParameterTarget, answer: ParameterDisplay | null): ParameterDisplay => {
     if ("value" in target) return { ...(answer ?? shown), ...target };
     return {
@@ -105,11 +110,19 @@ export function useParameterControl({
       return null;
     });
 
+  /** A position back at the start of the gesture is sent as the plain value from there: the engine would turn the
+      position into 4.330002 dB instead of 4.33, and the gesture would leave an undo step. */
+  const exact = (target: ParameterTarget): ParameterTarget => {
+    const start = gestureValue.current?.start;
+    if (device.kind === "vst3" || start?.value === undefined || !("normalized" in target)) return target;
+    return target.normalized === start.normalized ? { value: start.value } : target;
+  };
   const sendValue = (target: ParameterTarget, gesture?: Gesture): void => {
     const display = displayFor(target, gestureValue.current?.answer ?? null);
+    const sent = exact(target);
     gestureValue.current = null;
     if (!canEdit) return;
-    commit(display, send(target, gesture));
+    commit(display, send(sent, gesture));
   };
   const showPreview = (target: ParameterTarget | null): void => {
     if (target === null) {
@@ -117,12 +130,12 @@ export function useParameterControl({
       preview(null);
       return;
     }
-    const answer = gestureValue.current?.answer ?? null;
-    gestureValue.current = { target, answer };
+    const { answer, start } = gestureValue.current ?? { answer: null, start: engineValue };
+    gestureValue.current = { target, answer, start };
     preview(displayFor(target, answer));
   };
   const sendLive = async (target: ParameterTarget, gesture: Gesture): Promise<unknown> => {
-    const answer = await send(target, gesture);
+    const answer = await send(exact(target), gesture);
     if (answer !== null && gestureValue.current !== null) {
       gestureValue.current.answer = answer;
       preview(displayFor(gestureValue.current.target, answer));

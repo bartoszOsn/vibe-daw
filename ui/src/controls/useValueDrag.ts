@@ -2,6 +2,8 @@
 // change up to two values at once (T-163). The values are previewed while dragging and sent live as gesture calls
 // (rate-limited, see LiveGesture); the release commits the final values with the gestures' "end", so the whole drag is
 // one undo step, also with two values (endTogether). A press that hardly moves is a click and sends nothing.
+// A value whose pointer is at its start position is exactly the start value, never a rounded one: a sideways drag of a
+// point leaves its other value alone, and a drag back to the start changes nothing.
 // A control that is disabled during the drag (connection lost) gives the drag up and shows the engine's values.
 import type { Gesture } from "@vibe-daw/schema";
 import {
@@ -146,8 +148,13 @@ export function useAxesDrag(
           const axis = axes[index];
           const position = positions[index];
           if (axis === undefined || position === undefined) return;
-          const next = axis.scale.toValue(position);
-          if (next === dragged.value) return;
+          const next = dragged.position.isStart(position) ? dragged.startValue : axis.scale.toValue(position);
+          if (next === dragged.value) {
+            // The drag goes on with its other value: the engine must not close this gesture as idle meanwhile, which
+            // would split the drag into two undo steps.
+            dragged.gesture?.keepAlive(next);
+            return;
+          }
           dragged.value = next;
           axis.preview(next);
           dragged.gesture?.update(next);

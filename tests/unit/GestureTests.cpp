@@ -1048,4 +1048,16 @@ TEST_CASE ("T-163 AC2 two gestures that have their final values before the first
         drag (3000, 0);
         CHECK (f.undoSteps() == steps);
     }
+    SECTION ("a repeated value keeps a resting gesture from closing as idle (LiveGesture::keepAlive)")
+    {
+        f.gestureCall (gain, 3, "y", "begin");
+        const auto rested = std::chrono::steady_clock::now();
+        pumpMessageLoop (5);
+        f.gestureCall (gain, 3, "y", "update");
+        CHECK (f.dispatcher.closeIdleGestures (rested + vibe::commands::gestureIdleTimeout).empty());
+        CHECK (f.dispatcher.context().gestures().size() == 1);
+        CHECK (f.undoSteps() == steps);
+        f.gestureCall (gain, 3, "y", "end");
+        CHECK (f.undoSteps() == steps + 1);
+    }
 }

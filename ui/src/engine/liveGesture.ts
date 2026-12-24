@@ -23,6 +23,10 @@ export function newGestureId(): string {
 /** The engine closes a gesture after this long without a call (commands::gestureIdleTimeout). */
 export const GESTURE_IDLE_TIMEOUT_MS = 30_000;
 
+/** How often a resting gesture is repeated while its drag goes on (keepAlive). Much shorter than the idle timeout, so
+    that all gestures of a drag also become idle at nearly the same time. */
+export const KEEP_ALIVE_INTERVAL_MS = 1000;
+
 /** The gestures that have sent a call and are not finished yet. */
 const openGestures = new Set<{ readonly open: boolean }>();
 
@@ -116,6 +120,14 @@ export class LiveGesture<T, R> {
     if (this.finished) return;
     this.queued = { value };
     this.pump();
+  }
+
+  /**
+   * Repeats `value`, the last one given to update(), if nothing was sent for KEEP_ALIVE_INTERVAL_MS. Called for a value
+   * that rests while the same drag changes another one (T-163). Does nothing before the first update.
+   */
+  keepAlive(value: T): void {
+    if (this.started && this.clock.now() - this.lastSentAt >= KEEP_ALIVE_INTERVAL_MS) this.update(value);
   }
 
   /**

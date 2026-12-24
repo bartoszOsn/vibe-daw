@@ -31,6 +31,8 @@ export function LiveCanvas({
   const { width, height, onScreen } = graph;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useRef(graph);
+  /** Asks for one more frame while the canvas is live. */
+  const redraw = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     latest.current = graph;
   });
@@ -43,6 +45,7 @@ export function LiveCanvas({
     if (canvas === null || context === null || !onScreen) return;
     let frame: number | null = null;
     const draw = (now: number): void => {
+      const { width, height } = latest.current;
       const scale = window.devicePixelRatio;
       const [pixelWidth, pixelHeight] = [Math.round(width * scale), Math.round(height * scale)];
       // Setting the size clears the canvas and is slow, so only for a real change (also of the screen's scale).
@@ -54,20 +57,27 @@ export function LiveCanvas({
       context.clearRect(0, 0, width, height);
       frame = drawing.draw(context, latest.current, now) ? requestAnimationFrame(draw) : null;
     };
+    const schedule = (): void => {
+      frame ??= requestAnimationFrame(draw);
+    };
     const unsubscribe = liveDataOf(client).subscribe(
       deviceId === undefined ? { trackId: trackId ?? "" } : { deviceId },
       (data, frequencies) => {
         drawing.receive(data, frequencies, performance.now());
-        frame ??= requestAnimationFrame(draw);
+        schedule();
       },
     );
-    frame = requestAnimationFrame(draw); // what was drawn before a change of the size
+    redraw.current = schedule;
     return () => {
+      redraw.current = null;
       unsubscribe();
       if (frame !== null) cancelAnimationFrame(frame);
       drawing.receive(null, [], performance.now());
     };
-  }, [client, deviceId, trackId, drawing, width, height, onScreen]);
+  }, [client, deviceId, trackId, drawing, onScreen]);
+
+  // A change of the size only draws again; the subscription goes on.
+  useEffect(() => redraw.current?.(), [width, height]);
 
   return <canvas ref={canvasRef} className={className} aria-hidden="true" data-testid={testId} />;
 }

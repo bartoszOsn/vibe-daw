@@ -43,6 +43,9 @@ export function DevicePanel({
   const { parameters, clock } = useDeviceParameters(client, device.id, onError);
   const presets = useDevicePresets(client, device.id);
   const definition = panelDefinitionOf(device);
+  // A panel may work without parameters (T-163), e.g. for the sampler, whose settings are no parameters.
+  const nothingToShow =
+    parameters?.length === 0 && (definition === null || definition.parameterIds.length > 0);
   const showEditor = device.kind === "vst3" && editors.available(device.id);
   const shared = { client, device, clock, canEdit, onError };
   return (
@@ -95,7 +98,7 @@ export function DevicePanel({
           ) : null}
         </div>
       ) : null}
-      {parameters === null ? null : parameters.length === 0 ? (
+      {parameters === null ? null : nothingToShow ? (
         <p className="device-kind">{device.kind === "vst3" ? "VST3, no parameters" : "No parameters"}</p>
       ) : (
         // A group, not a list: the chain's list items are the devices.

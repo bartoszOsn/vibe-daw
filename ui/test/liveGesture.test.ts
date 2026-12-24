@@ -1,7 +1,14 @@
 // T-101: live gesture calls from the UI (rate limit, latest value wins, phases).
 import type { Gesture } from "@vibe-daw/schema";
 import { describe, expect, it } from "vitest";
-import { endTogether, LIVE_UPDATE_INTERVAL_MS, LiveGesture, newGestureId } from "../src/engine/liveGesture";
+import {
+  endTogether,
+  GESTURE_IDLE_TIMEOUT_MS,
+  KEEP_ALIVE_INTERVAL_MS,
+  LIVE_UPDATE_INTERVAL_MS,
+  LiveGesture,
+  newGestureId,
+} from "../src/engine/liveGesture";
 
 /** A manual clock: time only moves with advance(), which runs due timers. */
 class FakeClock {
@@ -170,6 +177,39 @@ describe("T-163 one drag that changes several values", () => {
     await a.answer();
     await clock.advance(1000);
     expect(a.sent).toHaveLength(2); // nothing after the end
+  });
+
+  it("keeps the gesture of a resting value open while the drag goes on for longer than the idle timeout", async () => {
+    const [a, b, c] = [engine(), engine(), engine()];
+    const clock = new FakeClock();
+    const x = new LiveGesture(a.send, LIVE_UPDATE_INTERVAL_MS, clock);
+    const y = new LiveGesture(b.send, LIVE_UPDATE_INTERVAL_MS, clock);
+    const untouched = new LiveGesture(c.send, LIVE_UPDATE_INTERVAL_MS, clock);
+    y.update(10);
+    await b.answer();
+    const sentAt = [clock.time];
+    for (let i = 0; clock.time < 2 * GESTURE_IDLE_TIMEOUT_MS; i += 1) {
+      x.update(i);
+      y.keepAlive(10);
+      untouched.keepAlive(0);
+      if (b.sent.length > sentAt.length) sentAt.push(clock.time);
+      await a.answer();
+      await b.answer();
+      await clock.advance(100);
+    }
+    const pauses = sentAt.slice(1).map((time, index) => time - (sentAt[index] ?? 0));
+    expect(Math.max(...pauses)).toBeLessThanOrEqual(KEEP_ALIVE_INTERVAL_MS + 100);
+    expect(clock.time - (sentAt[sentAt.length - 1] ?? 0)).toBeLessThanOrEqual(KEEP_ALIVE_INTERVAL_MS + 100);
+    expect(b.sent.slice(1)).toEqual(
+      b.sent.slice(1).map(() => ({ value: 10, gesture: { id: y.id, phase: "update" } })),
+    );
+    expect(b.sent.length).toBeLessThanOrEqual(1 + clock.time / KEEP_ALIVE_INTERVAL_MS);
+    expect(c.sent).toEqual([]); // a value that was never moved has no gesture
+    y.finish();
+    await clock.advance(KEEP_ALIVE_INTERVAL_MS);
+    const { length } = b.sent;
+    y.keepAlive(10);
+    expect(b.sent).toHaveLength(length);
   });
 
   it("sends nothing extra when only one value changed", () => {

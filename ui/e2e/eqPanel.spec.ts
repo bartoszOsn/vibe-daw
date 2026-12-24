@@ -351,6 +351,114 @@ test("T-163 AC2 a horizontal drag is one step, a drag back to the start and a lo
   expect(await value("mid1Gain")).toBeGreaterThan(2);
 });
 
+test("T-163 AC2 a value that was not dragged stays exact, and a drag back to the start leaves nothing", async ({
+  page,
+  agent,
+}) => {
+  const { trackId, deviceId, device, point, value, centre } = await eqPanel(page, agent);
+  await set(agent, deviceId, { mid1Freq: 1234.56, mid1Gain: 4.33 });
+  const start = { frequency: await value("mid1Freq"), gain: await value("mid1Gain") };
+  await expect(point("Mid 1")).toHaveAttribute("aria-valuenow", String(start.frequency));
+  const text = await textOf(agent, deviceId, "mid1Gain");
+  const gain = device.getByTestId(`parameter-${deviceId}-mid1Gain`);
+  await expect(gain).toHaveText(text);
+  const read = async () => ({ frequency: await value("mid1Freq"), gain: await value("mid1Gain") });
+  const { x, y } = await centre("Mid 1");
+  let before = await mark(agent, trackId);
+
+  // Sideways, then up and down: only the value of that direction changes.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 40, y, { steps: 4 });
+  await page.mouse.up();
+  await expectOneStep(agent, before);
+  expect((await read()).frequency).toBeLessThan(start.frequency);
+  expect((await read()).gain).toBe(start.gain);
+  await agent.call("edit.undo", {});
+  await expect.poll(async () => (await centre("Mid 1")).x).toBeCloseTo(x, 1);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 20, { steps: 4 });
+  await page.mouse.up();
+  await expectOneStep(agent, before);
+  expect((await read()).frequency).toBe(start.frequency);
+  expect((await read()).gain).toBeGreaterThan(start.gain);
+  await agent.call("edit.undo", {});
+  await expect.poll(async () => (await centre("Mid 1")).y).toBeCloseTo(y, 1);
+
+  // Away and back to the start: a point, a slider, and a slider and a knob of the mixer.
+  await agent.call("mixer.setVolume", { trackId, volumeDb: -7.123 });
+  await agent.call("mixer.setPan", { trackId, pan: 0.1234 });
+  const mixer = async () => {
+    const track = (await agent.call("project.get", {})).tracks.find(({ id }) => id === trackId);
+    return { volumeDb: track?.volumeDb, pan: track?.pan };
+  };
+  const mixed = await mixer();
+  const volume = page.getByTestId(`track-volume-${trackId}`);
+  await expect(volume).toHaveAttribute("aria-valuenow", String(mixed.volumeDb));
+  await expect(page.getByTestId(`track-pan-${trackId}`)).toHaveAttribute("aria-valuenow", String(mixed.pan));
+  for (const control of [
+    point("Mid 1"),
+    gain,
+    device.getByTestId(`parameter-${deviceId}-mid1Freq`),
+    volume,
+    page.getByTestId(`track-pan-${trackId}`),
+  ]) {
+    before = await mark(agent, trackId);
+    const box = await control.boundingBox();
+    if (box === null) throw new Error("control not visible");
+    const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+    const all = async () => ({ ...(await read()), ...(await mixer()) });
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 12, cy - 12, { steps: 4 });
+    await expect.poll(all).not.toEqual({ ...start, ...mixed }); // live
+    await page.mouse.move(cx, cy, { steps: 4 });
+    await expect.poll(all).toEqual({ ...start, ...mixed });
+    await page.mouse.up();
+    await page.waitForTimeout(150); // the last calls; nothing tells that they arrived, as they change nothing
+    expect(await all()).toEqual({ ...start, ...mixed });
+    expect(await newestStep(agent)).toBe(before);
+  }
+});
+
+test("T-163 AC2 a resting value stays in the drag while the other one moves", async ({ page, agent }) => {
+  // The page's clock jumps ahead; the engine's does not (its idle rule: GestureTests.cpp, "T-163 AC2 two gestures").
+  await page.clock.install();
+  const calls: { parameterId: string; phase: string; value: number }[] = [];
+  page.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      const { method, params } = JSON.parse(String(payload)) as {
+        method: string;
+        params: { parameterId: string; value: number; gesture?: { phase: string } };
+      };
+      if (method !== "device.setParameter" || params.gesture === undefined) return;
+      calls.push({ parameterId: params.parameterId, phase: params.gesture.phase, value: params.value });
+    }),
+  );
+  const { trackId, value, centre } = await eqPanel(page, agent);
+  const { x, y } = await centre("Mid 1");
+  const before = await mark(agent, trackId);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 20, y - 20, { steps: 4 });
+  await expect.poll(() => value("mid1Gain")).toBeGreaterThan(2);
+  await page.waitForTimeout(150); // the last live values
+  const gain = await value("mid1Gain");
+  for (let i = 1; i <= 4; i += 1) {
+    calls.length = 0;
+    await page.clock.fastForward(10_000);
+    await page.mouse.move(x - 20 - 5 * i, y - 20);
+    await expect
+      .poll(() => calls.filter(({ parameterId }) => parameterId === "mid1Gain"))
+      .toEqual([{ parameterId: "mid1Gain", phase: "update", value: gain }]);
+    await expect.poll(() => calls.some(({ parameterId }) => parameterId === "mid1Freq")).toBe(true);
+  }
+  await page.mouse.up();
+  await expectOneStep(agent, before, true);
+  expect(await value("mid1Gain")).toBe(0);
+});
+
 test("T-163 AC2 points that hide each other are reached by their names and with Tab", async ({
   page,
   agent,
@@ -514,6 +622,27 @@ test("T-163 AC3 the spectrum moves during playback without React, and its subscr
   const changes = () =>
     page.evaluate(() => (window as unknown as { graphChanges: { count: number } }).graphChanges.count);
   expect(await changes()).toBe(0);
+
+  // Another height of the detail view: the spectrum goes on in the new size, in the same subscription.
+  const sent = [...traffic.sent];
+  const splitter = await page.getByTestId("splitter-detail").boundingBox();
+  if (splitter === null) throw new Error("no splitter");
+  const [sx, sy] = [splitter.x + splitter.width / 2, splitter.y + splitter.height / 2];
+  const heightOf = () => canvas.evaluate((element: HTMLCanvasElement) => element.height);
+  const height = await heightOf();
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i += 1) {
+    await page.mouse.move(sx, sy - 3 * i);
+    await page.waitForTimeout(20);
+    expect((await picture(canvas)).painted).toBeGreaterThan(500);
+  }
+  await page.mouse.up();
+  await expect.poll(heightOf).toBeGreaterThan(height + 40);
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.height - element.clientHeight))
+    .toBe(0);
+  expect(traffic.sent).toEqual(sent);
 
   // Every way to close the panel ends the subscription, and opening it starts it again.
   const expectClosed = async (): Promise<void> => {
