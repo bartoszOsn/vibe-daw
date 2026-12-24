@@ -85,7 +85,7 @@ export function useDeviceParameters(
 
 /**
  * The presets a device can load (device.listPresets), read when its panel is shown; empty while loading
- * and for devices without presets (built-ins, plugins with fewer than two programs, ADR-069).
+ * and for devices without presets (built-ins other than the synth, plugins with fewer than two programs, ADR-069).
  */
 export function useDevicePresets(client: EngineClient, deviceId: string): readonly DevicePreset[] {
   const [presets, setPresets] = useState<{ deviceId: string; presets: readonly DevicePreset[] } | null>(null);
