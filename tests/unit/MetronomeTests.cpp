@@ -540,6 +540,7 @@ TEST_CASE ("T-072 AC1 real-time headless playback with the metronome on produces
         REQUIRE (tap.waitForSamples (offAfter + static_cast<int> (1.5 * sampleRate)));
         call (dispatcher, "transport.stop");
     }
+    CAPTURE (device->getResyncCount());             // T-194: printed if a check below fails
     CHECK (project.playback().restartCount() == 0); // one uninterrupted timeline
     CHECK (tap.gapCount() == 0);
     if (stallMs > 0)

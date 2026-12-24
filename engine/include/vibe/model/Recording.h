@@ -38,8 +38,8 @@ class Project;
     - MIDI (T-074): Tracktion records the messages of a MIDI track's input (stamped with the Edit time of their
       stream time, moved one audio block later to match what was heard: midiRecordingAdjustment in Recording.cpp)
       and, when the take ends, makes a MIDI clip of the take range: a note held at the stop gets its note-off at the
-      end of the take (where recording stopped: the end of the last block played, which transport.stop's frozen play
-      head reports up to one block earlier), a note held when the take started starts at the take start. The
+      end of the take (where recording stopped: the end of the last block played; after transport.pause the
+      playhead is there, T-194), a note held when the take started starts at the take start. The
       Recorder makes its device settings plain before every recording (prepareMidiInput: no merging into an
       existing clip, i.e. no overdub, no quantisation, no note-expression recording) and replaces Tracktion's clip
       by a Vibe MIDI clip with the same range, named like an audio take, holding only the notes (pitch, velocity,
