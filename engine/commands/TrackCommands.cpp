@@ -1,14 +1,13 @@
 #include "TrackCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
-#include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
-#include "vibe/model/Sends.h"
 #include "vibe/model/TrackInputs.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -96,6 +95,29 @@ std::vector<tracktion::Track*> requireGroupMembers (tracktion::Edit& edit, const
     return members;
 }
 
+/** T-123: the group for track.move's parentId (nullptr for null = no group). */
+tracktion::FolderTrack* requireMoveTarget (tracktion::Edit& edit, const tracktion::Track& track,
+                                           const std::optional<std::string>& parentId)
+{
+    constexpr auto path = "params.parentId";
+    if (!parentId)
+        return nullptr;
+    if (model::isMasterId (*parentId))
+        throw invalidParam (path, "the master is not a group (give null for no group)");
+    auto* group = dynamic_cast<tracktion::FolderTrack*> (&requireTrack (edit, *parentId));
+    if (group == nullptr)
+        throw invalidParam (path, "track \"" + *parentId + "\" is not a group");
+    // Returns receive from tracks of any group: one inside a group that sends to it would be a feedback loop.
+    if (model::trackKind (track) == schema::TrackKind::return_)
+        throw invalidParam (path, "a return track cannot be in a group");
+    if (group == &track || group->isAChildOf (track))
+        throw invalidParam (path, "a group cannot be moved into itself or a group inside it");
+    return group;
+}
+
+/** Added to track.move's index errors when no parentId was given. */
+constexpr auto parentIdHint = "; without parentId the track stays in the group it is in (or in none)";
+
 /** T-071: the arrangement track for track.setInput/setMonitor/setArmed: not the master, a return track or a group. */
 tracktion::AudioTrack& requireInputTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& what)
 {
@@ -176,22 +198,7 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             rejectMaster (params.trackId, "the master cannot be deleted");
-            auto& found = requireTrack (edit, params.trackId);
-            const tracktion::AudioTrack::Ptr track = dynamic_cast<tracktion::AudioTrack*> (&found); // alive until done
-            if (track == nullptr)
-                throw invalidParam ("params.trackId",
-                                    "track \"" + params.trackId +
-                                        "\" is a group; deleting a group is not supported yet "
-                                        "(track.ungroup keeps its tracks, which can then be deleted)");
-            // ADR-063: a hosted plugin's tree may hold older state than the plugin (state chunks are written only
-            // on flushes). Store the current state outside undo first, so undoing the deletion brings the plugins
-            // back as they are now.
-            for (auto* plugin : track->pluginList)
-                model::storePluginStateOutsideUndo (*plugin);
-            // T-048: a deleted return track takes the sends to it along (in the same undo step).
-            if (const auto bus = model::returnBusNumber (*track); bus >= 0)
-                model::removeSendsTo (edit, bus);
-            edit.deleteTrack (track.get());
+            model::deleteTrack (edit, requireTrack (edit, params.trackId));
             return schema::TrackDeleteResult{params.trackId};
         });
 
@@ -216,10 +223,13 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
             auto& edit = context.requireProject().edit();
             rejectMaster (params.trackId, "the master cannot be moved (it is not in the track list)");
             auto& track = requireTrack (edit, params.trackId);
-            const auto index = requireIndex (params.index, model::displayTracks (edit).size() - 1, "params.index");
-            if (const auto problem = model::trackMoveProblem (edit, track, index))
-                throw invalidParam (model::isGroup (track) ? "params.trackId" : "params.index", *problem);
-            model::moveTrack (edit, track, index);
+            auto* group =
+                params.parentId ? requireMoveTarget (edit, track, *params.parentId) : model::parentGroup (track);
+            const auto notMoved = model::displayTracks (edit).size() - model::trackWithContents (track).size();
+            const auto index = requireIndex (params.index, notMoved, "params.index");
+            if (const auto problem = model::trackMoveProblem (edit, track, group, index))
+                throw invalidParam ("params.index", *problem + (params.parentId ? "" : parentIdHint));
+            model::moveTrack (edit, track, group, index);
             return schema::TrackMoveResult{model::trackList (edit)};
         });
 

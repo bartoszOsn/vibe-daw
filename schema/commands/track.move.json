@@ -1,6 +1,6 @@
 {
   "name": "track.move",
-  "description": "Move a track to another position in the arrangement and return all tracks in their new order. The other tracks keep their relative order. Undoable. Fails with track_not_found if no track has this id, and with invalid_params (data.path = \"params.trackId\") for \"master\" (the master cannot be moved), or invalid_params if index is out of range. A track can only move among the tracks of its own group, or outside groups if it is in none: moving a group, or a track into or out of a group, is not supported yet and fails with invalid_params (use track.group and track.ungroup). Moving a track to its current position changes nothing and adds no undo step.",
+  "description": "Move a track to another position in the arrangement, into a group or out of one, and return all tracks in their new order. Moving a group moves everything in it along. The other tracks keep their relative order and their groups; the moved track keeps its id, clips, devices, sends, automation and mixer settings. Undoable (one step). Fails with track_not_found if no track has this id, and with invalid_params (data.path names the parameter) for trackId \"master\" (the master cannot be moved), for an index that is no place in the wanted group, and for a parentId that is not a group, is the moved group itself or a group inside it, or is given for a return track (returns are never in a group); with track_not_found for an unknown parentId. A move to the current position and group changes nothing and adds no undo step. A group that loses its last track stays, empty.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -12,9 +12,13 @@
         "type": "string"
       },
       "index": {
-        "description": "Position the track has after the move, 0 = top, counting every track of project.get in order (groups and the tracks in them too). Must be between 0 and the number of tracks minus 1 (inclusive).",
+        "description": "Position the track (or group) has in project.get after the move, 0 = top, counting every track in order (groups and the tracks in them too). Must be a place directly in the wanted group: from one behind the group's own position to behind its last track, but not between the tracks of another group nested in it; outside groups, any position that is not between the tracks of a group. A group's tracks follow it, so the highest index for a group is the number of tracks that do not move with it (for a track: the number of tracks minus 1). The error message names the allowed range.",
         "type": "integer",
         "minimum": 0
+      },
+      "parentId": {
+        "description": "The group the track is directly in after the move: the id of a track of kind \"group\", or null for no group. Omit it to keep the track in the group it is in (or in none). Needed because an index alone is ambiguous: the position behind the last track of a group is both the end of the group and the first place after it.",
+        "type": ["string", "null"]
       }
     },
     "required": ["trackId", "index"],

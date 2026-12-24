@@ -5,7 +5,8 @@
 // AC3: a preview during recording is not in the take: RecordingTests.cpp ("T-125 AC3 ..."); here the project stays
 // clean. Also: transport playing, fast repeats, chords, time limit, bypass, mute, and deleting the track, its
 // instrument or the project while a note sounds; removing the last track input; an offline render; the
-// message-to-audio-thread hand-over (audio::LiveNoteInput) and the graph node on their own; tracks in groups (T-122).
+// message-to-audio-thread hand-over (audio::LiveNoteInput) and the graph node on their own; tracks in groups (T-122,
+// T-123).
 
 #include "support/AllocationCounter.h"
 #include "support/TestEngine.h"
@@ -562,7 +563,7 @@ TEST_CASE ("T-125 a live note on a track in a group goes through the group's eff
     CHECK (f.tap.take() > silence);
 }
 
-TEST_CASE ("T-125 grouping, ungrouping and deleting while a live note is held leave nothing hanging",
+TEST_CASE ("T-125 grouping, moving, ungrouping and deleting while a live note is held leave nothing hanging",
            "[livenotes][groups][realtime]")
 {
     Fixture f;
@@ -619,13 +620,44 @@ TEST_CASE ("T-125 grouping, ungrouping and deleting while a live note is held le
         f.requireSilent();
     }
 
-    SECTION ("track.delete refuses the group and the note goes on")
+    SECTION ("the group of the track is deleted, and undo (T-123)")
     {
         const auto group = f.group ({f.track});
         hold();
-        f.errorOf ("track.delete", {{"trackId", group}}, ErrorCode::invalidParams);
-        f.requireSounding();
+        f.call ("track.delete", {{"trackId", group}});
+        f.requireSilent();
+        f.errorOf ("track.noteOn", {{"trackId", f.track}, {"pitch", 60}}, ErrorCode::trackNotFound);
+        CHECK (f.noteOff (60)); // the client's key up arrives after the deletion
+        CHECK_FALSE (f.noteOff (60));
+        f.call ("edit.undo");
+        f.requireSilent();
+        hold();
         releaseAndPlayAgain();
+    }
+
+    SECTION ("the track is moved into a group and out of it, and its group into another one (T-123)")
+    {
+        const auto other = f.call ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+        const auto inner = f.group ({other});
+        const auto another = f.call ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+        const auto outer = f.group ({another});
+        // Order: track, inner (other), outer (another).
+        hold();
+        f.call ("track.move", {{"trackId", f.track}, {"index", 1}, {"parentId", inner}});
+        releaseAndPlayAgain();
+        hold();
+        f.call ("track.move", {{"trackId", inner}, {"index", 1}, {"parentId", outer}});
+        releaseAndPlayAgain();
+        hold();
+        f.call ("track.move", {{"trackId", f.track}, {"index", 0}, {"parentId", nullptr}});
+        releaseAndPlayAgain();
+        for (const std::string step : {"edit.undo", "edit.undo", "edit.undo", "edit.redo"})
+        {
+            INFO (step);
+            hold();
+            f.call (step);
+            releaseAndPlayAgain();
+        }
     }
 
     SECTION ("the track in the group is deleted, and undo")

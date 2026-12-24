@@ -16,7 +16,7 @@ namespace vibe::model
     displayTracks() is the one way to walk the tracks: MIDI, audio and return tracks and groups in display order
     (tree order, depth first), a group directly before its tracks. Its positions are the track indexes of the
     commands. arrangementTracks() are the ones that are tracktion::AudioTracks (everything but groups): the only
-    tracks with clips, inputs and sends. What every channel has (devices, fader, mute, solo, automation) takes a
+    tracks with clips and inputs. What every channel has (devices, fader, meter, sends, mute, solo, automation) takes a
     tracktion::Track.
 
     MIDI, audio and return tracks are all AudioTracks in Tracktion. Their kind is our metadata: the property
@@ -86,12 +86,21 @@ inline constexpr int maxTrackNameLength = 64;
 tracktion::AudioTrack::Ptr insertTrack (tracktion::Edit& edit, schema::TrackKind kind, const juce::String& name,
                                         int index);
 
-/** Why `track` cannot move to `index`, or nullopt if it can. Moves of groups and into or out of a group come with
-    T-123. */
-[[nodiscard]] std::optional<std::string> trackMoveProblem (tracktion::Edit& edit, tracktion::Track& track, int index);
+/** `track` and, if it is a group, all tracks and groups in it (at any depth), in display order. */
+[[nodiscard]] juce::Array<tracktion::Track*> trackWithContents (tracktion::Track& track);
 
-/** Moves `track` so that it ends up at `index` (0..number of tracks - 1). No-op if already there. */
-void moveTrack (tracktion::Edit& edit, tracktion::Track& track, int index);
+/** Why `index` is no place directly in `group` (nullptr = in no group) for `track`, or nullopt if it is one. `index` is
+    the track's position after the move, 0..number of tracks not moved. At the edge of a group the same index is a place
+    both in the group and outside it. */
+[[nodiscard]] std::optional<std::string> trackMoveProblem (tracktion::Edit& edit, tracktion::Track& track,
+                                                           tracktion::FolderTrack* group, int index);
+
+/** T-123: moves `track` (a group with everything in it) directly into `group` (nullptr = no group), so that it ends up
+    at `index`. No-op if already there. `group` must not be `track` or in it. */
+void moveTrack (tracktion::Edit& edit, tracktion::Track& track, tracktion::FolderTrack* group, int index);
+
+/** Deletes `track`, a group with everything in it (T-123), and the sends to a deleted return track. */
+void deleteTrack (tracktion::Edit& edit, tracktion::Track& track);
 
 /** Puts `tracks` (at least one; no returns; all in the same group or all in none) into a new group, in display order,
     at the place of the topmost one. The tracks keep their ids and contents. Returns the group. */

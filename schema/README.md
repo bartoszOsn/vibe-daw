@@ -76,7 +76,7 @@ project went away. `live.watch` and `live.unwatch` have `mcp: false`: an MCP too
 measures the same with `analysis.analyze` (spectrum and levels, e.g. with a device on and bypassed) and `mixer.getMeters`.
 
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
-`type` (object, string, number, integer, boolean, array), `properties`, `required`,
+`type` (object, string, number, integer, boolean, array, or `["string", "null"]`), `properties`, `required`,
 `additionalProperties` (boolean only; `false` makes parsing reject unknown properties), `items`,
 `enum` (strings), `$ref` (relative file path, no fragments; `description` may sit next to it),
 `minimum`/`maximum` (number/integer fields, enforced when parsing), `title`, `description`,
@@ -92,7 +92,9 @@ and `?:` in TypeScript. Type titles and command names may not map to identifiers
 emits (`SchemaError`, `CommandInfo`, `CommandMap`, `JsonSchema`, ... see `RESERVED_TYPE_NAMES`).
 
 Parsing (`from_json`): an optional property sent as `null` is treated as absent (a required one may not
-be `null`); an integer field accepts a number with no fractional part such as `4.0` and rejects `4.5`.
+be `null`). The exception is an optional property of type `["string", "null"]`, where `null` is a value of its own
+(`track.move` `parentId`: no group); it is `std::optional<std::optional<std::string>>` in C++ (outer: given) and
+`string | null` in TypeScript. An integer field accepts a number with no fractional part such as `4.0` and rejects `4.5`.
 Text may be any Unicode; C++ string literals hold its UTF-8 bytes as escapes, so the generated C++ is
 pure ASCII.
 

@@ -1,6 +1,6 @@
 {
   "title": "Send",
-  "description": "A send from a track to a return track: a copy of the track's signal at levelDb goes to the return track. A track has at most one send per return track.",
+  "description": "A send from a track or group to a return track: a copy of the track's signal (for a group, the processed sum of its tracks) at levelDb goes to the return track. A track has at most one send per return track.",
   "type": "object",
   "properties": {
     "returnTrackId": {

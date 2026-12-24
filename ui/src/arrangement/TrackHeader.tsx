@@ -102,8 +102,6 @@ function RenameInput({ track, actions }: { track: Track; actions: TrackEditActio
 
 export const TrackHeader = memo(function TrackHeader({
   track,
-  index,
-  trackCount,
   selected,
   renaming,
   focusSequence,
@@ -111,8 +109,6 @@ export const TrackHeader = memo(function TrackHeader({
   drag,
 }: {
   track: Track;
-  index: number;
-  trackCount: number;
   selected: boolean;
   renaming: boolean;
   /** Non-zero and changed when this header should take keyboard focus. */
@@ -174,8 +170,7 @@ export const TrackHeader = memo(function TrackHeader({
           actions.startRename(track.id);
         } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
           event.preventDefault();
-          const target = index + (event.key === "ArrowUp" ? -1 : 1);
-          if (target >= 0 && target < trackCount) actions.move(track.id, target);
+          actions.moveBy(track.id, event.key === "ArrowUp" ? -1 : 1);
         }
       }}
     >

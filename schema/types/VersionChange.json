@@ -35,7 +35,7 @@
     },
     "to": { "description": "Numeric value in the `to` state (as `from`).", "type": "number" },
     "fromText": {
-      "description": "Text value in the `from` state: names, colors, audio file, time signature, track id, a parameter's display text.",
+      "description": "Text value in the `from` state: names, colors, audio file, time signature, track or group id, a parameter's display text.",
       "type": "string"
     },
     "toText": { "description": "Text value in the `to` state (as `fromText`).", "type": "string" }
