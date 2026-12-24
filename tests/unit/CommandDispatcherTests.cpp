@@ -283,6 +283,16 @@ std::vector<UndoCase> undoCases()
              return setup;
          }()},
         {"clip.setLoop", {{"clipId", "$clip0"}, {"enabled", true}, {"loopStart", 0.5}}, audioClipSetup()},
+        // T-132: warp, switched on (the clip gets longer) and off.
+        {"clip.setWarp", {{"clipId", "$clip0"}, {"enabled", true}, {"sourceBpm", 150}}, audioClipSetup()},
+        {"clip.setWarp",
+         {{"clipId", "$clip0"}, {"enabled", false}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.setWarp", {{"clipId", "$clip0"}, {"enabled", true}, {"sourceBpm", 90}}});
+             return setup;
+         }()},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",

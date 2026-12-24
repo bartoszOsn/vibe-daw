@@ -272,17 +272,37 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const juce::Audi
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
 
+# Local patch (T-132), same technique: the graph builder asks Vibe which file a warped audio clip plays, how fast and
+# with which loop (vibeWarpedPlayback() in engine/model/ClipWarp.cpp; T-132 ADRs). For every other clip the answer is
+# Tracktion's own file, speed and loop, so nothing changes. Only the branch for clips without proxy and without
+# Tracktion's autoTempo is patched: Vibe's audio clips use no other (ADR-040).
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_EditNodeBuilder.cpp" _vibe_te_builder)
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                          "const AudioFile playFile (clip.getPlaybackFile());"
+                          "const auto vibeWarp = ::vibeWarpedPlayback (clip); const AudioFile& playFile = vibeWarp.file; // Vibe DAW patch (T-132)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "clip.getLoopRange()," "vibeWarp.loopRange,")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "clip.getSpeedRatio()," "vibeWarp.speedRatio,")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_WarpedPlayback.h" _vibe_te_warp_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_WarpedPlayback.h")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp"
+                        "${_vibe_te_warp_code}\n${_vibe_te_builder}")
+
 file(READ "${_vibe_te_module_dir}/tracktion_engine_playback.cpp" _vibe_te_playback)
 vibe_replace_exactly_once(tracktion_engine_playback.cpp _vibe_te_playback
                           "#include \"playback/graph/tracktion_WaveNode.cpp\""
                           "#include \"vibe_patched/tracktion_WaveNode.cpp\"")
+vibe_replace_exactly_once(tracktion_engine_playback.cpp _vibe_te_playback
+                          "#include \"playback/graph/tracktion_EditNodeBuilder.cpp\""
+                          "#include \"vibe_patched/tracktion_EditNodeBuilder.cpp\"")
 # Only includes relative to the module folder get its path; the others are found on the include path as before.
 string(REGEX MATCHALL "#include \"[^\"]+\"" _vibe_te_includes "${_vibe_te_playback}")
 list(REMOVE_DUPLICATES _vibe_te_includes)
 foreach(_vibe_te_include IN LISTS _vibe_te_includes)
   string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _vibe_te_path "${_vibe_te_include}")
-  if(_vibe_te_path STREQUAL "vibe_patched/tracktion_WaveNode.cpp")
-    string(REPLACE "${_vibe_te_include}" "#include \"tracktion_WaveNode.cpp\"" _vibe_te_playback "${_vibe_te_playback}")
+  if(_vibe_te_path MATCHES "^vibe_patched/")
+    string(REPLACE "vibe_patched/" "" _vibe_te_path "${_vibe_te_path}")
+    string(REPLACE "${_vibe_te_include}" "#include \"${_vibe_te_path}\"" _vibe_te_playback "${_vibe_te_playback}")
   elseif(EXISTS "${_vibe_te_module_dir}/${_vibe_te_path}")
     string(REPLACE "${_vibe_te_include}" "#include \"${_vibe_te_module_dir}/${_vibe_te_path}\"" _vibe_te_playback
                    "${_vibe_te_playback}")
@@ -314,6 +334,8 @@ set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sourc
 unset(_vibe_te_unity)
 unset(_vibe_te_loop_code)
 unset(_vibe_te_wave)
+unset(_vibe_te_builder)
+unset(_vibe_te_warp_code)
 unset(_vibe_te_playback)
 unset(_vibe_te_includes)
 unset(_vibe_te_include)
@@ -495,3 +517,15 @@ if(NOT EXISTS "${lame_SOURCE_DIR}/include/lame.h" OR NOT EXISTS "${lame_SOURCE_D
                       "delete it and configure again.")
 endif()
 add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/lame" "${CMAKE_BINARY_DIR}/third_party/lame")
+
+# Rubber Band Library (GPL-2.0-or-later, used under GPLv3; T-132, docs/decisions/T-132.md) for audio warp: high quality
+# time stretching off the audio thread. Pinned to tag v4.0.0 = commit below. Upstream's single-file build is compiled by
+# third_party/rubberband/ into a static library. The version is also named in third_party/rubberband/RUBBERBAND-SOURCE.txt.
+set(VIBE_RUBBERBAND_COMMIT "1d95888bec3ae0a17c0c4af791810d5a63f6bc35") # v4.0.0
+vibe_fetch_git_commit(rubberband https://github.com/breakfastquay/rubberband.git ${VIBE_RUBBERBAND_COMMIT}
+                      VIBE_RUBBERBAND_DIR)
+if(NOT EXISTS "${VIBE_RUBBERBAND_DIR}/single/RubberBandSingle.cpp" OR NOT EXISTS "${VIBE_RUBBERBAND_DIR}/COPYING")
+  message(FATAL_ERROR "rubberband: ${VIBE_RUBBERBAND_DIR} does not look like the Rubber Band sources; "
+                      "delete it and configure again.")
+endif()
+add_subdirectory("${PROJECT_SOURCE_DIR}/third_party/rubberband" "${CMAKE_BINARY_DIR}/third_party/rubberband")

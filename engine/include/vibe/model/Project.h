@@ -16,6 +16,8 @@
 
 namespace vibe::model
 {
+class WarpSync; // ClipWarp.h
+
 /** T-080: the A/B comparison pair (version.setAB): a version id per slot and the slot the state belongs to. */
 struct ABPair
 {
@@ -83,6 +85,9 @@ public:
 
     /** T-073: recording into new clips (transport.record). */
     [[nodiscard]] Recorder& recorder() noexcept { return *takeRecorder; }
+
+    /** T-132: the stretched audio of warped clips; nullptr if the engine was not made by an EngineHost. */
+    [[nodiscard]] WarpSync* warpedAudio() noexcept { return warpSync.get(); }
 
     /** Performs, synchronously, the follow-up changes Tracktion would otherwise make later from the message
         loop and record in the UndoManager on their own (so they would become a separate, unnamed undo step,
@@ -162,6 +167,7 @@ private:
     std::unique_ptr<MasterVolumeSync> masterVolumeSync;     // destroyed before the Edit
     std::unique_ptr<SendLevelSync> sendLevelSync;           // destroyed before the Edit
     std::unique_ptr<TrackInputSync> inputSync;              // destroyed before the Edit
+    std::unique_ptr<WarpSync> warpSync;                     // T-132; destroyed before the Edit; may be null
     std::unique_ptr<Recorder> takeRecorder;                 // destroyed first (uses playback and inputs)
 };
 } // namespace vibe::model

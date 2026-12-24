@@ -533,6 +533,12 @@ private:
         return text;
     }
 
+    /** T-132: "off" or "on (source tempo 120 BPM)". */
+    static std::string warpText (const schema::Clip& clip)
+    {
+        return clip.warp ? "on (source tempo " + number (clip.warp->sourceBpm) + " BPM)" : "off";
+    }
+
     void singleClipChanges (const schema::Clip& before, const schema::Clip& clip, const Channel& channel)
     {
         const auto label = "Clip " + quoted (clip.name);
@@ -606,6 +612,8 @@ private:
         textChange ("audioFile", "audio file changed", before.audioFile, clip.audioFile);
         if (const auto a = loopText (before), b = loopText (clip); a != b)
             textChange ("loop", "loop changed from " + a + " to " + b, a, b);
+        if (const auto a = warpText (before), b = warpText (clip); a != b)
+            textChange ("warp", "warp changed from " + a + " to " + b, a, b);
 
         if (before.noteCount != clip.noteCount || before.notesHash != clip.notesHash)
         {

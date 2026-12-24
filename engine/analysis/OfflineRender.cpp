@@ -1,5 +1,6 @@
 #include "vibe/analysis/OfflineRender.h"
 
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Sampler.h"
 
@@ -51,6 +52,11 @@ RenderResult renderToWav (tracktion::Edit& edit, tracktion::TimeRange range, con
 
     if (destination.existsAsFile() && !destination.deleteFile())
         return failure ("Cannot overwrite " + destination.getFullPathName().toStdString());
+
+    // T-132: warped clips play stretched copies of their files; a render uses the finished ones, never a stand-in.
+    const model::WarpedAudioHold warpedAudio (edit);
+    if (!warpedAudio.error().empty())
+        return failure ("Cannot stretch the audio of a warped clip: " + warpedAudio.error());
 
     // Rendering builds its own graph; it must not run while the Edit is attached to a device. The freed
     // playback context also tells a PlaybackController of this Edit that the stop is deliberate (it does not

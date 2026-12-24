@@ -17,6 +17,10 @@ class LevelMeter;
 class NullRealtimeAudioIODevice;
 class TestDevices;
 } // namespace audio
+namespace model
+{
+class StretchedAudioCache;
+} // namespace model
 
 /** Which audio device the EngineHost opens. */
 enum class AudioDeviceMode
@@ -47,6 +51,10 @@ enum class AudioDeviceMode
 /** T-070: the audio device selection (audio.setDevice / audio.getDevices) of an engine created by an EngineHost that
     opened a device manager (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
 [[nodiscard]] audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noexcept;
+
+/** T-132: the stretched copies of audio files that warped clips play (vibe/model/StretchedAudio.h), of an engine
+   created by an EngineHost; nullptr otherwise. Message thread. */
+[[nodiscard]] model::StretchedAudioCache* stretchedAudioCache (tracktion::Engine& engine) noexcept;
 
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */
@@ -219,6 +227,7 @@ private:
     std::unique_ptr<tracktion::Engine> trackEngine;
     std::unique_ptr<audio::TestDevices> testDeviceSet;           // T-069, AudioDeviceMode::test only
     std::unique_ptr<audio::AudioDeviceSettings> deviceSelection; // T-070, every mode but none
+    std::unique_ptr<model::StretchedAudioCache> stretchedAudio;  // T-132
     bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;

@@ -3,6 +3,7 @@
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/ClipLoops.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
@@ -299,6 +300,7 @@ schema::Clip toSchemaClip (tracktion::WaveAudioClip& clip)
     result.fadeOut = roundBeats (fades.out);
     result.offset = roundBeats (contentAtClipStart (clip));
     result.loop = toSchemaLoop (clip);
+    result.warp = toSchemaWarp (clip);
     return result;
 }
 } // namespace vibe::model

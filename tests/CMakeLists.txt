@@ -142,6 +142,8 @@ target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-119: clip looping
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
+# T-132: audio warp
+target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
 
 # T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)

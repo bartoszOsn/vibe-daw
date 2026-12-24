@@ -470,3 +470,36 @@ test("T-119 a project with looped clips is shown without errors", async ({ page,
   await expect(page.getByTestId("clip-waveform")).toHaveCount(1);
   expect(problems).toEqual([]);
 });
+
+test("T-132 a warped clip keeps its length in beats and its waveform when the tempo changes", async ({
+  page,
+  agent,
+}) => {
+  // 2 s = 4 beats at 120 BPM, a burst every half beat.
+  const { trackId, clip } = await audioTrackWithClip(agent, 2);
+  await openUi(page);
+  const element = clipEl(page, clip.id);
+  await expect(element.getByTestId("clip-waveform")).toHaveCount(1);
+  const widthAt120 = (await boxOf(element)).width;
+
+  await agent.call("clip.setWarp", { clipId: clip.id, enabled: true, sourceBpm: 120 });
+  await agent.call("transport.setTempo", { tempoBpm: 90 });
+  const warped = await onlyClip(agent, trackId);
+  expect(warped.length).toBeCloseTo(4, 6);
+  expect(warped.warp).toEqual({ sourceBpm: 120 });
+  await expect(element.getByTestId("clip-waveform")).toHaveCount(1);
+  await expect.poll(async () => (await boxOf(element)).width).toBeCloseTo(widthAt120, 0);
+
+  // Another source tempo makes the clip longer; the waveform is drawn over all of it.
+  await agent.call("clip.setWarp", { clipId: clip.id, enabled: true, sourceBpm: 240 });
+  await expect.poll(async () => (await boxOf(element)).width).toBeGreaterThan(widthAt120 * 1.9);
+  await expect
+    .poll(async () => (await boxOf(element.getByTestId("clip-waveform"))).width)
+    .toBeGreaterThan(widthAt120 * 1.9);
+  mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: join(screenshotDir, "t132-warped-clip.png") });
+
+  await agent.call("clip.setWarp", { clipId: clip.id, enabled: false });
+  await expect.poll(async () => (await boxOf(element)).width).toBeLessThan(widthAt120);
+  await expect(element.getByTestId("clip-waveform")).toHaveCount(1);
+});

@@ -1,0 +1,749 @@
+// T-132: audio warp (clip.setWarp); model in docs/decisions/T-132.md.
+// AC1: a 120 BPM drum loop warped into a 90 and a 150 BPM project has its hits within 5 ms of the grid; a sine keeps
+// its
+//      pitch within 5 cents.
+// AC2: a warped clip starts sample-aligned within 5 ms; a clip that is not stretched plays the file sample by sample
+//      (the audio goldens, unchanged, cover the rest).
+// AC3: warp settings undo, survive save/open, play in real time and render the same offline.
+// Also: tempo changes, the other clip commands on warped clips, playback while the stretch runs, the cache of stretched
+//      files, validation, peaks, version.diff.
+
+#include "support/AudioFixtures.h"
+#include "support/GoldenCompare.h"
+#include "support/TestEngine.h"
+#include "vibe/EngineHost.h"
+#include "vibe/analysis/OfflineRender.h"
+#include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/TimeStretch.h"
+#include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/ClipWarp.h"
+#include "vibe/model/StretchedAudio.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+using Catch::Approx;
+using nlohmann::json;
+using vibe::commands::CommandDispatcher;
+using vibe::commands::ErrorCode;
+using vibe::test::pumpMessageLoop;
+
+namespace
+{
+constexpr double renderRate = 48000.0;
+constexpr double sourceTempo = 120.0;
+constexpr double toleranceMs = 5.0;
+
+juce::AudioBuffer<float> readFile (const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    REQUIRE (reader != nullptr);
+    juce::AudioBuffer<float> buffer (static_cast<int> (reader->numChannels),
+                                     static_cast<int> (reader->lengthInSamples));
+    REQUIRE (reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true));
+    return buffer;
+}
+
+float largestDifference (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+{
+    REQUIRE (a.getNumSamples() == b.getNumSamples());
+    REQUIRE (a.getNumChannels() == b.getNumChannels());
+    float largest = 0.0f;
+    for (int ch = 0; ch < a.getNumChannels(); ++ch)
+        for (int i = 0; i < a.getNumSamples(); ++i)
+            largest = std::max (largest, std::abs (a.getSample (ch, i) - b.getSample (ch, i)));
+    return largest;
+}
+
+/** `beats` beats of a drum loop at 120 BPM: a kick or a snare on every beat, a hi-hat on every off-beat. */
+juce::AudioBuffer<float> drumLoop (int beats, double rate = renderRate, int channels = 1)
+{
+    const auto beatSeconds = 60.0 / sourceTempo;
+    juce::AudioBuffer<float> buffer (channels, static_cast<int> (std::llround (beats * beatSeconds * rate)));
+    buffer.clear();
+    juce::Random random (132);
+    const auto add = [&] (double seconds, int kind)
+    {
+        const auto start = static_cast<int> (std::llround (seconds * rate));
+        const auto length = static_cast<int> (rate * (kind == 0 ? 0.2 : kind == 1 ? 0.15 : 0.04));
+        double phase = 0.9;
+        for (int i = 0; i < length && start + i < buffer.getNumSamples(); ++i)
+        {
+            const auto t = i / rate;
+            const auto noise = random.nextDouble() * 2.0 - 1.0;
+            double value = 0.0;
+            if (kind == 0)
+            {
+                phase += juce::MathConstants<double>::twoPi * (50.0 + 150.0 * std::exp (-40.0 * t)) / rate;
+                value = 0.8 * std::sin (phase) * std::exp (-18.0 * t);
+            }
+            else if (kind == 1)
+                value = (0.35 * noise + 0.25 * std::sin (0.9 + 1194.0 * t)) * std::exp (-28.0 * t);
+            else
+                value = 0.25 * noise * std::exp (-120.0 * t);
+            for (int ch = 0; ch < channels; ++ch)
+                buffer.addSample (ch, start + i, static_cast<float> (value));
+        }
+    };
+    for (int beat = 0; beat < beats; ++beat)
+    {
+        add (beat * beatSeconds, beat % 2);
+        add ((beat + 0.5) * beatSeconds, 2);
+    }
+    return buffer;
+}
+
+/** Time of the hit near `seconds` (+-30 ms): the first sample step above 35 % of the largest one there. */
+double hitTime (const juce::AudioBuffer<float>& buffer, double seconds, double rate = renderRate)
+{
+    const auto* data = buffer.getReadPointer (0);
+    const auto from = std::max (1, static_cast<int> ((seconds - 0.03) * rate));
+    const auto to = std::min (buffer.getNumSamples(), static_cast<int> ((seconds + 0.03) * rate));
+    float largest = 0.0f;
+    for (int i = from; i < to; ++i)
+        largest = std::max (largest, std::abs (data[i] - data[i - 1]));
+    if (largest < 0.01f)
+        return -1.0; // silence
+    for (int i = from; i < to; ++i)
+        if (std::abs (data[i] - data[i - 1]) > 0.35f * largest)
+            return i / rate;
+    return -1.0;
+}
+
+/** Largest distance in ms between the hits of the drum loop starting at `startBeat` and the grid (every half beat). The
+    very first hit is left out: it starts from silence, see AC2. */
+double worstHitErrorMs (const juce::AudioBuffer<float>& buffer, double startBeat, double beats, double tempo)
+{
+    double worst = 0.0;
+    for (double beat = 0.5; beat < beats; beat += 0.5)
+    {
+        const auto expected = (startBeat + beat) * 60.0 / tempo;
+        worst = std::max (worst, std::abs (hitTime (buffer, expected) - expected) * 1000.0);
+    }
+    return worst;
+}
+
+/** Frequency from the zero crossings between two times. */
+double frequencyOf (const juce::AudioBuffer<float>& buffer, double fromSeconds, double toSeconds)
+{
+    const auto* data = buffer.getReadPointer (0);
+    double first = -1.0, last = -1.0;
+    int periods = 0;
+    for (int i = static_cast<int> (fromSeconds * renderRate); i < static_cast<int> (toSeconds * renderRate); ++i)
+        if (data[i - 1] < 0.0f && data[i] >= 0.0f)
+        {
+            const auto crossing = i - 1 + static_cast<double> (-data[i - 1] / (data[i] - data[i - 1]));
+            if (first < 0.0)
+                first = crossing;
+            else
+                ++periods;
+            last = crossing;
+        }
+    REQUIRE (periods > 10);
+    return periods * renderRate / (last - first);
+}
+
+double cents (double frequency, double reference)
+{
+    return 1200.0 * std::log2 (frequency / reference);
+}
+
+/** Copies the null device's output into memory (audio thread: no allocation or locks). */
+class CaptureTap final : public vibe::audio::OutputTap
+{
+public:
+    explicit CaptureTap (int capacity)
+        : samples (2, capacity)
+    {
+        samples.clear();
+    }
+
+    void outputBlock (std::int64_t, const float* const* channels, int numChannels, int numSamples) noexcept override
+    {
+        const auto start = written.load (std::memory_order_relaxed);
+        const auto todo = std::min (numSamples, samples.getNumSamples() - start);
+        if (todo <= 0)
+            return;
+        for (int ch = 0; ch < std::min (numChannels, samples.getNumChannels()); ++ch)
+            std::memcpy (samples.getWritePointer (ch, start), channels[ch],
+                         sizeof (float) * static_cast<std::size_t> (todo));
+        written.store (start + todo, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool isFull() const noexcept
+    {
+        return written.load (std::memory_order_acquire) >= samples.getNumSamples();
+    }
+    [[nodiscard]] const juce::AudioBuffer<float>& buffer() const noexcept { return samples; }
+
+private:
+    juce::AudioBuffer<float> samples;
+    std::atomic<int> written{0};
+};
+
+struct Fixture
+{
+    vibe::test::TestEngine testEngine;
+    CommandDispatcher dispatcher{testEngine.engine()};
+    std::string track;
+
+    explicit Fixture (double tempo = sourceTempo, vibe::AudioDeviceMode device = vibe::AudioDeviceMode::none)
+        : testEngine (device)
+    {
+        run ("project.new", {{"tempoBpm", tempo}});
+        track = run ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    }
+
+    json run (std::string_view method, const json& params = json::object())
+    {
+        const auto result = dispatcher.dispatch (method, params);
+        INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
+        REQUIRE (result.ok());
+        pumpMessageLoop (20);
+        return result.value();
+    }
+
+    /** Runs a command that must fail with `code` at `path` and change nothing. */
+    void fails (std::string_view method, const json& params, const std::string& path,
+                ErrorCode code = ErrorCode::invalidParams)
+    {
+        const auto before = snapshot();
+        const auto steps = undoSteps();
+        const auto result = dispatcher.dispatch (method, params);
+        INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
+        REQUIRE_FALSE (result.ok());
+        CHECK (result.error().code == code);
+        if (!path.empty())
+            CHECK (result.error().data.at ("path") == path);
+        CHECK (snapshot() == before);
+        CHECK (undoSteps() == steps);
+    }
+
+    std::string audioClip (double start, const juce::AudioBuffer<float>& buffer, double rate = renderRate)
+    {
+        const auto file = testEngine.tempDir().file ("source.wav");
+        REQUIRE (vibe::test::writeWav (file, buffer, rate, 24));
+        return run ("clip.importAudio",
+                    {{"trackId", track}, {"filePath", file.getFullPathName().toStdString()}, {"start", start}})
+            .at ("clip")
+            .at ("id")
+            .get<std::string>();
+    }
+
+    json setWarp (const std::string& clip, double sourceBpm)
+    {
+        return run ("clip.setWarp", {{"clipId", clip}, {"enabled", true}, {"sourceBpm", sourceBpm}}).at ("clip");
+    }
+
+    void setTempo (double tempo) { run ("transport.setTempo", {{"tempoBpm", tempo}}); }
+
+    json clip (const std::string& id)
+    {
+        const auto project = run ("project.get");
+        for (const auto& t : project.at ("tracks"))
+            for (const auto& c : t.at ("clips"))
+                if (c.at ("id") == id)
+                    return c;
+        FAIL ("clip not found");
+        return {};
+    }
+
+    std::string snapshot()
+    {
+        const auto project = run ("project.get");
+        return project.at ("tempoBpm").dump() + project.at ("tracks").dump();
+    }
+
+    int undoSteps() { return project().undoManager().getUndoDescriptions().size(); }
+    vibe::model::Project& project() { return *dispatcher.context().project(); }
+    vibe::model::StretchedAudioCache& cache() { return *vibe::stretchedAudioCache (testEngine.engine()); }
+
+    /** Runs the command as one undo step and checks that undo and redo restore the project exactly. */
+    json undoable (std::string_view method, const json& params)
+    {
+        const auto before = snapshot();
+        const auto steps = undoSteps();
+        auto result = run (method, params);
+        const auto after = snapshot();
+        INFO (std::string (method) << " " << params.dump());
+        CHECK (after != before);
+        CHECK (undoSteps() == steps + 1);
+        run ("edit.undo");
+        CHECK (snapshot() == before);
+        run ("edit.redo");
+        CHECK (snapshot() == after);
+        return result;
+    }
+
+    /** Offline render (48 kHz, 32-bit float) of the first `beats` beats. */
+    juce::AudioBuffer<float> render (double beats)
+    {
+        const auto seconds = beats * 60.0 / run ("transport.get").at ("tempoBpm").get<double>();
+        vibe::RenderOptions options;
+        options.sampleRate = renderRate;
+        const auto file = testEngine.tempDir().file ("render.wav");
+        const auto result = vibe::renderToWav (
+            project(), {tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (seconds)}, file, options);
+        INFO (result.error);
+        REQUIRE (result.ok);
+        return readFile (file);
+    }
+
+    void waitForStretching()
+    {
+        for (int i = 0; i < 3000 && project().warpedAudio()->isStretching(); ++i)
+            pumpMessageLoop (10);
+        REQUIRE_FALSE (project().warpedAudio()->isStretching());
+    }
+
+    /** Plays from the start and returns `seconds` of the output, from its first sample above -60 dBFS on. */
+    juce::AudioBuffer<float> play (double seconds)
+    {
+        auto* device = testEngine.engineHost().nullAudioDevice();
+        REQUIRE (device != nullptr);
+        CaptureTap tap (static_cast<int> ((seconds + 1.0) * renderRate));
+        device->setOutputTap (&tap);
+        run ("transport.play");
+        for (int i = 0; i < 1000 && !tap.isFull(); ++i)
+            pumpMessageLoop (10);
+        device->setOutputTap (nullptr);
+        run ("transport.stop");
+        REQUIRE (tap.isFull());
+        const auto start = firstSound (tap.buffer());
+        const auto length = static_cast<int> (seconds * renderRate);
+        REQUIRE (start + length <= tap.buffer().getNumSamples());
+        juce::AudioBuffer<float> result (2, length);
+        for (int ch = 0; ch < 2; ++ch)
+            result.copyFrom (ch, 0, tap.buffer(), ch, start, length);
+        return result;
+    }
+
+    static int firstSound (const juce::AudioBuffer<float>& buffer)
+    {
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (std::abs (buffer.getSample (0, i)) > 0.001f)
+                return i;
+        FAIL ("silence");
+        return 0;
+    }
+};
+} // namespace
+
+TEST_CASE ("T-132 AC1 a warped 120 BPM drum loop has its hits on the grid at 90 and 150 BPM", "[clip-warp]")
+{
+    const auto tempo = GENERATE (90.0, 150.0);
+    const auto [rate, channels] = GENERATE (std::pair{48000.0, 1}, std::pair{44100.0, 2});
+    CAPTURE (tempo, rate, channels);
+
+    SECTION ("imported into a project at that tempo")
+    {
+        Fixture f (tempo);
+        const auto id = f.audioClip (4, drumLoop (16, rate, channels), rate);
+        CHECK (f.clip (id).at ("length").get<double>() == Approx (8.0 * tempo / 60.0));
+        const auto clip = f.setWarp (id, sourceTempo);
+        CHECK (clip.at ("start") == 4.0);
+        CHECK (clip.at ("length").get<double>() == Approx (16.0).margin (1.0e-6));
+        CHECK (clip.at ("warp") == json{{"sourceBpm", 120.0}});
+        const auto worst = worstHitErrorMs (f.render (20), 4, 16, tempo);
+        CAPTURE (worst);
+        CHECK (worst < toleranceMs);
+    }
+    SECTION ("warped at 120 BPM, then the project tempo changes")
+    {
+        Fixture f;
+        const auto id = f.audioClip (4, drumLoop (16, rate, channels), rate);
+        const auto before = f.run ("clip.setWarp", {{"clipId", id}, {"enabled", true}}).at ("clip");
+        CHECK (before.at ("warp") == json{{"sourceBpm", 120.0}}); // the project tempo
+        f.undoable ("transport.setTempo", {{"tempoBpm", tempo}});
+        CHECK (f.clip (id) == before);
+        const auto worst = worstHitErrorMs (f.render (20), 4, 16, tempo);
+        CAPTURE (worst);
+        CHECK (worst < toleranceMs);
+    }
+}
+
+TEST_CASE ("T-132 AC1 a warped sine keeps its pitch and level", "[clip-warp]")
+{
+    const auto tempo = GENERATE (90.0, 150.0);
+    const auto frequency = GENERATE (55.0, 440.0, 3000.0);
+    CAPTURE (tempo, frequency);
+    Fixture f (tempo);
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (4.0, frequency, renderRate, 1));
+    f.setWarp (id, sourceTempo);
+    const auto rendered = f.render (8);
+    const auto seconds = 8.0 * 60.0 / tempo;
+    const auto error = cents (frequencyOf (rendered, 0.5, seconds - 0.5), frequency);
+    CAPTURE (error);
+    CHECK (std::abs (error) < 5.0);
+    const auto middle = static_cast<int> (renderRate);
+    CHECK (rendered.getRMSLevel (0, middle, middle) == Approx (0.5 / std::sqrt (2.0)).epsilon (0.03));
+}
+
+TEST_CASE ("T-132 AC2 a warped clip starts on time, also in the middle of its file", "[clip-warp]")
+{
+    const auto tempo = GENERATE (90.0, 150.0);
+    const auto trimmedBeats = GENERATE (0.0, 3.0); // the clip starts at a hit of the file
+    CAPTURE (tempo, trimmedBeats);
+    Fixture f (tempo);
+    const auto id = f.audioClip (2, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    if (trimmedBeats > 0.0)
+        f.run ("clip.setOffset", {{"clipId", id}, {"offset", trimmedBeats}});
+    const auto rendered = f.render (8);
+
+    const auto start = 2.0 * 60.0 / tempo;
+    const auto startSample = static_cast<int> (std::floor (start * renderRate));
+    CHECK (juce::exactlyEqual (rendered.getMagnitude (0, startSample), 0.0f)); // nothing before the clip
+    const auto hit = hitTime (rendered, start);
+    CAPTURE (hit - start);
+    CHECK (hit >= 0.0);
+    CHECK (std::abs (hit - start) * 1000.0 < toleranceMs);
+}
+
+TEST_CASE ("T-132 AC2 a clip that needs no stretching plays its file sample by sample", "[clip-warp]")
+{
+    Fixture f;
+    const auto id = f.audioClip (1, drumLoop (8));
+    const auto plain = f.render (10);
+
+    const auto clip = f.setWarp (id, sourceTempo);
+    CHECK (clip.at ("length") == 8.0);
+    CHECK (juce::exactlyEqual (largestDifference (f.render (10), plain), 0.0f));
+
+    f.setTempo (90);
+    f.setTempo (sourceTempo);
+    CHECK (juce::exactlyEqual (largestDifference (f.render (10), plain), 0.0f));
+
+    f.setTempo (90);
+    f.run ("clip.setWarp", {{"clipId", id}, {"enabled", false}});
+    f.setTempo (sourceTempo);
+    CHECK (largestDifference (f.render (10), plain) < 1.0e-6f);
+}
+
+TEST_CASE ("T-132 AC3 warp undoes exactly and survives save and open", "[clip-warp][project-file]")
+{
+    Fixture f (90);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.run ("clip.setFades", {{"clipId", id}, {"fadeIn", 0.25}, {"fadeOut", 0.5}});
+    const auto natural = f.clip (id);
+
+    auto clip = f.undoable ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 120}}).at ("clip");
+    CHECK (clip.at ("length") == 8.0);
+    CHECK (clip.at ("fadeIn") == 0.25);
+    CHECK (clip.at ("fadeOut") == 0.5);
+    clip = f.undoable ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 60}}).at ("clip");
+    CHECK (clip.at ("length") == 4.0);
+    f.undoable ("clip.setWarp", {{"clipId", id}, {"enabled", false}});
+    CHECK (f.clip (id) == natural);
+    f.run ("edit.undo");
+    f.run ("edit.undo");
+
+    const auto before = f.clip (id);
+    const auto rendered = f.render (9);
+    const auto stretches = f.cache().completedCount();
+    const auto folder = f.testEngine.tempDir().file ("warp.vibe").getFullPathName().toStdString();
+    f.run ("project.save", {{"path", folder}});
+    f.run ("project.new");
+    f.run ("project.open", {{"path", folder}});
+    CHECK (f.clip (id) == before);
+    CHECK_FALSE (f.run ("project.get").at ("dirty").get<bool>());
+    CHECK (juce::exactlyEqual (largestDifference (f.render (9), rendered), 0.0f));
+    CHECK (f.cache().completedCount() == stretches); // the stored file has the same content: nothing to stretch again
+}
+
+TEST_CASE ("T-132 AC3 a warped clip plays in real time what it renders offline", "[clip-warp][playback]")
+{
+    const auto tempo = GENERATE (90.0, 150.0);
+    CAPTURE (tempo);
+    Fixture f (tempo, vibe::AudioDeviceMode::nullRealtime);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.waitForStretching();
+    pumpMessageLoop (300); // let Tracktion settle its device and playback graph
+
+    constexpr double seconds = 2.0;
+    const auto played = f.play (seconds);
+    const auto rendered = f.render (8);
+    const auto start = Fixture::firstSound (rendered);
+    CHECK (start < static_cast<int> (renderRate * toleranceMs / 1000.0));
+    juce::AudioBuffer<float> expected (2, played.getNumSamples());
+    for (int ch = 0; ch < 2; ++ch)
+        expected.copyFrom (ch, 0, rendered, ch, start, expected.getNumSamples());
+    CHECK (largestDifference (played, expected) < 1.0e-4f);
+}
+
+TEST_CASE ("T-132 a clip plays in time while its audio is still being stretched", "[clip-warp][playback]")
+{
+    // 4 minutes: stretching takes much longer than this test plays.
+    Fixture f (90, vibe::AudioDeviceMode::nullRealtime);
+    const auto id = f.audioClip (0, drumLoop (480));
+    pumpMessageLoop (300);
+    f.setWarp (id, sourceTempo);
+    bool looped = GENERATE (false, true);
+    CAPTURE (looped);
+    if (looped)
+    {
+        f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 2}, {"loopLength", 2}});
+        f.run ("clip.setStart", {{"clipId", id}, {"start", 2}});
+        f.run ("clip.move", {{"clipId", id}, {"start", 0}});
+    }
+    const auto played = f.play (5.0);
+    REQUIRE (f.project().warpedAudio()->isStretching());
+    const auto worst = worstHitErrorMs (played, 0, 7, 90);
+    CAPTURE (worst);
+    CHECK (worst < toleranceMs);
+
+    // Deleting the clip stops the work.
+    f.run ("clip.delete", {{"clipId", id}});
+    CHECK_FALSE (f.project().warpedAudio()->isStretching());
+    CHECK (f.cache().readyCount() == 0);
+}
+
+TEST_CASE ("T-132 a tempo change during playback keeps a warped clip playing in time", "[clip-warp][playback]")
+{
+    Fixture f (sourceTempo, vibe::AudioDeviceMode::nullRealtime);
+    const auto id = f.audioClip (0, drumLoop (32));
+    f.setWarp (id, sourceTempo);
+    pumpMessageLoop (300);
+    f.run ("transport.play");
+    pumpMessageLoop (500);
+    f.setTempo (90);
+    f.waitForStretching();
+    pumpMessageLoop (200);
+
+    // The stretched copy is what plays now: compare with the offline render at any alignment within a beat.
+    CaptureTap tap (static_cast<int> (3.0 * renderRate));
+    auto* device = f.testEngine.engineHost().nullAudioDevice();
+    device->setOutputTap (&tap);
+    for (int i = 0; i < 1000 && !tap.isFull(); ++i)
+        pumpMessageLoop (10);
+    device->setOutputTap (nullptr);
+    CHECK (f.project().playback().restartCount() == 0);
+    f.run ("transport.stop");
+    REQUIRE (tap.isFull());
+
+    const auto rendered = f.render (32);
+    const auto length = static_cast<int> (2.0 * renderRate);
+    const auto* wanted = tap.buffer().getReadPointer (0);
+    const auto* data = rendered.getReadPointer (0);
+    // A sample-exact copy of the captured 2 s must exist in the render.
+    int loudest = 0;
+    for (int i = 0; i < length; ++i)
+        if (std::abs (wanted[i]) > std::abs (wanted[loudest]))
+            loudest = i;
+    bool found = false;
+    for (int shift = 0; shift + length < rendered.getNumSamples() && !found; ++shift)
+    {
+        if (std::abs (data[shift + loudest] - wanted[loudest]) > 1.0e-4f)
+            continue;
+        found = true;
+        for (int i = 0; i < length && found; ++i)
+            found = std::abs (data[shift + i] - wanted[i]) <= 1.0e-4f;
+    }
+    CHECK (found);
+}
+
+TEST_CASE ("T-132 a warped clip keeps its place, offset, loop and fades in beats when the tempo changes",
+           "[clip-warp][tempo]")
+{
+    const bool looped = GENERATE (false, true);
+    CAPTURE (looped);
+    Fixture f (100);
+    const auto id = f.audioClip (4, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.run ("clip.setOffset", {{"clipId", id}, {"offset", 1.5}});
+    f.run ("clip.setFades", {{"clipId", id}, {"fadeIn", 0.5}, {"fadeOut", 0.25}});
+    if (looped)
+    {
+        f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 1}, {"loopLength", 3}});
+        f.run ("clip.resize", {{"clipId", id}, {"length", 13}});
+        CHECK (f.clip (id).at ("loop") == json{{"start", 1.0}, {"length", 3.0}, {"offset", 0.5}});
+    }
+    const auto before = f.clip (id);
+    for (const double tempo : {187.0, 60.0, 120.01, 120.0, 999.0, 20.0})
+    {
+        CAPTURE (tempo);
+        f.undoable ("transport.setTempo", {{"tempoBpm", tempo}});
+        CHECK (f.clip (id) == before);
+    }
+    for (int i = 0; i < 6; ++i)
+        f.run ("edit.undo");
+    CHECK (f.clip (id) == before);
+}
+
+TEST_CASE ("T-132 the other clip commands treat a warped clip like any audio clip", "[clip-warp]")
+{
+    Fixture f (90);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    const auto whole = f.render (17);
+
+    SECTION ("split and trimmed parts play on without a gap")
+    {
+        const auto second = f.undoable ("clip.split", {{"clipId", id}, {"beat", 3.3}}).at ("second");
+        CHECK (second.at ("offset") == 3.3);
+        CHECK (second.at ("warp") == json{{"sourceBpm", 120.0}});
+        CHECK (largestDifference (f.render (17), whole) < 1.0e-4f);
+        f.run ("edit.undo");
+        f.undoable ("clip.setStart", {{"clipId", id}, {"start", 2}});
+        CHECK (f.clip (id).at ("offset") == 2.0);
+        f.undoable ("clip.setStart", {{"clipId", id}, {"start", 0}});
+        CHECK (largestDifference (f.render (17), whole) < 1.0e-4f);
+    }
+    SECTION ("a loop repeats like copies")
+    {
+        f.run ("clip.duplicate", {{"clipId", id}});
+        const auto copies = f.render (17);
+        f.run ("edit.undo");
+        f.undoable ("clip.setLoop", {{"clipId", id}, {"enabled", true}});
+        f.undoable ("clip.resize", {{"clipId", id}, {"length", 16}});
+        CHECK (largestDifference (f.render (17), copies) < 1.0e-4f);
+        const auto off = f.undoable ("clip.setLoop", {{"clipId", id}, {"enabled", false}}).at ("clip");
+        CHECK (off.at ("length") == 8.0);
+    }
+    SECTION ("the file ends where the stretched file ends")
+    {
+        f.fails ("clip.resize", {{"clipId", id}, {"length", 8.1}}, "params.length");
+        f.fails ("clip.setOffset", {{"clipId", id}, {"offset", 8}}, "params.offset");
+        CHECK (f.undoable ("clip.setOffset", {{"clipId", id}, {"offset", 5}}).at ("clip").at ("length") == 3.0);
+        f.undoable ("clip.move", {{"clipId", id}, {"start", 9}});
+        CHECK (worstHitErrorMs (f.render (13), 9, 3, 90) < toleranceMs);
+    }
+    SECTION ("a looped clip keeps its length and loops the same part of the file when the warp changes")
+    {
+        f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 2}, {"loopLength", 4}});
+        f.run ("clip.resize", {{"clipId", id}, {"length", 12}});
+        auto clip = f.undoable ("clip.setWarp", {{"clipId", id}, {"enabled", false}}).at ("clip");
+        CHECK (clip.at ("length") == 12.0);
+        CHECK (clip.at ("loop") == json{{"start", 1.5}, {"length", 3.0}, {"offset", 1.5}}); // natural speed at 90 BPM
+        clip = f.setWarp (id, 240);
+        CHECK (clip.at ("length") == 12.0);
+        CHECK (clip.at ("loop") == json{{"start", 4.0}, {"length", 8.0}, {"offset", 4.0}});
+        f.run ("edit.undo");
+        f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopLength", 0.0625}});
+        f.run ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 120}});
+        f.fails ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 60}}, "params.sourceBpm");
+    }
+}
+
+TEST_CASE ("T-132 clip.setWarp validation and no-ops", "[clip-warp]")
+{
+    Fixture f (90);
+    const auto id = f.audioClip (0, drumLoop (8)); // 6 beats
+    const auto next = f.audioClip (7, drumLoop (4));
+    const auto midiTrack = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    const auto midi = f.run ("clip.createMidi", {{"trackId", midiTrack}, {"start", 0}, {"length", 4}})
+                          .at ("clip")
+                          .at ("id")
+                          .get<std::string>();
+
+    f.fails ("clip.setWarp", {{"clipId", "nope"}, {"enabled", true}}, "", ErrorCode::clipNotFound);
+    f.fails ("clip.setWarp", {{"clipId", midi}, {"enabled", true}}, "params.clipId");
+    f.fails ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 19}}, "");
+    f.fails ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 1000}}, "");
+    f.fails ("clip.setWarp", {{"clipId", id}, {"enabled", false}, {"sourceBpm", 120}}, "params.sourceBpm");
+    f.fails ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 120}}, "", ErrorCode::clipOverlap);
+
+    auto steps = f.undoSteps();
+    f.run ("clip.setWarp", {{"clipId", id}, {"enabled", false}});
+    CHECK (f.undoSteps() == steps);
+    f.run ("clip.delete", {{"clipId", next}});
+    f.setWarp (id, 120);
+    steps = f.undoSteps();
+    f.setWarp (id, 120);
+    f.run ("clip.setWarp", {{"clipId", id}, {"enabled", true}}); // keeps 120, not the project's 90
+    CHECK (f.undoSteps() == steps);
+    CHECK (f.clip (id).at ("warp") == json{{"sourceBpm", 120.0}});
+}
+
+TEST_CASE ("T-132 clip.getPeaks of a warped clip shows the hits on the grid", "[clip-warp][peaks]")
+{
+    Fixture f (90);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    const auto peaks = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 16}});
+    CHECK (peaks.at ("points") == 128);
+    const auto& maxima = peaks.at ("channels")[0].at ("max");
+    for (int beat = 0; beat < 8; ++beat)
+    {
+        CAPTURE (beat);
+        CHECK (maxima[static_cast<std::size_t> (beat * 16)].get<double>() > 0.2);
+        if (beat > 0)
+            CHECK (maxima[static_cast<std::size_t> (beat * 16 - 2)].get<double>() < 0.05);
+    }
+}
+
+TEST_CASE ("T-132 version.diff lists a changed warp", "[clip-warp][versions][diff]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, drumLoop (4));
+    f.run ("project.save", {{"path", f.testEngine.tempDir().file ("diff.vibe").getFullPathName().toStdString()}});
+    f.run ("version.save", {{"name", "before"}});
+    f.setWarp (id, sourceTempo);
+    const auto changes = f.run ("version.diff", {{"from", "v1"}, {"to", "current"}}).at ("changes");
+    REQUIRE (changes.size() == 1);
+    CHECK (changes[0].at ("kind") == "clipChanged");
+    CHECK (changes[0].at ("property") == "warp");
+    CHECK (changes[0].at ("fromText") == "off");
+    CHECK (changes[0].at ("toText") == "on (source tempo 120 BPM)");
+}
+
+TEST_CASE ("T-132 stretched files are reused, replaced and deleted", "[clip-warp][stretch-cache]")
+{
+    vibe::test::TestEngine testEngine;
+    const auto source = testEngine.tempDir().file ("loop.wav");
+    REQUIRE (vibe::test::writeWav (source, drumLoop (4), renderRate, 24));
+    const auto fileBytes = std::int64_t{96000 * 2 * 4}; // 2 s stretched to 4 s, 32-bit float
+
+    using vibe::model::StretchedAudioCache;
+    StretchedAudioCache cache (testEngine.engine(), 2 * fileBytes + 10000);
+    {
+        StretchedAudioCache::User user (cache);
+        std::vector<juce::File> files;
+        for (const double ratio : {2.0, 1.9999, 1.9998, 1.9997})
+        {
+            user.setWanted ({{source, ratio}, {source, ratio}});
+            CHECK (user.waitUntilReady().empty());
+            const auto file = cache.find ({source, ratio});
+            REQUIRE (file.has_value());
+            CHECK (readFile (*file).getNumSamples() == vibe::audio::stretchedLength (96000, ratio));
+            files.push_back (*file);
+        }
+        CHECK (cache.completedCount() == 4);
+        // The wanted one and the two used last are left.
+        CHECK (cache.readyCount() == 3);
+        CHECK_FALSE (files[0].exists());
+        user.setWanted ({{source, 1.9998}});
+        CHECK (user.waitUntilReady().empty());
+        CHECK (cache.completedCount() == 4); // reused
+
+        user.setWanted ({{testEngine.tempDir().file ("missing.wav"), 2.0}});
+        CHECK_FALSE (user.waitUntilReady().empty());
+        CHECK_FALSE (cache.find ({testEngine.tempDir().file ("missing.wav"), 2.0}).has_value());
+    }
+}
+
+TEST_CASE ("T-132 stretching can be cancelled and leaves no file behind", "[clip-warp][stretch-cache]")
+{
+    vibe::test::TestEngine testEngine;
+    const auto source = testEngine.tempDir().file ("loop.wav");
+    const auto target = testEngine.tempDir().file ("out/stretched.wav");
+    REQUIRE (target.getParentDirectory().createDirectory().wasOk());
+    REQUIRE (vibe::test::writeWav (source, drumLoop (4), renderRate, 24));
+    const std::atomic<bool> cancel{true};
+    const auto result = vibe::audio::stretchAudioFile (source, target, 1.5, cancel);
+    CHECK_FALSE (result.ok);
+    CHECK (result.cancelled);
+    CHECK (target.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 0);
+}

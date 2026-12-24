@@ -74,6 +74,10 @@
     "loop": {
       "$ref": "ClipLoop.json",
       "description": "Present only while the clip is looped: the part of its content that repeats until the clip ends. Switch it on, change it or switch it off with clip.setLoop."
+    },
+    "warp": {
+      "$ref": "ClipWarp.json",
+      "description": "Audio clips only, present only while the clip is warped: it then follows the project tempo at its original pitch, and keeps its length in beats when the tempo changes. Without warp the audio keeps its natural speed. Change it with clip.setWarp."
     }
   },
   "required": [

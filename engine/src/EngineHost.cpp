@@ -11,6 +11,7 @@
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Metronome.h"
+#include "vibe/model/StretchedAudio.h"
 #include "vibe/model/TrackInputs.h"
 
 #include <algorithm>
@@ -123,6 +124,8 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
     const std::shared_ptr<audio::LevelMeter> masterMeter = std::make_shared<audio::LevelMeter>();
     /** The audio device selection of this engine (T-070), owned by the EngineHost; see audioDeviceSettings(). */
     audio::AudioDeviceSettings* deviceSettings = nullptr;
+    /** The stretched audio of this engine (T-132), owned by the EngineHost; see stretchedAudioCache(). */
+    model::StretchedAudioCache* stretchedAudio = nullptr;
 
 private:
     const bool systemAudioDevices;
@@ -221,6 +224,12 @@ audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noex
     return behaviour != nullptr ? behaviour->deviceSettings : nullptr;
 }
 
+model::StretchedAudioCache* stretchedAudioCache (tracktion::Engine& engine) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->stretchedAudio : nullptr;
+}
+
 const char* defaultSystemAudioDeviceType() noexcept
 {
 #if JUCE_WINDOWS
@@ -248,6 +257,10 @@ EngineHost::EngineHost (EngineHostOptions options)
     trackEngine = std::make_unique<tracktion::Engine> (
         std::make_unique<VibePropertyStorage> (juce::String (options.applicationName), options.settingsDirectory),
         std::move (uiBehaviour), std::move (behaviour));
+
+    stretchedAudio = std::make_unique<model::StretchedAudioCache> (*trackEngine); // T-132
+    if (auto* ownBehaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+        ownBehaviour->stretchedAudio = stretchedAudio.get();
 
     // T-112: Tracktion skips whole audio blocks while JUCE's measured CPU load of the audio callback is above its
     // mute limit (0.98): no output, no input given to the inputs (recordings lose that block, so a take jumps in its
@@ -625,8 +638,12 @@ EngineHost::~EngineHost()
         testDeviceSet.reset();
     }
     if (auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+    {
         behaviour->deviceSettings = nullptr;
+        behaviour->stretchedAudio = nullptr;
+    }
     deviceSelection.reset();
+    stretchedAudio.reset(); // T-132; every Edit is gone, so no graph reads its files
     trackEngine.reset();
 }
 } // namespace vibe
