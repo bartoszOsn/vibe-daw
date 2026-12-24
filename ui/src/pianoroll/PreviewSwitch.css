@@ -1,0 +1,27 @@
+.pianoroll-toolbar .pianoroll-preview-switch {
+  display: flex;
+  align-items: center;
+  height: 18px;
+}
+
+.pianoroll-preview-switch svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.pianoroll-preview-switch .pianoroll-preview-band {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.pianoroll-toolbar .pianoroll-preview-switch[aria-pressed="false"] {
+  color: var(--color-text-dim);
+}
+
+.pianoroll-toolbar .pianoroll-preview-switch[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-on-accent);
+}

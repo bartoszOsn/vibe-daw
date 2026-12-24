@@ -1,0 +1,38 @@
+/* The key of the row under the mouse and the key being played (T-170); the plain keys are in pianoRoll.css. */
+.pianoroll-keys {
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.pianoroll-key[data-hovered],
+.pianoroll-key[data-pressed] {
+  /* The name is taller than the row at small zoom. */
+  z-index: 1;
+  overflow: visible;
+  --key-light: var(--color-accent);
+}
+
+.pianoroll-key-white[data-hovered],
+.pianoroll-key-white[data-pressed] {
+  background: var(--key-light);
+}
+
+.pianoroll-key-black[data-hovered],
+.pianoroll-key-black[data-pressed] {
+  background: linear-gradient(to right, var(--key-light) 62%, transparent 62%);
+}
+
+.pianoroll-key[data-hovered] .pianoroll-key-label,
+.pianoroll-key[data-pressed] .pianoroll-key-label {
+  right: 1px;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-strong);
+  font-weight: var(--font-weight-medium);
+}
+
+.pianoroll-key[data-pressed] {
+  --key-light: var(--color-accent-2);
+}
