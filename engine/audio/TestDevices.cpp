@@ -256,10 +256,12 @@ std::unique_ptr<MidiLightOutput> TestMidiInput::openLights (const juce::String& 
     return port != nullptr ? std::make_unique<PortLights> (*port) : nullptr;
 }
 
-void TestMidiInput::setPortPresent (const juce::String& name, bool present)
+void TestMidiInput::setPortPresent (const juce::String& name, bool present, bool rescan)
 {
     if (auto* port = findPort (name))
         port->present = present;
+    if (!rescan)
+        return;
     auto names = inputNames();
     names.removeString (testMidiInputName);
     setTestMidiPortsRegistered (engine, names);

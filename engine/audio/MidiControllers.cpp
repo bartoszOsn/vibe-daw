@@ -215,7 +215,7 @@ MidiControllers::~MidiControllers()
     updateLights ({});
 }
 
-MidiPortBackend* MidiControllers::backendOf (const juce::String& id)
+MidiPortBackend* MidiControllers::backendOf (const juce::String& id) const
 {
     if (testBackend != nullptr && testBackend->hasInput (id))
         return testBackend;
@@ -233,9 +233,15 @@ bool MidiControllers::isController (const juce::String& inputName) const
 std::string MidiControllers::error (const juce::String& id) const
 {
     for (const auto& port : ports)
-        if (port->id == id && port->controller && port->connection == nullptr)
-            return "The port could not be opened. Another program may be using it: close that program, then switch the "
-                   "controller off and on again.";
+    {
+        if (port->id != id || !port->controller || port->connection != nullptr)
+            continue;
+        // Tracktion lists an unplugged port until its next scan (up to 4 s, or the end of a recording).
+        if (backendOf (id) == nullptr)
+            return "The device is not connected. Its buttons work again when it is plugged in.";
+        return "The port could not be opened. Another program may be using it: close that program, then switch the "
+               "controller off and on again.";
+    }
     return {};
 }
 
@@ -359,6 +365,23 @@ void MidiControllers::sync()
         startTimer (pollMilliseconds);
 }
 
+bool MidiControllers::isDuplicate (const TransportButtonInput::Press& press, const Port& port) const
+{
+    if (!lastPress || millisecondsBetween (press.milliseconds, lastPress->press.milliseconds) >= duplicateMilliseconds)
+        return false;
+    const auto& last = lastPress->press.press;
+    if (lastPress->port == &port && last.protocol == press.press.protocol)
+        return false;
+
+    // A keyboard may send its play button as MIDI start on the notes port too. If that came first and did nothing
+    // (playback was running), the play/pause press still has to pause.
+    if (last.button == TransportButton::start && press.press.button == TransportButton::playPause)
+        return !lastPress->whilePlaying;
+    if (last.button == TransportButton::playPause && press.press.button == TransportButton::start)
+        return true;
+    return last.button == press.press.button;
+}
+
 void MidiControllers::timerCallback()
 {
     std::vector<TransportButton> buttons;
@@ -373,13 +396,9 @@ void MidiControllers::timerCallback()
                 port->shown.reset(); // some controllers switch a light themselves: always set it after a press
             }
 
-            const bool duplicate =
-                lastPress && lastPress->press.press.button == next->press.button &&
-                (lastPress->port != port.get() || lastPress->press.press.protocol != protocol) &&
-                millisecondsBetween (next->milliseconds, lastPress->press.milliseconds) < duplicateMilliseconds;
-            if (duplicate)
+            if (isDuplicate (*next, *port))
                 continue;
-            lastPress = LastPress{*next, port.get()};
+            lastPress = LastPress{*next, port.get(), playing};
             buttons.push_back (next->press.button);
         }
     }
@@ -392,6 +411,7 @@ void MidiControllers::timerCallback()
 void MidiControllers::updateLights (TransportLights lights)
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    playing = lights.playing;
     for (const auto& port : ports)
     {
         if (!port->lightProtocol)

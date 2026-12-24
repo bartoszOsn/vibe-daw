@@ -16,6 +16,7 @@ namespace vibe::audio
 enum class TransportButton
 {
     playPause,
+    start, ///< MIDI start/continue from a normal input: starts playback, does nothing while playing or recording
     stop,
     record,
     recordExit, ///< MMC only: ends a recording, does nothing otherwise
@@ -43,7 +44,8 @@ struct TransportButtonPress
     locks or I/O. Button releases give nothing.
 
     MCU and HUI use notes and controllers a musician can play, so they are only read on a control port
-    (`controlPort`); MMC and MIDI start/stop are read on every port.
+    (`controlPort`); MMC and MIDI start/stop are read on every port. MIDI start and continue are playPause on a control
+    port and only `start` on any other: a drum machine or sequencer that is being recorded sends them too.
 */
 class TransportButtonParser final
 {
@@ -81,9 +83,9 @@ using ShortMidiMessage = std::array<std::uint8_t, 3>;
 inline constexpr ShortMidiMessage huiPing{0x90, 0x00, 0x00};
 
 /** True if an input port with this name is the control (DAW) port of a keyboard, so it acts as a controller without
-    any setup: named MCU, HUI or Mackie; or the DAW port, or a further Windows port ("MIDIIN2 (...)"), of a keyboard
-    family known to have one. A further port of an unknown device stays a normal input, because it may be the second
-    socket of a MIDI interface with a keyboard on it. */
+    any setup: named MCU, HUI or Mackie Control; or the DAW port, or a further Windows port ("MIDIIN2 (...)"), of a
+   keyboard family known to have one. A further port of an unknown device stays a normal input, because it may be the
+   second socket of a MIDI interface with a keyboard on it. */
 [[nodiscard]] bool isControlPortName (std::string_view name);
 
 /** Index in `outputs` of the port that belongs to the input `input` (for the lights): the same name, or for

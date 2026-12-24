@@ -19,6 +19,10 @@ std::optional<std::string_view> commandForTransportButton (CommandDispatcher& di
     {
     case audio::TransportButton::playPause:
         return state.playing ? sc::TransportPause::name : sc::TransportPlay::name;
+    case audio::TransportButton::start:
+        if (!state.playing && !state.recording.active)
+            return sc::TransportPlay::name;
+        break;
     case audio::TransportButton::stop:
         return sc::TransportStop::name;
     case audio::TransportButton::record:

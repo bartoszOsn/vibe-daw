@@ -301,7 +301,11 @@ TEST_CASE ("T-190 AC1 the parser acts on presses only and reads MCU and HUI on c
     CHECK (parse (normal, {0xF0, 0x7F, 0x00, 0x06, 0x03, 0xF7})->button == TransportButton::playPause);
     CHECK (parse (normal, {0xF0, 0x7F, 0x7F, 0x06, 0x09, 0xF7})->button == TransportButton::playPause);
     CHECK (parse (normal, {0xF0, 0x7F, 0x7F, 0x06, 0x07, 0xF7})->button == TransportButton::recordExit);
-    CHECK (parse (normal, {0xFB})->button == TransportButton::playPause);
+    // Start and continue: the play/pause button of a controller, but only a start from a normal input.
+    CHECK (parse (normal, {0xFA})->button == TransportButton::start);
+    CHECK (parse (normal, {0xFB})->button == TransportButton::start);
+    CHECK (parse (control, {0xFA})->button == TransportButton::playPause);
+    CHECK (parse (control, {0xFB})->button == TransportButton::playPause);
     CHECK_FALSE (parse (normal, {0xF8}));                               // clock
     CHECK_FALSE (parse (normal, {0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7})); // identity request, not MMC
     CHECK_FALSE (parse (normal, {0xF0, 0x7F, 0x7F, 0x06}));             // cut off
@@ -314,8 +318,8 @@ TEST_CASE ("T-190 AC1 the parser acts on presses only and reads MCU and HUI on c
     CHECK (juceButton (Mmc::midiMachineControlCommand (Mmc::mmc_stop))->button == TransportButton::stop);
     CHECK (juceButton (Mmc::midiMachineControlCommand (Mmc::mmc_play))->button == TransportButton::playPause);
     CHECK (juceButton (Mmc::midiMachineControlCommand (Mmc::mmc_recordStart))->button == TransportButton::record);
-    CHECK (juceButton (Mmc::midiStart())->button == TransportButton::playPause);
-    CHECK (juceButton (Mmc::midiContinue())->button == TransportButton::playPause);
+    CHECK (juceButton (Mmc::midiStart())->button == TransportButton::start);
+    CHECK (juceButton (Mmc::midiContinue())->button == TransportButton::start);
     CHECK (juceButton (Mmc::midiStop())->button == TransportButton::stop);
 }
 
@@ -335,6 +339,55 @@ TEST_CASE ("T-190 AC1 MMC and MIDI start/stop also work from the notes port, one
     rig.send (arturiaPort, {{0x90, 94, 127}, {0x90, 94, 0}});
     vibe::test::pumpMessageLoop (200);
     CHECK_FALSE (rig.playing()); // one press: paused, not paused and started again
+
+    // The start arrives first: stopped, it starts playback and the button does not pause it again ...
+    rig.send (notesPort, {{0xFA}});
+    rig.send (arturiaPort, {{0x90, 94, 127}, {0x90, 94, 0}});
+    vibe::test::pumpMessageLoop (300);
+    CHECK (rig.playing());
+    // ... and while playing it does nothing, so the button pauses.
+    rig.send (notesPort, {{0xFA}});
+    rig.send (arturiaPort, {{0x90, 94, 127}, {0x90, 94, 0}});
+    vibe::test::pumpMessageLoop (300);
+    CHECK_FALSE (rig.playing());
+}
+
+TEST_CASE ("T-190 AC1 MIDI start and continue from a normal input only start playback and never end a take",
+           "[midi][controllers][testdevices]")
+{
+    const std::uint8_t message = GENERATE (std::uint8_t{0xFA}, std::uint8_t{0xFB});
+    ControllerRig rig ({arturiaPort});
+    const std::string notesPort = vibe::audio::testMidiInputName;
+
+    // Plain playback: the first one starts it, a second one changes nothing, stop returns to the start.
+    call (rig.dispatcher, "transport.setPosition", {{"position", 1.0}});
+    rig.send (notesPort, {{message}});
+    REQUIRE (waitFor ([&] { return rig.playing() && rig.position() > 1.3; }));
+    rig.send (notesPort, {{message}});
+    vibe::test::pumpMessageLoop (200);
+    CHECK (rig.playing());
+    CHECK (rig.position() > 1.3);
+    rig.send (notesPort, {{0xFC}});
+    REQUIRE (waitFor ([&] { return !rig.playing(); }));
+    CHECK (std::abs (rig.position() - 1.0) < 0.01);
+
+    // Recording a drum machine that is started during the take: the notes after its start message are recorded.
+    const auto track = rig.midiTrack (ControllerRig::idOf (notesPort));
+    rig.settle();
+    call (rig.dispatcher, "transport.record");
+    REQUIRE (waitFor ([&] { return rig.recording() && rig.position() > 1.2; }));
+    rig.send (notesPort, {{message}, {0x90, 36, 100}});
+    vibe::test::pumpMessageLoop (200);
+    CHECK (rig.recording());
+    rig.send (notesPort, {{0x80, 36, 0}, {0x90, 38, 100}});
+    vibe::test::pumpMessageLoop (200);
+    rig.send (notesPort, {{0x80, 38, 0}});
+    vibe::test::pumpMessageLoop (100);
+    REQUIRE (rig.recording());
+    rig.send (notesPort, {{0xFC}}); // stop acts like the Stop button
+    REQUIRE (waitFor ([&] { return !rig.recording(); }));
+    CHECK_FALSE (rig.playing());
+    CHECK (rig.recordedPitches (track) == std::vector<int>{36, 38});
 }
 
 TEST_CASE ("T-190 AC2 button notes of a control port neither sound nor get recorded, notes 91-95 of a keyboard do",
@@ -425,12 +478,15 @@ TEST_CASE ("T-190 AC3 control ports are recognised by the Arturia name and as a 
     CHECK (isControlPortName ("MIDIIN3 (KL Essential 88 mk3 MIDI)"));
     CHECK (isControlPortName ("Arturia KeyLab mkII 88 DAW"));
     CHECK (isControlPortName ("Mackie Control"));
+    CHECK (isControlPortName ("Mackie Control Universal Pro"));
 
     CHECK_FALSE (isControlPortName ("KeyLab Essential 88 mk3 MIDI"));
     CHECK_FALSE (isControlPortName ("Arturia KeyLab Essential 88"));
     // The second socket of an interface may have a keyboard on it; "daw" and "hui" as parts of names mean nothing.
     CHECK_FALSE (isControlPortName ("MIDIIN2 (UM-ONE)"));
     CHECK_FALSE (isControlPortName ("To DAW"));
+    CHECK_FALSE (isControlPortName ("Mackie Onyx Producer")); // the brand of an audio interface
+    CHECK_FALSE (isControlPortName ("Mackie"));
     CHECK_FALSE (isControlPortName ("Chuika Keys"));
     CHECK_FALSE (isControlPortName (vibe::audio::testMidiInputName));
     CHECK_FALSE (isControlPortName (""));
@@ -510,6 +566,23 @@ TEST_CASE ("T-190 a control port that cannot be opened is shown, and opens when 
     CHECK_FALSE (call (rig.dispatcher, "midi.setInputController", on).contains ("controllerError"));
     rig.send (port, {{0x90, 94, 127}});
     CHECK (waitFor ([&] { return rig.playing(); }));
+}
+
+TEST_CASE ("T-190 an unplugged controller that is still listed is not reported as used by another program",
+           "[midi][controllers][testdevices]")
+{
+    ControllerRig rig ({arturiaPort});
+    const json id = ControllerRig::idOf (arturiaPort);
+    rig.midi().setPortPresent (arturiaPort, false, false);
+    call (rig.dispatcher, "midi.setInputController", {{"id", id}, {"controller", false}});
+    const auto unplugged =
+        call (rig.dispatcher, "midi.setInputController", {{"id", id}, {"controller", true}}).at ("controllerError");
+    CHECK (unplugged.get<std::string>().find ("not connected") != std::string::npos);
+    CHECK (unplugged.get<std::string>().find ("nother program") == std::string::npos);
+
+    rig.midi().setPortPresent (arturiaPort, true, false);
+    CHECK_FALSE (call (rig.dispatcher, "midi.setInputController", {{"id", id}, {"controller", true}})
+                     .contains ("controllerError"));
 }
 
 TEST_CASE ("T-190 AC4 handling a message does not allocate or wait for the message thread", "[midi][controllers]")

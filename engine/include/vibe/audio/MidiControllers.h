@@ -94,7 +94,7 @@ private:
     Buttons are found in controllers (every protocol) and in enabled normal inputs (only MMC and MIDI start/stop, which
     cannot be notes). A timer on the message thread passes them to the button handler (rpc::RpcServer, which runs the
     transport.* commands). The same button from two ports or in two protocols within duplicateMilliseconds is one
-    press: some keyboards send a button in more than one way.
+    press: some keyboards send a button in more than one way (also as MIDI start on the notes port, see isDuplicate).
 
     Owned by the EngineHost, created before tracktion::DeviceManager::initialise() so that Tracktion never opens a
     controller. Message thread.
@@ -115,7 +115,7 @@ public:
 
     [[nodiscard]] bool isController (const juce::String& inputName) const;
 
-    /** Why the controller with this id does not work (it could not be opened); empty if it does. */
+    /** Why the controller with this id does not work (unplugged, or it could not be opened); empty if it does. */
     [[nodiscard]] std::string error (const juce::String& id) const;
 
     /** Makes the input a controller, or a normal input that is enabled in Tracktion. Stored. Setting a controller again
@@ -138,7 +138,9 @@ private:
     void disableControllersInSettings();
     /** Opens and closes ports to match Tracktion's device list and the choices. */
     void sync();
-    [[nodiscard]] MidiPortBackend* backendOf (const juce::String& id);
+    [[nodiscard]] MidiPortBackend* backendOf (const juce::String& id) const;
+    /** True if the press is the last one again, sent on another port or in another protocol. */
+    [[nodiscard]] bool isDuplicate (const TransportButtonInput::Press& press, const Port& port) const;
 
     tracktion::Engine& engine;
     MidiPortBackend* const testBackend;
@@ -150,8 +152,10 @@ private:
     {
         TransportButtonInput::Press press;
         const Port* port = nullptr; // only compared, may be gone
+        bool whilePlaying = false;
     };
     std::optional<LastPress> lastPress;
+    bool playing = false; // as of the last updateLights()
     juce::MidiDeviceListConnection systemPortsConnection;
 };
 } // namespace vibe::audio

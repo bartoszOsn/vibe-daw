@@ -141,8 +141,9 @@ public:
                                                               juce::MidiInputCallback& callback) override;
     [[nodiscard]] std::unique_ptr<MidiLightOutput> openLights (const juce::String& inputName) override;
 
-    /** Test hook (T-190): plugs a further port in or out, as hardware would (Tracktion rescans its MIDI devices). */
-    void setPortPresent (const juce::String& name, bool present);
+    /** Test hook (T-190): plugs a further port in or out, as hardware would (Tracktion rescans its MIDI devices).
+        rescan false: Tracktion has not scanned yet and still lists the port as before. */
+    void setPortPresent (const juce::String& name, bool present, bool rescan = true);
     /** Test hook (T-190): the port cannot be opened by MidiControllers, as if another program had it. */
     void setPortBusy (const juce::String& name, bool busy);
     /** Test hook (T-190): the light messages MidiControllers has sent to the port. */

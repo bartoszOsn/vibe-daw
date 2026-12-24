@@ -85,7 +85,7 @@ std::optional<TransportButtonPress> TransportButtonParser::parse (std::span<cons
     {
     case 0xFA: // start
     case 0xFB: // continue
-        return press (TransportButton::playPause, ControlProtocol::realtime);
+        return press (controlPort ? TransportButton::playPause : TransportButton::start, ControlProtocol::realtime);
     case 0xFC:
         return press (TransportButton::stop, ControlProtocol::realtime);
 
@@ -174,7 +174,8 @@ std::vector<ShortMidiMessage> lightMessages (ControlProtocol protocol, Transport
 bool isControlPortName (std::string_view name)
 {
     const auto text = lowerCase (name);
-    if (containsWord (text, "mcu") || containsWord (text, "hui") || containsWord (text, "mackie"))
+    // Not "mackie" alone: the brand also makes audio interfaces and mixers.
+    if (containsWord (text, "mcu") || containsWord (text, "hui") || containsWord (text, "mackie control"))
         return true;
 
     // Keyboards whose further port carries only controller messages. From general knowledge of these products, not
