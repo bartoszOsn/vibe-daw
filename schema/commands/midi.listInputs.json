@@ -1,6 +1,6 @@
 {
   "name": "midi.listInputs",
-  "description": "List the MIDI input devices (hardware ports and virtual inputs) with their ids and whether each is enabled. Engine settings, not part of any project. Read-only query; works without an open project.",
+  "description": "List the MIDI input devices (hardware ports and virtual inputs) with their ids, whether each is enabled, and whether it acts as a controller (transport buttons of a keyboard). Engine settings, not part of any project. Read-only query; works without an open project.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

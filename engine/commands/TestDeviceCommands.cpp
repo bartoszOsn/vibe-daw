@@ -99,7 +99,7 @@ json injectMidi (audio::TestDevices& test, const json& params)
     const auto invalid = [] (const std::string& message) { return CommandFailure (ErrorCode::invalidParams, message); };
 
     for (const auto& [key, value] : params.items())
-        if (key != "events" && key != "relative")
+        if (key != "events" && key != "relative" && key != "port")
             throw invalid ("unknown parameter '" + key + "'");
 
     if (!params.contains ("events") || !params.at ("events").is_array())
@@ -125,7 +125,7 @@ json injectMidi (audio::TestDevices& test, const json& params)
         event.sampleTime = item.at ("sampleTime").get<std::int64_t>();
         const auto& bytes = item.at ("bytes");
         if (bytes.empty() || bytes.size() > event.bytes.size())
-            throw invalid ("events[" + index + "].bytes must hold 1 to 3 bytes");
+            throw invalid ("events[" + index + "].bytes must hold 1 to 8 bytes");
         for (size_t i = 0; i < bytes.size(); ++i)
         {
             if (!bytes[i].is_number_integer() || bytes[i].get<int>() < 0 || bytes[i].get<int>() > 255)
@@ -140,7 +140,15 @@ json injectMidi (audio::TestDevices& test, const json& params)
         events.push_back (event);
     }
 
-    const auto injected = test.midiInput().inject (events, relative);
+    juce::String port (audio::testMidiInputName); // T-190
+    if (params.contains ("port"))
+    {
+        if (!params.at ("port").is_string())
+            throw invalid ("port must be a string");
+        port = juce::String::fromUTF8 (params.at ("port").get<std::string>().c_str());
+    }
+
+    const auto injected = test.midiInput().inject (events, relative, port);
     if (!injected.error.empty())
         throw CommandFailure (ErrorCode::notSupported, injected.error, {{"reason", injected.error}});
 

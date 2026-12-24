@@ -1106,7 +1106,7 @@ describe("T-070 audio and MIDI device tools", () => {
   });
 
   it("T-070 list_midi_inputs and set_midi_input_enabled toggle the virtual test MIDI input", async () => {
-    type Input = { id: string; name: string; enabled: boolean };
+    type Input = { id: string; name: string; enabled: boolean; controller: boolean };
     let input: Input | undefined;
     const deadline = Date.now() + 10_000; // Tracktion builds its MIDI device list asynchronously at start-up
     while (!input && Date.now() < deadline) {
@@ -1121,6 +1121,14 @@ describe("T-070 audio and MIDI device tools", () => {
     const { inputs } = (await call(mcp(), "list_midi_inputs")) as { inputs: Input[] };
     expect(inputs.find((i) => i.id === id)?.enabled).toBe(false);
     await call(mcp(), "set_midi_input_enabled", { id, enabled: true });
+
+    // T-190: the same port as a controller and back.
+    expect(await call(mcp(), "set_midi_input_controller", { id, controller: true })).toEqual({
+      ...input,
+      enabled: false,
+      controller: true,
+    });
+    expect(await call(mcp(), "set_midi_input_controller", { id, controller: false })).toEqual(input);
 
     const unknown = (await mcp().client.callTool({
       name: "set_midi_input_enabled",

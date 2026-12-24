@@ -27,6 +27,7 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "samples.addFolder": "add_sample_folder", // generated: add_folder_samples (T-148)
   "samples.removeFolder": "remove_sample_folder", // generated: remove_folder_samples (T-148)
   "samples.listSubfolders": "list_sample_subfolders", // generated: list_subfolders_samples (T-148)
+  "midi.setInputController": "set_midi_input_controller", // generated: set_input_controller_midi (T-190)
   "midi.setInputEnabled": "set_midi_input_enabled", // generated: set_input_enabled_midi (T-070)
 };
 
