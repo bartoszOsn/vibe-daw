@@ -174,17 +174,18 @@ model::GestureUndoRecorder unlessCreationIsNewest (CommandContext& context, mode
     auto& undoManager = context.requireProject().undoManager();
     const auto steps = undoManager.getUndoDescriptions().size();
     const auto created = undoManager.getTimeOfUndoTransaction();
-    return [&undoManager, steps, created, inner = std::move (recorder)]
+    return [&undoManager, steps, created, inner = std::move (recorder)] (model::GestureRecording& recording)
     {
         const bool creationIsNewest = undoManager.getUndoDescriptions().size() == steps && !undoManager.canRedo() &&
                                       undoManager.getTimeOfUndoTransaction() == created;
         if (!creationIsNewest && inner)
-            inner();
+            inner (recording); // else nothing is claimed: a later gesture records its own change
     };
 }
 } // namespace
 
-std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures)
+std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures,
+                                                    model::GestureRecording& recording)
 {
     std::vector<const OpenGesture*> recorded;
     auto* const project = context.project();
@@ -198,7 +199,7 @@ std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, con
         for (auto* gesture : gestures)
         {
             const auto before = undoManager.getNumActionsInCurrentTransaction();
-            gesture->recordUndoStep();
+            gesture->recordUndoStep (recording);
             if (undoManager.getNumActionsInCurrentTransaction() > before)
                 recorded.push_back (gesture);
         }
@@ -227,7 +228,8 @@ void splitOpenGestures (CommandContext& context, std::string_view method)
         return;
     auto& undoManager = context.requireProject().undoManager();
     jassert (undoManager.getNumActionsInCurrentTransaction() == 0); // their step comes before the command's
-    recordGestureSteps (context, open);
+    model::GestureRecording recording;
+    recordGestureSteps (context, open, recording);
     undoManager.beginNewTransaction (juce::String (std::string (method)));
 }
 
@@ -309,8 +311,10 @@ void applyChange (CommandContext& context, const std::optional<schema::Gesture>&
         // Into this command's undo transaction. The gesture stays open until its step is recorded: if anything
         // throws before, the command is rolled back and the gesture can still be ended or closed (one step). A
         // failure after this (settling the command) rolls the recorded step back, which restores the start value.
+        // Other gestures on this value were split before this command, so there is nothing to share.
+        model::GestureRecording recording;
         if (open->recordUndoStep)
-            open->recordUndoStep();
+            open->recordUndoStep (recording);
         [[maybe_unused]] const auto closed = registry.take (owner, id);
         return;
     }

@@ -9,6 +9,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-24 — T-197 done: undo and redo are exact when several gestures overlap.
 - 2026-12-24 — T-193 done: playback starts complete (no lost first note, click or clip start, no doubled block), and rebuilding the graph while playing costs no audio block.
 - 2026-12-24 — T-202 done: no gap above the add-track buttons in an empty project (reported by the PM).
 - 2026-12-24 — T-132 done: warped audio clips follow the project tempo (Rubber Band, stretched copies in the background).
