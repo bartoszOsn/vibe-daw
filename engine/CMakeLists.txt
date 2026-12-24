@@ -20,6 +20,8 @@ target_sources(
           commands/CommandDispatcher.cpp
           commands/CoreCommands.cpp
           commands/ProjectFileCommands.cpp
+          model/TrackColours.cpp
+          model/TrackCopies.cpp
           model/Tracks.cpp
           commands/TrackCommands.cpp
           model/Clips.cpp

@@ -2,6 +2,7 @@
 
 #include "vibe/audio/TrackFader.h"
 
+#include <cmath>
 #include <stdexcept>
 
 namespace vibe::model
@@ -47,6 +48,11 @@ float trackPan (tracktion::Track& track)
 {
     const auto* fader = findFader (track);
     return fader != nullptr ? fader->getPan() : 0.0f;
+}
+
+double reportedMixerValue (float value)
+{
+    return std::round (static_cast<double> (value) * 1.0e4) / 1.0e4 + 0.0; // + 0.0: no -0
 }
 
 void setTrackVolumeDb (tracktion::Track& track, float volumeDb, ChangeMode mode)
