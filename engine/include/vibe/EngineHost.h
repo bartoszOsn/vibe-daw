@@ -15,10 +15,12 @@ namespace vibe
 namespace audio
 {
 class AudioDeviceSettings;
+class DeviceTaps;
 class LevelMeter;
 class LiveNoteInputs;
 class MidiControllers;
 class NullRealtimeAudioIODevice;
+class SignalTap;
 class TestDevices;
 } // namespace audio
 namespace model
@@ -67,6 +69,23 @@ enum class AudioDeviceMode
 [[nodiscard]] std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack& track,
                                                                           std::unique_ptr<tracktion::graph::Node> node,
                                                                           std::function<bool()> trackPlays);
+
+/** T-127: the signal taps of the open projects' devices of an engine created by an EngineHost; nullptr otherwise.
+    Message thread. */
+[[nodiscard]] audio::DeviceTaps* deviceTaps (tracktion::Engine& engine) noexcept;
+
+/** T-127: the master output's signal, at the place of masterOutputMeter(); nullptr for an engine not created by
+    EngineHost. */
+[[nodiscard]] std::shared_ptr<audio::SignalTap> masterSignalTap (tracktion::Engine& engine) noexcept;
+
+/** T-127: called by Tracktion's playback graph builder (patched, cmake/Dependencies.cmake) in live graphs (not offline
+    renders) for the node of a plugin: the tap it hands its input and output to (audio::captureTapInput and
+    captureTapOutput), or nullptr if the plugin is not a device of an open project. Message thread. */
+[[nodiscard]] std::shared_ptr<audio::SignalTap> deviceSignalTap (tracktion::Plugin& plugin);
+/** T-127: likewise, for a plugin in a plugin list that gets no node (e.g. a hosted one that is still loading): adds one
+    that captures the signal the device passes on, if it is a device of an open project. */
+[[nodiscard]] std::unique_ptr<tracktion::graph::Node>
+tapUnprocessedDevice (tracktion::Plugin& plugin, std::unique_ptr<tracktion::graph::Node> node);
 
 /** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
     (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */

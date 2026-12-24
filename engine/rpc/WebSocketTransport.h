@@ -82,6 +82,13 @@ public:
         because its outbound queue overflowed. Never blocks on the network. */
     bool send (ClientId client, std::string message);
 
+    /** T-127: queues a message that is only worth sending now (live data): returns false and sends nothing if the
+       client is not connected or has more than maxLiveBacklogBytes unsent. Never closes the client, never blocks. */
+    bool sendIfKeepingUp (ClientId client, const std::shared_ptr<const std::string>& message);
+
+    /** About 2 s of live data of one device: a client that lags behind gets current data soon after it catches up. */
+    static constexpr std::size_t maxLiveBacklogBytes = 256 * 1024;
+
     /** Queues a text message for every accepted client. Never blocks on the network. */
     void broadcast (std::string message);
 

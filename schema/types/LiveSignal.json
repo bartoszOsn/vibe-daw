@@ -1,0 +1,18 @@
+{
+  "title": "LiveSignal",
+  "description": "A signal in live.data and live.getData. Levels are in dBFS, rounded to 0.1 dB; -160 = -inf.",
+  "type": "object",
+  "properties": {
+    "peakDb": {
+      "description": "Highest sample of both channels since the previous update (live.getData: during the measurement).",
+      "type": "number"
+    },
+    "spectrum": {
+      "description": "Level at each of the frequencies returned by live.watch or live.getData, over about the last 0.17 s. The left and right channels are averaged by power. A sine wave shows its peak level: 0 for full scale on both channels.",
+      "type": "array",
+      "items": { "type": "number" }
+    }
+  },
+  "required": ["peakDb", "spectrum"],
+  "additionalProperties": false
+}

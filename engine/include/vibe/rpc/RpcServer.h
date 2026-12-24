@@ -45,6 +45,9 @@ struct RpcServerOptions
     /** Interval of the mixer.meters notification while the transport plays (T-050); 50 ms = 20 Hz. */
     int meterIntervalMilliseconds = 50;
 
+    /** T-127: interval of the live.data notifications while a client watches something; 33 ms = 30 Hz. */
+    int liveDataIntervalMilliseconds = 33;
+
     /** T-101: an open live control gesture without a call for this long is closed (commands::Gestures.h). */
     int gestureIdleTimeoutMilliseconds = static_cast<int> (commands::gestureIdleTimeout.count());
 };
@@ -73,6 +76,11 @@ struct RpcServerOptions
       before mixer.meters, under the same conditions. A change the engine made on its own between commands
       (CommandDispatcher::takeEngineChanges: a take Tracktion ended by itself, a recording that could not start) is
       broadcast from the same timer as project.changed with cause transport.record and a reason (T-110).
+    - Live data (T-127): while a client watches a device or track (live.watch), `live.data` is sent every
+      liveDataIntervalMilliseconds, to the clients that watch it only. The timer runs only while there are watches, and
+      does nothing while a command is running, except live.getData (its nested loop also lets the meters go on). A
+   client that does not keep up misses messages. A client's watches end when it disconnects; when a target or the
+   project goes away, its watchers get `live.ended` after the project.changed.
     - Live control gestures (T-101): commands run with the client id as CommandContext::caller(). When a client
       disconnects, its open gestures are closed (in order after its queued requests), and gestures idle for
       gestureIdleTimeoutMilliseconds are closed by the timer; each closed gesture that recorded an undo step is
@@ -91,7 +99,9 @@ struct RpcServerOptions
     track.noteOff does not wait behind it, unless the start of that note waits too. After
     StretchedAudioCache::waitLimitSeconds() it runs anyway and fails with still_stretching: commands started here never
     wait themselves. If another client replaced the open project meanwhile, the waiting requests that need an open
-    project fail with project_changed. Transport buttons (T-190) never wait.
+    project fail with project_changed. Transport buttons (T-190) never wait. Live data (T-127) goes on for every client,
+    also for the waiting one; its live.watch and live.unwatch requests wait like any other. Its watches and live notes
+    end as soon as it disconnects.
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer
@@ -179,6 +189,14 @@ private:
     void startWait (PendingRequest& request);
     /** T-132: after a client's own command replaced the project: its waiting requests are meant for the new one. */
     void expectCurrentProject (std::uint64_t client);
+    /** T-127: sends live.ended for watches that ended, and lets the live timer run if there are any left. */
+    void updateLiveWatches();
+    /** T-127: whether the running command is live.getData, which changes nothing while its nested loop runs. */
+    [[nodiscard]] bool isListening();
+    /** Recording progress and level meters to all clients. */
+    void sendMeters();
+    /** T-127: live data tick. */
+    void sendLiveData();
     /** T-190: runs the command of a transport button and broadcasts the result. */
     void runTransportButton (audio::TransportButton button);
     void updateButtonLights();
@@ -204,5 +222,6 @@ private:
     bool requestsWait = false; // T-132: for stretched audio; message thread only
     bool processing = false;   // message thread only
     std::uint64_t version = 0; // message thread only
+    juce::TimedCallback liveTimer{[this] { sendLiveData(); }};
 };
 } // namespace vibe::rpc

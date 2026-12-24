@@ -10,6 +10,7 @@ import {
   loadSchemaCommands,
   parityProblems,
   schemaDir,
+  subscriptions,
   uiDir,
 } from "../scripts/mcpParity";
 
@@ -107,6 +108,40 @@ describe("T-025 AC1 parity check", () => {
     expect(problems).toHaveLength(2);
     expect(problems[0]).toMatch(/mcpFalse\.ts:9: command "debug\.dumpState" \(call\) has mcp: false/);
     expect(problems[1]).toMatch(/mcpFalse\.ts:12: command "debug\.flush" \(batchEntry\) has mcp: false/);
+  });
+
+  it("T-127 accepts the listed subscription commands with mcp: false, and only while they change nothing", () => {
+    expect([...subscriptions.keys()]).toEqual(["live.watch", "live.unwatch"]);
+    for (const name of subscriptions.keys())
+      expect(realSchema.get(name)).toMatchObject({ mcp: false, mutates: false });
+    const mcpFalse = [...realSchema.values()]
+      .filter((command) => !command.mcp)
+      .map((command) => command.name);
+    expect(mcpFalse.sort()).toEqual([...subscriptions.keys()].sort());
+
+    const analysis = analyzeUi([fixture("subscription")]);
+    expect(methods(analysis)).toEqual(expect.arrayContaining(["live.unwatch", "live.watch"]));
+    expect(parityProblems(analysis, realSchema)).toEqual([]);
+    const watch = realSchema.get("live.watch");
+    if (watch === undefined) throw new Error("no live.watch");
+    const mutating = new Map(realSchema).set("live.watch", { ...watch, mutates: true });
+    expect(parityProblems(analysis, mutating)).toHaveLength(1);
+  });
+
+  it("T-127 refuses a subscription whose counterpart for agents is missing, no MCP tool or no query", () => {
+    const analysis = analyzeUi([fixture("subscription")]);
+    const counterpart = realSchema.get("live.getData");
+    if (counterpart === undefined) throw new Error("no live.getData");
+    expect(new Set(subscriptions.values())).toEqual(new Set(["live.getData"]));
+    expect(counterpart).toMatchObject({ mcp: true, mutates: false });
+    const without = new Map(realSchema);
+    without.delete("live.getData");
+    const calls = ["live.watch", "live.unwatch"].length;
+    expect(parityProblems(analysis, without)).toHaveLength(calls);
+    for (const change of [{ mcp: false }, { mutates: true }])
+      expect(
+        parityProblems(analysis, new Map(realSchema).set("live.getData", { ...counterpart, ...change })),
+      ).toHaveLength(calls);
   });
 
   it("T-025 AC1 fails when a command name is not statically known or the client method escapes", () => {

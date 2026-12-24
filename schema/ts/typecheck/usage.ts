@@ -45,7 +45,17 @@ export const registryCheck: boolean =
   !!empty;
 
 // Engine -> client notifications are typed from schema/notifications.
-assertType<Equal<NotificationName, "mixer.meters" | "project.changed" | "transport.buttonRefused" | "transport.recordingProgress">>();
+assertType<
+  Equal<
+    NotificationName,
+    | "live.data"
+    | "live.ended"
+    | "mixer.meters"
+    | "project.changed"
+    | "transport.buttonRefused"
+    | "transport.recordingProgress"
+  >
+>();
 // T-050: mixer.meters carries the same data as the mixer.getMeters result.
 assertType<Equal<NotificationParams<"mixer.meters">, MixerMeters>>();
 assertType<Equal<CommandResult<"mixer.getMeters">, MixerMeters>>();

@@ -8,9 +8,11 @@
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
 #include "vibe/audio/LevelMeter.h"
+#include "vibe/audio/SignalTap.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/LiveNotes.h"
+#include "vibe/model/LiveWatches.h"
 #include "vibe/model/StretchedAudio.h"
 #include "vibe/rpc/RpcServer.h"
 
@@ -64,9 +66,9 @@ bool waitUntil (const std::function<bool()>& done, std::chrono::milliseconds tim
 class Client final
 {
 public:
-    explicit Client (int port)
+    explicit Client (int port, const std::string& query = {})
     {
-        socket.setUrl ("ws://127.0.0.1:" + std::to_string (port) + "/");
+        socket.setUrl ("ws://127.0.0.1:" + std::to_string (port) + (query.empty() ? "/" : query));
         socket.disableAutomaticReconnection();
         socket.setOnMessageCallback (
             [this] (const ix::WebSocketMessagePtr& message)
@@ -959,4 +961,289 @@ TEST_CASE ("T-132 a waiting render tries a failed stretch again once", "[rpc][se
     s.failing = false;
     s.succeeds (*s.agent, 2, "project.render", {{"path", s.path ("out.wav")}});
     CHECK (s.stretches == 3);
+}
+
+namespace
+{
+/** Notifications `method` that the client got. */
+std::vector<json> notificationsOf (const Client& client, const std::string& method)
+{
+    std::vector<json> result;
+    for (const auto& message : client.messages())
+        if (message.value ("method", std::string()) == method)
+            result.push_back (message.at ("params"));
+    return result;
+}
+
+/** Sends a request and waits for its result. */
+json resultOf (Client& client, int id, const std::string& method, const json& params = json::object())
+{
+    client.send (json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}});
+    json response;
+    REQUIRE (pumpUntil (
+        [&]
+        {
+            for (const auto& message : client.messages())
+                if (message.value ("id", 0) == id)
+                    response = message;
+            return !response.is_null();
+        }));
+    INFO (method << " -> " << response.dump());
+    REQUIRE (response.contains ("result"));
+    return response.at ("result");
+}
+} // namespace
+
+TEST_CASE ("T-127 AC3 only watching clients get live.data, about 30 per second, until they stop or disconnect",
+           "[rpc][server][live][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client other (server.port());
+    auto watcher = std::make_unique<Client> (server.port());
+    REQUIRE (pumpUntil ([&] { return other.open.load() && watcher->open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (*watcher);
+    const auto synth = resultOf (*watcher, 10, "device.addInstrument", {{"trackId", trackId}});
+    const auto eq = resultOf (*watcher, 11, "device.addEffect", {{"trackId", trackId}, {"pluginId", "eq"}})
+                        .at ("device")
+                        .at ("id")
+                        .get<std::string>();
+    resultOf (*watcher, 12, "track.noteOn", {{"trackId", trackId}, {"pitch", 69}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (notificationsOf (*watcher, "live.data").empty());
+
+    CHECK (resultOf (*watcher, 13, "live.watch", {{"deviceId", eq}}).at ("frequencies").size() == 240);
+    REQUIRE (pumpUntil (
+        [&]
+        {
+            const auto data = notificationsOf (*watcher, "live.data");
+            return !data.empty() && data.back().at ("output").at ("peakDb") > -40.0;
+        }));
+    const auto before = notificationsOf (*watcher, "live.data").size();
+    const auto start = std::chrono::steady_clock::now();
+    pumpUntil ([] { return false; }, std::chrono::seconds (2));
+    const auto data = notificationsOf (*watcher, "live.data");
+    const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - start;
+    const auto rate = static_cast<double> (data.size() - before) / seconds.count();
+    INFO (rate << " per second, " << data.back().dump().size() << " bytes");
+    CHECK (rate > 15.0); // 30 on a machine that is not overloaded
+    CHECK (rate < 32.0);
+    CHECK (data.back().at ("deviceId") == eq);
+    CHECK (data.back().dump().size() < 5000);
+    CHECK (notificationsOf (other, "live.data").empty());
+
+    // A second watch of another client; the first one stops.
+    resultOf (other, 20, "live.watch", {{"trackId", trackId}});
+    REQUIRE (pumpUntil ([&] { return !notificationsOf (other, "live.data").empty(); }));
+    CHECK (notificationsOf (other, "live.data").back().at ("trackId") == trackId);
+    CHECK (resultOf (*watcher, 14, "live.unwatch", {{"deviceId", eq}}).at ("stopped") == true);
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (100));
+    const auto last = notificationsOf (*watcher, "live.data").size();
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (300));
+    CHECK (notificationsOf (*watcher, "live.data").size() == last);
+
+    // live.getData waits for sound in a nested message loop: the stream and the answers of all clients go on.
+    Client agent (server.port(), "/?access=read");
+    REQUIRE (pumpUntil ([&] { return agent.open.load(); }));
+    const auto streamed = notificationsOf (other, "live.data").size();
+    const auto measured = resultOf (agent, 30, "live.getData", {{"deviceId", eq}});
+    CHECK (measured.at ("output").at ("peakDb") > -40.0);
+    CHECK (measured.at ("output").at ("spectrum").size() == 30);
+    CHECK (notificationsOf (other, "live.data").size() >= streamed + 2);
+    CHECK (notificationsOf (agent, "live.data").empty());
+
+    // Disconnecting ends the client's watches, and only its own.
+    resultOf (*watcher, 15, "live.watch", {{"deviceId", eq}});
+    auto& watches = dispatcher.context().project()->liveWatches();
+    const vibe::model::LiveTarget eqTarget{vibe::model::LiveTarget::Kind::device, eq};
+    const auto eqTap = vibe::deviceTaps (testEngine.engine())
+                           ->tapFor (dispatcher.context().project()->edit(),
+                                     tracktion::EditItemID::fromString (juce::String (eqTarget.id)));
+    CHECK (eqTap->isActive());
+    watcher.reset();
+    REQUIRE (pumpUntil ([&] { return !eqTap->isActive(); }));
+    CHECK_FALSE (watches.empty());
+
+    server.stop();
+    CHECK (watches.empty());
+}
+
+TEST_CASE ("T-127 live.ended follows the project.changed that removed the target or replaced the project",
+           "[rpc][server][live]")
+{
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client watcher (server.port());
+    Client editor (server.port());
+    REQUIRE (pumpUntil ([&] { return watcher.open.load() && editor.open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (editor);
+    const auto eq = resultOf (editor, 10, "device.addEffect", {{"trackId", trackId}, {"pluginId", "eq"}})
+                        .at ("device")
+                        .at ("id")
+                        .get<std::string>();
+    resultOf (watcher, 1, "live.watch", {{"deviceId", eq}});
+    resultOf (watcher, 2, "live.watch", {{"trackId", "master"}});
+
+    /** Waits for live.ended number `count`: the project.changed with this cause came before it. */
+    const auto endedAfter = [&] (std::size_t count, const std::string& cause)
+    {
+        REQUIRE (pumpUntil ([&] { return notificationsOf (watcher, "live.ended").size() == count; }));
+        std::string latestCause;
+        std::string causeAtEnd;
+        for (const auto& message : watcher.messages())
+        {
+            const auto method = message.value ("method", std::string());
+            if (method == "project.changed")
+                latestCause = message.at ("params").at ("cause").get<std::string>();
+            else if (method == "live.ended")
+                causeAtEnd = latestCause;
+        }
+        CHECK (causeAtEnd == cause);
+    };
+    resultOf (editor, 11, "edit.undo"); // removes the EQ
+    endedAfter (1, "edit.undo");
+    CHECK (notificationsOf (watcher, "live.ended").back() == json{{"deviceId", eq}});
+
+    resultOf (editor, 12, "project.new");
+    endedAfter (2, "project.new");
+    CHECK (notificationsOf (watcher, "live.ended").back() == json{{"trackId", "master"}});
+    CHECK (notificationsOf (editor, "live.ended").empty());
+    CHECK (dispatcher.context().project()->liveWatches().empty());
+}
+
+namespace
+{
+/** T-132 with T-127: a sounding synth with an EQ beside the warped clip; both clients can watch it. */
+struct WatchedServer : WarpedServer
+{
+    std::string synth, eq;
+
+    WatchedServer()
+        : WarpedServer (vibe::AudioDeviceMode::nullRealtime)
+    {
+        synth = run ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+        run ("device.addInstrument", {{"trackId", synth}});
+        eq = run ("device.addEffect", {{"trackId", synth}, {"pluginId", "eq"}})
+                 .at ("device")
+                 .at ("id")
+                 .get<std::string>();
+        start();
+        resultOf (*user, 101, "track.noteOn", {{"trackId", synth}, {"pitch", 69}});
+        resultOf (*user, 102, "live.watch", {{"trackId", synth}});
+        resultOf (*agent, 101, "live.watch", {{"deviceId", eq}});
+        REQUIRE (hearsMore (*user, "trackId", synth));
+        REQUIRE (hearsMore (*agent, "deviceId", eq));
+    }
+
+    /** Whether the client gets more live.data with signal about the target from now on. */
+    static bool hearsMore (const Client& client, const char* kind, const std::string& id)
+    {
+        const auto count = [&]
+        {
+            std::size_t found = 0;
+            for (const auto& data : notificationsOf (client, "live.data"))
+                if (data.value (kind, std::string()) == id && data.at ("output").at ("peakDb") > -40.0)
+                    ++found;
+            return found;
+        };
+        const auto before = count();
+        return pumpUntil ([&] { return count() >= before + 3; });
+    }
+
+    vibe::model::LiveWatches& watches() { return dispatcher.context().project()->liveWatches(); }
+};
+} // namespace
+
+TEST_CASE ("T-132 live data flows to every client while a render waits, and watches behind it keep their place",
+           "[rpc][server][clip-warp][live][realtime]")
+{
+    WatchedServer s;
+    s.send (*s.agent, 1, "project.render", {{"path", s.path ("out.wav")}});
+    s.send (*s.agent, 2, "live.watch", {{"trackId", s.synth}});
+    s.send (*s.agent, 3, "live.unwatch", {{"deviceId", s.eq}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (s.hearsMore (*s.agent, "deviceId", s.eq));
+    CHECK (s.hearsMore (*s.user, "trackId", s.synth));
+
+    // The other client's own requests about live data run at once.
+    CHECK (resultOf (*s.user, 110, "live.unwatch", {{"trackId", s.synth}}) == json{{"stopped", true}});
+    resultOf (*s.user, 111, "live.watch", {{"deviceId", s.eq}});
+    CHECK (s.hearsMore (*s.user, "deviceId", s.eq));
+    CHECK (resultOf (*s.user, 112, "live.getData", {{"deviceId", s.eq}}).at ("output").at ("peakDb") > -40.0);
+
+    CHECK (s.responses (*s.agent).size() == 1); // that of the live.watch before the render
+    for (const auto& data : notificationsOf (*s.agent, "live.data"))
+        CHECK (data.contains ("deviceId"));
+    CHECK_FALSE (s.file ("out.wav").exists());
+
+    s.released = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 4; }));
+    const auto responses = s.responses (*s.agent);
+    for (std::size_t i = 1; i < responses.size(); ++i)
+    {
+        INFO (responses[i].dump());
+        CHECK (responses[i].at ("id") == static_cast<int> (i));
+        REQUIRE (responses[i].contains ("result"));
+    }
+    CHECK (responses[3].at ("result") == json{{"stopped", true}});
+
+    // The streams go on after the render, now with the new watches.
+    resultOf (*s.user, 113, "track.noteOn", {{"trackId", s.synth}, {"pitch", 69}});
+    CHECK (s.hearsMore (*s.agent, "trackId", s.synth));
+    CHECK (s.hearsMore (*s.user, "deviceId", s.eq));
+}
+
+TEST_CASE ("T-132 a client that disconnects while its render waits leaves no live watches",
+           "[rpc][server][clip-warp][live][realtime]")
+{
+    WatchedServer s;
+    const auto eqTap = vibe::deviceTaps (s.testEngine.engine())
+                           ->tapFor (s.dispatcher.context().project()->edit(),
+                                     tracktion::EditItemID::fromString (juce::String (s.eq)));
+    REQUIRE (eqTap->isActive());
+    s.send (*s.agent, 1, "project.render", {{"path", s.path ("out.wav")}});
+    s.send (*s.agent, 2, "live.watch", {{"deviceId", s.eq}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    REQUIRE (s.responses (*s.agent).size() == 1);
+
+    s.agent.reset();
+    REQUIRE (pumpUntil ([&] { return !eqTap->isActive(); })); // now, not when the render has run
+    CHECK_FALSE (s.file ("out.wav").exists());
+    CHECK (s.hearsMore (*s.user, "trackId", s.synth));
+
+    // The waiting live.watch runs after the render, for a client that is gone: it ends right away.
+    s.released = true;
+    REQUIRE (pumpUntil ([&] { return s.file ("out.wav").existsAsFile(); }));
+    resultOf (*s.user, 110, "transport.get");
+    CHECK (pumpUntil ([&] { return !eqTap->isActive(); }));
+    CHECK_FALSE (s.watches().empty());
+    CHECK (resultOf (*s.user, 111, "live.unwatch", {{"trackId", s.synth}}) == json{{"stopped", true}});
+    CHECK (s.watches().empty());
+}
+
+TEST_CASE ("T-132 a live.watch behind a waiting render is not for a project that another client opened",
+           "[rpc][server][clip-warp][live][realtime]")
+{
+    WatchedServer s;
+    s.run ("project.save", {{"path", s.path ("other.vibe")}});
+    s.send (*s.agent, 1, "project.render", {{"path", s.path ("out.wav")}});
+    s.send (*s.agent, 2, "live.watch", {{"trackId", s.synth}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    REQUIRE (s.responses (*s.agent).size() == 1);
+    resultOf (*s.user, 110, "project.open", {{"path", s.path ("other.vibe")}}); // has a track with the same id
+
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 3; }));
+    CHECK (s.errorCode (s.responses (*s.agent)[1]) == "project_changed");
+    CHECK (s.errorCode (s.responses (*s.agent)[2]) == "project_changed");
+    CHECK (pumpUntil ([&] { return notificationsOf (*s.agent, "live.ended").size() == 1; }));
+    CHECK (notificationsOf (*s.agent, "live.ended") == std::vector<json>{{{"deviceId", s.eq}}});
+    CHECK (s.watches().empty());
 }

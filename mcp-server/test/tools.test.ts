@@ -125,6 +125,12 @@ describe("tool name mapping", () => {
     }
   });
 
+  it("T-127 exposes the live data query as the read-only tool get_live_data, and not the stream", () => {
+    const tools = buildTools(undefined, { readOnly: true });
+    expect(tools.find((t) => t.name === "get_live_data")?.command).toBe("live.getData");
+    expect(tools.map((t) => t.command)).not.toContain("live.watch");
+  });
+
   it("exposes the T-063 analysis command as a read-only tool", () => {
     const tool = buildTools().find((t) => t.name === "analyze_audio");
     expect(tool?.command).toBe("analysis.analyze");

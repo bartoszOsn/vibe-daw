@@ -275,4 +275,35 @@ std::string makeRecordingProgressNotification (commands::CommandDispatcher& disp
         return {};
     }
 }
+
+std::string makeLiveDataNotification (const schema::LiveDataParams& params) noexcept
+{
+    try
+    {
+        return serialize (json{
+            {"jsonrpc", "2.0"}, {"method", std::string (schema::notifications::LiveData::name)}, {"params", params}});
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
+
+std::string makeLiveEndedNotification (const model::LiveTarget& target) noexcept
+{
+    try
+    {
+        schema::LiveEndedParams params;
+        if (target.kind == model::LiveTarget::Kind::device)
+            params.deviceId = target.id;
+        else
+            params.trackId = target.id;
+        return serialize (json{
+            {"jsonrpc", "2.0"}, {"method", std::string (schema::notifications::LiveEnded::name)}, {"params", params}});
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
 } // namespace vibe::rpc

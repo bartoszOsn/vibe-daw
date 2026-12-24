@@ -1,0 +1,32 @@
+{
+  "name": "live.unwatch",
+  "description": "End a watch that this connection started with live.watch. Give exactly one of deviceId and trackId. Watches of other connections go on. Without such a watch (it may have ended by itself) nothing happens and stopped is false. Read-only.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": false,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the watched device.",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "Id of the watched track or group, or \"master\".",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "stopped": {
+        "description": "true if a watch ended, false if there was none.",
+        "type": "boolean"
+      }
+    },
+    "required": ["stopped"],
+    "additionalProperties": false
+  }
+}

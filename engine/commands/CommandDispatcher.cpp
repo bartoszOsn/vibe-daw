@@ -12,6 +12,7 @@
 #include "DrumSynthCommands.h"
 #include "GestureSupport.h"
 #include "LiveNoteCommands.h"
+#include "LiveWatchCommands.h"
 #include "MixerCommands.h"
 #include "PluginCommands.h"
 #include "PluginEditorCommands.h"
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -176,6 +178,12 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
 {
     // Gestures hold values of the old Edit (T-101); forget them before it goes. Their later calls are ignored (T-080).
     openGestures.closeForReplacement (std::chrono::steady_clock::now());
+    if (openProject != nullptr) // T-127
+    {
+        auto ended = openProject->liveWatches().endAll();
+        endedLiveWatches.insert (endedLiveWatches.end(), std::make_move_iterator (ended.begin()),
+                                 std::make_move_iterator (ended.end()));
+    }
     // Destroy the old Edit before the new one takes its place.
     openProject.reset();
     openProject = std::move (newProject);
@@ -183,6 +191,15 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
     parameterGestureStarts.clear(); // device ids belong to the old project
     if (openProject != nullptr && takesChangedHandler)
         openProject->recorder().setTakesChangedCallback (takesChangedHandler); // T-108
+}
+
+std::vector<model::LiveWatches::Ended> CommandContext::takeEndedLiveWatches()
+{
+    auto ended = std::exchange (endedLiveWatches, {});
+    if (openProject != nullptr)
+        for (auto& watch : openProject->liveWatches().removeGone())
+            ended.push_back (std::move (watch));
+    return ended;
 }
 
 void CommandContext::noteParameterGestureStart (const std::string& deviceId, const std::string& parameterId,
@@ -215,7 +232,8 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerDeviceCommands (*this);
     registerTransportCommands (*this);
     registerLiveNoteCommands (*this);
-    registerRenderCommands (*this); // T-089
+    registerLiveWatchCommands (*this); // T-127
+    registerRenderCommands (*this);    // T-089
 
     registerAudioClipCommands (*this);    // T-021
     registerMixerCommands (*this);        // T-047
@@ -489,6 +507,13 @@ void CommandDispatcher::releaseLiveNotesOf (GestureOwner owner)
     JUCE_ASSERT_MESSAGE_THREAD;
     if (auto* project = commandContext.project())
         project->liveNotes().releaseOwner (owner);
+}
+
+void CommandDispatcher::releaseLiveWatchesOf (GestureOwner owner)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (auto* project = commandContext.project())
+        project->liveWatches().releaseOwner (owner);
 }
 
 std::vector<std::string> CommandDispatcher::closeIdleGestures (std::chrono::steady_clock::time_point now,

@@ -134,11 +134,19 @@ public:
     void reset() override;
     void applyToBuffer (const tracktion::PluginRenderContext& context) override;
 
+    /** T-127: starts or stops noting the gain reduction in live playback (off by default). Message thread. */
+    void watchGainReduction (bool watch) noexcept;
+    /** T-127: the strongest gain reduction (y above, dB >= 0, without makeup) since the last call; 0 if nothing was
+        processed or it is not watched. Message thread. */
+    [[nodiscard]] float takeGainReductionDb() noexcept { return strongestReduction.exchange (0.0f); }
+
 private:
     std::atomic<bool> resetRequested{true};
     double rate = 44100.0;
-    double releaseState = 0.0;                 ///< y1, dB of gain reduction (audio thread)
-    double attackState = 0.0;                  ///< y, dB of gain reduction (audio thread)
+    double releaseState = 0.0; ///< y1, dB of gain reduction (audio thread)
+    double attackState = 0.0;  ///< y, dB of gain reduction (audio thread)
+    std::atomic<bool> reductionWatched{false};
+    std::atomic<float> strongestReduction{0.0f};
     juce::SmoothedValue<double> makeupDb{0.0}; ///< audio thread
 };
 

@@ -4,10 +4,14 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-148 (review and CI after the settings writer change), T-127, T-144.
-- Next step: T-192, then the device panels, sampler and piano roll.
+- Working on: T-127 (merges when its re-run CI is green), T-200 (verification), T-161.
+- Next step: T-147, T-170, T-146, T-145, T-192, then the device panels.
+- Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours.
 
 ## Log
+- 2026-12-24 — T-200 done: the worst-case sample search is over 10 times faster; it had turned CI red.
+- 2026-12-24 — T-127 done: live spectra and gain reduction for device panels (`live.watch`), `live.getData` for agents.
+- 2026-12-24 — T-199 done: the T-104 loop-end tests no longer depend on machine speed; Windows repeats include them.
 - 2026-12-24 — T-144 done: drum synth with eight drums; no hanging notes after bypass or mute in all built-in instruments.
 - 2026-12-24 — T-148 done: sample folders, background index and search; engine settings written by one thread with a journal.
 - 2026-12-24 — T-128 done: editable synth with 22 parameters and 8 presets, old sound unchanged at the defaults.
