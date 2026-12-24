@@ -7,7 +7,7 @@
 // T-189: Play turns into Pause while the engine plays; where Pause and Stop leave the playhead is the engine's rule.
 import type { CommandParams, Project, TimeSignature, TransportState } from "@vibe-daw/schema";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EngineClient } from "../engine/rpcClient";
+import { type EngineClient, RpcError } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 import { recordFailureMessage } from "../recording/recordRefusal";
 import {
@@ -257,6 +257,19 @@ export function Transport({
       },
     );
   }, [client, store, refresh, onError, run]);
+
+  // T-190: a button of a MIDI keyboard was refused; its command had no caller, so the engine tells every client.
+  useEffect(
+    () =>
+      client.onNotification("transport.buttonRefused", ({ command, code, reason, message }) =>
+        onError(
+          command === "transport.record"
+            ? recordFailureMessage(new RpcError(0, message, { code, reason }))
+            : `The transport button of the MIDI keyboard did not work: ${message}`,
+        ),
+      ),
+    [client, onError],
+  );
 
   // F9 records anywhere except while typing (Ableton Live's shortcut).
   useEffect(() => {

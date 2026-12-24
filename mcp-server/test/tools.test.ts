@@ -20,6 +20,7 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("audio.getDevices")).toBe("get_audio_devices"); // T-070 (override)
     expect(toolNameForCommand("audio.setDevice")).toBe("set_audio_device"); // T-070 (override)
     expect(toolNameForCommand("midi.listInputs")).toBe("list_midi_inputs"); // T-070 (override)
+    expect(toolNameForCommand("midi.setInputController")).toBe("set_midi_input_controller"); // T-190 (override)
     expect(toolNameForCommand("midi.setInputEnabled")).toBe("set_midi_input_enabled"); // T-070 (override)
   });
 

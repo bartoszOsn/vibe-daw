@@ -222,6 +222,7 @@ set_tests_properties("T-070 audio device settings RPC integration (AC1 AC2 AC3)"
 
 # T-071: track inputs, arm and monitoring (AC1 per command, AC2 monitoring the test audio input in the track meter).
 target_sources(vibe-tests PRIVATE unit/TrackInputTests.cpp)
+target_sources(vibe-tests PRIVATE unit/MidiControllerTests.cpp) # T-190
 # T-071 AC2 through `vibe-engine --headless --test-devices --test-audio-input`.
 add_test(NAME "T-071 track input monitoring RPC integration (AC2)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_track_inputs.py"

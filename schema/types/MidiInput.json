@@ -12,10 +12,18 @@
       "type": "string"
     },
     "enabled": {
-      "description": "True if the engine listens to this input (only enabled inputs can be recorded from or monitored).",
+      "description": "True if tracks can use this input (only enabled inputs can be recorded from or monitored). Always false for a controller.",
       "type": "boolean"
+    },
+    "controller": {
+      "description": "True if this port acts as a controller: its play, stop and record buttons (Mackie Control, HUI, MIDI Machine Control or MIDI start/stop) work like the transport buttons of the app, and none of its messages reach a track. The control port of common keyboards is one by default; change it with midi.setInputController. The buttons of an enabled normal input work too if it sends them as MIDI Machine Control or MIDI start/stop, but MIDI start and continue from a normal input only start playback: while playing or recording they do nothing, so a drum machine or sequencer can be started during a take. MIDI stop acts like transport.stop.",
+      "type": "boolean"
+    },
+    "controllerError": {
+      "description": "Only for a controller that does not work: why, e.g. another program has the port open or the device is unplugged.",
+      "type": "string"
     }
   },
-  "required": ["id", "name", "enabled"],
+  "required": ["id", "name", "enabled", "controller"],
   "additionalProperties": false
 }

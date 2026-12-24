@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vibe
 {
@@ -14,6 +15,7 @@ namespace audio
 {
 class AudioDeviceSettings;
 class LevelMeter;
+class MidiControllers;
 class NullRealtimeAudioIODevice;
 class TestDevices;
 } // namespace audio
@@ -47,6 +49,10 @@ enum class AudioDeviceMode
 /** T-070: the audio device selection (audio.setDevice / audio.getDevices) of an engine created by an EngineHost that
     opened a device manager (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
 [[nodiscard]] audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noexcept;
+
+/** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
+    (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
+[[nodiscard]] audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept;
 
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */
@@ -86,6 +92,10 @@ struct EngineHostOptions
     /** AudioDeviceMode::test, T-116 test hook: the test audio device's audio thread wakes only on multiples of this
         many microseconds (audio::SimulatedWakeGranularity; 15625 emulates Windows' default timer); 0 = off. */
     int testDeviceWakeGranularityMicroseconds = 0;
+
+    /** AudioDeviceMode::test, T-190: names of further virtual MIDI inputs (audio::TestMidiInput), e.g. the control port
+        of a keyboard. */
+    std::vector<std::string> testMidiPorts;
 
     /** T-044: makes the engine's UIBehaviour for a host that can show plugin editor windows (the desktop app;
         vibe/model/PluginEditors.h). Empty (default, headless): Tracktion's default UIBehaviour, which shows nothing,
@@ -219,6 +229,7 @@ private:
     std::unique_ptr<tracktion::Engine> trackEngine;
     std::unique_ptr<audio::TestDevices> testDeviceSet;           // T-069, AudioDeviceMode::test only
     std::unique_ptr<audio::AudioDeviceSettings> deviceSelection; // T-070, every mode but none
+    std::unique_ptr<audio::MidiControllers> controllers;         // T-190, every mode but none
     bool headless = true;
     AudioDeviceMode deviceMode = AudioDeviceMode::none;
     std::string deviceError;

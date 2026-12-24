@@ -124,7 +124,8 @@ The server refuses to start if two commands map to the same tool name (also chec
 Exceptions (T-066), because the generated names read badly: `analysis.analyze` is `analyze_audio` (not
 `analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`); likewise
 `export.audio` is `export_audio` (T-083), `recovery.list` is `list_recoveries` (T-086), and the device settings
-tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs` and `set_midi_input_enabled`.
+tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `set_midi_input_enabled` and
+`set_midi_input_controller` (T-190).
 
 - Description = command `description`; input schema = the command's params JSON Schema (with `$ref`s
   resolved); output schema = the result schema when it is an object. Queries (`mutates: false`) carry

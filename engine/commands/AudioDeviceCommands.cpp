@@ -2,6 +2,7 @@
 
 #include "vibe/EngineHost.h"
 #include "vibe/audio/AudioDeviceSettings.h"
+#include "vibe/audio/MidiControllers.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/commands/CommandDispatcher.h"
 
@@ -97,13 +98,35 @@ std::vector<std::shared_ptr<tracktion::MidiInputDevice>> userMidiInputs (trackti
     return inputs;
 }
 
-schema::MidiInput midiInputOf (const tracktion::MidiInputDevice& input)
+schema::MidiInput midiInputOf (tracktion::Engine& engine, const tracktion::MidiInputDevice& input)
 {
     schema::MidiInput result;
     result.id = input.getDeviceID().toStdString();
     result.name = input.getName().toStdString();
     result.enabled = input.isEnabled();
+    if (const auto* controllers = midiControllers (engine)) // T-190
+    {
+        result.controller = controllers->isController (input.getName());
+        if (auto error = controllers->error (input.getDeviceID()); !error.empty())
+            result.controllerError = std::move (error);
+    }
     return result;
+}
+
+/** The input with this id; throws invalid_params if there is none. */
+std::shared_ptr<tracktion::MidiInputDevice> requireMidiInput (tracktion::Engine& engine, const std::string& id)
+{
+    const auto inputs = userMidiInputs (engine);
+    const auto it = std::find_if (inputs.begin(), inputs.end(),
+                                  [&] (const auto& input) { return input->getDeviceID().toStdString() == id; });
+    if (it != inputs.end())
+        return *it;
+
+    std::vector<std::string> ids;
+    for (const auto& input : inputs)
+        ids.push_back (input->getDeviceID().toStdString());
+    throw CommandFailure (ErrorCode::invalidParams, "No MIDI input has the id \"" + id + "\" (see midi.listInputs)",
+                          {{"path", "params.id"}, {"supported", ids}});
 }
 } // namespace
 
@@ -151,7 +174,7 @@ void registerAudioDeviceCommands (CommandDispatcher& dispatcher)
         {
             schema::MidiListInputsResult result;
             for (const auto& input : userMidiInputs (context.engine()))
-                result.inputs.push_back (midiInputOf (*input));
+                result.inputs.push_back (midiInputOf (context.engine(), *input));
             return result;
         },
         ProjectRequirement::none);
@@ -160,23 +183,32 @@ void registerAudioDeviceCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::MidiSetInputEnabledParams& params)
         {
             auto& engine = context.engine();
-            const auto inputs = userMidiInputs (engine);
-            const auto it = std::find_if (inputs.begin(), inputs.end(), [&] (const auto& input)
-                                          { return input->getDeviceID().toStdString() == params.id; });
-            if (it == inputs.end())
-            {
-                std::vector<std::string> ids;
-                for (const auto& input : inputs)
-                    ids.push_back (input->getDeviceID().toStdString());
-                throw CommandFailure (ErrorCode::invalidParams,
-                                      "No MIDI input has the id \"" + params.id + "\" (see midi.listInputs)",
-                                      {{"path", "params.id"}, {"supported", ids}});
-            }
+            const auto input = requireMidiInput (engine, params.id);
 
             // Tracktion stores the enabled state in the engine settings (per device) and rescans its MIDI devices.
-            (*it)->setEnabled (params.enabled);
+            auto* controllers = midiControllers (engine);
+            if (controllers != nullptr && controllers->isController (input->getName()))
+            {
+                if (params.enabled)
+                    controllers->setController (*input, false); // T-190: Tracktion must not open a controller
+            }
+            else
+            {
+                input->setEnabled (params.enabled);
+            }
             engine.getPropertyStorage().flushSettingsToDisk();
-            return midiInputOf (**it);
+            return midiInputOf (engine, *input);
+        },
+        ProjectRequirement::none);
+
+    dispatcher.registerHandler<sc::MidiSetInputController> (
+        [] (CommandContext& context, const schema::MidiSetInputControllerParams& params)
+        {
+            auto& engine = context.engine();
+            const auto input = requireMidiInput (engine, params.id);
+            if (auto* controllers = midiControllers (engine))
+                controllers->setController (*input, params.controller);
+            return midiInputOf (engine, *input);
         },
         ProjectRequirement::none);
 }
