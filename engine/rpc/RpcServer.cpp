@@ -71,6 +71,9 @@ void RpcServer::stop()
     JUCE_ASSERT_MESSAGE_THREAD;
 
     stopTimer();
+    liveTimer.stopTimer();
+    if (auto* project = dispatcher.context().project())
+        project->liveWatches().endAll(); // T-127: no client is left to be told
     // Joins the network threads first, so nothing is enqueued afterwards.
     if (transport != nullptr)
     {
@@ -213,10 +216,12 @@ void RpcServer::processQueue()
 
         if (request->disconnected)
         {
-            dispatcher.releaseLiveNotesOf (request->client); // T-125
+            dispatcher.releaseLiveNotesOf (request->client);   // T-125
+            dispatcher.releaseLiveWatchesOf (request->client); // T-127
             broadcastClosedGestures (dispatcher.closeGesturesOf (request->client));
             if (transport == nullptr)
                 break;
+            updateLiveWatches();
             continue;
         }
 
@@ -225,6 +230,7 @@ void RpcServer::processQueue()
             runTransportButton (*request->button);
             if (transport == nullptr)
                 break;
+            updateLiveWatches();
             continue;
         }
 
@@ -246,9 +252,48 @@ void RpcServer::processQueue()
                 !notification.empty())
                 transport->broadcast (std::move (notification));
         }
+        updateLiveWatches();
     }
 
     processing = false;
+}
+
+void RpcServer::updateLiveWatches()
+{
+    for (const auto& ended : dispatcher.context().takeEndedLiveWatches())
+        if (auto notification = makeLiveEndedNotification (ended.target); !notification.empty())
+            transport->send (ended.owner, std::move (notification));
+
+    const auto* project = dispatcher.context().project();
+    if (project == nullptr || project->liveWatches().empty())
+        liveTimer.stopTimer();
+    else if (!liveTimer.isTimerRunning())
+        liveTimer.startTimer (std::max (1, options.liveDataIntervalMilliseconds));
+}
+
+void RpcServer::sendLiveData()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    // As in timerCallback(): not while a command's nested dispatch loop runs.
+    if (transport == nullptr || processing)
+        return;
+    updateLiveWatches(); // the engine may have changed the project on its own
+    auto* project = dispatcher.context().project();
+    if (project == nullptr)
+        return;
+
+    project->liveWatches().update (
+        model::LiveWatches::Clock::now(),
+        [this] (const schema::LiveDataParams& data, const std::vector<model::LiveWatches::Owner>& receivers)
+        {
+            const auto message = std::make_shared<const std::string> (makeLiveDataNotification (data));
+            std::vector<model::LiveWatches::Owner> missed;
+            for (const auto client : receivers)
+                if (message->empty() || !transport->sendIfKeepingUp (client, message))
+                    missed.push_back (client);
+            return missed;
+        });
 }
 
 void RpcServer::runTransportButton (audio::TransportButton button)

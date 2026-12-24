@@ -116,6 +116,8 @@ class PermissionTests(unittest.TestCase):
             return {"clipId": ids["audioClipId"], "pointsPerBeat": 4}
         if method in ("device.listParameters", "device.listPresets", "device.openEditor", "device.closeEditor"):
             return {"deviceId": ids["deviceId"]}
+        if method in ("live.watch", "live.unwatch"):  # T-127: only reads
+            return {"deviceId": ids["deviceId"]}
         if method == "device.getParameter":
             return {"deviceId": ids["deviceId"], "parameterId": "level"}
         if method in ("track.noteOn", "track.noteOff", "track.playNote"):  # T-125: sound only, no change

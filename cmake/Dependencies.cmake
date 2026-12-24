@@ -302,13 +302,24 @@ vibe_replace_exactly_once(
   tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
   "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node), [&muteState = *trackMuteState] { return muteState.shouldTrackContentsBeProcessed(); }); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_te_builder_call}"
 )
+# Local patch (T-127), same file: hooks around the node of every plugin in the device chains of live playback graphs,
+# vibe::tapDeviceInput and vibe::tapDeviceOutput (engine/src/EngineHost.cpp), where Vibe captures a device's input and
+# output for the live graphs of the device panels (engine/include/vibe/audio/SignalTap.h). Works for hosted plugins too,
+# and for a bypassed plugin, which Tracktion does not call.
+set(_vibe_te_builder_call "node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);")
+vibe_replace_exactly_once(
+  tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+  "if (! params.forRendering) node = vibe::tapDeviceInput (*p, std::move (node)); // Vibe DAW patch (T-127), see cmake/Dependencies.cmake\n            ${_vibe_te_builder_call}\n            if (! params.forRendering) node = vibe::tapDeviceOutput (*p, std::move (node)); // Vibe DAW patch (T-127)"
+)
 string(PREPEND _vibe_te_builder
-       "// Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n"
+       "// Vibe DAW patches (T-125, T-127), see cmake/Dependencies.cmake\n"
        "namespace vibe { std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack&, "
-       "std::unique_ptr<tracktion::graph::Node>, std::function<bool()>); }\n")
+       "std::unique_ptr<tracktion::graph::Node>, std::function<bool()>); "
+       "std::unique_ptr<tracktion::graph::Node> tapDeviceInput (tracktion::Plugin&, std::unique_ptr<tracktion::graph::Node>); "
+       "std::unique_ptr<tracktion::graph::Node> tapDeviceOutput (tracktion::Plugin&, std::unique_ptr<tracktion::graph::Node>); }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
-# One call for both patches of this unity file (T-119 and T-125).
+# One call for all patches of this unity file (T-119, T-125 and T-127).
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp playback/graph/tracktion_EditNodeBuilder.cpp)
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave builder builder_call)

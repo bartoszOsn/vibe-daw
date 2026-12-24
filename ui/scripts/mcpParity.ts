@@ -5,6 +5,8 @@
 // when one is unknown to schema/commands/ or has `mcp: false` there. It also rejects raw WebSocket use
 // outside the typed client (src/engine/rpcClient.ts), so no call can bypass the check.
 //
+// The only exception are `subscriptions` below: they only start and stop notifications.
+//
 // What counts as a command call:
 // - `EngineClient.call(method, ...)` (any receiver, also `client["call"](...)`; resolved by signature).
 // - `batchEntry(method, params)` (src/engine/batch.ts): the inner commands of an edit.batch.
@@ -56,9 +58,21 @@ export interface Analysis {
 export interface SchemaCommand {
   name: string;
   mcp: boolean;
+  /** Whether it can change state. */
+  mutates: boolean;
   /** Path of the command file relative to the schema directory. */
   file: string;
 }
+
+/**
+ * Commands the UI may use although they are `mcp: false`, with what an agent uses instead. Only for commands that start
+ * or stop engine notifications: a tool call has one answer and cannot receive a stream. Never for anything that does
+ * something in the engine (the check refuses an entry with `mutates: true`).
+ */
+export const subscriptions: ReadonlyMap<string, string> = new Map([
+  ["live.watch", "analysis.analyze and mixer.getMeters"],
+  ["live.unwatch", "analysis.analyze and mixer.getMeters"],
+]);
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The UI package directory (ui/). */
@@ -86,10 +100,10 @@ export function loadSchemaCommands(dir: string = schemaDir): Map<string, SchemaC
     if (!entry.endsWith(".json")) continue;
     const json: unknown = JSON.parse(readFileSync(join(commandsDir, entry), "utf8"));
     if (typeof json !== "object" || json === null) throw new Error(`${entry}: not a JSON object`);
-    const { name, mcp } = json as { name?: unknown; mcp?: unknown };
+    const { name, mcp, mutates } = json as { name?: unknown; mcp?: unknown; mutates?: unknown };
     if (typeof name !== "string" || typeof mcp !== "boolean")
       throw new Error(`${entry}: needs a string "name" and a boolean "mcp"`);
-    commands.set(name, { name, mcp, file: `commands/${entry}` });
+    commands.set(name, { name, mcp, mutates: mutates !== false, file: `commands/${entry}` });
   }
   return commands;
 }
@@ -315,7 +329,7 @@ export function parityProblems(analysis: Analysis, commands: ReadonlyMap<string,
       problems.push(
         `${where}: unknown command "${call.method}" (${call.kind}): no schema/commands/${call.method}.json`,
       );
-    else if (!command.mcp)
+    else if (!command.mcp && (command.mutates || !subscriptions.has(command.name)))
       problems.push(
         `${where}: command "${call.method}" (${call.kind}) has mcp: false in schema/${command.file}; ` +
           "every UI operation must be available through MCP",
@@ -344,8 +358,9 @@ function main(argv: readonly string[]): number {
     console.error(`mcp-parity: FAILED (${String(problems.length)} problem(s))`);
     return 1;
   }
+  const available = methods.filter((name) => !subscriptions.has(name));
   console.log(
-    `mcp-parity: OK, the UI uses ${String(methods.length)} commands, all with mcp: true: ${methods.join(", ")}`,
+    `mcp-parity: OK, the UI uses ${String(available.length)} commands, all with mcp: true: ${available.join(", ")}`,
   );
   return 0;
 }

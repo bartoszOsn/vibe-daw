@@ -1,0 +1,33 @@
+{
+  "name": "live.watch",
+  "description": "Start the live.data notifications of one device or track for this connection, about 30 per second while there is signal: for the graphs of the UI. Give exactly one of deviceId and trackId. Watching the same target again changes nothing. A watch ends with live.unwatch, when the connection closes, and when the device, the track or the whole project goes away (live.ended). At most 32 watches per connection (limit_exceeded). Read-only: does not change the project. Fails with device_not_found or track_not_found.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": false,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of a device of any kind, on a track, a group or the master (from project.get devices).",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "Id of a track or group, or \"master\": its signal after devices, volume and pan.",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "frequencies": {
+        "description": "The frequency in Hz of each value of a live.data spectrum: 240 bins from 20 to 20000 Hz, evenly spaced on a logarithmic axis. The same for every target.",
+        "type": "array",
+        "items": { "type": "number" }
+      }
+    },
+    "required": ["frequencies"],
+    "additionalProperties": false
+  }
+}

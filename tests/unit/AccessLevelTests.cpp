@@ -86,7 +86,7 @@ json queryParams (const std::string& method, const ProjectIds& ids)
     if (method == "clip.getPeaks")
         return json{{"clipId", ids.audioClip}, {"pointsPerBeat", 4}};
     if (method == "device.listParameters" || method == "device.listPresets" || method == "device.openEditor" ||
-        method == "device.closeEditor")
+        method == "device.closeEditor" || method == "live.watch" || method == "live.unwatch") // T-127
         return json{{"deviceId", ids.device}};
     if (method == "device.getParameter")
         return json{{"deviceId", ids.device}, {"parameterId", "level"}};
@@ -112,22 +112,38 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
     // Opening or closing a plugin editor window changes none of these (ADR-021, T-044); neither does writing a
     // spectrogram into the engine-owned temp folder (analysis.analyze, T-063); nor does auditioning a plugin in a
-    // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125).
-    const std::set<std::string> queries{"analysis.analyze",       "analysis.audition",
-                                        "app.getMcpInfo",         "clip.getPeaks",
-                                        "device.getParameter",    "device.listParameters",
-                                        "device.listPresets",     "edit.getHistory",
-                                        "mixer.getMeters",        "notes.list",
-                                        "plugins.list",           "project.get",
-                                        "sampler.getSounds",      "track.list",
-                                        "transport.get",          "device.openEditor",
-                                        "device.closeEditor",     "automation.get",
-                                        "automation.listTargets", "version.list",
-                                        "version.diff",           "settings.get",
+    // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125);
+    // nor does watching live data (live.watch/unwatch, T-127).
+    const std::set<std::string> queries{"analysis.analyze",
+                                        "analysis.audition",
+                                        "app.getMcpInfo",
+                                        "clip.getPeaks",
+                                        "device.getParameter",
+                                        "device.listParameters",
+                                        "device.listPresets",
+                                        "edit.getHistory",
+                                        "mixer.getMeters",
+                                        "notes.list",
+                                        "plugins.list",
+                                        "project.get",
+                                        "sampler.getSounds",
+                                        "track.list",
+                                        "transport.get",
+                                        "device.openEditor",
+                                        "device.closeEditor",
+                                        "automation.get",
+                                        "automation.listTargets",
+                                        "version.list",
+                                        "version.diff",
+                                        "settings.get",
+                                        "live.watch",
+                                        "live.unwatch",
                                         "recovery.list", // T-086
-                                        "track.noteOn",           "track.noteOff",
-                                        "track.playNote",                             // T-125
-                                        "audio.getDevices",       "midi.listInputs"}; // T-070
+                                        "track.noteOn",
+                                        "track.noteOff",
+                                        "track.playNote", // T-125
+                                        "audio.getDevices",
+                                        "midi.listInputs"}; // T-070
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

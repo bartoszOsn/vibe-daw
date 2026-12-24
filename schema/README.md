@@ -38,11 +38,12 @@ too. Queries (`project.get`) set `mutates: false`.
 `permission_denied` (-32012, `data.method`). Rule (ADR-021): `mutates: true` if the command changes the
 project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
 transport or recording. Writing engine-owned temp/cache files does not count. Neither do live notes (`track.noteOn`,
-`track.noteOff`, `track.playNote`, T-125): they only make sound.
+`track.noteOff`, `track.playNote`, T-125): they only make sound. Watching (`live.watch`, T-127) only reads.
 
 ## Notification file
 
-Notifications are JSON-RPC 2.0 notifications (no `id`) that the engine sends to every connected client.
+Notifications are JSON-RPC 2.0 notifications (no `id`) that the engine sends to every connected client
+(`live.*`: only to the clients that asked for them).
 File: `{"name", "description", "params"}`; `params` follows the same rules as command params and
 generates `<Notification>Params` (`project.changed` → `ProjectChangedParams`). A notification may not
 share a name with a command.
@@ -67,6 +68,12 @@ take the engine ended by itself (or a recording that could not start) is announc
 
 `transport.buttonRefused` (T-190) is sent when a transport button of a MIDI keyboard could not do its command (`command`,
 `code`, `reason`, `message`, as in the error of a call), because no client called the command and would get the error.
+
+`live.data` (T-127) is sent only to clients that watch a device or track with `live.watch`, about 30 times per second:
+input and output spectrum, peak levels and the compressor's gain reduction, for the graphs of the device panels. A slow
+client misses messages instead of being disconnected. `live.ended` tells it that its watch ended because the target or the
+project went away. `live.watch` and `live.unwatch` have `mcp: false`: an MCP tool call cannot receive a stream. An agent
+measures the same with `analysis.analyze` (spectrum and levels, e.g. with a device on and bypassed) and `mixer.getMeters`.
 
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array), `properties`, `required`,

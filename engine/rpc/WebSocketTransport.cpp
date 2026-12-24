@@ -550,6 +550,21 @@ bool WebSocketTransport::send (ClientId client, std::string message)
            impl->enqueue (*target, std::make_shared<const std::string> (std::move (message))) == EnqueueResult::queued;
 }
 
+bool WebSocketTransport::sendIfKeepingUp (ClientId client, const std::shared_ptr<const std::string>& message)
+{
+    const auto target = impl->find (client);
+    if (target == nullptr)
+        return false;
+    auto unsent = std::size_t{0};
+    if (const auto socket = target->socket.lock())
+        unsent = socket->bufferedAmount();
+    {
+        const std::lock_guard lock (target->mutex);
+        unsent += target->queuedBytes;
+    }
+    return unsent <= maxLiveBacklogBytes && impl->enqueue (*target, message) == EnqueueResult::queued;
+}
+
 void WebSocketTransport::broadcast (std::string message)
 {
     const auto shared = std::make_shared<const std::string> (std::move (message)); // one copy for all clients

@@ -151,6 +151,8 @@ target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
 # T-125: live notes on a track's instrument (AC2 over a connection in RpcServerTests.cpp, AC3 in RecordingTests.cpp).
 target_sources(vibe-tests PRIVATE unit/LiveNoteTests.cpp)
+# T-127: live data of devices and tracks (connections in RpcServerTests.cpp).
+target_sources(vibe-tests PRIVATE unit/LiveWatchTests.cpp)
 # T-060: loudness and level statistics (EBU Tech 3341/3342 reference cases).
 target_sources(vibe-tests PRIVATE unit/LevelStatsTests.cpp)
 # T-061: spectral band analysis.
@@ -175,6 +177,12 @@ add_test(NAME "T-050 meters RPC integration (AC1 AC2)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_meters.py"
                  $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-050 meters RPC integration (AC1 AC2)" PROPERTIES TIMEOUT 120)
+
+# T-127: live.data to a client that does not read, against `vibe-engine --headless`.
+add_test(NAME "T-127 live data RPC integration (slow client)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_live_data.py"
+                 $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-127 live data RPC integration (slow client)" PROPERTIES TIMEOUT 120)
 
 # T-086 AC1: SIGKILL the engine after the last edit, restart it with the same settings folder: recovery.list offers the
 # work and recovery.restore brings back project.get. One case follows the AC wording (default 2 min interval, kill

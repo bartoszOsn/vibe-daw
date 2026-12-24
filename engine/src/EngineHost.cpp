@@ -10,6 +10,7 @@
 #include "vibe/audio/LiveNoteInput.h"
 #include "vibe/audio/MidiControllers.h"
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/SignalTap.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Devices.h"
@@ -128,6 +129,10 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
     audio::AudioDeviceSettings* deviceSettings = nullptr;
     /** The live notes of this engine's open projects (T-125); see liveNoteInputs(). */
     audio::LiveNoteInputs liveNotes;
+    /** T-127; see deviceTaps() and masterSignalTap(). */
+    audio::DeviceTaps taps;
+    const std::shared_ptr<audio::SignalTap> masterTap =
+        std::make_shared<audio::SignalTap> (audio::SignalTap::Signals::output);
     /** T-190, owned by the EngineHost; see midiControllers(). */
     audio::MidiControllers* controllers = nullptr;
 
@@ -246,6 +251,42 @@ std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrac
                                     std::move (trackPlays));
 }
 
+audio::DeviceTaps* deviceTaps (tracktion::Engine& engine) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? &behaviour->taps : nullptr;
+}
+
+std::shared_ptr<audio::SignalTap> masterSignalTap (tracktion::Engine& engine) noexcept
+{
+    const auto* behaviour = dynamic_cast<const VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->masterTap : nullptr;
+}
+
+namespace
+{
+std::unique_ptr<tracktion::graph::Node> tapDevice (tracktion::Plugin& plugin,
+                                                   std::unique_ptr<tracktion::graph::Node> node, audio::TapSide side)
+{
+    auto* taps = deviceTaps (plugin.edit.engine);
+    if (taps == nullptr || !model::isDevice (plugin))
+        return node;
+    return audio::makeSignalTapNode (std::move (node), taps->tapFor (plugin.edit, plugin.itemID), side);
+}
+} // namespace
+
+std::unique_ptr<tracktion::graph::Node> tapDeviceInput (tracktion::Plugin& plugin,
+                                                        std::unique_ptr<tracktion::graph::Node> node)
+{
+    return tapDevice (plugin, std::move (node), audio::TapSide::input);
+}
+
+std::unique_ptr<tracktion::graph::Node> tapDeviceOutput (tracktion::Plugin& plugin,
+                                                         std::unique_ptr<tracktion::graph::Node> node)
+{
+    return tapDevice (plugin, std::move (node), audio::TapSide::output);
+}
+
 audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept
 {
     auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
@@ -270,6 +311,7 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     auto behaviour = std::make_unique<VibeEngineBehaviour> (!headless);
     auto masterMeter = behaviour->masterMeter;
+    const std::weak_ptr<audio::SignalTap> masterTap = behaviour->masterTap; // T-127; weak: the hook outlives the host
     // T-044: the desktop app's UIBehaviour shows plugin editor windows; headless engines use Tracktion's default.
     std::unique_ptr<tracktion::UIBehaviour> uiBehaviour;
     if (options.pluginEditorHost)
@@ -294,10 +336,14 @@ EngineHost::EngineHost (EngineHostOptions options)
     // T-050 master meter: Tracktion appends this stage to each output device's mix (after the master plugins,
     // master volume and master fades) in live playback graphs; offline renders do not use it. The hook is a
     // process-wide static, so with several EngineHosts alive the newest one's meter sees every engine's output.
-    // The node keeps the meter alive (shared_ptr) for as long as a graph uses it.
+    // The node keeps the meter alive (shared_ptr) for as long as a graph uses it. The tap (T-127) stands at the same
+    // place.
     tracktion::EditNodeBuilder::insertOptionalLastStageNode =
-        [masterMeter] (std::unique_ptr<tracktion::graph::Node> node)
-    { return audio::makeLevelMeterNode (std::move (node), masterMeter); };
+        [masterMeter, masterTap] (std::unique_ptr<tracktion::graph::Node> node)
+    {
+        return audio::makeSignalTapNode (audio::makeLevelMeterNode (std::move (node), masterMeter), masterTap.lock(),
+                                         audio::TapSide::output);
+    };
 
     // Vibe's own built-in devices (T-017), so Edits can create and load them like Tracktion's internal plugins.
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSynthPlugin>();
