@@ -232,13 +232,15 @@ audio::LiveNoteInputs* liveNoteInputs (tracktion::Engine& engine) noexcept
 }
 
 std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack& track,
-                                                            std::unique_ptr<tracktion::graph::Node> node)
+                                                            std::unique_ptr<tracktion::graph::Node> node,
+                                                            std::function<bool()> trackPlays)
 {
     auto* inputs = liveNoteInputs (track.edit.engine);
     auto* instrument = model::findInstrument (track);
     if (inputs == nullptr || instrument == nullptr)
         return node;
-    return audio::makeLiveNoteNode (std::move (node), inputs->inputFor (track.edit, track.itemID), instrument);
+    return audio::makeLiveNoteNode (std::move (node), inputs->inputFor (track.edit, track.itemID), instrument,
+                                    std::move (trackPlays));
 }
 
 const char* defaultSystemAudioDeviceType() noexcept

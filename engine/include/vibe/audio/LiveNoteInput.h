@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -21,7 +22,8 @@ namespace vibe::audio
     - A key pressed and released between two blocks still sounds: its note-off follows one block after its note-on.
     - A key pressed again (same or another velocity) while it sounds is released and struck again.
     - Several presses of one key between two blocks sound as one (the last velocity).
-    - While the instrument is bypassed it gets no MIDI, so note-ons are dropped and note-offs wait until it is on again.
+    - While the instrument does not run (bypassed, or its track is silenced by mute or solo, its own or a group's) it
+   gets no MIDI, so note-ons are dropped and note-offs wait until it runs again.
 
     The state outlives the playback graph (the graph is rebuilt while notes sound).
 */
@@ -45,7 +47,7 @@ public:
     static constexpr int maxMessagesPerBlock = 2 * numKeys;
 
     /** Adds the messages due at the start of this block to `midi` (channel 1, time 0). `instrumentActive`: the
-        instrument processes this block (not bypassed). Audio thread; does not allocate if `midi` has room for
+        instrument processes this block (see above). Audio thread; does not allocate if `midi` has room for
         maxMessagesPerBlock more, and never locks, logs or does I/O. */
     void process (tracktion::MidiMessageArray& midi, bool instrumentActive) noexcept;
 
@@ -80,8 +82,10 @@ private:
 
 /** A graph node that passes its input through and adds the messages of `notes` to its MIDI. It sits in front of the
     track's plugins, after the clips and live inputs, so live notes reach the instrument and never an input device
-   (which is what records). `instrument` is the plugin that plays them. */
+   (which is what records). `instrument` is the plugin that plays them; `trackPlays`, called on the audio thread in
+    every block, tells whether mute and solo let the track's plugins run. */
 [[nodiscard]] std::unique_ptr<tracktion::graph::Node> makeLiveNoteNode (std::unique_ptr<tracktion::graph::Node> input,
                                                                         std::shared_ptr<LiveNoteInput> notes,
-                                                                        tracktion::Plugin::Ptr instrument);
+                                                                        tracktion::Plugin::Ptr instrument,
+                                                                        std::function<bool()> trackPlays);
 } // namespace vibe::audio

@@ -279,6 +279,8 @@ unset(_vibe_te_i)
 # Tracktion's own way to play a note on a track (AudioTrack::injectLiveMidiMessage, LiveMidiInjectingNode) takes a lock
 # and can allocate on the audio thread, and a track without clips does not get that node at all. Tracktion has no
 # extension point at this place of the graph.
+# The hook also gets the question the track's plugin nodes ask in every block: whether mute and solo let them run. The
+# mute state belongs to a node of the same graph, behind ours.
 # tracktion_EditNodeBuilder.cpp is #included by the unity file tracktion_engine_playback.cpp, so both are copied. The
 # configure step fails if the patched text no longer matches exactly (update this patch with Tracktion).
 file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine" _vibe_ln_module_dir)
@@ -289,12 +291,12 @@ file(READ "${_vibe_ln_module_dir}/playback/graph/tracktion_EditNodeBuilder.cpp" 
 set(_vibe_ln_call "node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
 vibe_replace_exactly_once(
   tracktion_EditNodeBuilder.cpp _vibe_ln_builder "${_vibe_ln_call}"
-  "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node)); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_ln_call}"
+  "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node), [&muteState = *trackMuteState] { return muteState.shouldTrackContentsBeProcessed(); }); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_ln_call}"
 )
 string(PREPEND _vibe_ln_builder
        "// Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n"
        "namespace vibe { std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack&, "
-       "std::unique_ptr<tracktion::graph::Node>); }\n")
+       "std::unique_ptr<tracktion::graph::Node>, std::function<bool()>); }\n")
 vibe_write_if_different("${_vibe_ln_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_ln_builder}")
 
 file(READ "${_vibe_ln_module_dir}/tracktion_engine_playback.cpp" _vibe_ln_unity)

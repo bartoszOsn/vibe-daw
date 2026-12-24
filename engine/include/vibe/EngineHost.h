@@ -56,9 +56,11 @@ enum class AudioDeviceMode
 
 /** T-125: called by Tracktion's playback graph builder (patched, cmake/Dependencies.cmake) for every audio track of a
     live graph (not offline renders), with the node in front of the track's plugins. Adds the live note node
-    (audio::makeLiveNoteNode) if the track has an instrument and belongs to an open project. Message thread. */
+    (audio::makeLiveNoteNode) if the track has an instrument and belongs to an open project. `trackPlays` as there.
+    Message thread. */
 [[nodiscard]] std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack& track,
-                                                                          std::unique_ptr<tracktion::graph::Node> node);
+                                                                          std::unique_ptr<tracktion::graph::Node> node,
+                                                                          std::function<bool()> trackPlays);
 
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */

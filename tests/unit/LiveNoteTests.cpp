@@ -5,7 +5,7 @@
 // AC3: a preview during recording is not in the take: RecordingTests.cpp ("T-125 AC3 ..."); here the project stays
 // clean. Also: transport playing, fast repeats, chords, time limit, bypass, mute, and deleting the track, its
 // instrument or the project while a note sounds; removing the last track input; an offline render; the
-// message-to-audio-thread hand-over (audio::LiveNoteInput) and the graph node on their own.
+// message-to-audio-thread hand-over (audio::LiveNoteInput) and the graph node on their own; tracks in groups (T-122).
 
 #include "support/AllocationCounter.h"
 #include "support/TestEngine.h"
@@ -112,6 +112,11 @@ struct Fixture
         const auto id = call ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
         instrument = call ("device.addInstrument", {{"trackId", id}}).at ("device").at ("id").get<std::string>();
         return id;
+    }
+
+    std::string group (const std::vector<std::string>& trackIds)
+    {
+        return call ("track.group", {{"trackIds", trackIds}}).at ("group").at ("id").get<std::string>();
     }
 
     void noteOn (int pitch, std::uint64_t client = 0)
@@ -273,6 +278,12 @@ TEST_CASE ("T-125 AC1 a live note sounds while the transport plays and does not 
     f.noteOn (64);
     f.requireSounding();
     f.call ("transport.play");
+    f.requireSilent();
+    CHECK (f.noteOff (64));
+
+    f.noteOn (64);
+    f.requireSounding();
+    f.call ("transport.pause"); // T-189
     f.requireSilent();
     CHECK (f.noteOff (64));
 
@@ -465,6 +476,201 @@ TEST_CASE ("T-125 deleting the track, its instrument or the project while a note
     }
 }
 
+TEST_CASE ("T-125 a live note on a track in a group goes through the group's effects, fader, mute and solo",
+           "[livenotes][groups][realtime]")
+{
+    Fixture f;
+    const auto other = f.call ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    const auto inner = f.group ({f.track});
+    const auto outer = f.group ({inner});
+    const auto mute = [&] (const std::string& id, bool muted)
+    { f.call ("track.setMute", {{"trackId", id}, {"muted", muted}}); };
+    const auto solo = [&] (const std::string& id, bool soloed)
+    { f.call ("track.setSolo", {{"trackId", id}, {"soloed", soloed}}); };
+
+    const auto strike = [&]
+    {
+        f.noteOn (60);
+        f.requireSounding();
+    };
+    // Silencing a track ends the notes on it (Tracktion sends "all notes off"), with and without a group. The key is
+    // released while silenced: nothing hangs once the track can be heard again.
+    const auto releaseSilenced = [&]
+    {
+        f.requireSilent();
+        CHECK (f.noteOff (60));
+        pumpMessageLoop (50);
+    };
+
+    for (const auto& id : {f.track, inner, outer})
+    {
+        INFO ("track or group " << id);
+        strike();
+        mute (id, true);
+        f.requireSilent();
+        mute (id, false);
+        f.requireSilent();
+        CHECK (f.noteOff (60));
+
+        // Struck right after the mute, mostly before the audio thread has seen it: accepted, but never heard.
+        for (int i = 0; i < 5; ++i)
+        {
+            mute (id, true);
+            f.noteOn (60);
+            releaseSilenced();
+            mute (id, false);
+            f.requireSilent();
+        }
+
+        strike();
+        f.call ("mixer.setVolume", {{"trackId", id}, {"volumeDb", -100}});
+        f.requireSilent();
+        f.call ("mixer.setVolume", {{"trackId", id}, {"volumeDb", 0}});
+        f.requireSounding(); // a fader does not end the note
+        CHECK (f.noteOff (60));
+        f.requireSilent();
+    }
+
+    strike();
+    solo (other, true);
+    releaseSilenced();
+    for (const auto& id : {outer, inner, f.track})
+    {
+        INFO ("soloed track or group " << id);
+        solo (id, true);
+        strike();
+        solo (id, false);
+        releaseSilenced();
+    }
+    solo (f.track, true);
+    strike();
+    mute (outer, true); // a muted group wins over a soloed track in it
+    releaseSilenced();
+    mute (outer, false);
+    solo (f.track, false);
+    solo (other, false);
+    f.requireSilent();
+
+    // The delay on the group keeps repeating the note after its note off (and the synth's 150 ms release).
+    f.call ("device.addEffect", {{"trackId", outer}, {"pluginId", "delay"}});
+    f.noteOn (60);
+    f.requireSounding();
+    CHECK (f.noteOff (60));
+    pumpMessageLoop (250);
+    (void)f.tap.take();
+    pumpMessageLoop (500);
+    CHECK (f.tap.take() > silence);
+}
+
+TEST_CASE ("T-125 grouping, ungrouping and deleting while a live note is held leave nothing hanging",
+           "[livenotes][groups][realtime]")
+{
+    Fixture f;
+    // The held note may end with the change, but releasing it must work and leave silence; then the track plays again.
+    const auto releaseAndPlayAgain = [&]
+    {
+        pumpMessageLoop (100);
+        CHECK (f.noteOff (60));
+        f.requireSilent();
+        f.noteOn (62);
+        f.requireSounding();
+        CHECK (f.noteOff (62));
+        f.requireSilent();
+    };
+    const auto hold = [&]
+    {
+        f.noteOn (60);
+        f.requireSounding();
+    };
+
+    SECTION ("group, ungroup, and undo and redo of both")
+    {
+        hold();
+        const auto group = f.group ({f.track});
+        releaseAndPlayAgain();
+        hold();
+        f.call ("track.ungroup", {{"trackId", group}});
+        releaseAndPlayAgain();
+        for (const std::string step : {"edit.undo", "edit.undo", "edit.redo", "edit.redo"})
+        {
+            INFO (step);
+            hold();
+            f.call (step);
+            releaseAndPlayAgain();
+        }
+    }
+
+    SECTION ("a group with an effect is dissolved")
+    {
+        const auto group = f.group ({f.track});
+        f.call ("device.addEffect", {{"trackId", group}, {"pluginId", "delay"}});
+        hold();
+        f.call ("track.ungroup", {{"trackId", group}});
+        releaseAndPlayAgain();
+    }
+
+    SECTION ("several changes at once, and a release before the graph is rebuilt")
+    {
+        hold();
+        const auto group = f.group ({f.track});
+        f.call ("track.ungroup", {{"trackId", group}});
+        f.group ({f.track});
+        CHECK (f.noteOff (60));
+        f.requireSilent();
+    }
+
+    SECTION ("track.delete refuses the group and the note goes on")
+    {
+        const auto group = f.group ({f.track});
+        hold();
+        f.errorOf ("track.delete", {{"trackId", group}}, ErrorCode::invalidParams);
+        f.requireSounding();
+        releaseAndPlayAgain();
+    }
+
+    SECTION ("the track in the group is deleted, and undo")
+    {
+        f.group ({f.track});
+        hold();
+        f.call ("track.delete", {{"trackId", f.track}});
+        f.requireSilent();
+        CHECK (f.noteOff (60));
+        CHECK_FALSE (f.noteOff (60));
+        f.call ("edit.undo");
+        f.requireSilent();
+        hold();
+        releaseAndPlayAgain();
+    }
+}
+
+TEST_CASE ("T-125 live note commands refuse a group; track.noteOff has nothing to stop there", "[livenotes][groups]")
+{
+    vibe::test::TestEngine testEngine; // no audio device: the group is refused before that matters
+    CommandDispatcher dispatcher (testEngine.engine());
+    const auto call = [&] (const std::string& method, const json& params)
+    {
+        const auto result = dispatcher.dispatch (method, params);
+        INFO (method << " " << params.dump() << " -> " << result.toJson().dump());
+        REQUIRE (result.ok());
+        return result.value();
+    };
+    call ("project.new", json::object());
+    const auto track = call ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+    call ("device.addInstrument", {{"trackId", track}});
+    const auto group = call ("track.group", {{"trackIds", json::array ({track})}}).at ("group").at ("id");
+
+    for (const std::string method : {"track.noteOn", "track.playNote"})
+    {
+        const auto result = dispatcher.dispatch (method, {{"trackId", group}, {"pitch", 60}});
+        INFO (method << " -> " << result.toJson().dump());
+        REQUIRE_FALSE (result.ok());
+        CHECK (result.error().code == ErrorCode::invalidParams);
+        CHECK (result.error().data.at ("path") == "params.trackId");
+        CHECK (result.error().message.find ("is a group") != std::string::npos);
+    }
+    CHECK (call ("track.noteOff", {{"trackId", group}, {"pitch", 60}}).at ("stopped") == false);
+}
+
 TEST_CASE ("T-125 a key released while the instrument is bypassed does not hang afterwards", "[livenotes][realtime]")
 {
     Fixture f;
@@ -604,7 +810,7 @@ TEST_CASE ("T-125 review the live note node does not allocate in process", "[liv
     auto sourceNode = std::make_unique<MidiSourceNode>();
     auto& clips = *sourceNode;
     tracktion::graph::Node& source = clips;
-    const auto node = vibe::audio::makeLiveNoteNode (std::move (sourceNode), notes, instrument);
+    const auto node = vibe::audio::makeLiveNoteNode (std::move (sourceNode), notes, instrument, [] { return true; });
     tracktion::graph::NodeGraph graph;
     const tracktion::graph::PlaybackInitialisationInfo info{48000.0, blockSize, graph};
     source.initialise (info);

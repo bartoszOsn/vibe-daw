@@ -19,17 +19,25 @@ namespace sc = vibe::schema::commands;
 constexpr std::int64_t defaultVelocity = 100;
 constexpr double defaultPlaySeconds = 0.5;
 
-/** The track of a live note: an arrangement track with an instrument. */
+CommandFailure noInstrument (const std::string& reason)
+{
+    return {ErrorCode::invalidParams, "params.trackId: " + reason, nlohmann::json{{"path", "params.trackId"}}};
+}
+
+/** The track of a live note: an arrangement track with an instrument, not a group (T-122) or the master. */
 tracktion::AudioTrack& requireInstrumentTrack (tracktion::Edit& edit, const std::string& trackId)
 {
-    auto* track = model::findTrack (edit, trackId);
-    if (track == nullptr && !model::isMasterId (trackId))
+    if (model::isMasterId (trackId))
+        throw noInstrument ("the master has no instrument to play (use a MIDI track)");
+    auto* found = model::findTrack (edit, trackId);
+    if (found == nullptr)
         throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
                               nlohmann::json{{"trackId", trackId}});
-    if (track == nullptr || model::findInstrument (*track) == nullptr)
-        throw CommandFailure (ErrorCode::invalidParams,
-                              "params.trackId: the track has no instrument to play (add one with device.addInstrument)",
-                              nlohmann::json{{"path", "params.trackId"}});
+    auto* track = dynamic_cast<tracktion::AudioTrack*> (found);
+    if (track == nullptr)
+        throw noInstrument ("track \"" + trackId + "\" is a group; a group has no instrument (use one of its tracks)");
+    if (model::findInstrument (*track) == nullptr)
+        throw noInstrument ("the track has no instrument to play (add one with device.addInstrument)");
     return *track;
 }
 

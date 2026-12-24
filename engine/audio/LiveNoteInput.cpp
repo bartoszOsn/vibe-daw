@@ -106,10 +106,11 @@ class LiveNoteNode final : public tracktion::graph::Node
 {
 public:
     LiveNoteNode (std::unique_ptr<tracktion::graph::Node> inputNode, std::shared_ptr<LiveNoteInput> notesToPlay,
-                  tracktion::Plugin::Ptr instrumentToPlay)
+                  tracktion::Plugin::Ptr instrumentToPlay, std::function<bool()> trackPlaysNow)
         : input (std::move (inputNode))
         , notes (std::move (notesToPlay))
         , instrument (std::move (instrumentToPlay))
+        , trackPlays (std::move (trackPlaysNow))
     {
         setOptimisations ({tracktion::graph::ClearBuffers::no, tracktion::graph::AllocateAudioBuffer::no});
         reservedBuffer.reserve (LiveNoteInput::maxMessagesPerBlock + roomForOtherMessages);
@@ -141,7 +142,9 @@ public:
             midi.swapWith (reservedBuffer);
         midi.clear();
         // The live notes are due at time 0, so they go first.
-        notes->process (midi, instrument->isEnabled());
+        // In the block in which the track is silenced its plugins still run once, for "all notes off": a note-on that
+        // got in there would hang, because no later message reaches the instrument.
+        notes->process (midi, instrument->isEnabled() && trackPlays());
         midi.mergeFrom (source.midi);
     }
 
@@ -151,6 +154,7 @@ private:
     std::unique_ptr<tracktion::graph::Node> input;
     std::shared_ptr<LiveNoteInput> notes;
     tracktion::Plugin::Ptr instrument;
+    std::function<bool()> trackPlays;
     tracktion::MidiMessageArray reservedBuffer;
     bool bufferInstalled = false;
 };
@@ -158,10 +162,12 @@ private:
 
 std::unique_ptr<tracktion::graph::Node> makeLiveNoteNode (std::unique_ptr<tracktion::graph::Node> input,
                                                           std::shared_ptr<LiveNoteInput> notes,
-                                                          tracktion::Plugin::Ptr instrument)
+                                                          tracktion::Plugin::Ptr instrument,
+                                                          std::function<bool()> trackPlays)
 {
-    if (input == nullptr || notes == nullptr || instrument == nullptr)
+    if (input == nullptr || notes == nullptr || instrument == nullptr || trackPlays == nullptr)
         return input;
-    return std::make_unique<LiveNoteNode> (std::move (input), std::move (notes), std::move (instrument));
+    return std::make_unique<LiveNoteNode> (std::move (input), std::move (notes), std::move (instrument),
+                                           std::move (trackPlays));
 }
 } // namespace vibe::audio
