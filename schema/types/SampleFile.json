@@ -1,0 +1,44 @@
+{
+  "title": "SampleFile",
+  "description": "An audio file in one of the user's sample folders (samples.search).",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "Absolute path of the file; pass it as filePath to clip.importAudio or sampler.setSounds (not for format \"mp3\", which both refuse).",
+      "type": "string"
+    },
+    "name": {
+      "description": "File name with extension, e.g. \"Kick 01.wav\".",
+      "type": "string"
+    },
+    "folder": {
+      "description": "Absolute path of the folder that contains the file.",
+      "type": "string"
+    },
+    "format": {
+      "$ref": "SampleFormat.json"
+    },
+    "lengthSeconds": {
+      "description": "Length in seconds. Can be an estimate for mp3 files.",
+      "type": "number"
+    },
+    "sampleRate": {
+      "description": "Sample rate in Hz.",
+      "type": "number"
+    },
+    "channels": {
+      "description": "Number of channels: 1 = mono, 2 = stereo.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "path",
+    "name",
+    "folder",
+    "format",
+    "lengthSeconds",
+    "sampleRate",
+    "channels"
+  ],
+  "additionalProperties": false
+}

@@ -2,6 +2,7 @@
 
 #include "vibe/EngineInfo.h"
 #include "vibe/Paths.h"
+#include "vibe/SettingsFile.h"
 #include "vibe/audio/AudioDeviceSettings.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSampler.h"
@@ -169,12 +170,25 @@ public:
 
     juce::String getApplicationVersion() override { return vibe::versionString(); }
 
-    // Tracktion's PropertiesFile saves 2 s after a change (and on destruction); callers that must not lose a change
-    // to a crash or kill (the plugin catalogue after a scan, T-039) flush it explicitly.
-    void flushSettingsToDisk() override { getPropertiesFile().saveIfNeeded(); }
+    juce::PropertiesFile& getPropertiesFile() override
+    {
+        if (settingsFile == nullptr)
+            settingsFile = std::make_unique<SettingsFile> (getAppPrefsFolder().getChildFile ("Settings.xml"));
+        return *settingsFile;
+    }
+
+    // The settings file is written 2 s after a change (and on destruction); callers that must not lose a change
+    // to a crash or kill (the plugin catalogue after a scan, T-039) flush it explicitly. Waits for the disk;
+    // storeSettings() (SettingsFile.h) does not.
+    void flushSettingsToDisk() override
+    {
+        (void)getPropertiesFile(); // creates it
+        settingsFile->store (SettingsFile::Wait::forFile);
+    }
 
 private:
     juce::File settingsFolder;
+    std::unique_ptr<SettingsFile> settingsFile;
 };
 
 //==============================================================================

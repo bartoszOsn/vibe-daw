@@ -1,0 +1,20 @@
+{
+  "name": "samples.rescan",
+  "description": "Look for added, changed and removed files in the user's sample folders and return the folders. The scan runs in the background: the command returns at once with `scanning` true; call samples.getFolders until `scanning` is false. Until then searches still answer from the previous index. The folders are scanned automatically only when the engine starts and when a folder is added, so call this after files changed on disk or a missing drive was connected. If a folder is already being scanned, it is scanned once more afterwards. Changes no settings and no project. Works without an open project. Fails with not_found (data.path) if path is not in the list of samples.getFolders.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "description": "Rescan only this folder, as listed by samples.getFolders. Default: all folders.",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/SampleFolders.json"
+  }
+}

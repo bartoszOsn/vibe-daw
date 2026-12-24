@@ -623,6 +623,62 @@ describe("T-039 plugin catalogue tools", () => {
     }
   });
 
+  it("T-148 an agent adds a sample folder, waits for the scan, walks the tree and finds a sample", async () => {
+    const samples = mkdtempSync(join(tmpdir(), "vibe-samples-"));
+    const engine = await startEngine();
+    const session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });
+    try {
+      const { tools } = await session.client.listTools();
+      for (const [name, readOnly] of [
+        ["get_sample_folders", true],
+        ["add_sample_folder", false],
+        ["remove_sample_folder", false],
+        ["rescan_samples", true],
+        ["list_sample_subfolders", true],
+        ["search_samples", true],
+      ] as const) {
+        expect(tools.find((t) => t.name === name)?.annotations?.readOnlyHint, name).toBe(readOnly);
+      }
+
+      // A minimal WAV: 480 silent 16-bit mono samples at 48 kHz.
+      const wav = Buffer.alloc(44 + 960);
+      wav.write("RIFF", 0, "latin1");
+      wav.writeUInt32LE(36 + 960, 4);
+      wav.write("WAVEfmt ", 8, "latin1");
+      wav.writeUInt32LE(16, 16);
+      wav.writeUInt16LE(1, 20);
+      wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(48000, 24);
+      wav.writeUInt32LE(96000, 28);
+      wav.writeUInt16LE(2, 32);
+      wav.writeUInt16LE(16, 34);
+      wav.write("data", 36, "latin1");
+      wav.writeUInt32LE(960, 40);
+      mkdirSync(join(samples, "Drums"));
+      writeFileSync(join(samples, "Drums", "Kick 808.wav"), wav);
+
+      await call(session, "add_sample_folder", { path: samples });
+      await expect
+        .poll(async () => call(session, "get_sample_folders"), { timeout: 15_000 })
+        .toMatchObject({ scanning: false, folders: [{ state: "ready", fileCount: 1 }] });
+      const tree = (await call(session, "list_sample_subfolders", { path: samples })) as {
+        folders: { path: string }[];
+      };
+      expect(tree.folders).toMatchObject([{ name: "Drums", fileCount: 1, subfolderCount: 0 }]);
+      expect(await call(session, "search_samples", { query: "808 kick", folder: tree.folders[0]?.path })).toMatchObject(
+        {
+          total: 1,
+          files: [{ name: "Kick 808.wav", format: "wav", lengthSeconds: 0.01, sampleRate: 48000, channels: 1 }],
+        },
+      );
+      expect(await call(session, "remove_sample_folder", { path: samples })).toMatchObject({ folders: [] });
+    } finally {
+      await session.close();
+      await engine.stop();
+      rmSync(samples, { recursive: true, force: true });
+    }
+  });
+
   it("T-042 list_presets_device and load_preset_device: VibeTestSynth's programs, undoable", async () => {
     const engine = await startEngine();
     const session = await startMcp({ env: { VIBE_ENGINE_URL: engine.url } });

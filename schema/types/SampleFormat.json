@@ -1,0 +1,11 @@
+{
+  "title": "SampleFormat",
+  "description": "Audio format of a sample file. \"wav\", \"aiff\" and \"flac\" files can be put on a track with clip.importAudio or loaded into a Sampler with sampler.setSounds; \"mp3\" files are listed, but neither command accepts them.",
+  "type": "string",
+  "enum": [
+    "wav",
+    "aiff",
+    "flac",
+    "mp3"
+  ]
+}
