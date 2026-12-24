@@ -437,6 +437,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
                   plugins={catalog.plugins}
                   canEdit={canEdit}
                   editors={editorAvailability}
+                  transport={transport.store}
                   collapsed={deviceFolding.collapsed}
                   onToggleCollapsed={deviceFolding.toggle}
                   takeFocus={takeDeviceFocusRequest}

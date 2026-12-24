@@ -9,6 +9,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-24 — T-202 done: no gap above the add-track buttons in an empty project (reported by the PM).
 - 2026-12-24 — T-132 done: warped audio clips follow the project tempo (Rubber Band, stretched copies in the background).
 - 2026-12-24 — T-124 done: track.duplicate, mixer.adjust (relative change of several tracks), track.setColor, track.setArmed for several tracks. Also fixes MCP tests failing at random while the bundle is rebuilt.
 - 2026-12-24 — T-123 done: groups in every track feature (move, delete, sends, meters, analysis, export, automation, diff). Also fixes loud bursts from audio memory that was not read yet (Tracktion patches).
