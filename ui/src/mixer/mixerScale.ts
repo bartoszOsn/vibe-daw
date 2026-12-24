@@ -1,5 +1,6 @@
-// Mixer value scales and formatting for the track header mixer controls (T-055). Ranges and meanings come
+// Mixer value scales, formatting and reading of typed values for the mixer controls (T-055, T-161). Ranges and meanings come
 // from the command schema (mixer.setVolume, mixer.setPan, MixerMeters, ADR-057/059).
+import { normalizeNumberText } from "../controls/numberText";
 
 /** Track volume range in dB; the minimum means -inf (silence). */
 export const VOLUME_MIN_DB = -100;
@@ -56,6 +57,34 @@ export function formatPan(pan: number): string {
   const units = Math.round(pan * 50);
   if (units === 0) return "C";
   return `${String(Math.abs(units))}${units < 0 ? "L" : "R"}`;
+}
+
+/** Shown when a typed volume or send level is refused. */
+export const VOLUME_TEXT_HINT = "Type a level up to +6 dB, for example -6.5, or -inf for silence.";
+/** Shown when a typed pan is refused. */
+export const PAN_TEXT_HINT = "Type a pan from 50L to 50R, for example 25L, or C for the centre.";
+
+/** A typed volume or send level ("-6.5", "-6,5 dB", "-inf"), or null if it is not one or is out of range. */
+export function parseVolumeDb(typed: string): number | null {
+  const text = normalizeNumberText(typed);
+  if (/^-\s*(inf|infinity|\u221e)\s*(db)?$/i.test(text)) return VOLUME_MIN_DB;
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:db)?$/i.exec(text);
+  const volumeDb = match === null ? Number.NaN : Number(match[1]);
+  return volumeDb >= VOLUME_MIN_DB && volumeDb <= VOLUME_MAX_DB ? roundVolumeDb(volumeDb) : null;
+}
+
+/** A typed pan in the shown units ("25L", "r 10", "C", or signed: -25 is 25L), or null if it is not one. */
+export function parsePan(typed: string): number | null {
+  const text = normalizeNumberText(typed);
+  if (/^(c|center|centre)$/i.test(text)) return 0;
+  const number = "\\d+(?:[.,]\\d+)?";
+  const match = new RegExp(`^(?:([lr])\\s*(${number})|(${number})\\s*([lr])|([+-]?${number}))$`, "i").exec(
+    text,
+  );
+  if (match === null) return null;
+  const units = Number((match[2] ?? match[3] ?? match[5] ?? "").replace(",", "."));
+  const pan = (units / 50) * ((match[1] ?? match[4])?.toLowerCase() === "l" ? -1 : 1);
+  return pan >= PAN_MIN && pan <= PAN_MAX ? roundPan(pan) : null;
 }
 
 /** Spoken pan text for aria-valuetext. */
