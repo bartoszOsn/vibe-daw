@@ -6,8 +6,10 @@
 
 #include "support/TestEngine.h"
 #include "vibe/audio/LevelMeter.h"
+#include "vibe/audio/SignalTap.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/LiveNotes.h"
+#include "vibe/model/LiveWatches.h"
 #include "vibe/rpc/RpcServer.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -59,9 +61,9 @@ bool waitUntil (const std::function<bool()>& done, std::chrono::milliseconds tim
 class Client final
 {
 public:
-    explicit Client (int port)
+    explicit Client (int port, const std::string& query = {})
     {
-        socket.setUrl ("ws://127.0.0.1:" + std::to_string (port) + "/");
+        socket.setUrl ("ws://127.0.0.1:" + std::to_string (port) + (query.empty() ? "/" : query));
         socket.disableAutomaticReconnection();
         socket.setOnMessageCallback (
             [this] (const ix::WebSocketMessagePtr& message)
@@ -481,4 +483,160 @@ TEST_CASE ("T-007 limit: too many pending request bytes close the client with 10
     vibe::rpc::RpcServerOptions options;
     options.maxPendingRequestBytesPerClient = 4096;
     checkPendingRequestLimit (options, 3, std::string (2000, 'x'));
+}
+
+namespace
+{
+/** Notifications `method` that the client got. */
+std::vector<json> notificationsOf (const Client& client, const std::string& method)
+{
+    std::vector<json> result;
+    for (const auto& message : client.messages())
+        if (message.value ("method", std::string()) == method)
+            result.push_back (message.at ("params"));
+    return result;
+}
+
+/** Sends a request and waits for its result. */
+json resultOf (Client& client, int id, const std::string& method, const json& params = json::object())
+{
+    client.send (json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}});
+    json response;
+    REQUIRE (pumpUntil (
+        [&]
+        {
+            for (const auto& message : client.messages())
+                if (message.value ("id", 0) == id)
+                    response = message;
+            return !response.is_null();
+        }));
+    INFO (method << " -> " << response.dump());
+    REQUIRE (response.contains ("result"));
+    return response.at ("result");
+}
+} // namespace
+
+TEST_CASE ("T-127 AC3 only watching clients get live.data, about 30 per second, until they stop or disconnect",
+           "[rpc][server][live][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client other (server.port());
+    auto watcher = std::make_unique<Client> (server.port());
+    REQUIRE (pumpUntil ([&] { return other.open.load() && watcher->open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (*watcher);
+    const auto synth = resultOf (*watcher, 10, "device.addInstrument", {{"trackId", trackId}});
+    const auto eq = resultOf (*watcher, 11, "device.addEffect", {{"trackId", trackId}, {"pluginId", "eq"}})
+                        .at ("device")
+                        .at ("id")
+                        .get<std::string>();
+    resultOf (*watcher, 12, "track.noteOn", {{"trackId", trackId}, {"pitch", 69}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (notificationsOf (*watcher, "live.data").empty());
+
+    CHECK (resultOf (*watcher, 13, "live.watch", {{"deviceId", eq}}).at ("frequencies").size() == 240);
+    REQUIRE (pumpUntil (
+        [&]
+        {
+            const auto data = notificationsOf (*watcher, "live.data");
+            return !data.empty() && data.back().at ("output").at ("peakDb") > -40.0;
+        }));
+    const auto before = notificationsOf (*watcher, "live.data").size();
+    const auto start = std::chrono::steady_clock::now();
+    pumpUntil ([] { return false; }, std::chrono::seconds (2));
+    const auto data = notificationsOf (*watcher, "live.data");
+    const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - start;
+    const auto rate = static_cast<double> (data.size() - before) / seconds.count();
+    INFO (rate << " per second, " << data.back().dump().size() << " bytes");
+    CHECK (rate > 15.0); // 30 on a machine that is not overloaded
+    CHECK (rate < 32.0);
+    CHECK (data.back().at ("deviceId") == eq);
+    CHECK (data.back().dump().size() < 5000);
+    CHECK (notificationsOf (other, "live.data").empty());
+
+    // A second watch of another client; the first one stops.
+    resultOf (other, 20, "live.watch", {{"trackId", trackId}});
+    REQUIRE (pumpUntil ([&] { return !notificationsOf (other, "live.data").empty(); }));
+    CHECK (notificationsOf (other, "live.data").back().at ("trackId") == trackId);
+    CHECK (resultOf (*watcher, 14, "live.unwatch", {{"deviceId", eq}}).at ("stopped") == true);
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (100));
+    const auto last = notificationsOf (*watcher, "live.data").size();
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (300));
+    CHECK (notificationsOf (*watcher, "live.data").size() == last);
+
+    // live.getData waits for sound in a nested message loop: the stream and the answers of all clients go on.
+    Client agent (server.port(), "/?access=read");
+    REQUIRE (pumpUntil ([&] { return agent.open.load(); }));
+    const auto streamed = notificationsOf (other, "live.data").size();
+    const auto measured = resultOf (agent, 30, "live.getData", {{"deviceId", eq}});
+    CHECK (measured.at ("output").at ("peakDb") > -40.0);
+    CHECK (measured.at ("output").at ("spectrum").size() == 30);
+    CHECK (notificationsOf (other, "live.data").size() >= streamed + 2);
+    CHECK (notificationsOf (agent, "live.data").empty());
+
+    // Disconnecting ends the client's watches, and only its own.
+    resultOf (*watcher, 15, "live.watch", {{"deviceId", eq}});
+    auto& watches = dispatcher.context().project()->liveWatches();
+    const vibe::model::LiveTarget eqTarget{vibe::model::LiveTarget::Kind::device, eq};
+    const auto eqTap = vibe::deviceTaps (testEngine.engine())
+                           ->tapFor (dispatcher.context().project()->edit(),
+                                     tracktion::EditItemID::fromString (juce::String (eqTarget.id)));
+    CHECK (eqTap->isActive());
+    watcher.reset();
+    REQUIRE (pumpUntil ([&] { return !eqTap->isActive(); }));
+    CHECK_FALSE (watches.empty());
+
+    server.stop();
+    CHECK (watches.empty());
+}
+
+TEST_CASE ("T-127 live.ended follows the project.changed that removed the target or replaced the project",
+           "[rpc][server][live]")
+{
+    vibe::test::TestEngine testEngine;
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+
+    Client watcher (server.port());
+    Client editor (server.port());
+    REQUIRE (pumpUntil ([&] { return watcher.open.load() && editor.open.load() && server.clientCount() == 2; }));
+    const auto trackId = newProjectWithTrack (editor);
+    const auto eq = resultOf (editor, 10, "device.addEffect", {{"trackId", trackId}, {"pluginId", "eq"}})
+                        .at ("device")
+                        .at ("id")
+                        .get<std::string>();
+    resultOf (watcher, 1, "live.watch", {{"deviceId", eq}});
+    resultOf (watcher, 2, "live.watch", {{"trackId", "master"}});
+
+    /** Waits for live.ended number `count`: the project.changed with this cause came before it. */
+    const auto endedAfter = [&] (std::size_t count, const std::string& cause)
+    {
+        REQUIRE (pumpUntil ([&] { return notificationsOf (watcher, "live.ended").size() == count; }));
+        std::string latestCause;
+        std::string causeAtEnd;
+        for (const auto& message : watcher.messages())
+        {
+            const auto method = message.value ("method", std::string());
+            if (method == "project.changed")
+                latestCause = message.at ("params").at ("cause").get<std::string>();
+            else if (method == "live.ended")
+                causeAtEnd = latestCause;
+        }
+        CHECK (causeAtEnd == cause);
+    };
+    resultOf (editor, 11, "edit.undo"); // removes the EQ
+    endedAfter (1, "edit.undo");
+    CHECK (notificationsOf (watcher, "live.ended").back() == json{{"deviceId", eq}});
+
+    resultOf (editor, 12, "project.new");
+    endedAfter (2, "project.new");
+    CHECK (notificationsOf (watcher, "live.ended").back() == json{{"trackId", "master"}});
+    CHECK (notificationsOf (editor, "live.ended").empty());
+    CHECK (dispatcher.context().project()->liveWatches().empty());
 }

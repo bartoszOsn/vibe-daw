@@ -1,0 +1,31 @@
+{
+  "name": "live.data",
+  "description": "Sent only to the clients that watch the target (live.watch), about 30 times per second while it processes sound (less often while more than 8 targets with signal are watched), also with the transport stopped (live notes, effect tails). When the signal has ended, one message with silence (-160 everywhere, gain reduction 0) is sent and then none until there is signal again. A client that does not read fast enough misses messages; the next one is always current.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "The watched device. Exactly one of deviceId and trackId is present.",
+        "type": "string"
+      },
+      "trackId": {
+        "description": "The watched track or group, or \"master\".",
+        "type": "string"
+      },
+      "input": {
+        "description": "The signal in front of the device, shifted by the device's latency so that it matches output. Absent for tracks and instruments.",
+        "$ref": "../types/LiveSignal.json"
+      },
+      "output": {
+        "description": "The signal behind the device (the same as input while it is bypassed), or of the track after volume and pan (silent while it is muted).",
+        "$ref": "../types/LiveSignal.json"
+      },
+      "gainReductionDb": {
+        "description": "Only for the built-in compressor: the strongest gain reduction since the previous update in dB, 0 or positive, without the makeup gain. 0 while bypassed.",
+        "type": "number"
+      }
+    },
+    "required": ["output"],
+    "additionalProperties": false
+  }
+}

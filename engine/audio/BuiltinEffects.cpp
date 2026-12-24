@@ -153,6 +153,12 @@ void BuiltinCompressorPlugin::reset()
     resetRequested.store (true);
 }
 
+void BuiltinCompressorPlugin::watchGainReduction (bool watch) noexcept
+{
+    if (reductionWatched.exchange (watch) != watch)
+        strongestReduction.store (0.0f);
+}
+
 void BuiltinCompressorPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
 {
     if (context.destBuffer == nullptr)
@@ -174,6 +180,7 @@ void BuiltinCompressorPlugin::applyToBuffer (const tracktion::PluginRenderContex
     if (channels == 0)
         return;
     const auto start = context.bufferStartSample;
+    double strongest = 0.0;
     for (int i = 0; i < context.bufferNumSamples; ++i)
     {
         double peak = 0.0;
@@ -186,10 +193,21 @@ void BuiltinCompressorPlugin::applyToBuffer (const tracktion::PluginRenderContex
         attackState = attackCoefficient * attackState + (1.0 - attackCoefficient) * releaseState;
         if (attackState < 1.0e-12)
             attackState = 0.0; // no denormals while idle
+        strongest = std::max (strongest, attackState);
 
         const auto gain = static_cast<float> (std::pow (10.0, (makeupDb.getNextValue() - attackState) / 20.0));
         for (int ch = 0; ch < channels; ++ch)
             buffer.setSample (ch, start + i, buffer.getSample (ch, start + i) * gain);
+    }
+
+    // T-127: live playback only, as the level meters.
+    if (reductionWatched.load() && !context.isRendering)
+    {
+        const auto reduction = static_cast<float> (strongest);
+        auto noted = strongestReduction.load();
+        while (noted < reduction && !strongestReduction.compare_exchange_weak (noted, reduction))
+        {
+        }
     }
 }
 

@@ -123,6 +123,14 @@ makeProjectChangedNotification (commands::CommandDispatcher& dispatcher, std::st
 */
 [[nodiscard]] std::string makeRecordingProgressNotification (commands::CommandDispatcher& dispatcher) noexcept;
 
+/** Builds the `live.data` notification (schema/notifications/live.data.json, T-127). Never throws; returns an empty
+   string if serialization fails. */
+[[nodiscard]] std::string makeLiveDataNotification (const schema::LiveDataParams& params) noexcept;
+
+/** Builds the `live.ended` notification (schema/notifications/live.ended.json, T-127). Never throws; returns an empty
+    string if serialization fails. */
+[[nodiscard]] std::string makeLiveEndedNotification (const model::LiveTarget& target) noexcept;
+
 /** Serializes a JSON value for the wire; invalid UTF-8 is replaced instead of throwing. */
 [[nodiscard]] std::string serialize (const nlohmann::json& value);
 } // namespace vibe::rpc

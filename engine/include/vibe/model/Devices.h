@@ -78,6 +78,9 @@ struct BuiltinDeviceType
 /** Catalogue id of a VST3 plugin: "vst3:" + the 8 lowercase hex digits of its juce::PluginDescription::uniqueId. */
 [[nodiscard]] std::string vst3PluginId (int uniqueId);
 
+/** True if the plugin is a device (reported in project.get): a built-in device or a VST3 plugin. */
+[[nodiscard]] bool isDevice (tracktion::Plugin& plugin);
+
 /** The plugin as reported in project.get, or nullopt if it is not a device (see above). */
 [[nodiscard]] std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin);
 

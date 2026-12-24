@@ -43,7 +43,7 @@ public:
     /** The open project; throws CommandFailure(noProject) when there is none. */
     [[nodiscard]] model::Project& requireProject();
 
-    /** Replaces (and destroys) the open project. */
+    /** Replaces (and destroys) the open project. Ends its live watches (T-127, takeEndedLiveWatches()). */
     void setProject (std::unique_ptr<model::Project> newProject);
 
     /** T-108: given to every project set from now on as its recorder's takes-changed callback
@@ -95,8 +95,12 @@ public:
     /** T-101: the open live control gestures of the open project (Gestures.h); cleared with the project. */
     [[nodiscard]] GestureRegistry& gestures() noexcept { return openGestures; }
 
-    /** T-101: who runs the current command (gesture ids and, T-125, live notes are scoped per caller). rpc::RpcServer
-       sets the client id around each command; 0 otherwise. */
+    /** T-127: the live watches that ended since the last call because their target or their project went away. Call
+        between commands. */
+    [[nodiscard]] std::vector<model::LiveWatches::Ended> takeEndedLiveWatches();
+
+    /** T-101: who runs the current command (gesture ids, T-125 live notes and T-127 live watches are per caller).
+       rpc::RpcServer sets the client id around each command; 0 otherwise. */
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
 
@@ -144,7 +148,8 @@ private:
     std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
     GestureRegistry openGestures;
     GestureOwner currentCaller = 0;
-    bool finishedRecording = false; // recordingFinishedForCommand()
+    std::vector<model::LiveWatches::Ended> endedLiveWatches; // T-127: of replaced projects
+    bool finishedRecording = false;                          // recordingFinishedForCommand()
     std::uint64_t generation = 0;
     std::function<void()> takesChangedHandler; // T-108
     recovery::AutosaveManager autosaveManager;
@@ -265,6 +270,9 @@ public:
 
     /** T-125: stops the live notes (track.noteOn, track.playNote) of a client whose connection closed. */
     void releaseLiveNotesOf (GestureOwner owner);
+
+    /** T-127: ends the live watches (live.watch) of a client whose connection closed. */
+    void releaseLiveWatchesOf (GestureOwner owner);
 
     /**
         T-086: turns on autosave with the engine's state folder `stateFolder` (settings file and recovery entries,
