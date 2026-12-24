@@ -149,6 +149,8 @@ target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT
 
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
+# T-125: live notes on a track's instrument (AC2 over a connection in RpcServerTests.cpp, AC3 in RecordingTests.cpp).
+target_sources(vibe-tests PRIVATE unit/LiveNoteTests.cpp)
 # T-060: loudness and level statistics (EBU Tech 3341/3342 reference cases).
 target_sources(vibe-tests PRIVATE unit/LevelStatsTests.cpp)
 # T-061: spectral band analysis.

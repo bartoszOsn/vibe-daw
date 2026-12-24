@@ -1,5 +1,6 @@
 #include "vibe/model/TrackInputs.h"
 
+#include "vibe/model/LiveNotes.h"
 #include "vibe/model/Tracks.h"
 #include "vibe/model/Transport.h"
 
@@ -318,9 +319,11 @@ void stripRuntimeInputState (juce::XmlElement& editXml)
     }
 }
 
-TrackInputSync::TrackInputSync (tracktion::Edit& editToSync, const PlaybackController& playbackOfEdit)
+TrackInputSync::TrackInputSync (tracktion::Edit& editToSync, const PlaybackController& playbackOfEdit,
+                                const LiveNotes& liveNotesOfEdit)
     : edit (editToSync)
     , playback (playbackOfEdit)
+    , liveNotes (liveNotesOfEdit)
     , state (editToSync.state)
 {
     state.addListener (this);
@@ -400,8 +403,8 @@ void TrackInputSync::apply()
             wanted[device].push_back ({track->itemID, isTrackArmed (*track), trackMonitor (*track)});
 
     auto& transport = edit.getTransport();
-    if (playback.isPlayRequested() || transport.isPlaying())
-        contextAllocatedForInputs = false; // playback uses the context now; it stays allocated as without inputs
+    if (playback.isPlayRequested() || transport.isPlaying() || liveNotes.hasPlayed())
+        contextAllocatedForInputs = false; // playback or live notes use the context: it stays, as without inputs
 
     auto* context = transport.getCurrentPlaybackContext();
     if (context != nullptr && wanted.empty() && contextAllocatedForInputs && !transport.isRecording())
