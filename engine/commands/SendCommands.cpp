@@ -5,6 +5,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/Tracks.h"
 
 #include <string>
@@ -89,6 +90,13 @@ void registerSendCommands (CommandDispatcher& dispatcher)
                 throw invalidParam ("params.returnTrackId",
                                     "track \"" + params.trackId + "\" already sends to return track \"" +
                                         params.returnTrackId + "\" (change its level with send.setLevel)");
+            // T-136: returns cannot send, but a device can listen to one.
+            if (model::signalReaches (&returnTrack, &track))
+                throw invalidParam ("params.returnTrackId",
+                                    "return track \"" + params.returnTrackId +
+                                        "\" is the sidechain source of a device on the sending track (or on one that "
+                                        "feeds it), so this would be a feedback loop; remove the sidechain first "
+                                        "(device.setSidechain)");
             if (!model::canAddSend (track))
             {
                 const auto limit = edit.engine.getEngineBehaviour().getEditLimits().maxPluginsOnTrack;

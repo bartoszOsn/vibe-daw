@@ -351,7 +351,8 @@ vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_BufferedAudioReader.c
 # mute state belongs to a node of the same graph, behind ours.
 file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_EditNodeBuilder.cpp" _vibe_te_builder)
 # Single-line match: a checkout with CRLF line endings (Windows) patches the same way.
-set(_vibe_te_builder_call "node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
+set(_vibe_te_builder_track_plugins "node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
+set(_vibe_te_builder_call "${_vibe_te_builder_track_plugins}")
 vibe_replace_exactly_once(
   tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
   "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node), [&muteState = *trackMuteState] { return muteState.shouldTrackContentsBeProcessed(); }); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_te_builder_call}"
@@ -421,7 +422,101 @@ file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_WarpedPlayback.h" _vibe_t
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                                        "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_WarpedPlayback.h")
 string(PREPEND _vibe_te_builder "${_vibe_te_warp_code}\n")
+
+# Local patch (T-136), sidechains (engine/include/vibe/audio/Sidechain.h). In the graph builder: the signal of a source is
+# taken behind its devices and in front of its fader, for groups too (Tracktion: behind the fader, tracks only); the
+# input of a device with a source follows the plugin's buses, not Tracktion's stored connections; renders of single tracks
+# can hold tracks that are not heard.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_Sidechain.h" _vibe_te_sidechain_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_Sidechain.h")
+set(_vibe_te_builder_call "std::unique_ptr<tracktion::graph::Node> createSidechainInputNodeForPlugin (Plugin& plugin, std::unique_ptr<Node> node)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "${_vibe_te_sidechain_code}[[maybe_unused]] ${_vibe_te_builder_call}")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                          "node = createSidechainInputNodeForPlugin (plugin, std::move (node));"
+                          "node = vibeSidechainInput (plugin, std::move (node)); // Vibe DAW patch (T-136)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "maxNumChannels);"
+                          "maxNumChannels);
+    node = vibe::makeSidechainOutputNode (plugin, std::move (node)); // Vibe DAW patch (T-136)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                          "if (auto meterPlugin = dynamic_cast<LevelMeterPlugin*> (p))"
+                          "if (vibe::isSidechainTapPoint (list, *p)) // Vibe DAW patch (T-136)
+            node = vibeSidechainTap (*list.getOwnerTrack(), std::move (node));
+
+        if (auto meterPlugin = dynamic_cast<LevelMeterPlugin*> (p))")
+foreach(_vibe_te_var IN ITEMS track at)
+  vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "if (isSidechainSource (${_vibe_te_var}))"
+                            "// Vibe DAW patch (T-136): no send here, see vibeSidechainTap()")
+  vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                            "node = makeNode<SendNode> (std::move (node), getSidechainBusID (${_vibe_te_var}.itemID));" "")
+endforeach()
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                          "    ${_vibe_te_builder_track_plugins}"
+                          "    ${_vibe_te_builder_track_plugins}
+    node = vibeRenderedTrackTap (at, std::move (node)); // Vibe DAW patch (T-136)")
+set(_vibe_te_builder_call "node = createPluginNodeForTrack (submixTrack, *trackMuteState, std::move (node), params.processState.playHeadState, params);")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "${_vibe_te_builder_call}
+    node = vibeRenderedTrackTap (submixTrack, std::move (node)); // Vibe DAW patch (T-136)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                          "auto node = std::unique_ptr<Node> (std::move (sumNode));"
+                          "auto node = vibeOnlyRenderedTracks (edit, std::unique_ptr<Node> (std::move (sumNode))); // Vibe DAW patch (T-136)")
+# The ends of the two functions that build a whole graph (render, live playback).
+set(_vibe_te_builder_call "node = createRackNode (std::move (node), edit.getRackList(), params);")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "${_vibe_te_builder_call}
+    vibeConnectReturns (edit, *node); // Vibe DAW patch (T-136)")
+set(_vibe_te_builder_call "finalNode = makeNode<PlayHeadPositionNode> (params.processState, std::move (finalNode), audibleTimeToUpdate);")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "${_vibe_te_builder_call}
+    vibeConnectReturns (edit, *finalNode); // Vibe DAW patch (T-136)")
+string(PREPEND _vibe_te_builder
+       "namespace vibe { bool isSidechainTapPoint (tracktion::PluginList&, tracktion::Plugin&); "
+       "bool hasSidechainInput (tracktion::Plugin&); bool usesSidechains (tracktion::Edit&); "
+       "std::unique_ptr<tracktion::graph::Node> makeMainInputNode (tracktion::Plugin&, std::unique_ptr<tracktion::graph::Node>); "
+       "std::unique_ptr<tracktion::graph::Node> makeSidechainInputNode (tracktion::Plugin&, std::unique_ptr<tracktion::graph::Node>); "
+       "std::unique_ptr<tracktion::graph::Node> makeSidechainOutputNode (tracktion::Plugin&, std::unique_ptr<tracktion::graph::Node>); "
+       "bool isRenderedTrack (const tracktion::Track&); bool rendersOnlySomeTracks (tracktion::Edit&); }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
+
+# Local patch (T-136): mute and solo do not stop a sidechain. A muted source is still processed, and so are the tracks of
+# a silent group that is a source (vibe::playsForSidechain()); neither is heard, nor are their sends. Clips that a
+# running (MIDI) take silences stay silent for a sidechain too, so the state for clips does not ask for processing while
+# muted.
+# The header is compiled into two unity files, so both use the patched copy.
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_TrackMutingNode.h" _vibe_te_mute_h)
+vibe_replace_exactly_once(tracktion_TrackMutingNode.h _vibe_te_mute_h "bool shouldTrackMidiBeProcessed() const;"
+                          "bool shouldTrackMidiBeProcessed() const;
+
+    /** Vibe DAW patch (T-136): true if the track is silent and plays only for the sidechain of a group around it. */
+    bool vibePlaysForSidechainOnly() const { return track != nullptr && vibePlaysForSidechain && ! track->shouldBePlayed() && vibePlaysForSidechain(); }")
+vibe_replace_exactly_once(tracktion_TrackMutingNode.h _vibe_te_mute_h
+                          "juce::Array<InputDeviceInstance*> inputDevicesToMuteFor;"
+                          "juce::Array<InputDeviceInstance*> inputDevicesToMuteFor;
+    std::function<bool()> vibePlaysForSidechain; // Vibe DAW patch (T-136)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_TrackMutingNode.h" "${_vibe_te_mute_h}")
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_TrackMutingNode.cpp" _vibe_te_mute_cpp)
+vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp
+                          "callInputWhileMuted = t.processAudioNodesWhileMuted();"
+                          "callInputWhileMuted = ! muteForInputsWhenRecording && (t.processAudioNodesWhileMuted() || vibe::isSidechainSource (t)); // Vibe DAW patch (T-136)
+    vibePlaysForSidechain = vibe::playsForSidechain (t, muteForInputsWhenRecording);")
+vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp
+                          "wasBeingPlayedFlag = t.shouldBePlayed();"
+                          "wasBeingPlayedFlag = t.shouldBePlayed() || (vibePlaysForSidechain && vibePlaysForSidechain()); // Vibe DAW patch (T-136)")
+vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp "track->shouldBePlayed()"
+                          "(track->shouldBePlayed() || (vibePlaysForSidechain && vibePlaysForSidechain()))")
+string(PREPEND _vibe_te_mute_cpp
+       "namespace vibe { bool isSidechainSource (const tracktion::Track&); "
+       "std::function<bool()> playsForSidechain (tracktion::Track&, bool); }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_TrackMutingNode.cpp" "${_vibe_te_mute_cpp}")
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_AuxSendNode.cpp" _vibe_te_send_cpp)
+vibe_replace_exactly_once(tracktion_AuxSendNode.cpp _vibe_te_send_cpp "auto gain = volumeFaderPositionToGain"
+                          "if (trackMuteState != nullptr && trackMuteState->vibePlaysForSidechainOnly()) // Vibe DAW patch (T-136)
+                        return 0.0f;
+
+                    auto gain = volumeFaderPositionToGain")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AuxSendNode.cpp" "${_vibe_te_send_cpp}")
 
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
 # here; another patch of a file that is already listed only adds its replacements above, before that file is written.
@@ -429,12 +524,17 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
                        utilities/tracktion_CrashTracer.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
-                       playback/graph/tracktion_EditNodeBuilder.cpp)
+                       playback/graph/tracktion_EditNodeBuilder.cpp
+                       playback/graph/tracktion_TrackMutingNode.h
+                       playback/graph/tracktion_TrackMutingNode.cpp
+                       playback/graph/tracktion_AuxSendNode.cpp)
+vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_plugins.cpp
+                       playback/graph/tracktion_TrackMutingNode.h)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_audio_files.cpp
                        audio_files/tracktion_AudioFileCache.cpp
                        audio_files/tracktion_BufferedAudioReader.cpp)
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder
-                     builder_call node_h node_cpp warp_code)
+                     builder_call builder_track_plugins node_h node_cpp warp_code sidechain_code mute_h mute_cpp send_cpp)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)

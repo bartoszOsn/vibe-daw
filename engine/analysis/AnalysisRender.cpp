@@ -2,9 +2,12 @@
 
 #include "vibe/Paths.h"
 #include "vibe/analysis/OfflineRender.h"
+#include "vibe/audio/Sidechain.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Project.h"
+#include "vibe/model/Sends.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -57,8 +60,71 @@ void collectTargets (const juce::ValueTree& parent, const std::set<juce::String>
     }
 }
 
-/** Removes the sends and solo flags of a track or group and of everything in it. */
-void removeSendsAndSolo (juce::ValueTree track)
+/** What a render of single tracks needs of the project. */
+struct NeededTracks
+{
+    std::set<juce::String> tracks;      ///< the rendered tracks and what their sidechains need, with all in the groups
+    std::set<juce::String> returnBuses; ///< of return tracks that a sidechain needs, so their sends stay
+};
+
+/** T-136: a rendered track sounds as in the mix, so what its devices listen to has to play too, though unheard: the
+    source and everything its signal is made of. */
+class NeededTracksFinder
+{
+public:
+    explicit NeededTracksFinder (tracktion::Edit& editToSearch)
+        : edit (editToSearch)
+    {
+    }
+
+    /** `asSource`: a return track plays what is sent to it (rendered itself it is silent, T-078). */
+    void add (tracktion::Track& track, bool asSource)
+    {
+        const auto isNew = needed.tracks.insert (track.itemID.toString()).second;
+        auto* audioTrack = dynamic_cast<tracktion::AudioTrack*> (&track);
+        const auto bus = audioTrack != nullptr ? model::returnBusNumber (*audioTrack) : -1;
+        if (asSource && bus >= 0 && needed.returnBuses.insert (juce::String (bus)).second)
+            for (auto* sender : model::displayTracks (edit))
+                if (model::findSend (*sender, bus) != nullptr)
+                    add (*sender, true);
+        if (!isNew)
+            return;
+        for (auto* plugin : track.pluginList)
+            if (auto* source = model::sidechainSourceOf (*plugin))
+                add (*source, true);
+        for (auto* inside : model::trackWithContents (track))
+            if (inside != &track)
+                add (*inside, asSource);
+    }
+
+    [[nodiscard]] const NeededTracks& result() const noexcept { return needed; }
+
+private:
+    tracktion::Edit& edit;
+    NeededTracks needed;
+};
+
+/** Takes the needed tracks and groups below `parent` out of it, in display order; those of a needed group stay in it.
+ */
+void takeNeededTracks (juce::ValueTree parent, const NeededTracks& needed, std::vector<juce::ValueTree>& taken)
+{
+    for (int i = 0; i < parent.getNumChildren();)
+    {
+        const auto child = parent.getChild (i);
+        if (isTrackState (child) && needed.tracks.count (child.getProperty (tracktion::IDs::id).toString()) > 0)
+        {
+            parent.removeChild (i, nullptr);
+            taken.push_back (child);
+            continue;
+        }
+        if (isTrackState (child))
+            takeNeededTracks (child, needed, taken);
+        ++i;
+    }
+}
+
+/** Removes the solo flags of a track or group and of everything in it, and the sends that no sidechain needs. */
+void removeSendsAndSolo (juce::ValueTree track, const NeededTracks& needed)
 {
     track.setProperty (tracktion::IDs::solo, false, nullptr);
     track.setProperty (tracktion::IDs::soloIsolate, false, nullptr);
@@ -66,37 +132,45 @@ void removeSendsAndSolo (juce::ValueTree track)
     {
         const auto child = track.getChild (i);
         if (isTrackState (child))
-            removeSendsAndSolo (child);
+            removeSendsAndSolo (child, needed);
         else if (child.hasType (tracktion::IDs::PLUGIN) &&
-                 child.getProperty (tracktion::IDs::type).toString() == tracktion::AuxSendPlugin::xmlTypeName)
+                 child.getProperty (tracktion::IDs::type).toString() == tracktion::AuxSendPlugin::xmlTypeName &&
+                 needed.returnBuses.count (child.getProperty (tracktion::IDs::busNum).toString()) == 0)
             track.removeChild (i, nullptr);
     }
 }
 
 /**
-    Reduces a copied Edit state to the given tracks and groups (EditItemIDs), out of the groups they are in: every
-    other arrangement track (incl. returns) is removed, the kept ones lose their sends and their mute/solo flags, and
-    the master plugins are dropped (the render leaves out the master chain anyway; this avoids instantiating them). A
-    kept track of a group is rendered as it goes into the group (T-122); a kept group with everything in it, where
-    the tracks keep their mute (T-123).
+    Reduces a copied Edit state to a render of the given tracks and groups (EditItemIDs) as they go into the group
+   around them or the master. Every track that is not `needed` is removed, needed ones leave a group that is not needed.
+   All lose their solo and the sends that no sidechain needs. Only the given ones are heard
+   (vibe::renderedTrackProperty()), also if they are muted; a track listed with its group is not added twice, and in a
+   group the tracks keep their mute (T-122, T-123). The master plugins are dropped: the render leaves out the master
+   chain anyway, this avoids instantiating them.
 */
-void keepOnlyTracks (juce::ValueTree& state, const std::set<juce::String>& keep)
+void keepOnlyTracks (juce::ValueTree& state, const std::set<juce::String>& keep, const NeededTracks& needed)
 {
     std::vector<juce::ValueTree> targets;
     collectTargets (state, keep, targets);
     for (auto& target : targets)
-        target.getParent().removeChild (target, nullptr);
+    {
+        target.setProperty (vibe::renderedTrackProperty(), true, nullptr);
+        // The groups around it are only there if they are sources themselves.
+        for (auto track = target; isTrackState (track); track = track.getParent())
+            track.setProperty (tracktion::IDs::mute, false, nullptr);
+    }
+
+    std::vector<juce::ValueTree> taken;
+    takeNeededTracks (state, needed, taken);
     for (int i = state.getNumChildren(); --i >= 0;)
         if (isTrackState (state.getChild (i)))
             state.removeChild (i, nullptr);
-
-    state.getOrCreateChildWithName (tracktion::IDs::MASTERPLUGINS, nullptr).removeAllChildren (nullptr);
-    for (auto& target : targets)
+    for (auto& track : taken)
     {
-        target.setProperty (tracktion::IDs::mute, false, nullptr);
-        removeSendsAndSolo (target);
-        state.appendChild (target, nullptr);
+        removeSendsAndSolo (track, needed);
+        state.appendChild (track, nullptr);
     }
+    state.getOrCreateChildWithName (tracktion::IDs::MASTERPLUGINS, nullptr).removeAllChildren (nullptr);
 }
 
 /**
@@ -120,7 +194,13 @@ std::unique_ptr<tracktion::Edit> createRenderCopy (tracktion::Edit& edit, const 
 {
     auto state = edit.state.createCopy();
     if (keep != nullptr)
-        keepOnlyTracks (state, *keep);
+    {
+        NeededTracksFinder finder (edit);
+        for (auto* track : model::displayTracks (edit))
+            if (keep->count (track->itemID.toString()) > 0)
+                finder.add (*track, false);
+        keepOnlyTracks (state, *keep, finder.result());
+    }
     writeCurrentPluginStates (edit, state);
 
     tracktion::Edit::Options editOptions{edit.engine, state, tracktion::ProjectItemID::createNewID (0)};

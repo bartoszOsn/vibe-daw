@@ -106,8 +106,9 @@ struct AnalysisRenderResult
 };
 
 /** T-123: the temporary copy of the project's Edit that a `tracks` render uses, reduced to the tracks and groups with
-    these ids (unknown ids are ignored). For export.audio; render it without the master chain. Returns nullptr if
-    Tracktion cannot create it. */
+    these ids (unknown ids are ignored). T-136: tracks that the sidechains of these need stay in the copy too, but are
+    not heard (vibe/audio/Sidechain.h, isRenderedTrack), so a ducked track sounds as in the mix. For export.audio;
+    render it without the master chain. Returns nullptr if Tracktion cannot create it. */
 [[nodiscard]] std::unique_ptr<tracktion::Edit> createTracksEdit (model::Project& project,
                                                                  const std::vector<std::string>& trackIds);
 
@@ -118,8 +119,8 @@ struct AnalysisRenderResult
     The render runs on a temporary copy of the project's Edit (built from a copy of its state reduced to the target,
     with the current state chunk of every hosted plugin that remains in the copy written into it), so the project
     itself, its undo history, its dirty flag and a running live playback are not touched; hosted plugins left out of
-    a track render (other tracks, the master chain) are not even asked for their state. Each call instantiates the
-    copied plugins again (VST3 instances too).
+    a track render (tracks it does not need, the master chain) are not even asked for their state. Each call
+    instantiates the copied plugins again (VST3 instances too).
 
     Time: the render starts cold at startBeat like playback started there (nothing from before the range, e.g. a
     reverb or release tail of earlier notes, is heard; notes already held at startBeat are started by Tracktion as

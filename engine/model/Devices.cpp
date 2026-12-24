@@ -3,10 +3,12 @@
 #include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSynth.h"
+#include "vibe/audio/Sidechain.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sampler.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/Tracks.h"
 
 #include <array>
@@ -159,6 +161,10 @@ std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin)
     if (auto* sampler = asSampler (plugin))
         if (auto hash = samplerSoundsHash (*sampler); !hash.empty())
             device.soundsHash = std::move (hash);
+    if (canTakeSidechain (plugin)) // T-136
+        device.supportsSidechain = true;
+    if (const auto* source = sidechainSourceOf (plugin))
+        device.sidechainSourceTrackId = toStd (source->itemID.toString());
     return device;
 }
 

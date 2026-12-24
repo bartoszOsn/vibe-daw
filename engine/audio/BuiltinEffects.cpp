@@ -191,11 +191,15 @@ void BuiltinCompressorPlugin::applyToBuffer (const tracktion::PluginRenderContex
     if (channels == 0)
         return;
     const auto start = context.bufferStartSample;
+    // T-136: the channels whose level counts, the source's if there is one.
+    const auto hasSidechain = buffer.getNumChannels() >= firstSidechainChannel + 2;
+    const auto firstLevelChannel = hasSidechain ? firstSidechainChannel : 0;
+    const auto endLevelChannel = hasSidechain ? firstSidechainChannel + 2 : channels;
     double strongest = 0.0;
     for (int i = 0; i < context.bufferNumSamples; ++i)
     {
         double peak = 0.0;
-        for (int ch = 0; ch < channels; ++ch)
+        for (int ch = firstLevelChannel; ch < endLevelChannel; ++ch)
             peak = std::max (peak, static_cast<double> (std::abs (buffer.getSample (ch, start + i))));
 
         const auto levelDb = peak > 1.0e-9 ? 20.0 * std::log10 (peak) : -180.0;
