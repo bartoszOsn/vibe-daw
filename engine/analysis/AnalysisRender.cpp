@@ -37,68 +37,66 @@ void collectPluginNodes (const juce::ValueTree& tree, std::map<juce::String, juc
     }
 }
 
-/** T-122: replaces the groups in a copied Edit state by the tracks in them, in display order. */
-void dissolveGroups (juce::ValueTree& state)
+bool isTrackState (const juce::ValueTree& state)
 {
-    for (int i = 0; i < state.getNumChildren();)
+    return state.hasType (tracktion::IDs::TRACK) || state.hasType (tracktion::IDs::FOLDERTRACK);
+}
+
+/** The tracks and groups of `ids` below `parent`, in display order; not those inside another one of them. */
+void collectTargets (const juce::ValueTree& parent, const std::set<juce::String>& ids,
+                     std::vector<juce::ValueTree>& targets)
+{
+    for (const auto child : parent)
     {
-        auto group = state.getChild (i);
-        if (!group.hasType (tracktion::IDs::FOLDERTRACK))
-        {
-            ++i;
+        if (!isTrackState (child))
             continue;
-        }
-        state.removeChild (i, nullptr);
-        auto position = i; // stays at the group's first track, which may be a group itself
-        for (int c = 0; c < group.getNumChildren();)
-        {
-            const auto child = group.getChild (c);
-            if (!child.hasType (tracktion::IDs::TRACK) && !child.hasType (tracktion::IDs::FOLDERTRACK))
-            {
-                ++c;
-                continue;
-            }
-            group.removeChild (c, nullptr);
-            state.addChild (child, position++, nullptr);
-        }
+        if (ids.count (child.getProperty (tracktion::IDs::id).toString()) > 0)
+            targets.push_back (child);
+        else
+            collectTargets (child, ids, targets);
+    }
+}
+
+/** Removes the sends and solo flags of a track or group and of everything in it. */
+void removeSendsAndSolo (juce::ValueTree track)
+{
+    track.setProperty (tracktion::IDs::solo, false, nullptr);
+    track.setProperty (tracktion::IDs::soloIsolate, false, nullptr);
+    for (int i = track.getNumChildren(); --i >= 0;)
+    {
+        const auto child = track.getChild (i);
+        if (isTrackState (child))
+            removeSendsAndSolo (child);
+        else if (child.hasType (tracktion::IDs::PLUGIN) &&
+                 child.getProperty (tracktion::IDs::type).toString() == tracktion::AuxSendPlugin::xmlTypeName)
+            track.removeChild (i, nullptr);
     }
 }
 
 /**
-    Reduces a copied Edit state to the given tracks (EditItemIDs): every other arrangement track (incl. returns) is
-    removed, the kept tracks lose their sends and their mute/solo flags, and the master plugins are dropped (the
-    render leaves out the master chain anyway; this avoids instantiating them). A kept track of a group is rendered
-    as it goes into the group (T-122).
+    Reduces a copied Edit state to the given tracks and groups (EditItemIDs), out of the groups they are in: every
+    other arrangement track (incl. returns) is removed, the kept ones lose their sends and their mute/solo flags, and
+    the master plugins are dropped (the render leaves out the master chain anyway; this avoids instantiating them). A
+    kept track of a group is rendered as it goes into the group (T-122); a kept group with everything in it, where
+    the tracks keep their mute (T-123).
 */
 void keepOnlyTracks (juce::ValueTree& state, const std::set<juce::String>& keep)
 {
-    dissolveGroups (state);
+    std::vector<juce::ValueTree> targets;
+    collectTargets (state, keep, targets);
+    for (auto& target : targets)
+        target.getParent().removeChild (target, nullptr);
     for (int i = state.getNumChildren(); --i >= 0;)
-    {
-        auto child = state.getChild (i);
-        if (!child.hasType (tracktion::IDs::TRACK))
-            continue;
-
-        if (keep.count (child.getProperty (tracktion::IDs::id).toString()) == 0)
-        {
+        if (isTrackState (state.getChild (i)))
             state.removeChild (i, nullptr);
-            continue;
-        }
-
-        child.setProperty (tracktion::IDs::mute, false, nullptr);
-        child.setProperty (tracktion::IDs::solo, false, nullptr);
-        child.setProperty (tracktion::IDs::soloIsolate, false, nullptr);
-
-        for (int p = child.getNumChildren(); --p >= 0;)
-        {
-            const auto plugin = child.getChild (p);
-            if (plugin.hasType (tracktion::IDs::PLUGIN) &&
-                plugin.getProperty (tracktion::IDs::type).toString() == tracktion::AuxSendPlugin::xmlTypeName)
-                child.removeChild (p, nullptr);
-        }
-    }
 
     state.getOrCreateChildWithName (tracktion::IDs::MASTERPLUGINS, nullptr).removeAllChildren (nullptr);
+    for (auto& target : targets)
+    {
+        target.setProperty (tracktion::IDs::mute, false, nullptr);
+        removeSendsAndSolo (target);
+        state.appendChild (target, nullptr);
+    }
 }
 
 /**
@@ -116,6 +114,24 @@ void writeCurrentPluginStates (tracktion::Edit& edit, juce::ValueTree& state)
             model::writeCurrentPluginState (*plugin, node->second);
 }
 
+/** A temporary Edit for a render, built from a copy of the project's state: the project (tree, undo history, dirty
+    flag, playback) is never touched. `keep`: only these tracks (keepOnlyTracks()); nullptr = everything. */
+std::unique_ptr<tracktion::Edit> createRenderCopy (tracktion::Edit& edit, const std::set<juce::String>* keep)
+{
+    auto state = edit.state.createCopy();
+    if (keep != nullptr)
+        keepOnlyTracks (state, *keep);
+    writeCurrentPluginStates (edit, state);
+
+    tracktion::Edit::Options editOptions{edit.engine, state, tracktion::ProjectItemID::createNewID (0)};
+    editOptions.role = tracktion::Edit::forRendering;
+    editOptions.editFileRetriever = edit.editFileRetriever; // relative audio paths resolve as in the project
+    editOptions.filePathResolver = edit.filePathResolver;
+    editOptions.numAudioTracks = 0;
+    editOptions.defaultMasterVolumedB = model::newProjectMasterVolumeDb; // only if the state has none
+    return tracktion::Edit::createEdit (std::move (editOptions));
+}
+
 /** Deletes a file when it goes out of scope (the temporary WAV). */
 struct DeleteOnExit
 {
@@ -127,6 +143,16 @@ struct DeleteOnExit
     }
 };
 } // namespace
+
+std::unique_ptr<tracktion::Edit> createTracksEdit (model::Project& project, const std::vector<std::string>& trackIds)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    std::set<juce::String> keep;
+    for (const auto& id : trackIds)
+        keep.insert (juce::String (id));
+    return createRenderCopy (project.edit(), &keep);
+}
 
 AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisTarget& target, double startBeat,
                                         double endBeat, const AnalysisRenderOptions& options)
@@ -146,8 +172,6 @@ AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisT
             auto* track = model::findTrack (edit, id);
             if (track == nullptr)
                 return failure (AnalysisRenderError::invalidTarget, "Unknown track id: " + id);
-            if (model::isGroup (*track))
-                return failure (AnalysisRenderError::invalidTarget, "Rendering a group is not supported yet: " + id);
             keep.insert (track->itemID.toString());
         }
     }
@@ -174,20 +198,7 @@ AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisT
                         "The range is longer than " + std::to_string (static_cast<int> (maxAnalysisRangeSeconds)) +
                             " seconds");
 
-    // A temporary Edit built from a copy of the project's state: the project (tree, undo history, dirty flag,
-    // playback) is never touched.
-    auto state = edit.state.createCopy();
-    if (target.kind == AnalysisTarget::Kind::tracks)
-        keepOnlyTracks (state, keep);
-    writeCurrentPluginStates (edit, state);
-
-    tracktion::Edit::Options editOptions{edit.engine, state, tracktion::ProjectItemID::createNewID (0)};
-    editOptions.role = tracktion::Edit::forRendering;
-    editOptions.editFileRetriever = edit.editFileRetriever; // relative audio paths resolve as in the project
-    editOptions.filePathResolver = edit.filePathResolver;
-    editOptions.numAudioTracks = 0;
-    editOptions.defaultMasterVolumedB = model::newProjectMasterVolumeDb; // only if the state has none
-    auto copy = tracktion::Edit::createEdit (std::move (editOptions));
+    const auto copy = createRenderCopy (edit, target.kind == AnalysisTarget::Kind::tracks ? &keep : nullptr);
     if (copy == nullptr)
         return failure (AnalysisRenderError::renderFailed, "Cannot create the render copy of the project");
 

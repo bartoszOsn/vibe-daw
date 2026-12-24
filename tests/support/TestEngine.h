@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace vibe::test
 {
@@ -17,6 +18,20 @@ namespace vibe::test
 inline void pumpMessageLoop (int milliseconds = 50)
 {
     juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
+}
+
+/** Fills Tracktion's pooled scratch buffers with the value of uninitialised memory in an MSVC debug build
+    (0xCDCDCDCD, +173 dBFS as a float). The pool never clears them, but on Linux they often start as zeros, so audio
+   code that plays a part it has not written is heard here only after this (T-123). */
+inline void fillScratchBuffersWithNoise()
+{
+    std::vector<std::unique_ptr<tracktion::AudioScratchBuffer>> held; // all at once: each one is another buffer
+    for (int i = 0; i < 32; ++i)
+    {
+        held.push_back (std::make_unique<tracktion::AudioScratchBuffer> (2, 41000));
+        for (int ch = 0; ch < 2; ++ch)
+            juce::FloatVectorOperations::fill (held.back()->buffer.getWritePointer (ch), -431602080.0f, 41000);
+    }
 }
 
 /** A temporary folder that is deleted (recursively) when this object goes out of scope. It lives in this test

@@ -771,8 +771,15 @@ bool Recorder::isRecordingTrack (const std::string& trackId) const
 {
     if (!isActive())
         return false;
+    const auto* wanted = findTrack (project.edit(), trackId);
     return std::any_of (takes.begin(), takes.end(),
-                        [&] (const auto& take) { return take.trackId.toString().toStdString() == trackId; });
+                        [&] (const auto& take)
+                        {
+                            if (take.trackId.toString().toStdString() == trackId)
+                                return true;
+                            const auto* track = tracktion::findAudioTrackForID (project.edit(), take.trackId);
+                            return track != nullptr && wanted != nullptr && track->isAChildOf (*wanted);
+                        });
 }
 
 schema::RecordingState Recorder::state() const

@@ -35,6 +35,7 @@ interface Track {
   id: string;
   name: string;
   kind: string;
+  parentId?: string;
 }
 
 function textOf(result: CallToolResult): string {
@@ -367,6 +368,26 @@ describe("MCP server against a headless engine", () => {
     };
     expect(created.track.kind).toBe("audio");
     expect(created.track.name).toMatch(/^Audio \d+$/);
+  });
+
+  it("T-123 null for parentId is passed on: move_track takes a track out of its group", async () => {
+    const { track } = (await call(mcp(), "create_track", { kind: "midi" })) as { track: Track };
+    const { group, tracks } = (await call(mcp(), "group_track", { trackIds: [track.id] })) as {
+      group: Track;
+      tracks: Track[];
+    };
+    const index = tracks.findIndex((t) => t.id === track.id); // behind the group: in it, or the first place after it
+    const parentAfter = async (args: Record<string, unknown>): Promise<string | undefined> => {
+      const moved = (await call(mcp(), "move_track", { trackId: track.id, index, ...args })) as { tracks: Track[] };
+      expect(moved.tracks[index]?.id).toBe(track.id);
+      return moved.tracks[index]?.parentId;
+    };
+    expect(await parentAfter({})).toBe(group.id);
+    expect(await parentAfter({ parentId: null })).toBeUndefined();
+    expect(await parentAfter({ parentId: group.id })).toBe(group.id);
+    await call(mcp(), "delete_track", { trackId: group.id });
+    const { tracks: left } = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
+    expect(left.filter((t) => t.id === group.id || t.id === track.id)).toEqual([]);
   });
 
   it("T-010 unknown tool is a JSON-RPC InvalidParams protocol error", async () => {

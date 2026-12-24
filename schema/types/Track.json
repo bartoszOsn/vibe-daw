@@ -58,7 +58,7 @@
       "type": "boolean"
     },
     "sends": {
-      "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send) and for a group.",
+      "description": "The track's sends to return tracks (send.add): pre-fader sends first, then post-fader sends, each in the order they were added. Always empty for a return track (return tracks cannot send).",
       "type": "array",
       "items": { "$ref": "Send.json" }
     },

@@ -3,12 +3,14 @@
 Edited only by the orchestrator of team A. "Now": at most 15 lines, always current. Log: newest first, one line per task.
 
 ## Now
-- In progress: T-123 (also fixes loud bursts from unread audio memory; review 4), T-132 (review 3)
-- Hotfix of the burst for the MVP: branch `claude/project-thread-zqzib1` from `main`, PR for the PM to merge
-- Next: T-193, T-120, T-124, T-137, T-136
-- Nightly CI did not start on 2026-12-24 (no scheduled run listed). A manual run with repeats was green on all three systems, incl. the first full macOS run (51495724447). Check the next night
+- In progress: T-132 (review approved; merge with T-123, then verification), T-124 (review approved; minor fixes, then verification)
+- Hotfix of the burst for the MVP: PR 10 to `main` from `claude/project-thread-zqzib1`, for the PM to merge; macOS jobs often get no runner
+- Next: T-194 (fails now and then on Windows CI), T-193, T-120, T-137, T-136
+- Until 2026-12-24 06:00 UTC the two C++ test jobs of CI skipped about a quarter of the tests (random list order); fixed in 4a4aca6
+- Nightly CI did not start on 2026-12-24. A manual run was green on all three systems (51495724447). Check the next night
 
 ## Log
+- 2026-12-24 — T-123 done: groups in every track feature (move, delete, sends, meters, analysis, export, automation, diff). Also fixes loud bursts from audio memory that was not read yet (Tracktion patches).
 - 2026-12-24 — T-190 done: play, stop and record buttons of MIDI keyboards (MCU, HUI, MMC, MIDI real-time). Hardware checks for the PM are listed in its report.
 - 2026-12-23 — T-119 done: clip looping (`clip.setLoop`), second local Tracktion patch for exact loop lengths.
 - 2026-12-23 — T-189 done: play/pause button, Stop returns to the start of playback, then to the song start.

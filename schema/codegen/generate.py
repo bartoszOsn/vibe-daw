@@ -77,6 +77,7 @@ class Scalar:
     kind: str  # "string" | "number" | "integer" | "boolean"
     minimum: float | int | None = None
     maximum: float | int | None = None
+    nullable: bool = False  # {"type": ["string", "null"]}: null is a value of its own, not "absent"
 
 
 @dataclass
@@ -320,6 +321,10 @@ class Parser:
                 pdesc = prop.get("description") if isinstance(prop, dict) else None
                 if pdesc is None and isinstance(ptype, (ObjectType, EnumType)):
                     pdesc = ptype.description
+                if isinstance(ptype, Scalar) and ptype.nullable and prop_name in required:
+                    raise SchemaError(f"{prop_where}: only an optional property can be nullable")
+                if isinstance(ptype, ArrayType) and isinstance(ptype.item, Scalar) and ptype.item.nullable:
+                    raise SchemaError(f"{prop_where}: nullable array items are not supported")
                 if isinstance(ptype, ArrayType) and isinstance(ptype.item, Scalar) and (
                     ptype.item.minimum is not None or ptype.item.maximum is not None
                 ):
@@ -339,6 +344,9 @@ class Parser:
             if "items" not in node:
                 raise SchemaError(f"{where}: array needs 'items'")
             return ArrayType(self._parse(node["items"], name_hint + "Item", base, where + "[]"))
+
+        if typ == ["string", "null"]:
+            return Scalar("string", nullable=True)
 
         if typ in ("string", "number", "integer", "boolean"):
             minimum, maximum = node.get("minimum"), node.get("maximum")
@@ -473,6 +481,8 @@ def parse_commands(paths: list[Path], notification_paths: list[Path] | None = No
 
 
 def cpp_type(t: TypeRef) -> str:
+    if isinstance(t, Scalar) and t.nullable:
+        return "std::optional<std::string>"
     if isinstance(t, Scalar):
         return {"string": "std::string", "number": "double", "integer": "std::int64_t", "boolean": "bool"}[t.kind]
     if isinstance(t, ArrayType):
@@ -772,6 +782,16 @@ def generate_cpp_source(model: Model) -> str:
                 lo = f"std::optional<{ctype}> {{{cpp_number(f.type.minimum, f.type.kind)}}}" if f.type.minimum is not None else "std::nullopt"
                 hi = f"std::optional<{ctype}> {{{cpp_number(f.type.maximum, f.type.kind)}}}" if f.type.maximum is not None else "std::nullopt"
                 rng = (lo, hi)
+            if isinstance(f.type, Scalar) and f.type.nullable:
+                out += [
+                    f"    if (const auto it = j.find ({key}); it != j.end())",
+                    "    {",
+                    f"        auto& value = out.{ident}.emplace(); // given; null leaves it empty",
+                    "        if (! it->is_null())",
+                    f"            read (*it, value.emplace(), {path});",
+                    "    }",
+                ]
+                continue
             if f.required:
                 out.append(f"    if (const auto it = j.find ({key}); it != j.end())")
             else:
@@ -808,6 +828,9 @@ def generate_cpp_source(model: Model) -> str:
                 ident = cpp_identifier(f.name)
                 if f.required:
                     out.append(f"    j[{cpp_string(f.name)}] = v.{ident};")
+                elif isinstance(f.type, Scalar) and f.type.nullable:
+                    out.append(f"    if (v.{ident})")
+                    out.append(f"        j[{cpp_string(f.name)}] = *v.{ident} ? nlohmann::json (**v.{ident}) : nlohmann::json();")
                 else:
                     out.append(f"    if (v.{ident})")
                     out.append(f"        j[{cpp_string(f.name)}] = *v.{ident};")
@@ -852,6 +875,8 @@ class SampleWriter:
 
     def scalar(self, t: Scalar, label: str) -> str:
         n = self._next()
+        if t.nullable:
+            return f"std::optional<std::string>{{{cpp_string(f'{label}-{n}')}}}"
         if t.kind == "string":
             return cpp_string(f"{label}-{n}")
         if t.kind == "boolean":
@@ -933,6 +958,8 @@ class SampleWriter:
 
 
 def ts_type(t: TypeRef) -> str:
+    if isinstance(t, Scalar) and t.nullable:
+        return "string | null"
     if isinstance(t, Scalar):
         return {"string": "string", "number": "number", "integer": "number", "boolean": "boolean"}[t.kind]
     if isinstance(t, ArrayType):

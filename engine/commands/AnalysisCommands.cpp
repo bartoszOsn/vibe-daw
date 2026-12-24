@@ -85,13 +85,8 @@ Target targetFromParams (tracktion::Edit& edit, const schema::AnalysisAnalyzePar
     {
         const auto& id = (*params.trackIds)[i];
         const auto path = "params.trackIds[" + std::to_string (i) + "]";
-        const auto* track = model::findTrack (edit, id);
-        if (track == nullptr)
+        if (model::findTrack (edit, id) == nullptr)
             throw invalidParam (path, "no track has the id \"" + id + "\" (see project.get)");
-        if (model::isGroup (*track))
-            throw invalidParam (path, "track \"" + id +
-                                          "\" is a group; analysing a group is not supported yet (list the tracks in "
-                                          "it, or solo it and analyse the master)");
         if (seen.insert (id).second)
             ids.push_back (id);
     }

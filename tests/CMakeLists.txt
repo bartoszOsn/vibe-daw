@@ -151,6 +151,9 @@ target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TrackDuplicateTests.cpp)
 target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
+# T-123: reads from audio files that are not open yet.
+target_sources(vibe-tests PRIVATE unit/AudioFileReadTests.cpp)
+
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
 # T-125: live notes on a track's instrument (AC2 over a connection in RpcServerTests.cpp, AC3 in RecordingTests.cpp).
