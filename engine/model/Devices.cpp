@@ -91,7 +91,7 @@ constexpr std::array<BuiltinParameterId, 12> eqParameterIds{{
 const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
 {
     static const std::vector<BuiltinDeviceType> types{
-        {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true, "Synth", "Vibe DAW"},
+        {"synth", audio::BuiltinSynthPlugin::xmlTypeName, true, "Synth", "Vibe DAW", {}, synthPresets()},
         // T-045: Vibe's lock-free sampler (BuiltinSampler.h).
         {samplerPluginId, audio::BuiltinSamplerPlugin::xmlTypeName, true, "Sampler", "Vibe DAW"},
         // T-046 built-in effects.

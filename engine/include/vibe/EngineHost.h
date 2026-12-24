@@ -3,6 +3,7 @@
 #include "vibe/model/PluginEditors.h"
 
 #include <tracktion_engine/tracktion_engine.h>
+#include <tracktion_graph/tracktion_graph.h>
 
 #include <functional>
 #include <memory>
@@ -15,6 +16,7 @@ namespace audio
 {
 class AudioDeviceSettings;
 class LevelMeter;
+class LiveNoteInputs;
 class MidiControllers;
 class NullRealtimeAudioIODevice;
 class TestDevices;
@@ -49,6 +51,18 @@ enum class AudioDeviceMode
 /** T-070: the audio device selection (audio.setDevice / audio.getDevices) of an engine created by an EngineHost that
     opened a device manager (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
 [[nodiscard]] audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noexcept;
+
+/** T-125: the live notes of the open projects' tracks of an engine created by an EngineHost; nullptr otherwise. Message
+    thread. */
+[[nodiscard]] audio::LiveNoteInputs* liveNoteInputs (tracktion::Engine& engine) noexcept;
+
+/** T-125: called by Tracktion's playback graph builder (patched, cmake/Dependencies.cmake) for every audio track of a
+    live graph (not offline renders), with the node in front of the track's plugins. Adds the live note node
+    (audio::makeLiveNoteNode) if the track has an instrument and belongs to an open project. `trackPlays` as there.
+    Message thread. */
+[[nodiscard]] std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack& track,
+                                                                          std::unique_ptr<tracktion::graph::Node> node,
+                                                                          std::function<bool()> trackPlays);
 
 /** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
     (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */

@@ -239,9 +239,10 @@ describe("T-067 M3 scenario: an agent listens to a prepared project through the 
     // The master is the same mix 6 dB louder.
     expect(loudestBand(analysis("master")).name).toBe("bass");
 
-    // The built-in synth audition: an instrument without presets, playing the reference phrase.
+    // The built-in synth audition: an instrument with factory presets (T-128), playing the reference phrase.
     const synth = audition("synth");
-    expect(synth).toMatchObject({ pluginId: "synth", category: "instrument", presets: [] });
+    expect(synth).toMatchObject({ pluginId: "synth", category: "instrument" });
+    expect(synth.presets).toContainEqual({ id: "program:0", kind: "program", name: "Init" });
     expect(synth.levels.integratedLufs).toBeGreaterThan(-40);
     const quieter = audition("synth level -12");
     expect(quieter.parameters.find((p) => p.id === "level")?.value).toBeCloseTo(-12, 3);

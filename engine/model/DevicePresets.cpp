@@ -1,5 +1,6 @@
 #include "vibe/model/DevicePresets.h"
 
+#include "vibe/model/DeviceParameters.h"
 #include "vibe/model/Devices.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <system_error>
+#include <utility>
 
 namespace vibe::model
 {
@@ -25,6 +27,41 @@ juce::AudioPluginInstance* hostedInstance (tracktion::Plugin& plugin)
 {
     auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
     return external != nullptr ? external->getAudioPluginInstance() : nullptr;
+}
+
+schema::DevicePreset programPreset (int index, std::string name)
+{
+    schema::DevicePreset preset;
+    preset.id = programPrefix + std::to_string (index);
+    preset.name = std::move (name);
+    preset.kind = schema::DevicePresetKind::program;
+    return preset;
+}
+
+/** The index in the id of a "program" preset. */
+int programIndex (const schema::DevicePreset& preset)
+{
+    return juce::String (preset.id.substr (std::strlen (programPrefix))).getIntValue();
+}
+
+/** Loads a built-in device's factory preset: every parameter gets the preset's value or its default. */
+bool loadBuiltinPreset (tracktion::Plugin& plugin, const BuiltinDeviceType& type, const schema::DevicePreset& preset)
+{
+    const auto index = programIndex (preset);
+    if (preset.kind != schema::DevicePresetKind::program || index < 0 ||
+        std::cmp_greater_equal (index, type.presets.size()))
+        return false;
+    const auto& values = type.presets[static_cast<std::size_t> (index)].values;
+    for (const auto& parameter : deviceParameters (plugin))
+    {
+        const auto value = std::find_if (values.begin(), values.end(),
+                                         [&parameter] (const auto& v) { return v.parameterId == parameter.id; });
+        if (!setDeviceParameterValue (plugin, parameter.id,
+                                      value != values.end() ? value->value : parameter.defaultValue.value(),
+                                      ChangeMode::undoable))
+            return false;
+    }
+    return true;
 }
 
 /** Reads (or writes) a hosted VST3 plugin's state in the .vstpreset format through JUCE's VST3 client extension. */
@@ -187,19 +224,18 @@ std::vector<juce::File> standardVst3PresetRoots()
 std::vector<schema::DevicePreset> deviceProgramPresets (tracktion::Plugin& plugin)
 {
     std::vector<schema::DevicePreset> presets;
+    if (const auto* type = builtinDeviceTypeOf (plugin))
+        for (const auto& preset : type->presets)
+            presets.push_back (programPreset (static_cast<int> (presets.size()), std::string (preset.name)));
+
     auto* instance = hostedInstance (plugin);
     if (instance == nullptr)
         return presets;
 
     for (int i = 0; i < instance->getNumPrograms(); ++i)
     {
-        schema::DevicePreset preset;
-        preset.id = programPrefix + std::to_string (i);
-        preset.name = instance->getProgramName (i).toStdString();
-        if (preset.name.empty())
-            preset.name = "Program " + std::to_string (i + 1);
-        preset.kind = schema::DevicePresetKind::program;
-        presets.push_back (std::move (preset));
+        const auto name = instance->getProgramName (i).toStdString();
+        presets.push_back (programPreset (i, name.empty() ? "Program " + std::to_string (i + 1) : name));
     }
     return presets;
 }
@@ -270,6 +306,8 @@ bool isInDevicePresetFolders (tracktion::Plugin& plugin, const std::vector<juce:
 
 bool loadDevicePreset (tracktion::Plugin& plugin, const schema::DevicePreset& preset)
 {
+    if (const auto* type = builtinDeviceTypeOf (plugin))
+        return loadBuiltinPreset (plugin, *type, preset);
     auto* instance = hostedInstance (plugin);
     if (instance == nullptr)
         return false;
@@ -277,7 +315,7 @@ bool loadDevicePreset (tracktion::Plugin& plugin, const schema::DevicePreset& pr
     const auto before = captureState (*instance);
     if (preset.kind == schema::DevicePresetKind::program)
     {
-        const auto index = juce::String (preset.id.substr (std::strlen (programPrefix))).getIntValue();
+        const auto index = programIndex (preset);
         if (index < 0 || index >= instance->getNumPrograms())
             return false;
         // Load the program even if it is the current one (its parameters may have been changed since).

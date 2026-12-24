@@ -520,15 +520,16 @@ TEST_CASE ("T-042 AC2 program presets are resolved from the plugin alone", "[com
     CHECK (vibe::model::devicePresetFiles (*location->plugin, {f.presetRoot.path()}).empty());
 }
 
-TEST_CASE ("T-042 AC2 built-in devices have no presets; unknown ids fail", "[commands][devices][presets]")
+TEST_CASE ("T-042 AC2 built-in devices without factory presets have none; unknown ids fail",
+           "[commands][devices][presets]")
 {
     Fixture f;
     auto& d = f.dispatcher;
-    const auto synth = f.addInstrument ("synth");
-    CHECK (f.presets (synth) == json::array());
+    const auto sampler = f.addInstrument ("sampler"); // the synth has some since T-128 (SynthTests.cpp)
+    CHECK (f.presets (sampler) == json::array());
 
     const auto history = call (d, "edit.getHistory");
-    auto r = callExpectingError (d, "device.loadPreset", {{"deviceId", synth}, {"presetId", "program:0"}},
+    auto r = callExpectingError (d, "device.loadPreset", {{"deviceId", sampler}, {"presetId", "program:0"}},
                                  ErrorCode::invalidParams);
     CHECK (r.error().data.at ("path") == "params.presetId");
     callExpectingError (d, "device.listPresets", {{"deviceId", "nope"}}, ErrorCode::deviceNotFound);

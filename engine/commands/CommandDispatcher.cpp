@@ -9,6 +9,7 @@
 #include "ClipEditCommands.h"
 #include "CoreCommands.h"
 #include "DeviceCommands.h"
+#include "LiveNoteCommands.h"
 #include "MixerCommands.h"
 #include "PluginCommands.h"
 #include "PluginEditorCommands.h"
@@ -205,6 +206,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerClipEditCommands (*this);
     registerDeviceCommands (*this);
     registerTransportCommands (*this);
+    registerLiveNoteCommands (*this);
     registerRenderCommands (*this); // T-089
 
     registerAudioClipCommands (*this);    // T-021
@@ -450,6 +452,13 @@ std::vector<std::string> CommandDispatcher::closeGesturesOf (GestureOwner owner)
     commandContext.gestures().forgetStartValuesOf (owner); // T-124
     return closeGestures (
         commandContext.gestures().takeIf ([owner] (const OpenGesture& gesture) { return gesture.owner == owner; }));
+}
+
+void CommandDispatcher::releaseLiveNotesOf (GestureOwner owner)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (auto* project = commandContext.project())
+        project->liveNotes().releaseOwner (owner);
 }
 
 std::vector<std::string> CommandDispatcher::closeIdleGestures (std::chrono::steady_clock::time_point now,

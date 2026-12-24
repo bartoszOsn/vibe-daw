@@ -365,7 +365,7 @@ TEST_CASE ("T-077 automation.listTargets lists volume, pan, sends and device par
     CHECK (targets[2].at ("returnTrackId") == returnId);
 
     const auto midiTargets = call (f.dispatcher, "automation.listTargets", {{"trackId", midi}}).at ("targets");
-    REQUIRE (midiTargets.size() == 3);
+    REQUIRE (midiTargets.size() == 2 + 22); // the synth's 22 parameters (T-128), level first
     CHECK (midiTargets[2].at ("target") == "device:" + synth + ":level");
     CHECK (midiTargets[2].at ("kind") == "deviceParameter");
     CHECK (midiTargets[2].at ("unit") == "normalized");

@@ -10,6 +10,7 @@
 
 namespace vibe::model
 {
+class LiveNotes;
 class PlaybackController;
 
 /**
@@ -110,12 +111,13 @@ void stripRuntimeInputState (juce::XmlElement& editXml);
     asynchronously). Allocates the Edit's playback context while some track has an available input, so monitoring
     works while the transport is stopped, and frees a context it allocated itself again once no track has an
     available input, the transport is stopped and no playback is requested (`playback`); a context that playback
-    allocated stays (as before T-071). Owned by model::Project; message thread only.
+    allocated stays (as before T-071), and so does one that live notes have used (`liveNotes`, T-125).
+    Owned by model::Project; message thread only.
 */
 class TrackInputSync final : private juce::ValueTree::Listener, private juce::ChangeListener, private juce::AsyncUpdater
 {
 public:
-    TrackInputSync (tracktion::Edit& edit, const PlaybackController& playback);
+    TrackInputSync (tracktion::Edit& edit, const PlaybackController& playback, const LiveNotes& liveNotes);
     ~TrackInputSync() override;
     TrackInputSync (const TrackInputSync&) = delete;
     TrackInputSync& operator= (const TrackInputSync&) = delete;
@@ -138,6 +140,7 @@ private:
 
     tracktion::Edit& edit;
     const PlaybackController& playback;
+    const LiveNotes& liveNotes;
     juce::ValueTree state;
     bool contextAllocatedForInputs = false; ///< the playback context was allocated by apply(), not by playback
 };

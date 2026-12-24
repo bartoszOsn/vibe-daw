@@ -16,16 +16,19 @@ namespace vibe::model
 
     | kind      | source                                                                 | id                      |
     |-----------|------------------------------------------------------------------------|-------------------------|
-    | "program" | the hosted plugin's factory programs (AudioPluginInstance programs)    | "program:<index>"       |
+    | "program" | the hosted plugin's factory programs (AudioPluginInstance programs),   | "program:<index>"       |
+    |           | or a built-in device's factory presets (BuiltinPresets.h, T-128)       |                         |
     | "file"    | .vstpreset files in <root>/<vendor>/<plugin name>/ (recursive) under   | "file:<absolute path>"  |
     |           | the VST3 preset roots (standardVst3PresetRoots(), or a test override)  |                         |
     A preset file counts only if its header carries the plugin's own VST3 class id (read from the preset JUCE's
     host writes for the live plugin), so files of other plugins in the same folder are left out. Built-in devices
-    and VST3 devices without a loaded plugin have no presets.
+    have no preset files; VST3 devices without a loaded plugin have no presets.
 
-    Undo and persistence (ADR-063): loading a preset changes the live plugin only; the plugin's chunk reaches the
-    tree at the next save flush. loadDevicePreset records a PresetLoadAction holding the plugin's whole state
-    (program number + state chunk, as Tracktion's own flush/restore use them) from before and after the load; undo
+    A built-in preset sets every parameter of the device as device.setParameter does (undo and persistence too).
+
+    Undo and persistence of VST3 presets (ADR-063): loading a preset changes the live plugin only; the plugin's chunk
+    reaches the tree at the next save flush. loadDevicePreset records a PresetLoadAction holding the plugin's whole
+    state (program number + state chunk, as Tracktion's flush/restore use them) from before and after the load; undo
     and redo apply them to the live plugin, which is looked up by device id each time (so it also works after
     undoing a removal). No tree change is recorded.
 
@@ -42,7 +45,7 @@ namespace vibe::model
 [[nodiscard]] std::vector<schema::DevicePreset> devicePresets (tracktion::Plugin& plugin,
                                                                const std::vector<juce::File>& presetRoots);
 
-/** Only the factory programs (no file system access). */
+/** Only the factory programs or built-in presets (no file system access). */
 [[nodiscard]] std::vector<schema::DevicePreset> deviceProgramPresets (tracktion::Plugin& plugin);
 
 /** Only the preset files, sorted by path. Symlinks are followed but never around a loop, and a file reached under
