@@ -154,7 +154,7 @@ class PluginScanTests(unittest.TestCase):
 
 
 # The built-in devices in plugins.list order: the synth (T-017), the sampler (T-045), then the built-in effects (T-046).
-BUILTIN_IDS = ["synth", "sampler", "eq", "compressor", "reverb", "delay", "chorus", "filter"]
+BUILTIN_IDS = ["synth", "sampler", "drumSynth", "eq", "compressor", "reverb", "delay", "chorus", "filter"]
 
 
 def worker_pids(parent: int) -> list[int]:
