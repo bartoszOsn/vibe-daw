@@ -145,6 +145,35 @@ private:
     const int lowKey, highKey, lowVelocity, highVelocity, outputNote, chokedBy;
 };
 
+/** An effect with a sidechain input: it plays that signal instead of its input. */
+class SidechainListener final : public TestPlugin
+{
+public:
+    using TestPlugin::TestPlugin;
+    ~SidechainListener() override { notifyListenersOfDeletion(); }
+    static const char* getPluginName() { return "T-137 sidechain listener"; }
+    static constexpr const char* xmlTypeName = "t137SidechainListener";
+
+    juce::String getPluginType() override { return xmlTypeName; }
+    void getChannelNames (juce::StringArray* ins, juce::StringArray* outs) override
+    {
+        if (ins != nullptr)
+            ins->addArray ({"L", "R", "Sidechain L", "Sidechain R"});
+        if (outs != nullptr)
+            outs->addArray ({"L", "R"});
+    }
+    void applyToBuffer (const te::PluginRenderContext& context) override
+    {
+        auto& audio = *context.destBuffer;
+        for (int ch = 0; ch < 2; ++ch)
+            if (ch + 2 < audio.getNumChannels())
+                audio.copyFrom (ch, context.bufferStartSample, audio, ch + 2, context.bufferStartSample,
+                                context.bufferNumSamples);
+            else
+                audio.clear (ch, context.bufferStartSample, context.bufferNumSamples);
+    }
+};
+
 /** Counts the note-ons it gets. */
 class NoteCounter final : public TestPlugin
 {
@@ -222,6 +251,7 @@ struct Fixture
         auto& manager = testEngine.engine().getPluginManager();
         manager.createBuiltInType<LateInverter>();
         manager.createBuiltInType<LayerNotes>();
+        manager.createBuiltInType<SidechainListener>();
         dispatcher.registerCustomCommand ({changeCommand, true},
                                           [this] (auto&, const json&)
                                           {
@@ -834,7 +864,7 @@ TEST_CASE ("T-137 AC1 the outputs of a VST3 instrument as layers", "[layers]")
     CHECK (toneAt (audio, d6) < 0.001);
 
     auto* instance = dynamic_cast<te::ExternalPlugin&> (plugin).getAudioPluginInstance();
-    REQUIRE (instance->getBusCount (false) == 3);
+    REQUIRE (instance->getBusCount (false) == 5);
     CHECK (instance->getBus (false, 0)->getName() == "Kick");
     CHECK (instance->getBus (false, 1)->getName() == "Snare");
 
@@ -857,6 +887,203 @@ TEST_CASE ("T-137 AC1 the outputs of a VST3 instrument as layers", "[layers]")
     CHECK (toneAt (f.mix(), c4) < 0.001);
     f.addOutput (f.track (id), "Gone", 7);
     CHECK (toneAt (f.mix(), c4) < 0.001);
+}
+
+TEST_CASE ("T-137 AC1 a mono output plays on both sides, and outputs that are off by default are there", "[layers]")
+{
+    Fixture f;
+    f.scan (VIBE_TEST_OUTPUTS_PLUGINS_DIR);
+    const auto e4 = 329.6275569, f5 = 698.4564629;
+    const auto id = f.midiTrack ("Drums", {{64, 0.0, 4.0, 127}, {77, 0.0, 4.0, 127}});
+    auto& plugin = f.addPlugin (f.track (id), f.pluginId ("VibeTestOutputs"));
+
+    auto* instance = dynamic_cast<te::ExternalPlugin&> (plugin).getAudioPluginInstance();
+    REQUIRE (instance->getBusCount (false) == 5);
+    CHECK (instance->getChannelCountOfBus (false, 3) == 1);
+    CHECK_FALSE (instance->getBus (false, 4)->isEnabledByDefault());
+    CHECK (instance->getChannelCountOfBus (false, 4) == 2); // Tracktion has switched it on
+
+    auto& rim = f.addOutput (f.track (id), "Rim", 3);
+    auto audio = f.mix();
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        CHECK (toneAt (audio, e4, 0.1, channel) == Approx (0.5).margin (0.001));
+        CHECK (toneAt (audio, f5, 0.1, channel) < silent); // the bus behind the mono one
+    }
+
+    f.addOutput (f.track (id), "Ride", 4);
+    f.setMuted (rim, true);
+    audio = f.mix();
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        CHECK (toneAt (audio, e4, 0.1, channel) < silent);
+        CHECK (toneAt (audio, f5, 0.1, channel) == Approx (0.5).margin (0.001));
+    }
+}
+
+TEST_CASE ("T-137 AC1 a rack layer whose plugin has separate outputs", "[layers]")
+{
+    Fixture f;
+    f.scan (VIBE_TEST_OUTPUTS_PLUGINS_DIR);
+    f.scan (VIBE_TEST_PLUGINS_DIR);
+    const auto d6 = 1174.6590717;
+    const auto id = f.midiTrack ("Drums", {{60, 0.0, 4.0, 127}, {86, 0.0, 4.0, 127}});
+    f.addPlugin (f.track (id), f.pluginId ("VibeTestOutputs"));
+    auto& kick = f.addOutput (f.track (id), "Kick", 0);
+    auto& snare = f.addOutput (f.track (id), "Snare", 1);
+    f.addPlugin (snare, LateInverter::xmlTypeName);
+    f.setVolume (snare, -6.0206f);
+    const auto before = f.mix();
+    REQUIRE (toneAt (before, c4) == Approx (0.5).margin (0.001));
+    REQUIRE (toneAt (before, d6) == Approx (0.25).margin (0.001));
+
+    // The track's instrument becomes the first layer of a rack and takes its output channels along.
+    const auto snareId = snare.itemID;
+    te::EditItemID layerId;
+    f.change (
+        [&]
+        {
+            const std::array<te::Track::Ptr, 2> outputs{&kick, &snare}; // kept alive while they are out of the tree
+            const te::Plugin::Ptr plugin = vibe::model::findInstrument (f.track (id));
+            auto& layer = f.insertLayer (f.track (id), "Kit", {});
+            layerId = layer.itemID;
+            plugin->removeFromParent();
+            vibe::model::insertDevice (layer, plugin, 0);
+            auto* undo = &f.edit().getUndoManager();
+            for (const auto& output : outputs)
+            {
+                f.track (id).state.removeChild (output->state, undo);
+                layer.state.appendChild (output->state, undo);
+            }
+            f.insertRack (f.track (id));
+        });
+    const auto channel = [&f] (te::EditItemID wanted) -> te::AudioTrack&
+    {
+        auto* found = te::findAudioTrackForID (f.edit(), wanted);
+        REQUIRE (found != nullptr);
+        return *found;
+    };
+    CHECK (vibe::audio::instrumentLayers (f.track (id)).size() == 1);
+    CHECK (vibe::audio::instrumentLayers (channel (layerId)).size() == 2);
+    CHECK (f.run ("project.get").at ("tracks").size() == 1);
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+    f.run ("edit.undo");
+    CHECK (vibe::audio::instrumentLayers (f.track (id)).size() == 2);
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+    f.run ("edit.redo");
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+
+    // Next to a layer of another kind: the outputs' solo is among themselves, the layer's fader and mute take them all.
+    f.addLayer (f.track (id), "Tone", {f.pluginId ("VibeTestSynth")},
+                {{"lowKey", 60}, {"highKey", 60}, {"outputNote", 81}});
+    f.setSolo (channel (snareId), true);
+    f.setVolume (channel (layerId), -6.0206f);
+    auto audio = f.mix();
+    CHECK (toneAt (audio, c4) < 0.001);
+    CHECK (toneAt (audio, d6) == Approx (0.125).margin (0.001));
+    CHECK (toneAt (audio, a5) == Approx (0.5).margin (0.001));
+    f.setMuted (channel (layerId), true);
+    audio = f.mix();
+    CHECK (toneAt (audio, d6) < 0.001);
+    CHECK (toneAt (audio, a5) == Approx (0.5).margin (0.001));
+    f.setMuted (channel (layerId), false);
+
+    const auto saved = f.mix();
+    const auto folder = f.testEngine.tempDir().file ("Nested.vibe").getFullPathName().toStdString();
+    f.run ("project.save", {{"path", folder}});
+    f.run ("project.new");
+    f.run ("project.open", {{"path", folder}});
+    CHECK (maxDifference (f.mix(), saved) < 1.0e-6f);
+
+    const auto copyId = f.run ("track.duplicate", {{"trackIds", {id}}}).at ("tracks").at (0).at ("id");
+    const auto copies = vibe::audio::instrumentLayers (f.track (copyId));
+    REQUIRE (copies.size() == 2);
+    REQUIRE (vibe::audio::instrumentLayers (*copies[0]).size() == 2);
+    CHECK (vibe::audio::instrumentLayers (*copies[0])[1]->itemID != snareId);
+    CHECK (toneAt (f.mix(), d6) == Approx (0.25).margin (0.002));
+}
+
+TEST_CASE ("T-137 AC1 a layer as the source of a sidechain", "[layers]")
+{
+    TwoTones f;
+    const auto otherId = f.midiTrack ("Bass", {{45, 0.0, 4.0, 127}});
+    f.addPlugin (f.track (otherId), f.synth);
+    const auto a2 = 110.0;
+    const auto listen = [&f] (te::Track& to)
+    {
+        auto& device = f.addPlugin (to, SidechainListener::xmlTypeName);
+        f.change (
+            [&]
+            {
+                f.high().itemID.setProperty (device.state, te::IDs::sidechainSourceID, &f.edit().getUndoManager());
+                device.guessSidechainRouting();
+            });
+    };
+
+    SECTION ("for a device on another track")
+    {
+        listen (f.track (otherId));
+        const auto audio = f.mix();
+        CHECK (toneAt (audio, a2) < silent);
+        CHECK (toneAt (audio, c4) == Approx (0.5).margin (0.001));
+        CHECK (toneAt (audio, a5) == Approx (1.0).margin (0.002));
+    }
+    SECTION ("for a device in the layer next to it")
+    {
+        listen (f.low());
+        const auto audio = f.mix();
+        CHECK (toneAt (audio, c4) < silent);
+        CHECK (toneAt (audio, a5) == Approx (1.0).margin (0.002));
+    }
+    SECTION ("for a device of its own track, which is no loop")
+    {
+        listen (f.track (f.trackId));
+        const auto audio = f.mix();
+        CHECK (toneAt (audio, c4) < silent);
+        CHECK (toneAt (audio, a5) == Approx (0.5).margin (0.001));
+    }
+}
+
+TEST_CASE ("T-137 AC1 a track with layers in groups", "[layers]")
+{
+    TwoTones f;
+    const auto otherId = f.midiTrack ("Other", {{45, 0.0, 4.0, 127}});
+    f.addPlugin (f.track (otherId), f.synth);
+    const auto a2 = 110.0;
+    const auto before = f.mix();
+
+    const auto inner = f.run ("track.group", {{"trackIds", {f.trackId}}, {"name", "Inner"}}).at ("group").at ("id");
+    const auto outer = f.run ("track.group", {{"trackIds", {inner}}, {"name", "Outer"}}).at ("group").at ("id");
+    CHECK (f.run ("project.get").at ("tracks").size() == 4); // two groups, two tracks, no layers
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+
+    f.run ("track.setMute", {{"trackId", outer}, {"muted", true}});
+    auto audio = f.mix();
+    CHECK (toneAt (audio, c4) < silent);
+    CHECK (toneAt (audio, a5) < silent);
+    CHECK (toneAt (audio, a2) == Approx (0.5).margin (0.001));
+    f.run ("track.setMute", {{"trackId", outer}, {"muted", false}});
+
+    f.run ("track.setSolo", {{"trackId", outer}, {"soloed", true}});
+    f.setSolo (f.high(), true);
+    audio = f.mix();
+    CHECK (toneAt (audio, c4) < silent);
+    CHECK (toneAt (audio, a5) == Approx (0.5).margin (0.001));
+    CHECK (toneAt (audio, a2) < silent);
+    f.setSolo (f.high(), false);
+    f.run ("track.setSolo", {{"trackId", outer}, {"soloed", false}});
+
+    f.run ("track.duplicate", {{"trackIds", {outer}}});
+    CHECK (toneAt (f.mix(), a5) == Approx (1.0).margin (0.002));
+    f.run ("edit.undo");
+    f.run ("track.ungroup", {{"trackId", outer}});
+    f.run ("track.ungroup", {{"trackId", inner}});
+    CHECK (vibe::audio::instrumentLayers (f.track (f.trackId)).size() == 2);
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+    f.run ("edit.undo");
+    f.run ("edit.undo");
+    CHECK (vibe::model::parentGroup (f.track (f.trackId)) != nullptr);
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
 }
 
 TEST_CASE ("T-137 AC1 the track's effects get every note once", "[layers]")
@@ -956,6 +1183,51 @@ TEST_CASE ("T-137 AC1 RackType: the same signal path works, sends, nesting and o
     CHECK (f.edit().getRackList().size() == 1);
 }
 
+TEST_CASE ("T-137 AC1 RackType: undo, save and open, and one layer alone for the analysis", "[layers]")
+{
+    Fixture f;
+    f.scan (VIBE_TEST_PLUGINS_DIR);
+    const auto id = f.midiTrack ("Rack");
+    const auto empty = f.mix();
+    std::string highId;
+    f.change (
+        [&]
+        {
+            const auto high = f.makePlugin (f.pluginId ("VibeTestSynth"));
+            highId = high->itemID.toString().toStdString();
+            insertRackInstance (f.track (id), *makeRackType (f.edit(), {{f.makePlugin ("synth")}, {high}}));
+        });
+    const auto before = f.mix();
+    const auto tone = toneAt (before, c4);
+    REQUIRE (tone > 0.5);
+
+    f.run ("edit.undo");
+    CHECK (maxDifference (f.mix(), empty) < 1.0e-6f);
+    f.run ("edit.redo");
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+
+    // One layer alone: in the render copy, the connections of the others go.
+    const auto full = vibe::analysis::createTracksEdit (f.project(), {id});
+    auto state = full->state.createCopy();
+    auto rack = state.getChildWithName (te::IDs::RACKS).getChild (0);
+    REQUIRE (rack.isValid());
+    for (int i = rack.getNumChildren(); --i >= 0;)
+        if (const auto child = rack.getChild (i); child.hasType (te::IDs::CONNECTION) &&
+                                                  child[te::IDs::src].toString() != juce::String (highId) &&
+                                                  child[te::IDs::dst].toString() != juce::String (highId))
+            rack.removeChild (i, nullptr);
+    te::Edit::Options options{f.testEngine.engine(), state, te::ProjectItemID::createNewID (0)};
+    options.role = te::Edit::forRendering;
+    const auto alone = te::Edit::createEdit (std::move (options));
+    CHECK (toneAt (f.render (*alone), c4) == Approx (0.5).margin (0.001));
+
+    const auto folder = f.testEngine.tempDir().file ("RackType.vibe").getFullPathName().toStdString();
+    f.run ("project.save", {{"path", folder}});
+    f.run ("project.new");
+    f.run ("project.open", {{"path", folder}});
+    CHECK (maxDifference (f.mix(), before) < 1.0e-6f);
+}
+
 // Cost ----------------------------------------------------------------------------------------------------------------
 
 TEST_CASE ("T-137 cost of 16 to 128 layers against tracks and a RackType", "[.][t137-benchmark]")
@@ -1028,4 +1300,42 @@ TEST_CASE ("T-137 cost of 16 to 128 layers against tracks and a RackType", "[.][
         measure (Way::rackType, count, "RackType");
         measure (Way::tracks, count, "tracks");
     }
+}
+
+TEST_CASE ("T-137 cost of separate outputs inside rack layers", "[.][t137-benchmark]")
+{
+    using Clock = std::chrono::steady_clock;
+    const auto measure = [] (int layers, int outputs)
+    {
+        Fixture f;
+        f.scan (VIBE_TEST_OUTPUTS_PLUGINS_DIR);
+        const auto plugin = f.pluginId ("VibeTestOutputs");
+        const auto id = f.midiTrack ("Rack", {{60, 0.0, 4.0, 100}});
+        f.addRack (id);
+        for (int i = 0; i < layers; ++i)
+        {
+            auto& layer = f.addLayer (f.track (id), "L" + std::to_string (i), {plugin});
+            for (int bus = 0; bus < outputs; ++bus)
+                f.addOutput (layer, "O" + std::to_string (bus), bus);
+        }
+        const auto time = [&f] (double beats)
+        {
+            const auto start = Clock::now();
+            f.render (f.edit(), beats);
+            return std::chrono::duration<double, std::milli> (Clock::now() - start).count();
+        };
+        time (0.01);
+        double shortest = 1.0e9, longest = 1.0e9;
+        for (int i = 0; i < 3; ++i)
+        {
+            shortest = std::min (shortest, time (0.01));
+            longest = std::min (longest, time (60.0));
+        }
+        std::cout << "T-137 BENCHMARK layers=" << layers << " outputs each=" << outputs << " graph+setup=" << shortest
+                  << " ms, 30 s of audio=" << longest - shortest << " ms" << std::endl;
+        CHECK (longest > 0.0);
+    };
+    for (const auto layers : {8, 32})
+        for (const auto outputs : {0, 5})
+            measure (layers, outputs);
 }

@@ -17,7 +17,9 @@ namespace vibe::audio
     track for the commands: model::displayTracks() leaves it out. Two kinds:
     - a layer of a rack: gets the notes that arrive at the track's rack (InstrumentRackPlugin) and holds its own
       instrument;
-    - a plugin output (outputBusProperty()): gets the audio of one output bus of the track's instrument.
+    - a plugin output (outputBusProperty()): gets the audio of one output bus of the track's instrument. A rack layer
+      whose own instrument has several outputs can hold plugin outputs too, inside its state; a plugin output holds
+      nothing further.
 
     The sum of the layers takes the place of the instrument's output in the track's chain. Tracktion's graph builder is
     patched for that (cmake/Dependencies.cmake, T-137) and calls the functions in namespace vibe below.
@@ -65,7 +67,7 @@ public:
 /** True for a layer; every other tracktion::AudioTrack is at the top level or in a group. */
 [[nodiscard]] bool isInstrumentLayer (const tracktion::Track& track);
 
-/** The layers of a track, in order. */
+/** The layers of a track, or the plugin outputs of a rack layer, in order. */
 [[nodiscard]] juce::Array<tracktion::AudioTrack*> instrumentLayers (const tracktion::Track& track);
 } // namespace vibe::audio
 

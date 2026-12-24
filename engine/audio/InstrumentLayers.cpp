@@ -11,14 +11,22 @@ namespace
 {
 using tracktion::graph::Node;
 
-/** Reads one stereo pair (or no audio) and optionally the MIDI of a node that several layers share. */
+/** Channels of an output bus in the plugin's output buffer. */
+struct BusChannels
+{
+    int first = 0;
+    int count = 0;
+};
+
+/** Reads one output bus (or no audio) and optionally the MIDI of a node that several layers share. The output is
+    stereo: a mono bus plays on both sides, of a wider one the first two channels are used. */
 class LayerInputNode final : public Node
 {
 public:
-    LayerInputNode (std::shared_ptr<Node> sharedSource, std::optional<int> firstChannelToRead, bool passMidiOn,
+    LayerInputNode (std::shared_ptr<Node> sharedSource, std::optional<BusChannels> busToRead, bool passMidiOn,
                     std::size_t idForNode)
         : source (std::move (sharedSource))
-        , firstChannel (firstChannelToRead)
+        , bus (busToRead)
         , passMidi (passMidiOn)
         , ownId (idForNode)
     {
@@ -50,32 +58,35 @@ public:
         auto input = source->getProcessedOutput();
         if (passMidi)
             context.buffers.midi.copyFrom (input.midi);
-        if (!firstChannel) // the output buffer is cleared before every block
+        if (!bus) // the output buffer is cleared before every block
             return;
-        const auto channels = input.audio.getNumChannels();
-        const auto left = static_cast<choc::buffer::ChannelCount> (*firstChannel);
-        for (choc::buffer::ChannelCount i = 0; i < 2 && left + i < channels; ++i)
-            choc::buffer::copy (context.buffers.audio.getChannel (i), input.audio.getChannel (left + i));
+        const auto channels = static_cast<int> (input.audio.getNumChannels());
+        for (int i = 0; i < 2; ++i)
+            if (const auto channel = bus->first + std::min (i, bus->count - 1); channel < channels)
+                choc::buffer::copy (context.buffers.audio.getChannel (static_cast<choc::buffer::ChannelCount> (i)),
+                                    input.audio.getChannel (static_cast<choc::buffer::ChannelCount> (channel)));
     }
 
 private:
     const std::shared_ptr<Node> source;
-    const std::optional<int> firstChannel;
+    const std::optional<BusChannels> bus;
     const bool passMidi;
     const std::size_t ownId;
     std::optional<tracktion::graph::NodeProperties> properties;
     bool prepared = false;
 };
 
-/** The first channel of output bus `bus` in the plugin's output buffer; nullopt if the plugin has no such bus (now). */
-std::optional<int> firstChannelOfBus (tracktion::Plugin& instrument, int bus)
+/** The channels of output bus `bus`; nullopt if the plugin has no such bus (now). */
+std::optional<BusChannels> channelsOfBus (tracktion::Plugin& instrument, int bus)
 {
     const auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&instrument);
     auto* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
-    if (instance == nullptr || bus < 0 || bus >= instance->getBusCount (false) ||
-        instance->getChannelCountOfBus (false, bus) == 0)
+    if (instance == nullptr || bus < 0 || bus >= instance->getBusCount (false))
         return std::nullopt;
-    return instance->getChannelIndexInProcessBlockBuffer (false, bus, 0);
+    const auto count = instance->getChannelCountOfBus (false, bus);
+    if (count == 0)
+        return std::nullopt;
+    return BusChannels{instance->getChannelIndexInProcessBlockBuffer (false, bus, 0), count};
 }
 } // namespace
 
@@ -138,11 +149,10 @@ makeLayerInputNodes (tracktion::Plugin& device, const std::shared_ptr<tracktion:
         const auto isOutput = layer->state.hasProperty (audio::outputBusProperty());
         if (isRack == isOutput)
             continue; // a layer of the other kind: not fed by this device
-        const auto firstChannel =
-            isOutput ? audio::firstChannelOfBus (device, layer->state[audio::outputBusProperty()]) : std::nullopt;
-        result.emplace_back (
-            layer, std::make_unique<audio::LayerInputNode> (deviceNode, firstChannel, isRack,
-                                                            static_cast<std::size_t> (layer->itemID.getRawID())));
+        const auto bus =
+            isOutput ? audio::channelsOfBus (device, layer->state[audio::outputBusProperty()]) : std::nullopt;
+        result.emplace_back (layer, std::make_unique<audio::LayerInputNode> (
+                                        deviceNode, bus, isRack, static_cast<std::size_t> (layer->itemID.getRawID())));
     }
     return result;
 }

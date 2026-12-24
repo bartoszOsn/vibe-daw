@@ -1,5 +1,6 @@
-// VibeTestOutputs: test VST3 instrument with three stereo output buses (T-137): every C plays on bus 0 ("Kick"), every
-// D on bus 1 ("Snare"), all other notes on bus 2 ("Hats"). A note is a pure sine at its equal-tempered frequency
+// VibeTestOutputs: test VST3 instrument with five output buses (T-137): every C plays on bus 0 ("Kick"), every D on bus
+// 1 ("Snare"), every E on bus 3 ("Rim", mono), every F on bus 4 ("Ride", off by default), all other notes on bus 2
+// ("Hats"). The buses are stereo except "Rim". A note is a pure sine at its equal-tempered frequency
 // (A4 = 440 Hz), amplitude 0.5 * velocity / 127, starting at phase 0 and ending at note-off without a release.
 // Used only by the test suite.
 
@@ -18,7 +19,9 @@ public:
         : AudioProcessor (BusesProperties()
                               .withOutput ("Kick", juce::AudioChannelSet::stereo(), true)
                               .withOutput ("Snare", juce::AudioChannelSet::stereo(), true)
-                              .withOutput ("Hats", juce::AudioChannelSet::stereo(), true))
+                              .withOutput ("Hats", juce::AudioChannelSet::stereo(), true)
+                              .withOutput ("Rim", juce::AudioChannelSet::mono(), true)
+                              .withOutput ("Ride", juce::AudioChannelSet::stereo(), false))
     {
     }
 
@@ -92,7 +95,7 @@ private:
             if (!voice.playing)
                 continue;
             const auto pitchClass = note % 12;
-            const auto bus = pitchClass == 0 ? 0 : pitchClass == 2 ? 1 : 2;
+            const auto bus = pitchClass == 0 ? 0 : pitchClass == 2 ? 1 : pitchClass == 4 ? 3 : pitchClass == 5 ? 4 : 2;
             const auto increment = juce::MathConstants<double>::twoPi * 440.0 *
                                    std::pow (2.0, (static_cast<double> (note) - 69.0) / 12.0) / sampleRate;
             auto output = getBusBuffer (buffer, false, bus); // no channels while the host has the bus switched off

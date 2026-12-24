@@ -3,7 +3,7 @@
 #   VibeTestSynth  instrument: deterministic sine per note, velocity-scaled, `gain` parameter, two programs
 #   VibeTestGain   effect: `gainDb` parameter (-60..+12 dB), state save/restore
 #   VibeTestTypes  effect (passes audio through): choice, on/off, Hz and unclear parameters (T-126)
-#   VibeTestOutputs  instrument with three named stereo outputs: C on the first, D on the second, the rest on the third (T-137)
+#   VibeTestOutputs  instrument with five named outputs, one mono and one off by default; the note picks the output (T-137)
 #   VibeTestCrash  crashes on instantiation; only for plugin scan robustness tests (load it in a child process)
 #
 # Bundles (known paths, exposed to the C++ tests as compile definitions by vibe_add_test_plugin_paths()):
