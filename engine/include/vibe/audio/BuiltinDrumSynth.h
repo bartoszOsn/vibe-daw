@@ -46,9 +46,10 @@ inline constexpr std::array<int, numDrums> drumNotes{36, 38, 39, 42, 46, 45, 50,
     | lowTom, highTom    | Tune (Hz), Sweep (semitones), Decay, Attack (stick)                                        |
 
     Playing: a note-on on a drum's key (drumNotes) starts it; other keys are silent. Drums always ring out: note-offs and
-    all-notes-off do nothing, and neither does a jump of the playhead (a cymbal rings on when a loop starts again). All
-    sound off, or muting the track, fades every drum. A new hit of a drum fades the one before in fadeSeconds, and a
-    closed hat fades the open one in the same way (in the order of the events: an open hat after a closed one sounds).
+    all-notes-off do nothing, and neither do a seek, starting and stopping playback, or a loop that starts again. All
+    sound off and muting the track fade every drum; bypass ends it (SkippedBlocks.h). A new hit of a drum fades the one
+    before in fadeSeconds, and a closed hat fades the open one in the same way (in the order of the events: an open hat
+    after a closed one sounds).
 
     Changing parameters: a hit keeps the settings it started with, so nothing can click; only Volume and Pan also act on
     sounding drums, ramped over smoothingSeconds. Pan has the law of the track pan (TrackFader.h). The drums are only
@@ -191,5 +192,6 @@ private:
     std::array<Channel, numDrums> channels;
     double currentRate = 44100.0;
     double nextBlockTime = 0.0; ///< where the playhead is if it does not jump, seconds
+    bool wasPlaying = false;
 };
 } // namespace vibe::audio

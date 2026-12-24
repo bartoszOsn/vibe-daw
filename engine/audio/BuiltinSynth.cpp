@@ -563,7 +563,8 @@ void BuiltinSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext& co
 
     SCOPED_REALTIME_CHECK
 
-    if (resetRequested.exchange (false))
+    const auto skipped = blocksSkipped (context);
+    if (resetRequested.exchange (false) || skipped)
     {
         resetVoices();
         prepare (requestedSampleRate.load());

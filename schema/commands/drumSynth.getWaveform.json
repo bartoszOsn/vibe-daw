@@ -1,6 +1,6 @@
 {
   "name": "drumSynth.getWaveform",
-  "description": "Shape of one drum of a drum synth (pluginId \"drumSynth\") with its set parameters, for drawing: the lowest and highest sample in each of `points` equal parts of one hit at full velocity, volume included, pan not. Plays nothing. To judge a sound use analysis.audition.",
+  "description": "Shape of one drum of a drum synth (pluginId \"drumSynth\") with its set parameters, for drawing: the lowest and highest sample in each of `points` equal parts of one hit at full velocity, volume included, pan not. Plays nothing. To judge a sound use analysis.audition with `phrase` notes on the drum's key, starting after beat 0.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

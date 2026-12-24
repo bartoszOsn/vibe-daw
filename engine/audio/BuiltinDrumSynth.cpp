@@ -382,7 +382,8 @@ void BuiltinDrumSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext
 
     SCOPED_REALTIME_CHECK
 
-    if (resetRequested.exchange (false))
+    const auto skipped = blocksSkipped (context);
+    if (resetRequested.exchange (false) || skipped)
         prepare (requestedSampleRate.load());
     readLevels (true);
 
@@ -394,17 +395,18 @@ void BuiltinDrumSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext
     for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         buffer.clear (channel, start, numSamples);
 
-    // Tracktion asks for all notes off when the playhead jumps (also at each start of a loop), where the drums ring on,
-    // and when the track is muted, where they must end: the plugin is not run while muted and would play the rest
-    // later.
-    constexpr auto sameTime = 1.0e-3;
-    const auto jumped = std::abs (context.editTime.getStart().inSeconds() - nextBlockTime) > sameTime;
+    // Tracktion asks for all notes off after a seek or a start of playback, where the drums ring on, and in the last
+    // block before a mute, where they fade. (Not when a loop starts again.) The time and the play state tell them
+    // apart.
+    const auto jumped = std::abs (context.editTime.getStart().inSeconds() - nextBlockTime) * currentRate > 0.5;
+    const auto started = context.isPlaying && !wasPlaying;
     nextBlockTime = context.editTime.getEnd().inSeconds();
+    wasPlaying = context.isPlaying;
 
     int done = 0;
     if (auto* midi = context.bufferForMidiMessages)
     {
-        if (midi->isAllNotesOff && !jumped)
+        if (midi->isAllNotesOff && !jumped && !started)
             fadeOutAll();
 
         for (const auto& message : *midi)

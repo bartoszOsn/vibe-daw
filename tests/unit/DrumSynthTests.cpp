@@ -83,6 +83,7 @@ struct PlayOptions
     std::function<void (int)> beforeBlock{};                                ///< gets the first sample of each block
     std::function<void (int, tracktion::MidiMessageArray&)> midi{};         ///< may add to the MIDI of a block
     std::function<double (int)> playhead = [] (int s) { return s / rate; }; ///< seconds at the start of a block
+    std::function<bool (int)> runs = [] (int) { return true; };             ///< false: a block without the plugin
 };
 
 /** A project with one drum synth, which the tests also run directly, as the audio thread would. */
@@ -151,6 +152,9 @@ struct Fixture
             const tracktion::PluginRenderContext context (
                 &buffer, juce::AudioChannelSet::stereo(), 0, length, &midi, 0.0,
                 {time, tracktion::TimeDuration::fromSeconds (length / options.sampleRate)}, true, false, false, false);
+            synth.prepareForNextBlock (time); // as the graph does, also for a plugin it does not run
+            buffer.clear();
+            if (options.runs (start))
             {
                 const vibe::test::ScopedAllocationCount count;
                 synth.applyToBuffer (context);
@@ -729,7 +733,7 @@ TEST_CASE ("T-144 drums ring out: note-offs and jumps do not cut them, all sound
         if (start == 5120)
             midi.isAllNotesOff = true;
     };
-    PlayOptions jump; // a loop starts again: Tracktion sets isAllNotesOff in the block after the jump
+    PlayOptions jump; // a seek: Tracktion sets isAllNotesOff in the block after the jump
     jump.midi = allNotesOff;
     jump.playhead = [] (int s) { return (s < 5120 ? s + 48000 : s - 5120) / rate; };
     CHECK (same (f.play (second, {{0, cymbal, 1.0f}}, jump), alone));
@@ -737,6 +741,13 @@ TEST_CASE ("T-144 drums ring out: note-offs and jumps do not cut them, all sound
     PlayOptions mute; // the same flag without a jump, also while stopped
     mute.midi = allNotesOff;
     CHECK (juce::exactlyEqual (peak (f.play (second, {{0, cymbal, 1.0f}}, mute).left, 5120 + 480), 0.0f));
+
+    // A stop moves the playhead back by less than a block, however small the blocks are.
+    PlayOptions stop;
+    stop.blockSize = 32;
+    stop.midi = allNotesOff;
+    stop.playhead = [] (int s) { return (s < 5120 ? s : s - 16) / rate; };
+    CHECK (same (f.play (second, {{0, cymbal, 1.0f}}, stop), alone));
 
     PlayOptions soundOff;
     soundOff.midi = [] (int start, tracktion::MidiMessageArray& midi)
@@ -747,6 +758,33 @@ TEST_CASE ("T-144 drums ring out: note-offs and jumps do not cut them, all sound
     const auto cut = f.play (second, {{0, cymbal, 1.0f}, {9600, kick, 1.0f}}, soundOff);
     CHECK (juce::exactlyEqual (peak (cut.left, 5120 + 480, 9600), 0.0f));
     CHECK (peak (cut.left, 9600) > 0.2f);
+}
+
+TEST_CASE ("T-144 drums do not come back after blocks without the plugin", "[devices][drumsynth]")
+{
+    Fixture f;
+    // Not run from 5120 to 24000; a kick meanwhile is lost, one afterwards sounds.
+    const auto resumedPeaks = [&f] (PlayOptions options)
+    {
+        options.runs = [] (int start) { return start < 5120 || start >= 24000; };
+        const auto samples =
+            f.play (second, {{0, cymbal, 1.0f}, {12000, kick, 1.0f}, {36000, kick, 1.0f}}, options).left;
+        CHECK (peak (samples, 0, 5120) > 0.05f);
+        CHECK (peak (samples, 36000) > 0.2f);
+        return peak (samples, 5120, 36000);
+    };
+    PlayOptions bypass;
+    CHECK (juce::exactlyEqual (resumedPeaks (bypass), 0.0f));
+
+    PlayOptions muteAfterSeek; // the mute falls in the block of the jump, where all notes off is not heeded
+    muteAfterSeek.midi = [] (int start, tracktion::MidiMessageArray& midi) { midi.isAllNotesOff = start == 4608; };
+    muteAfterSeek.playhead = [] (int s) { return (s < 4608 ? s : s + 48000) / rate; };
+    CHECK (juce::exactlyEqual (resumedPeaks (muteAfterSeek), 0.0f));
+
+    PlayOptions smallBlocks; // the last block before the mute is shorter than the fade
+    smallBlocks.blockSize = 128;
+    smallBlocks.midi = [] (int start, tracktion::MidiMessageArray& midi) { midi.isAllNotesOff = start == 4992; };
+    CHECK (juce::exactlyEqual (resumedPeaks (smallBlocks), 0.0f));
 }
 
 TEST_CASE ("T-144 drums end in silence within the reported tail", "[devices][drumsynth]")
