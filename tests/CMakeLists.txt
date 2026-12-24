@@ -147,6 +147,12 @@ target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-119: clip looping
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
+# T-132: audio warp
+target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
+# T-132: quitting during a render or a stretch, and stretched copies left by a crash.
+add_test(NAME "T-132 quitting during renders and stale stretched audio (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_warp.py" $<TARGET_FILE:vibe-engine>)
+set_tests_properties("T-132 quitting during renders and stale stretched audio (RPC integration)" PROPERTIES TIMEOUT 240)
 
 # T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
@@ -292,8 +298,12 @@ target_sources(vibe-tests PRIVATE unit/ReturnSendTests.cpp)
 target_sources(vibe-tests PRIVATE unit/DevicePresetTests.cpp)
 # T-046: built-in audio effects (goldens, EQ and compressor measurements, parameters).
 target_sources(vibe-tests PRIVATE unit/BuiltinEffectsTests.cpp)
+# T-146: tempo-synced delay (note values, tempo changes live and offline, old projects).
+target_sources(vibe-tests PRIVATE unit/DelaySyncTests.cpp)
 # T-045: built-in instruments (Sampler: sampler.setSounds, sampler.getSounds).
 target_sources(vibe-tests PRIVATE unit/SamplerTests.cpp)
+# T-147: commands for single sampler sounds.
+target_sources(vibe-tests PRIVATE unit/SamplerEditTests.cpp)
 # T-044: plugin editor windows (device.openEditor / device.closeEditor) with a test editor host.
 target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
 # T-059: analysis render targets (a track, a set of tracks, the master) on a copy of the Edit.

@@ -7,7 +7,7 @@
 // nothing is fetched for hidden devices and there is no polling.
 import type { DeviceParameter, DevicePreset } from "@vibe-daw/schema";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type EngineClient, RpcError } from "../engine/rpcClient";
+import { type EngineClient, isTargetGone } from "../engine/rpcClient";
 import { ParameterClock } from "./parameterModel";
 
 export interface DeviceParameterList {
@@ -20,10 +20,6 @@ export interface DeviceParameterList {
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
-
-/** A device removed while its list was requested (the chain re-renders without it). */
-const isGone = (reason: unknown): boolean =>
-  reason instanceof RpcError && reason.engineCode === "device_not_found";
 
 export function useDeviceParameters(
   client: EngineClient,
@@ -58,7 +54,7 @@ export function useDeviceParameters(
             setParameters(result.parameters);
           },
           (reason: unknown) => {
-            if (!active || isGone(reason)) return;
+            if (!active || isTargetGone(reason)) return; // removed meanwhile: the chain re-renders without it
             errorHandler.current(`Could not read the device parameters: ${errorText(reason)}`);
           },
         )

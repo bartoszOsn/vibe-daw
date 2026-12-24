@@ -1,11 +1,14 @@
 #pragma once
 
+#include "vibe/model/ClipWarp.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -85,6 +88,7 @@ enum class AnalysisRenderError
     invalidRange,    ///< Not finite, negative start, end <= start, shorter than one sample or longer than
                      ///< maxAnalysisRangeSeconds.
     invalidArgument, ///< Unsupported render settings (sample rate or block size out of range).
+    stretching,      ///< T-132: warped clips are still being stretched (pendingStretch).
     renderFailed     ///< The offline render itself failed (I/O, Tracktion).
 };
 
@@ -92,7 +96,8 @@ enum class AnalysisRenderError
 struct AnalysisRenderResult
 {
     AnalysisRenderError error = AnalysisRenderError::none;
-    std::string message;            ///< Human-readable reason when the render failed.
+    std::string message;                                 ///< Human-readable reason when the render failed.
+    std::optional<model::PendingStretch> pendingStretch; ///< Set with error == stretching.
     juce::AudioBuffer<float> audio; ///< Stereo, exactly round(range seconds * sampleRate) samples per channel.
     double sampleRate = 0.0;
     juce::File wavFile; ///< options.keepWavAt when it was set, else invalid (the temporary file is gone).

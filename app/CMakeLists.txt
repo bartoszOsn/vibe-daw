@@ -124,3 +124,23 @@ if(WIN32)
     VERBATIM)
   unset(_vibe_asio_sdk_dir)
 endif()
+
+# T-132: Rubber Band (GPL-2.0-or-later, used under GPLv3) is linked statically into the engine on every platform. The
+# GPLv3 text and a notice naming the exact source go with the app (docs/THIRD_PARTY.md).
+if(APPLE)
+  set(_vibe_licence_dir "$<TARGET_BUNDLE_CONTENT_DIR:VibeDAW>/Resources/licenses")
+else()
+  set(_vibe_licence_dir "$<TARGET_FILE_DIR:VibeDAW>/licenses")
+endif()
+add_custom_command(
+  TARGET VibeDAW
+  POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_vibe_licence_dir}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/LICENSE"
+          "${_vibe_licence_dir}/RUBBERBAND-GPL-3.0.txt"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+          "${PROJECT_SOURCE_DIR}/third_party/rubberband/RUBBERBAND-SOURCE.txt"
+          "${_vibe_licence_dir}/RUBBERBAND-SOURCE.txt"
+  COMMENT "Copying the Rubber Band licence files to the app"
+  VERBATIM)
+unset(_vibe_licence_dir)

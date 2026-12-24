@@ -125,6 +125,26 @@ function Fades({ length, fadeIn, fadeOut }: { length: number; fadeIn: number; fa
   );
 }
 
+/** T-132: says that a warped clip does not sound as it should (yet). Nothing while its audio is ready. */
+function WarpSign({ warp }: { warp: Clip["warp"] }) {
+  if (warp === undefined || warp.state === "ready") return null;
+  const failed = warp.state === "failed";
+  return (
+    <span
+      className="clip-warp-sign"
+      data-testid="clip-warp-sign"
+      data-state={warp.state}
+      title={
+        failed
+          ? `Warp failed: ${warp.error ?? "unknown reason"}. The clip plays at a shifted pitch.`
+          : "The audio is being stretched to the project tempo. Until then the clip plays at a shifted pitch."
+      }
+    >
+      {failed ? "\u26A0 Warp failed" : "Stretching\u2026"}
+    </span>
+  );
+}
+
 type Handle = "fade-in" | "fade-out" | "gain";
 
 interface Values {
@@ -303,6 +323,7 @@ export function AudioClipBody({
         <Waveform peaks={peaks} clipLength={clip.length} gainDb={shown.gainDb} />
       )}
       <Fades length={clip.length} fadeIn={shown.fadeIn} fadeOut={shown.fadeOut} />
+      <WarpSign warp={clip.warp} />
       <div className="clip-gain-line" style={{ top: `${String(gainPercent)}%` }} aria-hidden="true" />
       {!showHandles ? null : (
         <>

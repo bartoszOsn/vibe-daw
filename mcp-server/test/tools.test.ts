@@ -21,6 +21,7 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("audio.setDevice")).toBe("set_audio_device"); // T-070 (override)
     expect(toolNameForCommand("midi.listInputs")).toBe("list_midi_inputs"); // T-070 (override)
     expect(toolNameForCommand("samples.getFolders")).toBe("get_sample_folders"); // T-148 (override)
+    expect(toolNameForCommand("sampler.addSound")).toBe("add_sampler_sound"); // T-147 (override)
     expect(toolNameForCommand("samples.addFolder")).toBe("add_sample_folder"); // T-148 (override)
     expect(toolNameForCommand("samples.removeFolder")).toBe("remove_sample_folder"); // T-148 (override)
     expect(toolNameForCommand("samples.listSubfolders")).toBe("list_sample_subfolders"); // T-148 (override)

@@ -1,0 +1,33 @@
+{
+  "name": "sampler.removeSound",
+  "description": "Remove one sample from a built-in Sampler device. Its notes fade out, the other samples keep playing. Fails with not_found for an unknown soundId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the Sampler device.",
+        "type": "string"
+      },
+      "soundId": {
+        "description": "Id of the sample (sampler.getSounds).",
+        "type": "string"
+      }
+    },
+    "required": ["deviceId", "soundId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "soundId": {
+        "description": "The removed sample.",
+        "type": "string"
+      }
+    },
+    "required": ["soundId"],
+    "additionalProperties": false
+  }
+}

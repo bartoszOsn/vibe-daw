@@ -40,25 +40,7 @@
       "channels": {
         "description": "One entry per channel of the audio file (1 = mono, 2 = stereo left/right).",
         "type": "array",
-        "items": {
-          "title": "PeakChannel",
-          "description": "Peaks of one channel: min[i] and max[i] are the lowest and highest sample value in bucket i (0 for silence).",
-          "type": "object",
-          "properties": {
-            "min": {
-              "description": "Minimum sample value per bucket (points entries).",
-              "type": "array",
-              "items": { "type": "number" }
-            },
-            "max": {
-              "description": "Maximum sample value per bucket (points entries).",
-              "type": "array",
-              "items": { "type": "number" }
-            }
-          },
-          "required": ["min", "max"],
-          "additionalProperties": false
-        }
+        "items": { "$ref": "../types/PeakChannel.json" }
       }
     },
     "required": ["clipId", "pointsPerBeat", "points", "channels"],

@@ -57,7 +57,14 @@
           }
         ],
         "devices": [
-          { "bypassed": false, "id": "<device:3>", "kind": "builtin", "name": "Sampler", "pluginId": "sampler" },
+          {
+            "bypassed": false,
+            "id": "<device:3>",
+            "kind": "builtin",
+            "name": "Sampler",
+            "pluginId": "sampler",
+            "soundsHash": "<soundsHash:1>"
+          },
           { "bypassed": false, "id": "<device:4>", "kind": "builtin", "name": "Compressor", "pluginId": "compressor" }
         ],
         "id": "<track:2>",
@@ -798,19 +805,27 @@
     "<device:3>": [
       {
         "audioFile": "audio/<sha256:1>.wav",
+        "chokeGroup": 0,
         "gainDb": 0,
         "highNote": 36,
+        "id": "s1",
         "lowNote": 36,
         "name": "kick",
-        "rootNote": 36
+        "pan": 0,
+        "rootNote": 36,
+        "startSeconds": 0
       },
       {
         "audioFile": "audio/<sha256:2>.wav",
+        "chokeGroup": 0,
         "gainDb": -4,
         "highNote": 42,
+        "id": "s2",
         "lowNote": 42,
         "name": "hat",
-        "rootNote": 42
+        "pan": 0,
+        "rootNote": 42,
+        "startSeconds": 0
       }
     ]
   }

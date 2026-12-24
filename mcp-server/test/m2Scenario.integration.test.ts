@@ -53,6 +53,7 @@ interface Device {
   kind: string;
   pluginId: string;
   name: string;
+  soundsHash?: string;
 }
 interface Send {
   returnTrackId: string;
@@ -182,7 +183,7 @@ const round6 = (value: number): number => Number(value.toPrecision(6));
  *    (tracks top to bottom with their clips and devices, then the master's devices), and every reference to an
  *    id (clip.trackId, send.returnTrackId, keys of notes/parameters/presets/samplerSounds) uses the same
  *    placeholder; "master" stays "master";
- *  - `notesHash` becomes "<notesHash:n>" and audio file hashes "audio/<sha256:n>.<ext>" (numbered by distinct
+ *  - `notesHash` becomes "<notesHash:n>", `soundsHash` of a sampler "<soundsHash:n>" (T-147) and audio file hashes "audio/<sha256:n>.<ext>" (numbered by distinct
  *    value, so equal stays equal);
  *  - `path` (the project folder in a temp dir) has `projectDir` replaced by "<projectDir>";
  *  - the numbers of device parameters are rounded to 6 significant digits.
@@ -235,7 +236,10 @@ function normalizeSnapshot(snapshot: Snapshot, projectDir: string): unknown {
   for (const device of project.master.devices) device.id = idOf(device.id);
   for (const track of project.tracks) {
     track.id = idOf(track.id);
-    for (const device of track.devices) device.id = idOf(device.id);
+    for (const device of track.devices) {
+      device.id = idOf(device.id);
+      if (device.soundsHash !== undefined) device.soundsHash = placeholder("soundsHash", device.soundsHash, hashes);
+    }
     for (const send of track.sends) send.returnTrackId = idOf(send.returnTrackId);
     for (const clip of track.clips) {
       clip.id = idOf(clip.id);

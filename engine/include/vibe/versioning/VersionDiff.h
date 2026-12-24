@@ -15,7 +15,8 @@ namespace vibe::versioning
     Differences between two project states (version.diff, T-081).
 
     A state is the project.get snapshot of a project (tempo, time signature, loop, tracks with clips, devices,
-    mixer, sends and automation summaries, master) plus the values of every device's parameters. Items are matched
+    mixer, sends and automation summaries, master) plus the values of every device's parameters and the sounds of every
+    sampler (T-147). Items are matched
     by their stable ids: tracks, clips (project-wide, so a clip moved to another track is a move), devices (within
     their chain), parameters (within their device), sends (track + return track) and automation targets (track +
     target id). The open project's fields that describe the file rather than the state (dirty, name, path, ab) are
@@ -35,6 +36,8 @@ struct DiffState
     schema::Project project;
     /** The reported parameters (device.listParameters) of every device, by device id. */
     std::map<std::string, std::vector<schema::DeviceParameter>> parameters;
+    /** The sounds (sampler.getSounds) of every sampler, by device id. */
+    std::map<std::string, std::vector<schema::SamplerSound>> samplerSounds;
 };
 
 /** The state of `project` (its snapshot and device parameters). Changes nothing. */

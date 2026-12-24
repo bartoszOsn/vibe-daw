@@ -1,5 +1,6 @@
 #include "vibe/model/AudioClipEdits.h"
 
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -73,7 +74,7 @@ std::optional<double> sourceLengthSeconds (tracktion::WaveAudioClip& clip)
     const auto length = clip.getAudioFile().getLength();
     if (!(length > 0.0))
         return std::nullopt;
-    return length;
+    return length * contentStretch (clip);
 }
 
 double offsetBeats (tracktion::WaveAudioClip& clip)
