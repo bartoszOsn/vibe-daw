@@ -82,6 +82,9 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
     const auto samplerTrack = call (dispatcher, "track.create", json{{"kind", "midi"}});
     const auto sampler = call (dispatcher, "device.addInstrument",
                                json{{"trackId", samplerTrack.at ("track").at ("id")}, {"pluginId", "sampler"}});
+    call (dispatcher, "sampler.addSound",
+          json{{"deviceId", sampler.at ("device").at ("id")},
+               {"sound", {{"filePath", wav.getFullPathName().toStdString()}}}}); // T-147: "s1"
     const auto drumTrack = call (dispatcher, "track.create", json{{"kind", "midi"}});
     const auto drumSynth = call (dispatcher, "device.addInstrument",
                                  json{{"trackId", drumTrack.at ("track").at ("id")}, {"pluginId", "drumSynth"}});
@@ -115,6 +118,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"trackId", ids.instrumentTrack}, {"pitch", 60}};
     if (method == "sampler.getSounds")
         return json{{"deviceId", ids.sampler}};
+    if (method == "sampler.getPeaks") // T-147
+        return json{{"deviceId", ids.sampler}, {"soundId", "s1"}};
     if (method == "drumSynth.getWaveform") // T-144
         return json{{"deviceId", ids.drumSynth}, {"drum", "kick"}};
     if (method == "analysis.audition")
@@ -166,6 +171,7 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
         "plugins.list",
         "project.get",
         "recovery.list",
+        "sampler.getPeaks",
         "sampler.getSounds",
         "samples.getFolders",
         "samples.listSubfolders",
