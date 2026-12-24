@@ -10,6 +10,7 @@
 #include "vibe/model/Project.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/recovery/Autosave.h"
+#include "vibe/samples/SampleLibrary.h"
 #include "vibe/schema/Commands.h"
 
 #include <chrono>
@@ -28,8 +29,9 @@ namespace vibe::commands
 class CommandContext final
 {
 public:
-    explicit CommandContext (tracktion::Engine& engineToUse) noexcept
+    explicit CommandContext (tracktion::Engine& engineToUse)
         : trackEngine (engineToUse)
+        , sampleFolders (engineToUse)
     {
     }
 
@@ -64,6 +66,9 @@ public:
     /** How plugins.scan runs its scanner child processes (T-039). Tests that do not run inside the engine
         executable point workerExecutable at it. */
     [[nodiscard]] plugins::ScannerOptions& pluginScanner() noexcept { return scannerOptions; }
+
+    /** The user's sample folders and the index of their files (samples.*, T-148); kept across projects. */
+    [[nodiscard]] samples::SampleLibrary& sampleLibrary() noexcept { return sampleFolders; }
 
     /** Folders device.listPresets searches for .vstpreset files (T-042): the platform's standard VST3 preset
         folders. Tests replace them with their own folder so they do not depend on the machine. */
@@ -143,6 +148,7 @@ private:
     std::uint64_t generation = 0;
     std::function<void()> takesChangedHandler; // T-108
     recovery::AutosaveManager autosaveManager;
+    samples::SampleLibrary sampleFolders; // T-148
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */

@@ -11,6 +11,7 @@ target_sources(
   vibe_engine_lib
   PRIVATE src/EngineInfo.cpp
           src/Paths.cpp
+          src/SettingsFile.cpp
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp
@@ -77,6 +78,9 @@ target_sources(vibe_engine_lib PRIVATE audio/BuiltinSampler.cpp model/Sampler.cp
 
 # T-144: built-in drum synth and drumSynth.getWaveform.
 target_sources(vibe_engine_lib PRIVATE audio/DrumVoices.cpp audio/BuiltinDrumSynth.cpp commands/DrumSynthCommands.cpp)
+
+# T-148: the user's sample folders and the index of their files (samples.*).
+target_sources(vibe_engine_lib PRIVATE samples/SampleLibrary.cpp samples/FoldCase.cpp commands/SampleCommands.cpp)
 
 # T-099: app.getMcpInfo (engine URL and MCP server location for the "Connect AI" dialog).
 target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)

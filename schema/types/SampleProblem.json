@@ -1,0 +1,20 @@
+{
+  "title": "SampleProblem",
+  "description": "Something in a sample folder that was skipped by the scan.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "Absolute path of the file or folder that was skipped.",
+      "type": "string"
+    },
+    "reason": {
+      "description": "What is wrong with it, e.g. \"permission denied\" or \"The audio file contains no samples\".",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "reason"
+  ],
+  "additionalProperties": false
+}

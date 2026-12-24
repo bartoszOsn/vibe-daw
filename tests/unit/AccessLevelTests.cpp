@@ -42,7 +42,16 @@ struct ProjectIds
     std::string sampler;         // T-045: a second MIDI track's built-in Sampler
     std::string drumSynth;       // T-144: a third MIDI track's drum synth
     std::string instrumentTrack; // T-125
+    std::string sampleFolder;    // T-148
 };
+
+/** Waits until no sample folder is being scanned (T-148). */
+void waitForSampleScan (CommandDispatcher& dispatcher)
+{
+    for (int i = 0; i < 500 && call (dispatcher, "samples.getFolders").at ("scanning") == true; ++i)
+        vibe::test::pumpMessageLoop (10);
+    REQUIRE (call (dispatcher, "samples.getFolders").at ("scanning") == false);
+}
 
 /** A project with a MIDI track, a clip and a note, and an audio track with a clip (T-023), so every query has
     something to report. */
@@ -77,9 +86,16 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
     const auto drumSynth = call (dispatcher, "device.addInstrument",
                                  json{{"trackId", drumTrack.at ("track").at ("id")}, {"pluginId", "drumSynth"}});
     vibe::test::pumpMessageLoop();
-    return {clip.at ("clip").at ("id").get<std::string>(),        audioClip.at ("clip").at ("id").get<std::string>(),
-            device.at ("device").at ("id").get<std::string>(),    sampler.at ("device").at ("id").get<std::string>(),
-            drumSynth.at ("device").at ("id").get<std::string>(), track.at ("track").at ("id").get<std::string>()};
+    const auto sampleFolder = testEngine.tempDir().path().getFullPathName().toStdString();
+    call (dispatcher, "samples.addFolder", json{{"path", sampleFolder}});
+    waitForSampleScan (dispatcher);
+    return {clip.at ("clip").at ("id").get<std::string>(),
+            audioClip.at ("clip").at ("id").get<std::string>(),
+            device.at ("device").at ("id").get<std::string>(),
+            sampler.at ("device").at ("id").get<std::string>(),
+            drumSynth.at ("device").at ("id").get<std::string>(),
+            track.at ("track").at ("id").get<std::string>(),
+            sampleFolder};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
@@ -108,6 +124,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"trackId", "master"}, {"target", "volume"}};
     if (method == "version.diff") // T-081: needs no saved version
         return json{{"from", "current"}, {"to", "current"}};
+    if (method == "samples.listSubfolders") // T-148
+        return json{{"path", ids.sampleFolder}};
     return json::object();
 }
 } // namespace
@@ -118,7 +136,8 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
     // Opening or closing a plugin editor window changes none of these (ADR-021, T-044); neither does writing a
     // spectrogram into the engine-owned temp folder (analysis.analyze, T-063); nor does auditioning a plugin in a
-    // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125).
+    // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125);
+    // nor does refreshing the in-memory sample index (samples.rescan, T-148).
     const std::set<std::string> queries{"analysis.analyze",       "analysis.audition",
                                         "app.getMcpInfo",         "clip.getPeaks",
                                         "device.getParameter",    "device.listParameters",
@@ -132,9 +151,11 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
                                         "version.diff",           "settings.get",
                                         "recovery.list", // T-086
                                         "track.noteOn",           "track.noteOff",
-                                        "track.playNote",                            // T-125
-                                        "audio.getDevices",       "midi.listInputs", // T-070
-                                        "drumSynth.getWaveform"};                    // T-144
+                                        "track.playNote",                                   // T-125
+                                        "audio.getDevices",       "midi.listInputs",        // T-070
+                                        "samples.getFolders",     "samples.listSubfolders", // T-148
+                                        "samples.rescan",         "samples.search",
+                                        "drumSynth.getWaveform"}; // T-144
 
     for (const auto& info : vibe::schema::commandRegistry)
     {
@@ -211,8 +232,11 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
         }
         const auto full = call (dispatcher, method, queryParams (method, ids));
         const auto read = call (dispatcher, method, queryParams (method, ids), AccessLevel::read);
-        if (method != "transport.get") // positionSeconds may move with the real-time device
+        // positionSeconds may move with the real-time device; the second rescan may find the first one finished.
+        if (method != "transport.get" && method != "samples.rescan")
             CHECK (read == full);
+        if (method == "samples.rescan")
+            waitForSampleScan (dispatcher); // the later queries report `scanning`
         ++queries;
     }
     CHECK (queries >= 4);
