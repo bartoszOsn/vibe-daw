@@ -25,10 +25,15 @@ juce::File absolutePath (const std::string& path, const std::string& param)
     // absolutePathProblem() words its message for project folders, so only its verdict is used here.
     if (model::absolutePathProblem (path))
         throw invalidPath (param, "must be an absolute path ('~' is not expanded): " + path);
-    const auto text = juce::String::fromUTF8 (path.data(), static_cast<int> (path.size()));
-    // juce::File keeps some ".." segments (e.g. a last one), so "<sample folder>/.." would look like a path inside it.
-    if (juce::StringArray::fromTokens (text, juce::File::getSeparatorString() + "/", {}).contains (".."))
-        throw invalidPath (param, "must not contain \"..\": " + path);
+    auto text = juce::String::fromUTF8 (path.data(), static_cast<int> (path.size()));
+    // juce::File keeps some "." and ".." segments (e.g. a last one), so "<sample folder>/.." would look like a path
+    // inside it and "<sample folder>/." like another folder.
+    const auto segments = juce::StringArray::fromTokens (text, juce::File::getSeparatorString() + "/", {});
+    if (segments.contains ("..") || segments.contains ("."))
+        throw invalidPath (param, "must not contain \".\" or \"..\" as a folder: " + path);
+#if !JUCE_WINDOWS // there "\\\\" starts a network path; here juce::File would keep "//a" apart from "/a"
+    text = "/" + text.trimCharactersAtStart ("/");
+#endif
     return juce::File (text);
 }
 

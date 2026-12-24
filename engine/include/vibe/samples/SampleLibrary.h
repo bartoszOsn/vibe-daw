@@ -12,22 +12,25 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace vibe::samples
 {
-/** Most folders the user can add (each has its own scan thread while it is scanned). */
+/** Most folders the user can add. */
 inline constexpr std::size_t maxSampleFolders = 100;
-/** Most files indexed per folder; the rest is reported as a problem. Bounds memory and the time of a search. */
-inline constexpr std::size_t maxFilesPerFolder = 200'000;
+/** Most files indexed in all sample folders together (a file in two nested sample folders counts twice); the rest is
+    reported as a problem of its folder. Bounds memory (about 0.5 KB per file) and the time of a search. */
+inline constexpr std::size_t maxSampleFiles = 200'000;
 /** Most problems kept per folder (SampleFolder::problems). */
 inline constexpr std::size_t maxReportedProblems = 20;
 
-struct FolderIndex; // immutable result of a scan (SampleLibrary.cpp)
-class FolderScan;   // one folder with its background scan (SampleLibrary.cpp)
+struct ScanState;  // one folder with its scan (SampleLibrary.cpp)
+struct ScanShared; // what the background threads share with the library (SampleLibrary.cpp)
 
-/** Lower-case form of UTF-8 `text` for searching and sorting. Does not depend on the C locale (towlower only maps
-    ASCII in the "C" locale the engine runs in): covers Latin, Greek and Cyrillic letters. */
+/** Lower-case, composed form (NFC) of UTF-8 `text` for searching and sorting: Latin, Greek and Cyrillic letters, and
+    composes kana and Hangul too. Does not depend on the C locale (towlower only maps ASCII in the "C" locale the
+    engine runs in). */
 [[nodiscard]] std::string foldCase (std::string_view text);
 
 /**
@@ -35,14 +38,17 @@ class FolderScan;   // one folder with its background scan (SampleLibrary.cpp)
     plugin search paths), the index of their audio files is kept in memory and rebuilt at engine start.
 
     Threading: call everything on the message thread. No call touches the sample folders on disk, waits for a scan or
-    runs longer than the in-memory index needs: each folder is scanned by a thread of its own, so a slow or hanging
-    network drive delays neither the message thread nor the other folders. A scan publishes immutable indexes; while a
-    folder is scanned again, queries use its previous index. Removing a folder cancels its scan.
+    does more than read an index that is ready. Every scan runs on a thread of its own, but only a few of them work at a
+    time; one that makes no progress for a second gives its place to the next, so a hanging network drive delays the
+    other folders only that long. A coordinator thread starts the scans, merges the finished (and partial) indexes into
+    one that is sorted by name, swaps it in, and frees the old ones. While a folder is scanned again, queries use its
+    previous index; a folder is `scanning` until its files are in the merged index. Removing a folder cancels its scan
+    and hides its files at once.
 
     Scanning: subfolders are followed, including symbolic links and junctions, but every real folder is indexed once
     per sample folder (preferably under its real path) and links to a folder that contains the sample folder are
-    skipped, so link loops end. The length and format of files whose size and modification time did not change are
-    taken from the previous index.
+    skipped, so link loops end. Hidden names and the system's own folders (recycle bin, ...) are left out. The length
+    and format of files whose size and modification time did not change are taken from the previous index.
 
     The destructor cancels the scans and waits up to `shutdownTimeout` in total. A thread that hangs in a file system
     call longer than that is left behind (it shares no state with the engine and ends when the call returns), so
@@ -91,22 +97,21 @@ public:
     /** Tests only: called on the scan thread before a sample folder and before each audio file is read, for scans
         started afterwards; lets tests simulate a slow or hanging drive. */
     std::function<void (const std::filesystem::path&)> readHookForTests;
+    /** Tests only: called before a thread is started; a std::system_error it throws stands for "no thread". */
+    std::function<void()> threadStartHookForTests;
+    /** Limits and rules for scans started afterwards; tests change them. */
+    std::size_t maxFiles = maxSampleFiles;
+    bool namesIgnoreCase = !juce::File::areFileNamesCaseSensitive();
     /** Longest time the destructor waits for scans; tests shorten it. */
     std::chrono::milliseconds shutdownTimeout{2000};
 
 private:
-    struct MergedIndex;
-
     [[nodiscard]] bool store (const std::vector<juce::File>& folders);
     [[nodiscard]] std::vector<juce::File> folderList() const;
-    /** All files of all folders by name, each path once; rebuilt only after an index changed. */
-    const MergedIndex& merged();
-    /** Drops cancelled scans that have ended. */
-    void releaseEndedScans();
 
     tracktion::Engine& engine;
-    std::vector<std::unique_ptr<FolderScan>> scans;
-    std::vector<std::unique_ptr<FolderScan>> cancelledScans; ///< of removed folders, until their thread has ended
-    std::unique_ptr<MergedIndex> mergedIndex;
+    const std::shared_ptr<ScanShared> shared;
+    std::vector<std::shared_ptr<ScanState>> scans; ///< in the order of the list
+    std::thread coordinator;                       ///< started with the first folder
 };
 } // namespace vibe::samples

@@ -2,6 +2,7 @@
 // AC1: 5,000 files are indexed without blocking commands for more than 50 ms; a search answers in under 100 ms.
 // AC2: added and removed files appear after a rescan; the folders survive an engine restart.
 // AC3: Unicode names and an unreadable or missing folder work.
+// Each finding of the review has a test below (limits, scan places, spelling of paths, Unicode forms).
 // The RPC-level versions (a real vibe-engine process) are in tests/rpc/test_samples.py.
 
 #include "support/AudioFixtures.h"
@@ -20,7 +21,18 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <vector>
+
+#if JUCE_WINDOWS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #if JUCE_LINUX
 #include <linux/capability.h>
@@ -275,6 +287,105 @@ TEST_CASE ("T-148 AC1 5,000 files are indexed without blocking commands for 50 m
     CHECK (call (dispatcher, "samples.search", {{"folder", pathOf (samples.file ("Pack 3"))}}).at ("total") == 500);
 }
 
+TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms during the first scan and a rescan",
+           "[samples][timing]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    writeSample (samples.file ("template.wav"));
+
+    // Every sample folder is a link to the same real folder, so 200,000 files are indexed but only 2,000 written.
+    // Windows needs a privilege for links: smaller real folders there.
+    constexpr int numFolders = 100;
+#if JUCE_WINDOWS
+    constexpr int filesPerFolder = 100;
+#else
+    constexpr int filesPerFolder = 2000;
+#endif
+    const auto fill = [&] (const juce::File& folder)
+    {
+        for (int i = 0; i < filesPerFolder; ++i)
+        {
+            const auto kit = folder.getChildFile ("Kit " + juce::String (i % 20));
+            if (i < 20)
+                REQUIRE (kit.createDirectory().wasOk());
+            fs::copy_file (pathOf (samples.file ("template.wav")),
+                           pathOf (kit.getChildFile ("Kick " + juce::String (i).paddedLeft ('0', 4) + ".wav")));
+        }
+    };
+    std::vector<std::string> folders;
+    for (int i = 0; i < numFolders; ++i)
+    {
+        const auto folder = samples.file ("Folder " + juce::String (i));
+#if JUCE_WINDOWS
+        fill (folder);
+#else
+        if (i == 0)
+            fill (samples.file ("real"));
+        fs::create_directory_symlink (pathOf (samples.file ("real")), pathOf (folder));
+#endif
+        folders.push_back (pathOf (folder));
+    }
+
+    double slowest = 0.0;
+    std::string slowestCall;
+    int calls = 0;
+    const auto timed = [&] (std::string_view method, const json& params = json::object())
+    {
+        const auto start = std::chrono::steady_clock::now();
+        auto result = dispatcher.dispatch (method, params);
+        const auto ms = elapsedMs (start);
+        ++calls;
+        if (ms > slowest)
+        {
+            slowest = ms;
+            slowestCall = std::string (method) + " " + params.dump();
+        }
+        REQUIRE (result.ok());
+        return result.value();
+    };
+    // Uses the library like a busy client until the scan has ended, and checks the slowest command.
+    const auto useUntilScanned = [&] (const std::string& phase, std::chrono::steady_clock::time_point start)
+    {
+        for (int i = 0; elapsedMs (start) < 120000.0; ++i)
+        {
+            if (timed ("samples.getFolders").at ("scanning") == false)
+                break;
+            const auto& folder = folders[static_cast<std::size_t> (i % numFolders)];
+            timed ("samples.search", {{"query", "kick 19"}});
+            timed ("samples.search", {{"query", "kick"}, {"offset", 150000}});
+            timed ("samples.search", {{"folder", folder}});
+            timed ("samples.listSubfolders", {{"path", folder}});
+            juce::Thread::sleep (5);
+        }
+        WARN (phase << ": " << elapsedMs (start) << " ms; slowest of " << calls << " commands " << slowest << " ms ("
+                    << slowestCall << ")");
+        CHECK (slowest < 50.0);
+        CHECK (call (dispatcher, "samples.getFolders").at ("scanning") == false);
+        CHECK (call (dispatcher, "samples.search").at ("total") == numFolders * filesPerFolder);
+        slowest = 0.0;
+        calls = 0;
+    };
+
+    auto start = std::chrono::steady_clock::now();
+    for (const auto& folder : folders)
+        timed ("samples.addFolder", {{"path", folder}});
+    useUntilScanned ("first scan", start);
+
+    start = std::chrono::steady_clock::now();
+    timed ("samples.rescan");
+    useUntilScanned ("rescan", start);
+
+    // All files are found and sorted; a removed folder is gone at once.
+    const auto page = timed ("samples.search", {{"query", "kick 0001"}, {"limit", 500}});
+    CHECK (page.at ("total") == numFolders);
+    CHECK (page.at ("files")[0].at ("path").get<std::string>() < page.at ("files")[1].at ("path").get<std::string>());
+    timed ("samples.removeFolder", {{"path", folders[0]}});
+    CHECK (timed ("samples.search", {{"query", "kick 0001"}}).at ("total") == numFolders - 1);
+    CHECK (slowest < 50.0);
+}
+
 TEST_CASE ("T-148 AC1 a hanging drive blocks no command, no other folder and no removal", "[samples]")
 {
     TestEngine testEngine;
@@ -304,6 +415,149 @@ TEST_CASE ("T-148 AC1 a hanging drive blocks no command, no other folder and no 
     waitForScan (dispatcher);
     CHECK (search (dispatcher) == Names{"b.wav"});
     drive.release();
+}
+
+TEST_CASE ("T-148 only two scans work at a time, and stalled drives give their places to other folders", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+
+    struct Drives
+    {
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool released = false;
+        int working = 0;
+        int mostWorking = 0;
+    };
+    const auto drives = std::make_shared<Drives>();
+    dispatcher.context().sampleLibrary().readHookForTests = [drives] (const fs::path& path)
+    {
+        const auto name = path.filename().string();
+        std::unique_lock lock (drives->mutex);
+        if (name.starts_with ("dead"))
+            drives->changed.wait (lock, [&] { return drives->released; });
+        if (!name.ends_with (".wav"))
+            return;
+        drives->mostWorking = std::max (drives->mostWorking, ++drives->working);
+        lock.unlock();
+        juce::Thread::sleep (2);
+        lock.lock();
+        --drives->working;
+    };
+
+    // More hanging drives than places, and all of them before the folders that work.
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto dead = samples.file ("dead" + juce::String (i));
+        for (int file = 0; file < 20; ++file)
+            writeSample (dead.getChildFile ("d" + juce::String (file) + ".wav"));
+        call (dispatcher, "samples.addFolder", {{"path", pathOf (dead)}});
+    }
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto alive = samples.file ("alive" + juce::String (i));
+        for (int file = 0; file < 20; ++file)
+            writeSample (alive.getChildFile ("a" + juce::String (file) + ".wav"));
+        call (dispatcher, "samples.addFolder", {{"path", pathOf (alive)}});
+    }
+    for (int i = 0; i < 6000 && call (dispatcher, "samples.search").at ("total") < 100; ++i)
+        juce::Thread::sleep (5);
+    CHECK (call (dispatcher, "samples.search").at ("total") == 100);
+    CHECK (call (dispatcher, "samples.getFolders").at ("scanning") == true);
+
+    // When the drives answer again, their scans continue, but not all at once.
+    {
+        const std::scoped_lock lock (drives->mutex);
+        drives->released = true;
+        drives->changed.notify_all();
+    }
+    waitForScan (dispatcher);
+    CHECK (call (dispatcher, "samples.search").at ("total") == 200);
+    const std::scoped_lock lock (drives->mutex);
+    CHECK (drives->mostWorking >= 1);
+    CHECK (drives->mostWorking <= 2);
+}
+
+TEST_CASE ("T-148 a folder is reported as unreadable if no scan thread can be started", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    writeSample (samples.file ("one/a.wav"));
+    writeSample (samples.file ("two/b.wav"));
+    auto& library = dispatcher.context().sampleLibrary();
+    int allowedThreads = 0;
+    SECTION ("no thread at all") {}
+    SECTION ("only the coordinator thread")
+    {
+        allowedThreads = 1;
+    }
+    const auto started = std::make_shared<std::atomic<int>> (0);
+    const auto allowed = std::make_shared<std::atomic<int>> (allowedThreads);
+    library.threadStartHookForTests = [started, allowed]
+    {
+        if (++*started > *allowed)
+            throw std::system_error (std::make_error_code (std::errc::resource_unavailable_try_again));
+    };
+
+    call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file ("one"))}});
+    call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file ("two"))}});
+    for (const auto& folder : waitForScan (dispatcher).at ("folders"))
+    {
+        CHECK (folder.at ("state") == "unreadable");
+        CHECK (folder.at ("scanning") == false);
+        REQUIRE (folder.at ("problemCount") == 1);
+        CHECK (folder.at ("problems")[0].at ("path") == folder.at ("path"));
+        CHECK (folder.at ("problems")[0].at ("reason").get<std::string>().find ("no thread") != std::string::npos);
+    }
+    CHECK (search (dispatcher).empty());
+
+    *allowed = 1000;
+    call (dispatcher, "samples.rescan");
+    waitForScan (dispatcher);
+    CHECK (search (dispatcher) == Names{"a.wav", "b.wav"});
+}
+
+TEST_CASE ("T-148 the number of files in all sample folders is limited and reported", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    for (const auto* name : {"one/a.wav", "one/b.wav", "two/c.wav", "two/d.wav", "two/sub/e.wav"})
+        writeSample (samples.file (name));
+    dispatcher.context().sampleLibrary().maxFiles = 3;
+
+    addAndScan (dispatcher, samples.file ("one"));
+    auto folders = addAndScan (dispatcher, samples.file ("two")).at ("folders");
+    CHECK (folders[0].at ("fileCount") == 2);
+    CHECK (folders[0].at ("problemCount") == 0);
+    CHECK (folders[1].at ("state") == "ready");
+    CHECK (folders[1].at ("fileCount") == 1);
+    REQUIRE (folders[1].at ("problemCount") == 1);
+    CHECK (folders[1].at ("problems")[0].at ("path") == pathOf (samples.file ("two")));
+    const auto reason = folders[1].at ("problems")[0].at ("reason").get<std::string>();
+    CHECK (reason.starts_with ("only 1 files of this folder are listed: all sample folders together can hold 3 files"));
+    CHECK (call (dispatcher, "samples.search").at ("total") == 3);
+
+    // A rescan keeps the places of the files that are there.
+    call (dispatcher, "samples.rescan");
+    folders = waitForScan (dispatcher).at ("folders");
+    CHECK (folders[0].at ("fileCount") == 2);
+    CHECK (folders[1].at ("fileCount") == 1);
+
+    // Deleted files and removed folders make room.
+    REQUIRE (samples.file ("one/a.wav").deleteFile());
+    call (dispatcher, "samples.rescan", {{"path", pathOf (samples.file ("one"))}});
+    waitForScan (dispatcher);
+    call (dispatcher, "samples.rescan", {{"path", pathOf (samples.file ("two"))}});
+    CHECK (waitForScan (dispatcher).at ("folders")[1].at ("fileCount") == 2);
+    call (dispatcher, "samples.removeFolder", {{"path", pathOf (samples.file ("one"))}});
+    call (dispatcher, "samples.rescan");
+    folders = waitForScan (dispatcher).at ("folders");
+    CHECK (folders[0].at ("fileCount") == 3);
+    CHECK (folders[0].at ("problemCount") == 0);
 }
 
 TEST_CASE ("T-148 quitting during a scan waits only a limited time for a hanging drive", "[samples]")
@@ -634,6 +888,70 @@ TEST_CASE ("T-148 sample folders nested in each other list every file once", "[s
     CHECK (search (dispatcher) == Names{"kick.wav"});
 }
 
+TEST_CASE ("T-148 nested sample folders in different spelling list every file once where file names ignore case",
+           "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    dispatcher.context().sampleLibrary().namesIgnoreCase = true;
+    const TempDir samples;
+    writeSample (samples.file ("Packs/a.wav"));
+    writeSample (samples.file ("Packs/Drums/kick.wav"));
+#if !JUCE_WINDOWS // where names are case-sensitive, a link stands for the other spelling
+    if (juce::File::areFileNamesCaseSensitive())
+        fs::create_directory_symlink ("Packs", fs::path (pathOf (samples.file ("packs"))));
+#endif
+    addAndScan (dispatcher, samples.file ("Packs"));
+    const auto folders = addAndScan (dispatcher, samples.file ("packs/Drums")).at ("folders");
+    REQUIRE (folders.size() == 2);
+    CHECK (folders[1].at ("fileCount") == 1);
+
+    auto found = call (dispatcher, "samples.search");
+    CHECK (names (found.at ("files")) == Names{"a.wav", "kick.wav"});
+    CHECK (found.at ("total") == 2);
+    for (const auto* spelling : {"Packs/Drums", "packs/Drums"})
+    {
+        const auto folder = pathOf (samples.file (spelling));
+        CHECK (search (dispatcher, {{"folder", folder}}) == Names{"kick.wav"});
+        CHECK (call (dispatcher, "samples.listSubfolders", {{"path", folder}}).at ("fileCount") == 1);
+    }
+
+    call (dispatcher, "samples.removeFolder", {{"path", pathOf (samples.file ("Packs"))}});
+    found = call (dispatcher, "samples.search");
+    REQUIRE (names (found.at ("files")) == Names{"kick.wav"});
+    CHECK (found.at ("files")[0].at ("folder") == pathOf (samples.file ("packs/Drums")));
+}
+
+TEST_CASE ("T-148 the system's own folders are left out", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    for (const auto* name :
+         {"a.wav", "$RECYCLE.BIN/S-1-5/deleted.wav", "System Volume Information/b.wav", "Drums/Recycled kicks/c.wav"})
+        writeSample (samples.file (name));
+    const auto folder = addAndScan (dispatcher, samples.path()).at ("folders")[0];
+    CHECK (folder.at ("problemCount") == 0);
+    CHECK (search (dispatcher) == Names{"a.wav", "c.wav"});
+}
+
+#if JUCE_WINDOWS
+TEST_CASE ("T-148 online-only cloud files are reported and not opened", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    writeSample (samples.file ("a.wav"));
+    writeSample (samples.file ("cloud.wav"));
+    const auto cloud = samples.file ("cloud.wav").getFullPathName();
+    REQUIRE (SetFileAttributesW (cloud.toWideCharPointer(), FILE_ATTRIBUTE_OFFLINE) != 0);
+    const auto folder = addAndScan (dispatcher, samples.path()).at ("folders")[0];
+    CHECK (search (dispatcher) == Names{"a.wav"});
+    REQUIRE (folder.at ("problemCount") == 1);
+    CHECK (folder.at ("problems")[0].at ("reason").get<std::string>().starts_with ("online-only"));
+}
+#endif
+
 TEST_CASE ("T-148 adding, removing and asking for wrong folders", "[samples]")
 {
     TestEngine testEngine;
@@ -662,6 +980,14 @@ TEST_CASE ("T-148 adding, removing and asking for wrong folders", "[samples]")
     for (const auto* suffix : {"/..", "/../", "/x/../.."})
         checkError (dispatcher, "samples.search", {{"folder", in + suffix}}, ErrorCode::invalidParams, "params.folder");
     checkError (dispatcher, "samples.addFolder", {{"path", in + "/.."}}, ErrorCode::invalidParams, "params.path");
+    // Other spellings of the same folder are not another folder.
+    for (const auto* suffix : {"/.", "/./", "/./x"})
+        checkError (dispatcher, "samples.addFolder", {{"path", in + suffix}}, ErrorCode::invalidParams, "params.path");
+#if !JUCE_WINDOWS
+    for (const auto* root : {"/.", "//", "//."})
+        checkError (dispatcher, "samples.addFolder", {{"path", root}}, ErrorCode::invalidParams, "params.path");
+    CHECK (call (dispatcher, "samples.addFolder", {{"path", "/" + in}}).at ("folders").size() == 1);
+#endif
     CHECK_FALSE (dispatcher.dispatch ("samples.search", {{"limit", 501}}).ok());
 
     // A folder without audio files inside a sample folder is empty, not an error.
@@ -677,6 +1003,30 @@ TEST_CASE ("T-148 adding, removing and asking for wrong folders", "[samples]")
     CHECK (dispatcher.dispatch ("samples.rescan", nullptr, AccessLevel::read).ok());
 }
 
+TEST_CASE ("T-148 AC3 names with decomposed accents are found by composed text and the other way round", "[samples]")
+{
+    TestEngine testEngine;
+    CommandDispatcher dispatcher (testEngine.engine());
+    const TempDir samples;
+    const std::string decomposed = "Pro\xcc\x81"
+                                   "bka.wav"; // o + U+0301
+    const std::string composed = "Pr\xc3\xb3"
+                                 "bka 2.wav";
+    writeSample (samples.file (utf8 (decomposed.c_str())));
+    writeSample (samples.file (utf8 (composed.c_str())));
+    addAndScan (dispatcher, samples.path());
+
+    const auto found = call (dispatcher, "samples.search",
+                             {{"query", "PR\xc3\x93"
+                                        "BKA"}}); // composed, upper case
+    CHECK (found.at ("total") == 2);
+    CHECK (search (dispatcher, {{"query", "pro\xcc\x81"
+                                          "bka"}})
+               .size() == 2);
+    for (const auto& file : found.at ("files")) // the paths stay as they are on disk
+        CHECK (juce::File (utf8 (file.at ("path").get<std::string>().c_str())).existsAsFile());
+}
+
 TEST_CASE ("T-148 foldCase does not depend on the C locale", "[samples]")
 {
     CHECK (vibe::samples::foldCase ("Kick 01.WAV") == "kick 01.wav");
@@ -686,4 +1036,12 @@ TEST_CASE ("T-148 foldCase does not depend on the C locale", "[samples]")
     CHECK (vibe::samples::foldCase ("\xc5\x98\xc3\x84\xc5\xb8\xce\xa9\xd0\x81\xd0\xaf") ==
            "\xc5\x99\xc3\xa4\xc3\xbf\xcf\x89\xd1\x91\xd1\x8f");
     CHECK (vibe::samples::foldCase ("\xc3\x97\xc3\xb7\xe9\x9f\xb3") == "\xc3\x97\xc3\xb7\xe9\x9f\xb3");
+
+    // Decomposed letters are composed: Polish, two marks (Vietnamese), Cyrillic, kana, Hangul; others stay.
+    CHECK (vibe::samples::foldCase ("Z\xcc\x87o\xcc\x81\xc5\x82w") == "\xc5\xbc\xc3\xb3\xc5\x82w");
+    CHECK (vibe::samples::foldCase ("E\xcc\xa3\xcc\x82") == "\xe1\xbb\x87");
+    CHECK (vibe::samples::foldCase ("\xd0\x98\xcc\x86") == "\xd0\xb9");
+    CHECK (vibe::samples::foldCase ("\xe3\x81\x8b\xe3\x82\x99") == "\xe3\x81\x8c");
+    CHECK (vibe::samples::foldCase ("\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab") == "\xed\x95\x9c");
+    CHECK (vibe::samples::foldCase ("q\xcc\x81") == "q\xcc\x81");
 }

@@ -15,7 +15,7 @@
       "$ref": "SampleFolderState.json"
     },
     "scanning": {
-      "description": "true while a background scan of this folder is running.",
+      "description": "true while a background scan of this folder is waiting or running, or its result is not in samples.search yet.",
       "type": "boolean"
     },
     "fileCount": {
@@ -23,7 +23,7 @@
       "type": "integer"
     },
     "problemCount": {
-      "description": "Files and subfolders the last scan skipped (damaged, unreadable, ...).",
+      "description": "Files and subfolders the last scan skipped (damaged, unreadable, online-only cloud files, more files than the limit, ...).",
       "type": "integer"
     },
     "problems": {

@@ -1,5 +1,15 @@
 #include "vibe/samples/SampleLibrary.h"
 
+#if JUCE_WINDOWS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "vibe/model/AudioFiles.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -11,6 +21,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -31,6 +42,17 @@ constexpr const char* sampleFoldersKey = "vibeSampleFolders";
 
 /** While a folder is scanned for the first time, the files found so far are published at most this often. */
 constexpr std::chrono::milliseconds partialIndexInterval{1000};
+
+/** Most scans that read the disk at the same time: more would only compete for it and for the CPU. */
+constexpr std::size_t maxActiveScans = 2;
+
+/** A scan that made no progress for this long (e.g. a drive that hangs or starts up) gives its place to another. */
+constexpr std::chrono::milliseconds stallLimit{1000};
+
+/** How often the coordinator looks again while something is waiting for time to pass (a stalled scan, a merge). */
+constexpr std::chrono::milliseconds coordinatorPollInterval{50};
+
+constexpr const char* noThreadReason = "the scan could not be started (no thread available); scan again later";
 
 const char separator = static_cast<char> (fs::path::preferred_separator);
 
@@ -133,6 +155,29 @@ bool isAudioFileName (std::string_view name)
     return std::find (extensions.begin(), extensions.end(), extensionOf (name)) != extensions.end();
 }
 
+/** Folders in which the system keeps deleted files and its own data; whole drives may be added. */
+bool isSystemFolderName (std::string_view name)
+{
+    static constexpr std::array<std::string_view, 4> names{"$recycle.bin", "recycler", "system volume information",
+                                                           "lost+found"};
+    return std::find (names.begin(), names.end(), foldCase (name)) != names.end();
+}
+
+/** True for a file whose content is only in the cloud (OneDrive, Dropbox, ...): reading it would download it.
+    Windows only; other systems have no common mark for such files. */
+bool isOnlineOnly ([[maybe_unused]] const fs::path& file)
+{
+#if JUCE_WINDOWS
+    constexpr DWORD recallOnOpen = 0x00040000;       // FILE_ATTRIBUTE_RECALL_ON_OPEN
+    constexpr DWORD recallOnDataAccess = 0x00400000; // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    const auto attributes = GetFileAttributesW (file.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & (FILE_ATTRIBUTE_OFFLINE | recallOnOpen | recallOnDataAccess)) != 0;
+#else
+    return false;
+#endif
+}
+
 struct AudioProperties
 {
     schema::SampleFormat format = schema::SampleFormat::wav;
@@ -180,15 +225,23 @@ struct Entry
 {
     schema::SampleFile file;
     std::string foldedName;
+    std::string foldedPath;         ///< only where file names ignore case (otherwise the path itself tells files apart)
+    std::uint32_t folderNumber = 0; ///< FolderIndex::Folder::number of file.folder
     std::uintmax_t size = 0;
     fs::file_time_type modified;
 };
 
-bool byName (const Entry& a, const Entry& b)
+/** Equal for the same file in two nested sample folders, also if these are spelled differently. */
+const std::string& identity (const Entry& entry)
 {
-    if (const auto order = a.foldedName.compare (b.foldedName); order != 0)
-        return order < 0;
-    return a.file.path < b.file.path;
+    return entry.foldedPath.empty() ? entry.file.path : entry.foldedPath;
+}
+
+/** By name, then by identity. */
+int compare (const Entry& a, const Entry& b)
+{
+    const auto order = a.foldedName.compare (b.foldedName);
+    return order != 0 ? order : identity (a).compare (identity (b));
 }
 
 std::string displayName (const juce::File& folder)
@@ -198,71 +251,49 @@ std::string displayName (const juce::File& folder)
 }
 } // namespace
 
-std::string foldCase (std::string_view text)
-{
-    if (std::all_of (text.begin(), text.end(), [] (char c) { return static_cast<unsigned char> (c) < 0x80; }))
-    {
-        std::string folded (text);
-        for (auto& c : folded)
-            if (c >= 'A' && c <= 'Z')
-                c = static_cast<char> (c + ('a' - 'A'));
-        return folded;
-    }
-
-    auto source = fromUtf8 (text);
-#if JUCE_MAC
-    source = source.convertToPrecomposedUnicode(); // file names may be stored decomposed ("e" + accent)
-#endif
-    juce::String folded;
-    folded.preallocateBytes (text.size() + 1);
-    for (auto p = source.getCharPointer(); !p.isEmpty();)
-    {
-        auto c = static_cast<std::uint32_t> (p.getAndAdvance());
-        const auto in = [c] (std::uint32_t first, std::uint32_t last) { return c >= first && c <= last; };
-        const bool even = c % 2 == 0;
-        if (in ('A', 'Z') || (in (0x00c0, 0x00de) && c != 0x00d7) || (in (0x0391, 0x03a9) && c != 0x03a2) ||
-            in (0x0410, 0x042f)) // ASCII, Latin-1, Greek, Cyrillic
-            c += 32;
-        else if (in (0x0400, 0x040f)) // Cyrillic with diacritics
-            c += 80;
-        else if (c == 0x0130) // I with dot
-            c = 'i';
-        else if (c == 0x0178) // Y with diaeresis
-            c = 0x00ff;
-        else if ((even && (in (0x0100, 0x0137) || in (0x014a, 0x0177) || in (0x1e00, 0x1e95) || in (0x1ea0, 0x1eff))) ||
-                 (!even && (in (0x0139, 0x0148) || in (0x0179, 0x017e)))) // Latin Extended: upper/lower pairs
-            c += 1;
-        folded << juce::String::charToString (static_cast<juce::juce_wchar> (c));
-    }
-    return folded.toStdString();
-}
-
 //==============================================================================
 struct FolderIndex
 {
     struct Folder
     {
+        std::uint32_t number = 0;            ///< 0, 1, ... within the index
         std::int64_t files = 0;              ///< directly in the folder
         std::int64_t totalFiles = 0;         ///< with all subfolders
         std::vector<std::string> subfolders; ///< paths of the direct subfolders, by name
     };
 
     schema::SampleFolderState state = schema::SampleFolderState::pending;
-    std::vector<Entry> files;              ///< by name
+    std::vector<Entry> files;              ///< in the order of compare(), then by path
     std::map<std::string, Folder> folders; ///< by path: the sample folder and every subfolder that holds files
+    /** The paths in `folders` by their foldCase() form; only where file names ignore case. */
+    std::unordered_map<std::string, std::string> foldedFolders;
     std::vector<schema::SampleProblem> problems;
     std::int64_t problemCount = 0;
 
     /** Sorts the files and builds the folder tree. */
-    void finish (const std::string& root)
+    void finish (const std::string& root, bool namesIgnoreCase)
     {
-        std::sort (files.begin(), files.end(), byName);
-        for (const auto& entry : files)
+        std::sort (files.begin(), files.end(),
+                   [] (const Entry& a, const Entry& b)
+                   {
+                       const auto order = compare (a, b);
+                       return order != 0 ? order < 0 : a.file.path < b.file.path;
+                   });
+        const auto node = [this] (const std::string& path) -> Folder&
         {
-            ++folders[entry.file.folder].files;
+            const auto [position, added] = folders.try_emplace (path);
+            if (added)
+                position->second.number = static_cast<std::uint32_t> (folders.size() - 1);
+            return position->second;
+        };
+        for (auto& entry : files)
+        {
+            auto& own = node (entry.file.folder);
+            ++own.files;
+            entry.folderNumber = own.number;
             for (auto folder = entry.file.folder;; folder = parentFolder (folder, root))
             {
-                ++folders[folder].totalFiles;
+                ++node (folder).totalFiles;
                 if (folder == root)
                     break;
             }
@@ -280,50 +311,163 @@ struct FolderIndex
             for (auto& [folded, subfolder] : byFoldedName)
                 folder.subfolders.push_back (std::move (subfolder));
         }
+        if (namesIgnoreCase)
+            for (const auto& [path, folder] : folders)
+                foldedFolders.emplace (foldCase (path), path);
+    }
+
+    /** The path of `folder` as this index spells it, or null if it holds no audio files (yet). */
+    [[nodiscard]] const std::string* find (const std::string& folder) const
+    {
+        if (const auto exact = folders.find (folder); exact != folders.end())
+            return &exact->first;
+        if (foldedFolders.empty())
+            return nullptr;
+        const auto folded = foldedFolders.find (foldCase (folder));
+        return folded != foldedFolders.end() ? &folded->second : nullptr;
     }
 };
 
 namespace
 {
 using ReadHook = std::function<void (const fs::path&)>;
+using Clock = std::chrono::steady_clock;
 
-/** What a scan thread shares with its FolderScan. Holds no reference to the engine, so a thread that hangs in a file
-    system call may outlive everything else. */
+/** Whether a scan may work (at most maxActiveScans at a time). */
+enum class Slot
+{
+    none,   ///< not running
+    held,   ///< may work
+    lost,   ///< stalled, so another scan may work; still running
+    wanted, ///< makes progress again after a stall and waits for its turn
+};
+} // namespace
+
+/** One sample folder. Everything that is not const or atomic is guarded by ScanShared::mutex. */
 struct ScanState
 {
-    ScanState (const juce::File& folder, std::string text)
-        : root (toPath (folder))
-        , rootText (std::move (text))
+    explicit ScanState (const juce::File& folderToScan)
+        : folder (folderToScan)
+        , root (toPath (folderToScan))
+        , rootText (toStd (folderToScan))
     {
     }
 
+    const juce::File folder;
     const fs::path root;
     const std::string rootText;
-    std::atomic<bool> cancelled{false};
+    std::atomic<bool> cancelled{false}; ///< for ever: the folder was removed or the library is being destroyed
 
-    std::mutex mutex; // held only to copy the members below
-    std::condition_variable ended;
-    bool running = false;
-    bool again = false; ///< scan once more after the running scan
+    bool requested = false; ///< to be scanned (once more)
+    bool running = false;   ///< the scan thread is working on this folder
+    Slot slot = Slot::none;
+    Clock::time_point lastProgress;
+    std::size_t reservedFiles = 0; ///< part of ScanShared::reservedFiles
     ReadHook readHook;
     std::shared_ptr<const FolderIndex> index = std::make_shared<FolderIndex>();
+    bool merged = true; ///< the merged index holds `index` (or there is nothing to merge yet)
+    std::thread thread; ///< used by the coordinator, and by ~SampleLibrary after the coordinator has ended
 
-    void publish (std::shared_ptr<const FolderIndex> newIndex)
+    [[nodiscard]] bool isScanning() const { return requested || running || !merged; }
+};
+
+/** All files of all sample folders by name. Immutable. What a search reads for every file is stored compactly here:
+    following a pointer to 200,000 entries would take most of its time. */
+struct MergedIndex
+{
+    struct Source
     {
-        {
-            const std::scoped_lock lock (mutex);
-            index.swap (newIndex);
-        }
-        // The previous index (if nobody else uses it) is freed here, outside the lock.
+        std::shared_ptr<const ScanState> scan;
+        std::shared_ptr<const FolderIndex> index; ///< keeps the entries alive
+    };
+    struct Item
+    {
+        const Entry* entry = nullptr;
+        std::uint32_t source = 0;      ///< index into `sources`
+        std::uint32_t folder = 0;      ///< Entry::folderNumber
+        std::uint32_t nameEnd = 0;     ///< end of the file's name in `names`; it begins at the end of the one before
+        bool sameFileAsBefore = false; ///< same identity() as the item before (nested sample folders)
+    };
+
+    std::vector<Source> sources;
+    std::vector<Item> files; ///< in the order of compare(), then by source
+    std::string names;       ///< Entry::foldedName + '\n' of all files (a search word never contains '\n')
+};
+
+/** What the message thread, the coordinator and the scan threads share. Holds no reference to the engine, so a scan
+    thread that hangs in a file system call may outlive everything else. */
+struct ScanShared
+{
+    std::mutex mutex; ///< held only for short, bounded work: the message thread takes it
+    std::condition_variable coordinatorWakeUp;
+    std::condition_variable scansChanged; ///< a scan ended, got a slot or was cancelled
+    bool wakeUp = false;
+    bool stopping = false;
+    bool mergeWanted = false;
+    bool namesIgnoreCase = false;
+    std::size_t maxFiles = 0;
+    std::size_t reservedFiles = 0;                 ///< files of all sample folders; at most maxFiles
+    std::vector<std::shared_ptr<ScanState>> scans; ///< also cancelled ones until their thread has ended
+    std::shared_ptr<const MergedIndex> merged = std::make_shared<MergedIndex>(); ///< never null
+
+    // Call these with the mutex locked.
+
+    void wakeCoordinator()
+    {
+        wakeUp = true;
+        coordinatorWakeUp.notify_one();
+    }
+
+    void releaseFiles (ScanState& scan, std::size_t keep)
+    {
+        if (scan.reservedFiles <= keep)
+            return;
+        reservedFiles -= scan.reservedFiles - keep;
+        scan.reservedFiles = keep;
+    }
+
+    /** Replaces the index of `scan`; the caller frees the returned previous one without the lock. */
+    [[nodiscard]] std::shared_ptr<const FolderIndex> publish (ScanState& scan, std::shared_ptr<const FolderIndex> index)
+    {
+        if (index->state != schema::SampleFolderState::pending) // the scan is complete
+            releaseFiles (scan, index->files.size());
+        scan.index.swap (index);
+        scan.merged = false;
+        mergeWanted = true;
+        wakeCoordinator();
+        return index;
+    }
+
+    void cancel (ScanState& scan)
+    {
+        scan.cancelled = true;
+        releaseFiles (scan, 0);
+        mergeWanted = true; // without its files
+        scansChanged.notify_all();
+        wakeCoordinator();
     }
 };
+
+namespace
+{
+std::shared_ptr<const FolderIndex> failedIndex (const std::string& folder, const std::string& reason)
+{
+    auto index = std::make_shared<FolderIndex>();
+    index->state = schema::SampleFolderState::unreadable;
+    index->problemCount = 1;
+    index->problems.push_back ({folder, reason});
+    return index;
+}
 
 /** One scan of a sample folder, on the scan thread. */
 class Scanner
 {
 public:
-    Scanner (ScanState& stateToUse, std::shared_ptr<const FolderIndex> previousIndex, ReadHook hook)
-        : state (stateToUse)
+    Scanner (ScanShared& sharedToUse, ScanState& stateToUse, std::shared_ptr<const FolderIndex> previousIndex,
+             ReadHook hook, bool ignoreCase)
+        : shared (sharedToUse)
+        , namesIgnoreCase (ignoreCase)
+        , state (stateToUse)
         , previous (std::move (previousIndex))
         , readHook (std::move (hook))
     {
@@ -335,6 +479,7 @@ public:
     {
         if (readHook)
             readHook (state.root);
+        progress();
 
         std::error_code error;
         const auto status = fs::status (state.root, error);
@@ -384,6 +529,42 @@ private:
 
     [[nodiscard]] bool stopped() const { return state.cancelled || full; }
 
+    /** Call this between accesses to the disk. After a stall it waits until the scan may work again. */
+    void progress()
+    {
+        std::unique_lock lock (shared.mutex);
+        state.lastProgress = Clock::now();
+        if (state.slot != Slot::lost)
+            return;
+        state.slot = Slot::wanted;
+        shared.wakeCoordinator();
+        shared.scansChanged.wait (lock, [this] { return state.cancelled || state.slot == Slot::held; });
+    }
+
+    /** False if all sample folders together hold the largest number of files. The files of the previous index stay
+        reserved for this folder during a scan. */
+    [[nodiscard]] bool reserveFile()
+    {
+        const std::scoped_lock lock (shared.mutex);
+        if (result.files.size() < state.reservedFiles)
+            return true;
+        fileLimit = shared.maxFiles;
+        if (state.cancelled || shared.reservedFiles >= fileLimit)
+            return false;
+        ++shared.reservedFiles;
+        ++state.reservedFiles;
+        return true;
+    }
+
+    void publish (FolderIndex&& index)
+    {
+        index.finish (state.rootText, namesIgnoreCase);
+        auto shareable = std::make_shared<const FolderIndex> (std::move (index));
+        std::unique_lock lock (shared.mutex);
+        const auto previousIndex = shared.publish (state, std::move (shareable));
+        lock.unlock(); // before the previous index is freed
+    }
+
     void addProblem (const std::string& path, std::string reason)
     {
         ++result.problemCount;
@@ -394,22 +575,19 @@ private:
     void finish (schema::SampleFolderState newState)
     {
         result.state = newState;
-        result.finish (state.rootText);
-        state.publish (std::make_shared<FolderIndex> (std::move (result)));
+        publish (std::move (result));
     }
 
     /** During the first scan: lets clients see the files found so far. Copying and sorting them takes at most about
         5 % of the scan's time. */
     void publishPartially()
     {
-        const auto now = std::chrono::steady_clock::now();
+        const auto now = Clock::now();
         if (previous->state != schema::SampleFolderState::pending || now < nextPartialIndex)
             return;
-        auto partial = std::make_shared<FolderIndex> (result);
-        partial->finish (state.rootText);
-        state.publish (std::move (partial));
-        const auto end = std::chrono::steady_clock::now();
-        nextPartialIndex = end + std::max<std::chrono::steady_clock::duration> (partialIndexInterval, 20 * (end - now));
+        publish (FolderIndex (result));
+        const auto end = Clock::now();
+        nextPartialIndex = end + std::max<Clock::duration> (partialIndexInterval, 20 * (end - now));
     }
 
     /** True if this real folder was not scanned yet and, for a link, does not lead back to a parent of the root. */
@@ -449,6 +627,7 @@ private:
         {
             if (stopped())
                 return;
+            progress();
             scanItem (folder, *item);
         }
         if (error)
@@ -466,6 +645,8 @@ private:
         std::error_code error;
         if (item.is_directory (error))
         {
+            if (isSystemFolderName (name))
+                return;
             if (!validName)
                 return addProblem (text, "the name is not valid Unicode");
             // Symbolic links and Windows junctions have another type when they are not followed.
@@ -486,11 +667,15 @@ private:
         }
         if (!validName)
             return addProblem (text, "the name is not valid Unicode");
-        if (result.files.size() >= maxFilesPerFolder)
+        if (!reserveFile())
         {
             full = true;
-            return addProblem (state.rootText, "only the first " + std::to_string (maxFilesPerFolder) +
-                                                   " files are listed; add its subfolders instead");
+            return addProblem (state.rootText,
+                               "only " + std::to_string (result.files.size()) +
+                                   " files of this folder are listed: all sample folders together can hold " +
+                                   std::to_string (fileLimit) +
+                                   " files (files in nested sample folders count twice). Remove a sample folder, or "
+                                   "replace this one by some of its subfolders, and scan again");
         }
         scanFile (folder, item, name, std::move (text));
     }
@@ -511,7 +696,13 @@ private:
             result.files.push_back (*it->second);
             return;
         }
+        if (isOnlineOnly (item.path()))
+            return addProblem (text, "online-only: its content is not on this computer; download it and scan again");
 
+        // A call above may have returned after a long hang, even while the process exits: JUCE's readers use function
+        // static objects, so do not start one then. (A hang inside a reader remains.)
+        if (state.cancelled)
+            return;
         try
         {
             const auto properties = readAudioProperties (juce::File (fromUtf8 (text)), extensionOf (name) == "mp3");
@@ -528,6 +719,8 @@ private:
             entry.file.sampleRate = audio.sampleRate;
             entry.file.channels = audio.channels;
             entry.foldedName = foldCase (name);
+            if (namesIgnoreCase)
+                entry.foldedPath = foldCase (entry.file.path);
             entry.size = size;
             entry.modified = modified;
             result.files.push_back (std::move (entry));
@@ -539,6 +732,8 @@ private:
         publishPartially();
     }
 
+    ScanShared& shared;
+    const bool namesIgnoreCase;
     ScanState& state;
     const std::shared_ptr<const FolderIndex> previous;
     std::unordered_map<std::string_view, const Entry*> known; ///< the previous index by path
@@ -549,155 +744,290 @@ private:
     std::set<std::pair<std::string, fs::path>> links; ///< linked folders still to scan, by path
     std::set<fs::path> visited;                       ///< canonical paths
     bool full = false;
-    std::chrono::steady_clock::time_point nextPartialIndex = std::chrono::steady_clock::now() + partialIndexInterval;
+    std::size_t fileLimit = 0; ///< ScanShared::maxFiles when `full` was set
+    Clock::time_point nextPartialIndex = Clock::now() + partialIndexInterval;
 };
 
-void runScans (const std::shared_ptr<ScanState>& state)
+/** The scan thread: scans the folder once. */
+void runScan (ScanShared& shared, ScanState& state)
 {
-    for (;;)
+    std::unique_lock lock (shared.mutex);
+    auto previous = state.index;
+    auto hook = state.readHook;
+    const auto namesIgnoreCase = shared.namesIgnoreCase;
+    lock.unlock();
+    try
     {
-        std::shared_ptr<const FolderIndex> previous;
-        ReadHook hook;
-        {
-            const std::scoped_lock lock (state->mutex);
-            previous = state->index;
-            hook = state->readHook;
-        }
-        try
-        {
-            Scanner (*state, std::move (previous), std::move (hook)).run();
-        }
-        catch (const std::exception&)
-        {
-            auto failed = std::make_shared<FolderIndex>();
-            failed->state = schema::SampleFolderState::unreadable;
-            failed->problemCount = 1;
-            failed->problems.push_back ({state->rootText, "the scan failed"});
-            state->publish (std::move (failed));
-        }
-
-        const std::scoped_lock lock (state->mutex);
-        if (state->cancelled || !std::exchange (state->again, false))
-        {
-            state->running = false;
-            state->ended.notify_all();
-            return;
-        }
+        Scanner (shared, state, std::move (previous), std::move (hook), namesIgnoreCase).run();
     }
-}
-} // namespace
+    catch (const std::exception&)
+    {
+        auto failed = failedIndex (state.rootText, "the scan failed");
+        lock.lock();
+        failed = shared.publish (state, std::move (failed));
+        lock.unlock(); // before the previous index is freed
+    }
 
-//==============================================================================
-/** Message thread side of one sample folder. */
-class FolderScan final
+    lock.lock();
+    state.running = false;
+    state.slot = Slot::none;
+    shared.scansChanged.notify_all();
+    shared.wakeCoordinator();
+}
+
+/** The background thread that decides which scans work, merges their indexes and frees what is no longer used. It
+    never touches the disk, so it always ends soon after ScanShared::stopping is set.
+
+    The message thread only takes references to the current MergedIndex for the duration of a query. Replaced ones are
+    kept here until those are gone, so that freeing 200,000 files never happens on the message thread. */
+class Coordinator
 {
 public:
-    explicit FolderScan (const juce::File& folderToScan)
-        : folder (folderToScan)
-        , state (std::make_shared<ScanState> (folderToScan, toStd (folderToScan)))
+    Coordinator (ScanShared& sharedToUse, std::shared_ptr<ScanShared> owner, std::function<void()> threadStartHook)
+        : shared (sharedToUse)
+        , sharedOwner (std::move (owner))
+        , beforeThreadStart (std::move (threadStartHook))
     {
     }
 
-    /** Cancels a running scan, but never waits for it (see waitUntilEnded()): a thread still running is detached. */
-    ~FolderScan()
+    void run()
     {
-        cancel();
-        if (!thread.joinable())
-            return;
-        if (hasEnded())
-            thread.join();
-        else
-            thread.detach(); // hangs in a file system call; it shares only `state`
-    }
-
-    FolderScan (const FolderScan&) = delete;
-    FolderScan& operator= (const FolderScan&) = delete;
-
-    const juce::File folder;
-
-    void start (const ReadHook& hook)
-    {
+        std::unique_lock lock (shared.mutex);
+        while (!shared.stopping)
         {
-            const std::scoped_lock lock (state->mutex);
-            state->readHook = hook;
-            if (state->running)
-            {
-                state->again = true;
-                return;
-            }
-            state->running = true;
+            shared.wakeUp = false;
+            auto removed = takeEndedRemovedScans();
+            assignSlots();
+            if (shared.mergeWanted && (Clock::now() >= nextMerge || !isBusy()))
+                merge (lock);
+
+            lock.unlock();
+            freeUnused (std::move (removed));
+            lock.lock();
+
+            const auto ready = [this] { return shared.wakeUp || shared.stopping; };
+            if (shared.mergeWanted || isBusy() || !retired.empty())
+                shared.coordinatorWakeUp.wait_for (lock, coordinatorPollInterval, ready);
+            else
+                shared.coordinatorWakeUp.wait (lock, ready);
         }
-        if (thread.joinable())
-            thread.join(); // has ended
-        try
-        {
-            thread = std::thread ([shared = state] { runScans (shared); });
-        }
-        catch (const std::system_error&)
-        {
-            const std::scoped_lock lock (state->mutex);
-            state->running = false; // no thread available; the previous index stays
-        }
-    }
-
-    void cancel() noexcept { state->cancelled = true; }
-
-    [[nodiscard]] bool hasEnded() const
-    {
-        const std::scoped_lock lock (state->mutex);
-        return !state->running;
-    }
-
-    void waitUntilEnded (std::chrono::steady_clock::time_point deadline) const
-    {
-        std::unique_lock lock (state->mutex);
-        state->ended.wait_until (lock, deadline, [this] { return !state->running; });
-    }
-
-    struct Snapshot
-    {
-        std::shared_ptr<const FolderIndex> index; // never null
-        bool scanning = false;
-    };
-
-    [[nodiscard]] Snapshot snapshot() const
-    {
-        const std::scoped_lock lock (state->mutex);
-        return {state->index, state->running};
     }
 
 private:
-    const std::shared_ptr<ScanState> state;
-    std::thread thread;
+    using Scans = std::vector<std::shared_ptr<ScanState>>;
+
+    /** True while a scan works or can start; a stalled one does not count. */
+    [[nodiscard]] bool isBusy() const
+    {
+        return std::any_of (
+            shared.scans.begin(), shared.scans.end(), [] (const auto& scan)
+            { return scan->slot == Slot::held || scan->slot == Slot::wanted || (scan->requested && !scan->running); });
+    }
+
+    [[nodiscard]] Scans takeEndedRemovedScans()
+    {
+        const auto ended = std::stable_partition (shared.scans.begin(), shared.scans.end(),
+                                                  [] (const auto& scan) { return !scan->cancelled || scan->running; });
+        Scans removed (std::make_move_iterator (ended), std::make_move_iterator (shared.scans.end()));
+        shared.scans.erase (ended, shared.scans.end());
+        return removed;
+    }
+
+    void assignSlots()
+    {
+        const auto now = Clock::now();
+        std::size_t active = 0;
+        for (const auto& scan : shared.scans)
+        {
+            if (scan->slot == Slot::held && now - scan->lastProgress > stallLimit)
+                scan->slot = Slot::lost;
+            if (scan->slot == Slot::held)
+                ++active;
+        }
+        for (const auto& scan : shared.scans) // first those that already work on something
+            if (scan->slot == Slot::wanted && active < maxActiveScans)
+            {
+                scan->slot = Slot::held;
+                scan->lastProgress = now;
+                ++active;
+                shared.scansChanged.notify_all();
+            }
+        for (const auto& scan : shared.scans)
+            if (scan->requested && !scan->running && !scan->cancelled && active < maxActiveScans && start (scan))
+                ++active;
+    }
+
+    [[nodiscard]] bool start (const std::shared_ptr<ScanState>& scan)
+    {
+        if (scan->thread.joinable())
+            scan->thread.join(); // has ended (`running` is false), so this does not wait
+        scan->requested = false;
+        try
+        {
+            if (beforeThreadStart)
+                beforeThreadStart();
+            scan->thread = std::thread ([owner = sharedOwner, scan] { runScan (*owner, *scan); });
+        }
+        catch (const std::system_error&)
+        {
+            unusedIndexes.push_back (shared.publish (*scan, failedIndex (scan->rootText, noThreadReason)));
+            return false;
+        }
+        scan->running = true; // before the thread can take the lock
+        scan->slot = Slot::held;
+        scan->lastProgress = Clock::now();
+        return true;
+    }
+
+    /** Builds the merged index without the lock and publishes it. */
+    void merge (std::unique_lock<std::mutex>& lock)
+    {
+        shared.mergeWanted = false;
+        auto fresh = std::make_shared<MergedIndex>();
+        Scans scans;
+        for (const auto& scan : shared.scans)
+            if (!scan->cancelled)
+            {
+                scans.push_back (scan);
+                fresh->sources.push_back ({scan, scan->index});
+            }
+
+        lock.unlock();
+        const auto start = Clock::now();
+        const bool complete = mergeFiles (*fresh);
+        const auto end = Clock::now();
+        // While scans work, merging takes at most about 1/6 of the time of one core.
+        nextMerge = end + 5 * (end - start);
+        lock.lock();
+
+        if (!complete)
+            return; // stopping
+        for (std::size_t i = 0; i < scans.size(); ++i)
+            if (scans[i]->index == fresh->sources[i].index)
+                scans[i]->merged = true;
+        retired.push_back (std::exchange (shared.merged, std::move (fresh)));
+    }
+
+    /** False if it was interrupted because the library is being destroyed. */
+    [[nodiscard]] bool mergeFiles (MergedIndex& index)
+    {
+        using Item = MergedIndex::Item;
+        auto& files = index.files;
+        std::size_t total = 0;
+        for (const auto& source : index.sources)
+            total += source.index->files.size();
+        files.reserve (total);
+
+        std::vector<std::size_t> ends{0}; // of the sorted runs, at first one per source
+        for (std::size_t i = 0; i < index.sources.size(); ++i)
+        {
+            for (const auto& entry : index.sources[i].index->files)
+                files.push_back ({&entry, static_cast<std::uint32_t> (i), entry.folderNumber, 0, false});
+            ends.push_back (files.size());
+        }
+
+        // Merging neighbours keeps files with equal names in the order of the sources (std::merge is stable).
+        const auto at = [] (std::vector<Item>& items, std::size_t position)
+        { return items.begin() + static_cast<std::ptrdiff_t> (position); };
+        std::vector<Item> target (files.size());
+        while (ends.size() > 2)
+        {
+            std::vector<std::size_t> mergedEnds{0};
+            for (std::size_t run = 0; run + 1 < ends.size(); run += 2)
+            {
+                if (isStopping())
+                    return false;
+                const auto end = ends[std::min (run + 2, ends.size() - 1)];
+                std::merge (at (files, ends[run]), at (files, ends[run + 1]), at (files, ends[run + 1]),
+                            at (files, end), at (target, ends[run]),
+                            [] (const Item& a, const Item& b) { return compare (*a.entry, *b.entry) < 0; });
+                mergedEnds.push_back (end);
+            }
+            files.swap (target);
+            ends = std::move (mergedEnds);
+        }
+
+        const Entry* before = nullptr;
+        for (auto& item : files)
+        {
+            item.sameFileAsBefore = before != nullptr && compare (*before, *item.entry) == 0;
+            before = item.entry;
+            index.names += item.entry->foldedName;
+            index.names += '\n';
+            item.nameEnd = static_cast<std::uint32_t> (index.names.size()); // 200,000 names of at most 1 KB fit
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool isStopping() const
+    {
+        const std::scoped_lock lock (shared.mutex);
+        return shared.stopping;
+    }
+
+    void freeUnused (Scans removed)
+    {
+        for (const auto& scan : removed)
+            if (scan->thread.joinable())
+                scan->thread.join(); // has ended
+        unusedIndexes.clear();
+        // Nobody can take a new reference to a retired index, so the last one found here stays the last one.
+        std::erase_if (retired, [] (const auto& index) { return index.use_count() == 1; });
+    }
+
+    ScanShared& shared;
+    const std::shared_ptr<ScanShared> sharedOwner; ///< for the scan threads
+    const std::function<void()> beforeThreadStart;
+    Clock::time_point nextMerge = Clock::now();
+    std::vector<std::shared_ptr<const MergedIndex>> retired;
+    std::vector<std::shared_ptr<const FolderIndex>> unusedIndexes;
 };
+} // namespace
 
 //==============================================================================
-struct SampleLibrary::MergedIndex
-{
-    std::vector<std::shared_ptr<const FolderIndex>> sources; ///< keeps the entries alive
-    std::vector<const Entry*> files;
-};
-
 SampleLibrary::SampleLibrary (tracktion::Engine& engineToUse)
     : engine (engineToUse)
-    , mergedIndex (std::make_unique<MergedIndex>())
+    , shared (std::make_shared<ScanShared>())
 {
     if (const auto xml = engine.getPropertyStorage().getPropertiesFile().getXmlValue (sampleFoldersKey))
         for (const auto* element : xml->getChildWithTagNameIterator ("FOLDER"))
             if (const auto path = element->getStringAttribute ("path");
                 juce::File::isAbsolutePath (path) && !hasFolder (juce::File (path)) && scans.size() < maxSampleFolders)
-                scans.push_back (std::make_unique<FolderScan> (juce::File (path)));
+                scans.push_back (std::make_shared<ScanState> (juce::File (path)));
     rescan();
 }
 
 SampleLibrary::~SampleLibrary()
 {
-    std::move (scans.begin(), scans.end(), std::back_inserter (cancelledScans));
-    for (const auto& scan : cancelledScans)
-        scan->cancel();
-    const auto deadline = std::chrono::steady_clock::now() + shutdownTimeout;
-    for (const auto& scan : cancelledScans)
-        scan->waitUntilEnded (deadline);
+    std::unique_lock lock (shared->mutex);
+    shared->stopping = true;
+    for (const auto& scan : shared->scans)
+        shared->cancel (*scan);
+    lock.unlock();
+    if (coordinator.joinable())
+        coordinator.join();
+
+    lock.lock();
+    const auto ended = [this] {
+        return std::none_of (shared->scans.begin(), shared->scans.end(),
+                             [] (const auto& scan) { return scan->running; });
+    };
+    shared->scansChanged.wait_for (lock, shutdownTimeout, ended);
+    const auto remaining = std::exchange (shared->scans, {});
+    const auto merged = std::exchange (shared->merged, std::make_shared<MergedIndex>());
+    std::vector<std::thread> endedThreads;
+    for (const auto& scan : remaining)
+    {
+        if (!scan->thread.joinable())
+            continue;
+        if (scan->running)
+            scan->thread.detach(); // hangs in a file system call; it shares only `shared` and `scan`
+        else
+            endedThreads.push_back (std::move (scan->thread));
+    }
+    lock.unlock();
+    for (auto& thread : endedThreads)
+        thread.join();
 }
 
 bool SampleLibrary::hasFolder (const juce::File& folder) const
@@ -739,13 +1069,12 @@ bool SampleLibrary::store (const std::vector<juce::File>& folders)
 bool SampleLibrary::add (const juce::File& folder)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    releaseEndedScans();
     auto list = folderList();
     list.push_back (folder);
     if (!store (list))
         return false;
-    scans.push_back (std::make_unique<FolderScan> (folder));
-    scans.back()->start (readHookForTests);
+    scans.push_back (std::make_shared<ScanState> (folder));
+    rescan (folder);
     return true;
 }
 
@@ -761,35 +1090,60 @@ bool SampleLibrary::remove (const juce::File& folder)
     if (!store (list))
         return false;
 
-    const auto scan = scans.begin() + index;
-    (*scan)->cancel();
-    cancelledScans.push_back (std::move (*scan));
-    scans.erase (scan);
-    releaseEndedScans();
+    // Drops this reference before the coordinator can drop the others: the index must not be freed here.
+    const std::scoped_lock lock (shared->mutex);
+    shared->cancel (*scans[static_cast<std::size_t> (index)]);
+    scans.erase (scans.begin() + index);
     return true;
-}
-
-void SampleLibrary::releaseEndedScans()
-{
-    std::erase_if (cancelledScans, [] (const auto& scan) { return scan->hasEnded(); });
 }
 
 void SampleLibrary::rescan (const std::optional<juce::File>& folder)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    releaseEndedScans();
+    std::unique_lock lock (shared->mutex);
+    shared->maxFiles = maxFiles;
+    shared->namesIgnoreCase = namesIgnoreCase;
     for (const auto& scan : scans)
         if (!folder || scan->folder == *folder)
-            scan->start (readHookForTests);
+        {
+            scan->requested = true; // again if it is running
+            scan->readHook = readHookForTests;
+            if (std::find (shared->scans.begin(), shared->scans.end(), scan) == shared->scans.end())
+                shared->scans.push_back (scan);
+        }
+    shared->wakeCoordinator();
+    if (coordinator.joinable() || scans.empty())
+        return;
+
+    lock.unlock();
+    try
+    {
+        if (threadStartHookForTests)
+            threadStartHookForTests();
+        coordinator =
+            std::thread ([owner = shared, hook = threadStartHookForTests] { Coordinator (*owner, owner, hook).run(); });
+    }
+    catch (const std::system_error&)
+    {
+        lock.lock();
+        for (const auto& scan : scans)
+        {
+            scan->requested = false;
+            (void)shared->publish (*scan, failedIndex (scan->rootText, noThreadReason));
+            scan->merged = true; // it holds no files
+        }
+    }
 }
 
 schema::SampleFolders SampleLibrary::folders()
 {
     schema::SampleFolders result;
     result.scanning = false;
+    const std::scoped_lock lock (shared->mutex); // no reference to an index leaves it: see Coordinator
     for (const auto& scan : scans)
     {
-        const auto [index, scanning] = scan->snapshot();
+        const auto& index = scan->index;
+        const auto scanning = scan->isScanning();
         schema::SampleFolder folder;
         folder.path = toStd (scan->folder);
         folder.name = displayName (scan->folder);
@@ -804,56 +1158,8 @@ schema::SampleFolders SampleLibrary::folders()
     return result;
 }
 
-const SampleLibrary::MergedIndex& SampleLibrary::merged()
-{
-    std::vector<std::shared_ptr<const FolderIndex>> sources;
-    for (const auto& scan : scans)
-        sources.push_back (scan->snapshot().index);
-    if (sources == mergedIndex->sources)
-        return *mergedIndex;
-
-    auto fresh = std::make_unique<MergedIndex>();
-    const auto less = [] (const Entry* a, const Entry* b) { return byName (*a, *b); };
-    for (const auto& source : sources)
-    {
-        std::vector<const Entry*> files;
-        files.reserve (source->files.size());
-        for (const auto& entry : source->files)
-            files.push_back (&entry);
-        if (fresh->files.empty())
-        {
-            fresh->files = std::move (files);
-            continue;
-        }
-        std::vector<const Entry*> both;
-        both.reserve (fresh->files.size() + files.size());
-        std::merge (fresh->files.begin(), fresh->files.end(), files.begin(), files.end(), std::back_inserter (both),
-                    less);
-        fresh->files = std::move (both);
-    }
-    // A file of two nested sample folders is in both indexes; equal paths are neighbours in this order.
-    fresh->files.erase (std::unique (fresh->files.begin(), fresh->files.end(),
-                                     [] (const Entry* a, const Entry* b) { return a->file.path == b->file.path; }),
-                        fresh->files.end());
-    fresh->sources = std::move (sources);
-    mergedIndex = std::move (fresh);
-    return *mergedIndex;
-}
-
 namespace
 {
-/** The path of `folder` as `index` spells it (file names ignore case on Windows and macOS). */
-std::optional<std::string> findFolder (const FolderIndex& index, const std::string& folder)
-{
-    if (index.folders.contains (folder))
-        return folder;
-    if (!juce::File::areFileNamesCaseSensitive())
-        for (const auto& [path, unused] : index.folders)
-            if (path.size() == folder.size() && foldCase (path) == foldCase (folder))
-                return path;
-    return std::nullopt;
-}
-
 std::vector<std::string> searchWords (const std::string& text)
 {
     juce::StringArray tokens;
@@ -864,6 +1170,52 @@ std::vector<std::string> searchWords (const std::string& text)
             words.push_back (token.toStdString());
     return words;
 }
+
+/** Finds the files whose name contains every word, by searching MergedIndex::names as one text per word. */
+class NameSearch
+{
+public:
+    NameSearch (const MergedIndex& indexToSearch, std::vector<std::string> wordsToFind)
+        : files (indexToSearch.files.data())
+        , numFiles (indexToSearch.files.size())
+        , names (indexToSearch.names)
+        , words (std::move (wordsToFind))
+    {
+        positions.assign (words.size(), std::string::npos);
+        for (std::size_t w = 0; w < words.size(); ++w)
+            if (positions[w] = names.find (words[w]); positions[w] == std::string::npos)
+                break; // no name matches, so do not look for the other words
+    }
+
+    /** The first match at or after `item`, or the number of files. Call it with increasing numbers. */
+    [[nodiscard]] std::size_t next (std::size_t item)
+    {
+        for (std::size_t w = 0; w < words.size() && item < numFiles;)
+        {
+            auto& position = positions[w]; // the next place of this word
+            if (const std::size_t nameBegin = item == 0 ? 0 : files[item - 1].nameEnd; position < nameBegin)
+                position = names.find (words[w], nameBegin);
+            if (position == std::string::npos)
+                return numFiles;
+            if (position < files[item].nameEnd)
+            {
+                ++w;
+                continue;
+            }
+            while (files[item].nameEnd <= position)
+                ++item;
+            w = 0; // another file: look for all words again
+        }
+        return item;
+    }
+
+private:
+    const MergedIndex::Item* const files;
+    const std::size_t numFiles;
+    const std::string& names;
+    const std::vector<std::string> words;
+    std::vector<std::size_t> positions;
+};
 } // namespace
 
 schema::SamplesSearchResult SampleLibrary::search (const Query& query)
@@ -872,32 +1224,61 @@ schema::SamplesSearchResult SampleLibrary::search (const Query& query)
     schema::SamplesSearchResult result;
     result.offset = static_cast<std::int64_t> (query.offset);
     result.total = 0;
-    result.scanning =
-        std::any_of (scans.begin(), scans.end(), [] (const auto& scan) { return scan->snapshot().scanning; });
-
-    const auto& index = merged();
-    std::optional<std::string> folder;
-    if (query.folder)
+    std::shared_ptr<const MergedIndex> index;
     {
-        for (const auto& source : index.sources)
-            if (folder = findFolder (*source, toStd (*query.folder)); folder)
-                break;
-        if (!folder)
-            return result; // holds no audio files (yet)
+        const std::scoped_lock lock (shared->mutex);
+        index = shared->merged;
+        result.scanning =
+            std::any_of (scans.begin(), scans.end(), [] (const auto& scan) { return scan->isScanning(); });
     }
 
-    const auto words = searchWords (query.text);
-    for (const auto* entry : index.files)
+    // Per source: whether to search it, and which of its folders (by number; empty: all).
+    struct Filter
     {
-        const auto& file = entry->file;
-        if (folder && file.folder != *folder && !(query.recursive && isInside (file.folder, *folder)))
+        bool used = false;
+        std::vector<char> folders;
+    };
+    std::vector<Filter> filters (index->sources.size());
+    const auto wantedFolder = query.folder ? toStd (*query.folder) : std::string();
+    for (std::size_t i = 0; i < filters.size(); ++i)
+    {
+        const auto& [scan, source] = index->sources[i];
+        filters[i].used = !scan->cancelled;
+        if (!query.folder)
             continue;
-        if (!std::all_of (words.begin(), words.end(), [entry] (const std::string& word)
-                          { return entry->foldedName.find (word) != std::string::npos; }))
+        const auto* folder = source->find (wantedFolder);
+        if (folder == nullptr)
+        {
+            filters[i].used = false; // holds no audio files (yet)
+            continue;
+        }
+        filters[i].folders.resize (source->folders.size());
+        for (const auto& [path, node] : source->folders)
+            filters[i].folders[node.number] = path == *folder || (query.recursive && isInside (path, *folder));
+    }
+
+    NameSearch names (*index, searchWords (query.text));
+    constexpr auto noSource = std::numeric_limits<std::uint32_t>::max();
+    auto fileSource = noSource; // the source that lists the current file
+    const auto* const files = index->files.data();
+    const auto numFiles = index->files.size();
+    for (auto i = names.next (0); i < numFiles; i = names.next (i + 1))
+    {
+        // Nested sample folders list a file more than once (and all these items match the same words): the first
+        // source that is still there counts.
+        const auto& item = files[i];
+        if (!item.sameFileAsBefore)
+            fileSource = noSource;
+        const auto& filter = filters[item.source];
+        if (!filter.used || (fileSource != noSource && fileSource != item.source))
+            continue;
+        fileSource = item.source;
+
+        if (!filter.folders.empty() && filter.folders[item.folder] == 0)
             continue;
         const auto position = static_cast<std::size_t> (result.total++);
         if (position >= query.offset && result.files.size() < query.limit)
-            result.files.push_back (file);
+            result.files.push_back (item.entry->file);
     }
     return result;
 }
@@ -910,17 +1291,20 @@ schema::SamplesListSubfoldersResult SampleLibrary::subfolders (const juce::File&
     result.fileCount = 0;
     result.scanning = false;
 
-    bool found = false;
-    for (const auto& scan : scans)
+    std::shared_ptr<const MergedIndex> merged;
     {
-        if (!(folder == scan->folder || folder.isAChildOf (scan->folder)))
+        const std::scoped_lock lock (shared->mutex);
+        merged = shared->merged;
+        for (const auto& scan : scans)
+            if (folder == scan->folder || folder.isAChildOf (scan->folder))
+                result.scanning = result.scanning || scan->isScanning();
+    }
+
+    for (const auto& [scan, index] : merged->sources)
+    {
+        const auto* path = scan->cancelled ? nullptr : index->find (result.path);
+        if (path == nullptr)
             continue;
-        const auto [index, scanning] = scan->snapshot();
-        result.scanning = result.scanning || scanning;
-        const auto path = found ? std::nullopt : findFolder (*index, toStd (folder));
-        if (!path)
-            continue; // else the first of nested sample folders that knows this folder answers
-        found = true;
         const auto& node = index->folders.at (*path);
         result.path = *path;
         result.fileCount = node.files;
@@ -934,6 +1318,7 @@ schema::SamplesListSubfoldersResult SampleLibrary::subfolders (const juce::File&
             item.subfolderCount = static_cast<std::int64_t> (child.subfolders.size());
             result.folders.push_back (std::move (item));
         }
+        break; // the first of nested sample folders that knows this folder answers
     }
     return result;
 }

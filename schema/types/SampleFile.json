@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "path": {
-      "description": "Absolute path of the file; pass it as filePath to clip.importAudio or sampler.setSounds.",
+      "description": "Absolute path of the file; pass it as filePath to clip.importAudio or sampler.setSounds (not for format \"mp3\", which both refuse).",
       "type": "string"
     },
     "name": {
