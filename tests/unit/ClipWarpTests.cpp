@@ -11,6 +11,7 @@
 // or
 //      give up, copies kept while they play, exceptions on the worker thread. tests/rpc/test_warp.py covers quitting
 //      during a render and folders left by a crash; RpcServerTests.cpp other clients' commands during a wait.
+// With T-124: copies of tracks with warped clips.
 
 #include "support/AudioFixtures.h"
 #include "support/GoldenCompare.h"
@@ -886,6 +887,116 @@ TEST_CASE ("T-132 deleting a group ends the stretching of the clips in it, undo 
     for (int i = 0; i < 500 && warped->lacksCopies(); ++i)
         pumpMessageLoop (10);
     CHECK_FALSE (warped->lacksCopies());
+}
+
+TEST_CASE ("T-132 a duplicated track has the same warped clips and shares their stretched audio (T-124)",
+           "[clip-warp][state][tracks][duplicate][groups]")
+{
+    const auto nested = GENERATE (false, true);
+    CAPTURE (nested);
+    Fixture f (90);
+    // The real stretching, but only once it is released.
+    auto hooks = f.stretch.hooks();
+    hooks.stretch = [&control = f.stretch] (const juce::File& source, const juce::File& destination, double ratio,
+                                            const std::atomic<bool>& cancel, std::atomic<std::int64_t>& samplesDone)
+    {
+        ++control.calls;
+        while (!control.released && !cancel)
+            juce::Thread::sleep (2);
+        return vibe::audio::stretchAudioFile (source, destination, ratio, cancel, samplesDone);
+    };
+    f.cache().setHooksForTests (hooks);
+
+    // Two clips with different source tempos, so two stretched files; the first clip also has a loop and a fade.
+    const auto first = f.audioClip (0, drumLoop (8));
+    f.setWarp (first, sourceTempo);
+    const auto second =
+        f.run ("clip.split", {{"clipId", first}, {"beat", 4}}).at ("second").at ("id").get<std::string>();
+    f.setWarp (second, 100);
+    f.run ("clip.setLoop", {{"clipId", first}, {"enabled", true}, {"loopStart", 1}, {"loopLength", 1.5}});
+    f.run ("clip.setFades", {{"clipId", first}, {"fadeIn", 0.25}, {"fadeOut", 0.5}});
+    auto original = f.track;
+    if (nested)
+        for (int i = 0; i < 2; ++i)
+            original = f.run ("track.group", {{"trackIds", {original}}}).at ("group").at ("id").get<std::string>();
+
+    /** The clips of a track without the ids of clip and track, with the state of their stretched audio. */
+    const auto clipsOf = [&f] (const std::string& trackId)
+    {
+        const auto project = f.dispatcher.dispatch ("project.get").value();
+        for (const auto& track : project.at ("tracks"))
+            if (track.at ("id") == trackId)
+            {
+                auto clips = track.at ("clips");
+                for (auto& clip : clips)
+                    for (const auto* id : {"id", "trackId"})
+                        clip.erase (id);
+                return clips;
+            }
+        FAIL ("track not found");
+        return json();
+    };
+    const auto checkStates = [&] (const std::string& trackId, const std::string& state)
+    {
+        const auto clips = clipsOf (trackId);
+        REQUIRE (clips.size() == 2);
+        CHECK (clips[0].at ("warp") == json{{"sourceBpm", 120.0}, {"state", state}});
+        CHECK (clips[1].at ("warp") == json{{"sourceBpm", 100.0}, {"state", state}});
+    };
+
+    // Duplicated while the audio is being stretched: the copy waits for the same files.
+    const auto copies = f.run ("track.duplicate", {{"trackIds", {original}}}).at ("tracks");
+    REQUIRE (copies.size() == (nested ? 3u : 1u));
+    const auto copy = copies.front().at ("id").get<std::string>();
+    const auto copiedTrack = copies.back().at ("id").get<std::string>();
+    const auto copiedClips = copies.back().at ("clips");
+    checkStates (f.track, "stretching");
+    checkStates (copiedTrack, "stretching");
+    CHECK (clipsOf (copiedTrack) == clipsOf (f.track));
+
+    f.stretch.released = true;
+    f.waitForStretching();
+    checkStates (f.track, "ready");
+    checkStates (copiedTrack, "ready");
+    CHECK (f.stretch.calls == 2);
+
+    const auto renderWithout = [&f] (const std::string& muted)
+    {
+        f.run ("track.setMute", {{"trackId", muted}, {"muted", true}});
+        auto rendered = f.render (9);
+        f.run ("edit.undo");
+        return rendered;
+    };
+    const auto expected = renderWithout (copy);
+    CHECK (expected.getMagnitude (0, expected.getNumSamples()) > 0.1f);
+    CHECK (juce::exactlyEqual (largestDifference (renderWithout (original), expected), 0.0f));
+
+    // Also a copy made when the audio is ready needs no stretching.
+    const auto later = f.run ("track.duplicate", {{"trackIds", {original}}}).at ("tracks").back().at ("id");
+    checkStates (later, "ready");
+    f.run ("edit.undo");
+    CHECK (f.stretch.calls == 2);
+
+    // Another warp of the copy changes only the copy.
+    const auto originalClips = clipsOf (f.track);
+    f.setWarp (copiedClips[0].at ("id"), 150);
+    CHECK (clipsOf (f.track) == originalClips); // still ready while the copy's new audio is made
+    f.run ("clip.setWarp", {{"clipId", copiedClips[1].at ("id")}, {"enabled", false}});
+    f.waitForStretching();
+    CHECK (clipsOf (f.track) == originalClips);
+    CHECK (clipsOf (copiedTrack)[0].at ("warp") == json{{"sourceBpm", 150.0}, {"state", "ready"}});
+    CHECK_FALSE (clipsOf (copiedTrack)[1].contains ("warp"));
+    CHECK (f.stretch.calls == 3);
+    CHECK (juce::exactlyEqual (largestDifference (renderWithout (copy), expected), 0.0f));
+    CHECK (largestDifference (renderWithout (original), expected) > 0.1f);
+
+    // The copy does not depend on the original.
+    f.run ("edit.undo");
+    f.run ("edit.undo");
+    f.run ("track.delete", {{"trackId", original}});
+    checkStates (copiedTrack, "ready");
+    CHECK (juce::exactlyEqual (largestDifference (f.render (9), expected), 0.0f));
+    CHECK (f.stretch.calls == 3);
 }
 
 TEST_CASE ("T-132 stretched files are reused, replaced and deleted", "[clip-warp][stretch-cache]")
