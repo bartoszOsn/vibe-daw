@@ -138,6 +138,58 @@ function(vibe_write_if_different path content)
   file(REMOVE "${path}.tmp")
 endfunction()
 
+# Compiles patched copies of source files instead of the originals in a JUCE module. The files are #included by the
+# module's unity file, so that is copied too, and the module target gets the copy as its source.
+#   module      JUCE module target, e.g. tracktion_engine
+#   module_dir  its source folder, with forward slashes (file(TO_CMAKE_PATH))
+#   unity_file  the unity file in module_dir that includes the files
+#   ARGN        every patched file of that unity file, relative to module_dir. The caller has already written each patched
+#               copy to ${CMAKE_BINARY_DIR}/_vibe_patched/<module>/<file name>.
+# Call it once per unity file, with all its patched files: a second call no longer finds the original source. The
+# configure step fails if the unity file does not include a patched file exactly once or is not a source of the module.
+function(vibe_use_patched_files module module_dir unity_file)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/${module}" _patched_dir)
+  file(READ "${module_dir}/${unity_file}" _unity)
+
+  # The copy is in another folder: includes relative to the module folder get its path, the others are found on the
+  # include path as before. Literal replacements, so no character of the path is an escape.
+  string(REGEX MATCHALL "#include \"[^\"]+\"" _includes "${_unity}")
+  list(REMOVE_DUPLICATES _includes)
+  foreach(_include IN LISTS _includes)
+    string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _path "${_include}")
+    if(NOT _path IN_LIST ARGN AND EXISTS "${module_dir}/${_path}")
+      string(REPLACE "${_include}" "#include \"${module_dir}/${_path}\"" _unity "${_unity}")
+    endif()
+  endforeach()
+  # The patched files are next to the copy.
+  foreach(_file IN LISTS ARGN)
+    get_filename_component(_name "${_file}" NAME)
+    if(NOT EXISTS "${_patched_dir}/${_name}")
+      message(FATAL_ERROR "${module}: no patched copy of ${_file} in ${_patched_dir}")
+    endif()
+    vibe_replace_exactly_once("${unity_file}" _unity "#include \"${_file}\"" "#include \"${_name}\"")
+  endforeach()
+  vibe_write_if_different("${_patched_dir}/${unity_file}" "${_unity}")
+
+  # The source is looked up by its normalised path, whatever slash form JUCE stored it with.
+  get_target_property(_sources ${module} INTERFACE_SOURCES)
+  set(_new_sources)
+  set(_found FALSE)
+  foreach(_source IN LISTS _sources)
+    file(TO_CMAKE_PATH "${_source}" _normalised)
+    if(_normalised STREQUAL "${module_dir}/${unity_file}")
+      set(_source "${_patched_dir}/${unity_file}")
+      set(_found TRUE)
+    endif()
+    list(APPEND _new_sources "${_source}")
+  endforeach()
+  if(NOT _found)
+    message(FATAL_ERROR "${module}: ${unity_file} not found in the module's sources; "
+                        "update the local patch in cmake/Dependencies.cmake")
+  endif()
+  set_property(TARGET ${module} PROPERTY INTERFACE_SOURCES ${_new_sources})
+endfunction()
+
 # Local patch (T-114), Linux only, applied to copies in the build tree (the cached sources stay pristine): JUCE's
 # Linux event loop (juce_events/native/juce_Messaging_linux.cpp, InternalRunLoop::dispatchPendingEvents) collects the
 # callbacks of every ready file descriptor, then calls them one after another, also a callback that an earlier one in
@@ -162,40 +214,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
          "\n// Vibe DAW patch (T-114)\nextern \"C\" int vibeJuceLinuxEventLoopPatched() { return 1; }\n")
   vibe_write_if_different("${_vibe_je_patched_dir}/juce_Messaging_linux.cpp" "${_vibe_je_messaging}")
 
-  # The module's unity file, copied: it includes the patched file (same folder) and every other file at its
-  # original absolute path (@VIBE_JE_DIR@ is a placeholder, replaced literally afterwards).
-  file(READ "${_vibe_je_module_dir}/juce_events.cpp" _vibe_je_unity)
-  string(REGEX REPLACE "#include \"([^\"]+)\"" "#include \"@VIBE_JE_DIR@/\\1\"" _vibe_je_unity "${_vibe_je_unity}")
-  string(REPLACE "#include \"@VIBE_JE_DIR@/native/juce_Messaging_linux.cpp\"" "#include \"juce_Messaging_linux.cpp\""
-                 _vibe_je_patched_unity "${_vibe_je_unity}")
-  if(_vibe_je_patched_unity STREQUAL _vibe_je_unity)
-    message(FATAL_ERROR "JUCE: juce_events.cpp no longer includes native/juce_Messaging_linux.cpp; "
-                        "update the local patch in cmake/Dependencies.cmake")
-  endif()
-  string(REPLACE "@VIBE_JE_DIR@" "${_vibe_je_module_dir}" _vibe_je_patched_unity "${_vibe_je_patched_unity}")
-  vibe_write_if_different("${_vibe_je_patched_dir}/juce_events.cpp" "${_vibe_je_patched_unity}")
-
-  get_target_property(_vibe_je_sources juce_events INTERFACE_SOURCES)
-  set(_vibe_je_found FALSE)
-  set(_vibe_je_new_sources)
-  foreach(_vibe_je_source IN LISTS _vibe_je_sources)
-    file(TO_CMAKE_PATH "${_vibe_je_source}" _vibe_je_normalised)
-    if(_vibe_je_normalised STREQUAL "${_vibe_je_module_dir}/juce_events.cpp")
-      list(APPEND _vibe_je_new_sources "${_vibe_je_patched_dir}/juce_events.cpp")
-      set(_vibe_je_found TRUE)
-    else()
-      list(APPEND _vibe_je_new_sources "${_vibe_je_source}")
-    endif()
-  endforeach()
-  if(NOT _vibe_je_found)
-    message(FATAL_ERROR "JUCE: juce_events.cpp not found in the juce_events module's sources; "
-                        "update the local patch in cmake/Dependencies.cmake")
-  endif()
-  set_property(TARGET juce_events PROPERTY INTERFACE_SOURCES ${_vibe_je_new_sources})
-  foreach(_vibe_je_var module_dir patched_dir messaging unity patched_unity sources
-                       found new_sources source normalised)
-    unset(_vibe_je_${_vibe_je_var})
-  endforeach()
+  vibe_use_patched_files(juce_events "${_vibe_je_module_dir}" juce_events.cpp native/juce_Messaging_linux.cpp)
+  unset(_vibe_je_module_dir)
+  unset(_vibe_je_patched_dir)
+  unset(_vibe_je_messaging)
 endif()
 
 vibe_fetch_git_commit(tracktion_engine https://github.com/Tracktion/tracktion_engine.git
@@ -217,10 +239,10 @@ add_subdirectory("${tracktion_engine_SOURCE_DIR}/modules" "${CMAKE_BINARY_DIR}/_
 # (CrashStackTracer::dump / getCrashedPlugins / getCrashedPlugin / getCrashLocation; Tracktion itself does not call
 # them either), so push and pop become no-ops: no lock, no allocation, on every thread and platform.
 # tracktion_CrashTracer.cpp is #included by the module's unity file tracktion_engine_utils.cpp, so both are copied:
-# the copied unity file includes the patched tracer (same folder) and every other file at its original absolute path.
+# see vibe_use_patched_files().
 # The configure step fails if the patched text no longer matches exactly (update this patch with Tracktion).
 # Forward slashes only (a Windows CPM_SOURCE_CACHE such as C:\Users\... may arrive with backslashes); the path is
-# never part of a regex replacement (placeholder + string(REPLACE) below), so no character in it is an escape.
+# never part of a regex replacement, so no character in it is an escape.
 file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine" _vibe_te_module_dir)
 file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_engine" _vibe_te_patched_dir)
 
@@ -234,15 +256,8 @@ vibe_replace_exactly_once(tracktion_CrashTracer.cpp _vibe_te_tracer "entries.rem
 string(APPEND _vibe_te_tracer "\n// Vibe DAW patch (T-113)\nextern \"C\" int vibeTracktionCrashTracerPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_CrashTracer.cpp" "${_vibe_te_tracer}")
 
-file(READ "${_vibe_te_module_dir}/tracktion_engine_utils.cpp" _vibe_te_utils)
-vibe_replace_exactly_once(tracktion_engine_utils.cpp _vibe_te_utils "#include \"utilities/tracktion_CrashTracer.cpp\""
-                          "#include \"vibe_patched/tracktion_CrashTracer.cpp\"")
-# Every other include points at its original file: @VIBE_TE_DIR@ is a placeholder, replaced literally afterwards.
-string(REGEX REPLACE "#include \"([^\"]+)\"" "#include \"@VIBE_TE_DIR@/\\1\"" _vibe_te_utils "${_vibe_te_utils}")
-string(REPLACE "#include \"@VIBE_TE_DIR@/vibe_patched/tracktion_CrashTracer.cpp\""
-               "#include \"tracktion_CrashTracer.cpp\"" _vibe_te_utils "${_vibe_te_utils}")
-string(REPLACE "@VIBE_TE_DIR@" "${_vibe_te_module_dir}" _vibe_te_utils "${_vibe_te_utils}")
-vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_utils.cpp" "${_vibe_te_utils}")
+vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_utils.cpp
+                       utilities/tracktion_CrashTracer.cpp)
 
 # Local patch (T-119), same technique: an audio clip's loop repeats at its exact length. Unpatched, WaveNodeRealTime
 # rounds the loop to whole samples and repeats that, so a loop whose length is not a whole number of samples (one bar
@@ -272,61 +287,34 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const juce::Audi
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
 
-file(READ "${_vibe_te_module_dir}/tracktion_engine_playback.cpp" _vibe_te_playback)
-vibe_replace_exactly_once(tracktion_engine_playback.cpp _vibe_te_playback
-                          "#include \"playback/graph/tracktion_WaveNode.cpp\""
-                          "#include \"vibe_patched/tracktion_WaveNode.cpp\"")
-# Only includes relative to the module folder get its path; the others are found on the include path as before.
-string(REGEX MATCHALL "#include \"[^\"]+\"" _vibe_te_includes "${_vibe_te_playback}")
-list(REMOVE_DUPLICATES _vibe_te_includes)
-foreach(_vibe_te_include IN LISTS _vibe_te_includes)
-  string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _vibe_te_path "${_vibe_te_include}")
-  if(_vibe_te_path STREQUAL "vibe_patched/tracktion_WaveNode.cpp")
-    string(REPLACE "${_vibe_te_include}" "#include \"tracktion_WaveNode.cpp\"" _vibe_te_playback "${_vibe_te_playback}")
-  elseif(EXISTS "${_vibe_te_module_dir}/${_vibe_te_path}")
-    string(REPLACE "${_vibe_te_include}" "#include \"${_vibe_te_module_dir}/${_vibe_te_path}\"" _vibe_te_playback
-                   "${_vibe_te_playback}")
-  endif()
-endforeach()
-vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_engine_playback.cpp" "${_vibe_te_playback}")
+# Local patch (T-125), same technique: a hook in front of every audio track's plugins in live playback graphs,
+# vibe::insertLiveNoteNode (engine/src/EngineHost.cpp), where Vibe inserts the node that plays live notes
+# (engine/include/vibe/audio/LiveNoteInput.h).
+# Tracktion's own way to play a note on a track (AudioTrack::injectLiveMidiMessage, LiveMidiInjectingNode) takes a lock
+# and can allocate on the audio thread, and a track without clips does not get that node at all. Tracktion has no
+# extension point at this place of the graph.
+# The hook also gets the question the track's plugin nodes ask in every block: whether mute and solo let them run. The
+# mute state belongs to a node of the same graph, behind ours.
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_EditNodeBuilder.cpp" _vibe_te_builder)
+# Single-line match: a checkout with CRLF line endings (Windows) patches the same way.
+set(_vibe_te_builder_call "node = createPluginNodeForTrack (at, *trackMuteState, std::move (node), playHeadState, params);")
+vibe_replace_exactly_once(
+  tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+  "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node), [&muteState = *trackMuteState] { return muteState.shouldTrackContentsBeProcessed(); }); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_te_builder_call}"
+)
+string(PREPEND _vibe_te_builder
+       "// Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n"
+       "namespace vibe { std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack&, "
+       "std::unique_ptr<tracktion::graph::Node>, std::function<bool()>); }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
-# Replace the unity files. They are looked up by their normalised path, whatever slash form JUCE stored them with.
-get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
-foreach(_vibe_te_unity IN ITEMS tracktion_engine_utils.cpp tracktion_engine_playback.cpp)
-  set(_vibe_te_index -1)
-  set(_vibe_te_i 0)
-  foreach(_vibe_te_source IN LISTS _vibe_te_sources)
-    file(TO_CMAKE_PATH "${_vibe_te_source}" _vibe_te_source_normalised)
-    if(_vibe_te_source_normalised STREQUAL "${_vibe_te_module_dir}/${_vibe_te_unity}")
-      set(_vibe_te_index ${_vibe_te_i})
-      break()
-    endif()
-    math(EXPR _vibe_te_i "${_vibe_te_i} + 1")
-  endforeach()
-  if(_vibe_te_index EQUAL -1)
-    message(FATAL_ERROR "tracktion_engine: ${_vibe_te_unity} not found in the module's sources; "
-                        "update the local patch in cmake/Dependencies.cmake")
-  endif()
-  list(REMOVE_AT _vibe_te_sources ${_vibe_te_index})
-  list(INSERT _vibe_te_sources ${_vibe_te_index} "${_vibe_te_patched_dir}/${_vibe_te_unity}")
+# One call for both patches of this unity file (T-119 and T-125).
+vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
+                       playback/graph/tracktion_WaveNode.cpp playback/graph/tracktion_EditNodeBuilder.cpp)
+foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave builder builder_call)
+  unset(_vibe_te_${_vibe_te_var})
 endforeach()
-set_property(TARGET tracktion_engine PROPERTY INTERFACE_SOURCES ${_vibe_te_sources})
-unset(_vibe_te_unity)
-unset(_vibe_te_loop_code)
-unset(_vibe_te_wave)
-unset(_vibe_te_playback)
-unset(_vibe_te_includes)
-unset(_vibe_te_include)
-unset(_vibe_te_path)
-unset(_vibe_te_module_dir)
-unset(_vibe_te_patched_dir)
-unset(_vibe_te_tracer)
-unset(_vibe_te_utils)
-unset(_vibe_te_sources)
-unset(_vibe_te_source)
-unset(_vibe_te_source_normalised)
-unset(_vibe_te_index)
-unset(_vibe_te_i)
+unset(_vibe_te_var)
 
 # Catch2 v3 (BSL-1.0, GPLv3-compatible) for C++ unit tests. Pinned to tag v3.9.1 = commit below.
 if(VIBE_BUILD_TESTS)

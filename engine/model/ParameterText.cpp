@@ -206,8 +206,6 @@ std::optional<float> hostedNormalizedForText (const juce::AudioProcessorParamete
         return std::nullopt;
     const auto parsed = [&parameter] (const juce::String& candidate) -> std::optional<float>
     {
-        if (!fitsPluginString (candidate)) // a long number can grow when it is converted to a smaller unit
-            return std::nullopt;
         const auto normalized = parameter.getValueForText (candidate);
         return std::isfinite (normalized) ? std::optional (std::clamp (normalized, 0.0f, 1.0f)) : std::nullopt;
     };

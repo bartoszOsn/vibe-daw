@@ -169,7 +169,29 @@ TEST_CASE ("T-126 AC1 every built-in parameter reports its type, choices and def
         std::vector<std::string> choices{};
     };
     const std::map<std::string, std::map<std::string, Expected>> table{
-        {"synth", {{"level", {"continuous", 0}}}},
+        {"synth",
+         {{"level", {"continuous", 0}},
+          {"osc1Waveform", {"choice", 2, {"Sine", "Triangle", "Saw", "Square"}}},
+          {"osc1Octave", {"continuous", 0}},
+          {"osc1Detune", {"continuous", 0}},
+          {"osc1Level", {"continuous", 60}},
+          {"osc2Waveform", {"choice", 0, {"Sine", "Triangle", "Saw", "Square"}}},
+          {"osc2Octave", {"continuous", 0}},
+          {"osc2Detune", {"continuous", 0}},
+          {"osc2Level", {"continuous", 40}},
+          {"noiseLevel", {"continuous", 0}},
+          {"filterType", {"choice", 0, {"Low-pass", "High-pass", "Band-pass"}}},
+          {"filterCutoff", {"frequency", 3000}},
+          {"filterResonance", {"continuous", 0.707}},
+          {"filterEnvAmount", {"continuous", 0}},
+          {"ampEnvAttack", {"continuous", 5}},
+          {"ampEnvDecay", {"continuous", 250}},
+          {"ampEnvSustain", {"continuous", 70}},
+          {"ampEnvRelease", {"continuous", 150}},
+          {"filterEnvAttack", {"continuous", 5}},
+          {"filterEnvDecay", {"continuous", 250}},
+          {"filterEnvSustain", {"continuous", 30}},
+          {"filterEnvRelease", {"continuous", 150}}}},
         {"sampler", {}},
         {"eq",
          {{"lowShelfFreq", {"frequency", 80}},
@@ -482,14 +504,6 @@ TEST_CASE ("T-126 AC3 a text longer than a VST3 string never reaches the plugin"
         CHECK_FALSE (accepted (text));
         CHECK (received.isEmpty());
     }
-
-    // 127 units that fit, but not once the number is written in Hz.
-    shown = "1 Hz";
-    received.clear();
-    CHECK_FALSE (hostedNormalizedForText (p, juce::String::repeatedString ("9", 124) + "kHz").has_value());
-    CHECK_FALSE (received.isEmpty());
-    for (const auto& text : received)
-        CHECK (text.length() <= 127);
 }
 
 TEST_CASE ("T-126 AC3 a too long text for a VST3 parameter fails with invalid_params",

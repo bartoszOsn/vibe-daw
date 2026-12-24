@@ -149,6 +149,8 @@ target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT
 
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
+# T-125: live notes on a track's instrument (AC2 over a connection in RpcServerTests.cpp, AC3 in RecordingTests.cpp).
+target_sources(vibe-tests PRIVATE unit/LiveNoteTests.cpp)
 # T-060: loudness and level statistics (EBU Tech 3341/3342 reference cases).
 target_sources(vibe-tests PRIVATE unit/LevelStatsTests.cpp)
 # T-061: spectral band analysis.
@@ -261,6 +263,8 @@ target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MasterChannelTests.cpp)
 # T-041: device parameters (built-in synth and test VST3 plugins).
 target_sources(vibe-tests PRIVATE unit/DeviceParameterTests.cpp)
+# T-128: the synth's oscillators, envelopes, filter and presets.
+target_sources(vibe-tests PRIVATE unit/SynthTests.cpp)
 # T-126: parameter types, choices, defaults and values given as text (built-in devices, VibeTestTypes).
 target_sources(vibe-tests PRIVATE unit/ParameterTypeTests.cpp)
 # T-048: return tracks and sends.

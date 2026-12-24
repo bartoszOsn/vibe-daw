@@ -95,8 +95,8 @@ public:
     /** T-101: the open live control gestures of the open project (Gestures.h); cleared with the project. */
     [[nodiscard]] GestureRegistry& gestures() noexcept { return openGestures; }
 
-    /** T-101: who runs the current command (gesture ids are scoped per caller). rpc::RpcServer sets the client id
-        around each command; 0 otherwise. */
+    /** T-101: who runs the current command (gesture ids and, T-125, live notes are scoped per caller). rpc::RpcServer
+       sets the client id around each command; 0 otherwise. */
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
 
@@ -262,6 +262,9 @@ public:
         the first of them. Call between commands only (not from inside a running command).
     */
     std::vector<std::string> closeGesturesOf (GestureOwner owner);
+
+    /** T-125: stops the live notes (track.noteOn, track.playNote) of a client whose connection closed. */
+    void releaseLiveNotesOf (GestureOwner owner);
 
     /**
         T-086: turns on autosave with the engine's state folder `stateFolder` (settings file and recovery entries,

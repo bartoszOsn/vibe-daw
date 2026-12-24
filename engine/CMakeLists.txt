@@ -41,7 +41,7 @@ target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandS
                                        commands/ClipEditCommands.cpp)
 
 # T-017: built-in synth and device commands.
-target_sources(vibe_engine_lib PRIVATE audio/BuiltinSynth.cpp model/Devices.cpp model/DeviceParameters.cpp model/ParameterText.cpp model/DevicePresets.cpp
+target_sources(vibe_engine_lib PRIVATE audio/BuiltinParameters.cpp audio/BuiltinSynth.cpp model/BuiltinPresets.cpp model/Devices.cpp model/DeviceParameters.cpp model/ParameterText.cpp model/DevicePresets.cpp
                                       commands/DeviceCommands.cpp)
 
 # T-046: built-in audio effects (EQ, compressor, reverb, delay, chorus, filter).
@@ -64,6 +64,8 @@ target_sources(vibe_engine_lib PRIVATE model/Master.cpp model/LiveChanges.cpp co
 target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp)
 # T-050: level metering (track/master meters, mixer.getMeters, mixer.meters notification).
 target_sources(vibe_engine_lib PRIVATE audio/LevelMeter.cpp model/Meters.cpp)
+# T-125: live notes on a track's instrument (track.noteOn, track.noteOff, track.playNote).
+target_sources(vibe_engine_lib PRIVATE audio/LiveNoteInput.cpp model/LiveNotes.cpp commands/LiveNoteCommands.cpp)
 # T-023: waveform peaks (clip.getPeaks) from an in-memory per-file peak cache.
 target_sources(vibe_engine_lib PRIVATE model/AudioPeaks.cpp)
 target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)

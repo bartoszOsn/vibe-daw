@@ -8,10 +8,12 @@
 #include "vibe/audio/BuiltinSampler.h"
 #include "vibe/audio/BuiltinSynth.h"
 #include "vibe/audio/LevelMeter.h"
+#include "vibe/audio/LiveNoteInput.h"
 #include "vibe/audio/MidiControllers.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
+#include "vibe/model/Devices.h"
 #include "vibe/model/Metronome.h"
 #include "vibe/model/TrackInputs.h"
 
@@ -125,6 +127,8 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
     const std::shared_ptr<audio::LevelMeter> masterMeter = std::make_shared<audio::LevelMeter>();
     /** The audio device selection of this engine (T-070), owned by the EngineHost; see audioDeviceSettings(). */
     audio::AudioDeviceSettings* deviceSettings = nullptr;
+    /** The live notes of this engine's open projects (T-125); see liveNoteInputs(). */
+    audio::LiveNoteInputs liveNotes;
     /** T-190, owned by the EngineHost; see midiControllers(). */
     audio::MidiControllers* controllers = nullptr;
 
@@ -236,6 +240,24 @@ audio::AudioDeviceSettings* audioDeviceSettings (tracktion::Engine& engine) noex
 {
     auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
     return behaviour != nullptr ? behaviour->deviceSettings : nullptr;
+}
+
+audio::LiveNoteInputs* liveNoteInputs (tracktion::Engine& engine) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? &behaviour->liveNotes : nullptr;
+}
+
+std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack& track,
+                                                            std::unique_ptr<tracktion::graph::Node> node,
+                                                            std::function<bool()> trackPlays)
+{
+    auto* inputs = liveNoteInputs (track.edit.engine);
+    auto* instrument = model::findInstrument (track);
+    if (inputs == nullptr || instrument == nullptr)
+        return node;
+    return audio::makeLiveNoteNode (std::move (node), inputs->inputFor (track.edit, track.itemID), instrument,
+                                    std::move (trackPlays));
 }
 
 audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept

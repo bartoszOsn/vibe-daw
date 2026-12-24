@@ -1,0 +1,42 @@
+{
+  "name": "track.noteOn",
+  "description": "Press a key on a track's instrument: the note sounds live through the track's instrument and effects until track.noteOff, at most 30 seconds. For a short preview use track.playNote, which ends by itself. To write notes into a clip use notes.add. It sounds with the transport stopped or playing, whether or not the track is armed. It is never recorded, does not change the project (no undo step, no unsaved change) and does not start the transport. A track in a group also sounds through the group's effects and volume. A muted track, a track in a muted group, or a track silenced by another track's solo, stays silent; silencing the track ends the notes held on it. Several notes can sound at once; pressing the same key again strikes it again and restarts its 30 seconds. Live notes share the MIDI channel with the track's clips: during playback the end of a live note also ends a clip note of the same pitch on this track, and the end of a clip note also ends a live note of that pitch. This is only audible, never stored. The note also ends when your connection closes, and when the transport starts, pauses, stops or is moved. Fails with track_not_found for an unknown trackId, invalid_params for a track without an instrument (also \"master\" and a group: play one of its tracks), and not_supported (data.reason \"no_audio_device\") if no audio device is open.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of a track with an instrument (from project.get or track.list).",
+        "type": "string"
+      },
+      "pitch": {
+        "description": "MIDI note number 0..127 (60 = middle C, C4).",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "examples": [60]
+      },
+      "velocity": {
+        "description": "MIDI velocity 1..127. Default: 100.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 127
+      }
+    },
+    "required": ["trackId", "pitch"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "maxSeconds": {
+        "description": "The note ends by itself after this many seconds unless it is started again.",
+        "type": "number"
+      }
+    },
+    "required": ["maxSeconds"],
+    "additionalProperties": false
+  }
+}

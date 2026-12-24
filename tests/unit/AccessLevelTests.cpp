@@ -38,9 +38,10 @@ struct ProjectIds
 {
     std::string midiClip;
     std::string audioClip;
-    std::string device;       // T-041: the MIDI track's built-in synth
-    std::string sampler;      // T-045: a second MIDI track's built-in Sampler
-    std::string sampleFolder; // T-148
+    std::string device;          // T-041: the MIDI track's built-in synth
+    std::string sampler;         // T-045: a second MIDI track's built-in Sampler
+    std::string instrumentTrack; // T-125
+    std::string sampleFolder;    // T-148
 };
 
 /** Waits until no sample folder is being scanned (T-148). */
@@ -84,9 +85,9 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
     const auto sampleFolder = testEngine.tempDir().path().getFullPathName().toStdString();
     call (dispatcher, "samples.addFolder", json{{"path", sampleFolder}});
     waitForSampleScan (dispatcher);
-    return {clip.at ("clip").at ("id").get<std::string>(), audioClip.at ("clip").at ("id").get<std::string>(),
+    return {clip.at ("clip").at ("id").get<std::string>(),     audioClip.at ("clip").at ("id").get<std::string>(),
             device.at ("device").at ("id").get<std::string>(), sampler.at ("device").at ("id").get<std::string>(),
-            sampleFolder};
+            track.at ("track").at ("id").get<std::string>(),   sampleFolder};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
@@ -101,6 +102,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"deviceId", ids.device}};
     if (method == "device.getParameter")
         return json{{"deviceId", ids.device}, {"parameterId", "level"}};
+    if (method == "track.noteOn" || method == "track.noteOff" || method == "track.playNote") // T-125
+        return json{{"trackId", ids.instrumentTrack}, {"pitch", 60}};
     if (method == "sampler.getSounds")
         return json{{"deviceId", ids.sampler}};
     if (method == "analysis.audition")
@@ -123,8 +126,8 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // changes engine settings or devices, or controls transport or recording. Add new pure queries here.
     // Opening or closing a plugin editor window changes none of these (ADR-021, T-044); neither does writing a
     // spectrogram into the engine-owned temp folder (analysis.analyze, T-063); nor does auditioning a plugin in a
-    // temporary edit (analysis.audition, T-065); nor does refreshing the in-memory sample index (samples.rescan,
-    // T-148).
+    // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125);
+    // nor does refreshing the in-memory sample index (samples.rescan, T-148).
     const std::set<std::string> queries{"analysis.analyze",       "analysis.audition",
                                         "app.getMcpInfo",         "clip.getPeaks",
                                         "device.getParameter",    "device.listParameters",
@@ -136,7 +139,9 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
                                         "device.closeEditor",     "automation.get",
                                         "automation.listTargets", "version.list",
                                         "version.diff",           "settings.get",
-                                        "recovery.list",                                    // T-086
+                                        "recovery.list", // T-086
+                                        "track.noteOn",           "track.noteOff",
+                                        "track.playNote",                                   // T-125
                                         "audio.getDevices",       "midi.listInputs",        // T-070
                                         "samples.getFolders",     "samples.listSubfolders", // T-148
                                         "samples.rescan",         "samples.search"};
@@ -196,6 +201,15 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
         if (info.mutates)
             continue;
         const std::string method (info.name);
+        if (method == "track.noteOn" || method == "track.playNote")
+        {
+            // T-125: allowed on read connections, but this engine has no audio device to play the note on.
+            const auto read = dispatcher.dispatch (method, queryParams (method, ids), AccessLevel::read);
+            INFO (method << " -> " << read.toJson().dump());
+            REQUIRE_FALSE (read.ok());
+            CHECK (read.error().code == ErrorCode::notSupported);
+            continue;
+        }
         if (method == "device.openEditor" || method == "device.closeEditor")
         {
             // T-044: allowed on read connections, but a headless engine shows no windows.
