@@ -10,7 +10,6 @@
 #include "vibe/model/TrackInputs.h"
 
 #include <algorithm>
-#include <cmath>
 #include <stdexcept>
 
 namespace vibe::model
@@ -34,12 +33,6 @@ std::string_view kindValue (schema::TrackKind kind)
         break;
     }
     return audioKindValue;
-}
-
-/** Rounds `value` to 1 / `scale` (mixer values are reported with a few decimals, not float noise). */
-double roundTo (float value, double scale)
-{
-    return std::round (static_cast<double> (value) * scale) / scale + 0.0; // + 0.0: no -0
 }
 } // namespace
 
@@ -125,8 +118,8 @@ schema::Track toSchemaTrack (const tracktion::Track& track)
     if (audioTrack != nullptr)
         result.clips = clipList (*audioTrack);
     result.devices = deviceList (mutableTrack);
-    result.volumeDb = roundTo (trackVolumeDb (mutableTrack), 1.0e4);
-    result.pan = roundTo (trackPan (mutableTrack), 1.0e4);
+    result.volumeDb = reportedMixerValue (trackVolumeDb (mutableTrack));
+    result.pan = reportedMixerValue (trackPan (mutableTrack));
     result.muted = isTrackMuted (track);
     result.soloed = isTrackSoloed (track);
     // T-071: input, monitoring and arm (a return track and a group have none of them)

@@ -9,6 +9,7 @@
 #include "ClipEditCommands.h"
 #include "CoreCommands.h"
 #include "DeviceCommands.h"
+#include "GestureSupport.h"
 #include "LiveNoteCommands.h"
 #include "MixerCommands.h"
 #include "PluginCommands.h"
@@ -493,7 +494,7 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
             all.push_back (&gesture);
         std::stable_sort (all.begin(), all.end(),
                           [] (const OpenGesture* a, const OpenGesture* b) { return a->startSerial < b->startSerial; });
-        const auto done = recordGestureSteps (all);
+        const auto done = gesture_support::recordGestureSteps (commandContext, all);
         for (const auto* gesture : done)
             if (std::find (split.begin(), split.end(), gesture) == split.end())
                 recorded.push_back (gesture->method);
@@ -505,7 +506,7 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     }
 
     for (auto& gesture : gestures)
-        for (const auto* done : recordGestureSteps ({&gesture}))
+        for (const auto* done : gesture_support::recordGestureSteps (commandContext, {&gesture}))
             recorded.push_back (done->method);
     // Like a command: the next command must not take these steps for asynchronous changes.
     fingerprintAfterLastCommand = undoFingerprint();
@@ -571,42 +572,6 @@ std::vector<EngineChange> CommandDispatcher::takeEngineChanges()
     return std::exchange (engineChanges, {});
 }
 
-std::vector<const OpenGesture*> CommandDispatcher::recordGestureSteps (const std::vector<OpenGesture*>& gestures)
-{
-    std::vector<const OpenGesture*> recorded;
-    auto* const project = commandContext.project();
-    if (project == nullptr || gestures.empty())
-        return recorded;
-
-    auto& undoManager = project->undoManager();
-    undoManager.beginNewTransaction (juce::String (gestures.front()->method));
-    try
-    {
-        for (auto* gesture : gestures)
-        {
-            const auto before = undoManager.getNumActionsInCurrentTransaction();
-            gesture->recordUndoStep();
-            if (undoManager.getNumActionsInCurrentTransaction() > before)
-                recorded.push_back (gesture);
-        }
-        project->settlePendingChanges();
-    }
-    catch (...)
-    {
-        undoManager.undoCurrentTransactionOnly();
-        return {};
-    }
-    if (undoManager.getNumActionsInCurrentTransaction() > 0)
-        project->savePoint().stepAdded();
-    // Split gestures (still open) restart at their next call (OpenGesture); closed ones are discarded anyway.
-    for (auto* gesture : gestures)
-    {
-        gesture->recordUndoStep = {};
-        gesture->restartPending = true;
-    }
-    return recorded;
-}
-
 void CommandDispatcher::splitGestures (const std::optional<std::pair<GestureOwner, std::string>>& ends)
 {
     auto split = commandContext.gestures().splittable();
@@ -615,7 +580,7 @@ void CommandDispatcher::splitGestures (const std::optional<std::pair<GestureOwne
         std::any_of (split.begin(), split.end(), [&ends] (const OpenGesture* gesture)
                      { return !ends || gesture->owner != ends->first || gesture->id != ends->second; });
     if (othersOpen)
-        recordGestureSteps (split);
+        gesture_support::recordGestureSteps (commandContext, split);
 }
 
 namespace

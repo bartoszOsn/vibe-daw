@@ -428,6 +428,38 @@ TEST_CASE ("T-124 a group is copied with everything in it, also nested", "[track
     }
 }
 
+TEST_CASE ("T-124 copies of looped clips loop like the originals", "[tracks][duplicate][render]")
+{
+    Fixture f;
+    const auto audio = f.sineTrack ("Audio", 440.0);
+    const std::string audioClip = f.track (audio).at ("clips").at (0).at ("id");
+    const auto midi = f.create ("midi", "Midi");
+    f.addDevice ("device.addInstrument", midi, "synth");
+    const std::string midiClip =
+        f.run ("clip.createMidi", {{"trackId", midi}, {"start", 0}, {"length", 0.5}}).at ("clip").at ("id");
+    f.run ("notes.add", {{"clipId", midiClip}, {"notes", {{{"pitch", 72}, {"start", 0.1}, {"length", 0.2}}}}});
+    const auto once = f.render();
+    for (const auto& clip : {audioClip, midiClip})
+    {
+        // The loop starts inside the content, so the clip starts in the middle of a repeat.
+        f.run ("clip.setLoop", {{"clipId", clip}, {"enabled", true}, {"loopStart", 0.05}, {"loopLength", 0.4}});
+        f.run ("clip.resize", {{"clipId", clip}, {"length", 2}});
+    }
+    const auto originals = f.tracks();
+    const auto expected = f.render();
+    REQUIRE (maxDifference (expected, once) > 0.01f);
+
+    const auto copies = f.run ("track.duplicate", {{"trackIds", {audio, midi}}}).at ("tracks");
+    REQUIRE (copies.size() == 2);
+    for (std::size_t i = 0; i < copies.size(); ++i)
+    {
+        CHECK (copies.at (i).at ("clips").at (0).contains ("loop"));
+        checkIsCopy (copies.at (i), originals.at (i));
+    }
+    f.batch ("track.delete", {{{"trackId", audio}}, {{"trackId", midi}}});
+    CHECK (maxDifference (f.render(), expected) < 1.0e-6f);
+}
+
 TEST_CASE ("T-124 copies of several tracks go together behind the last of them, per group", "[tracks][duplicate]")
 {
     Fixture f;

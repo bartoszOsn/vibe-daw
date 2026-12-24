@@ -7,10 +7,13 @@
 #include "vibe/commands/CommandDispatcher.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using nlohmann::json;
@@ -277,6 +280,96 @@ TEST_CASE ("T-124 a mixer.adjust gesture keeps counting from its start", "[mixer
             CHECK (near (f.volumes(), {5, -1, -15}));
         }
     }
+}
+
+TEST_CASE ("T-124 undo is exact when another client's gesture on a listed fader is open", "[mixer][gestures][undo]")
+{
+    Fixture f;
+    const auto as = [&f] (vibe::commands::GestureOwner client, std::string_view method, const json& params)
+    {
+        f.dispatcher.context().setCaller (client);
+        f.run (method, params);
+        f.dispatcher.context().setCaller (0);
+    };
+    const auto set = [&] (double volumeDb, const std::string& phase)
+    {
+        as (2, "mixer.setVolume",
+            {{"trackId", f.ids[0]}, {"volumeDb", volumeDb}, {"gesture", {{"id", "s"}, {"phase", phase}}}});
+    };
+    // With the master, the gesture also creates its pan fader.
+    const bool creates = GENERATE (false, true);
+    const bool adjustEndsFirst = GENERATE (true, false);
+    CAPTURE (creates, adjustEndsFirst);
+    const std::vector<std::string> all{f.ids[0], creates ? "master" : f.ids[1]};
+    const auto adjust = [&] (double deltaDb, double panDelta, const std::string& phase)
+    {
+        as (1, "mixer.adjust",
+            {{"trackIds", all},
+             {"volumeDeltaDb", deltaDb},
+             {"panDelta", panDelta},
+             {"gesture", {{"id", "a"}, {"phase", phase}}}});
+    };
+    const auto state = [&] { return std::make_pair (f.read ("volumeDb", all), f.read ("pan", all)); };
+    const auto same = [] (const auto& a, const auto& b)
+    { return near (a.first, b.first) && near (a.second, b.second); };
+
+    const auto before = state();
+    const auto steps = f.undoSteps();
+    set (-30, "begin");
+    adjust (3, 0.2, "begin");
+    CHECK (near (state().first, {-27, before.first[1] + 3}));
+    adjust (5, 0.3, "update");
+    if (adjustEndsFirst)
+    {
+        adjust (4, 0.1, "end");
+        set (-20, "end");
+    }
+    else
+    {
+        set (-20, "end");
+        adjust (4, 0.1, "end");
+    }
+    const auto after = state();
+    CHECK (near (after.first, {adjustEndsFirst ? -20.0 : -26.0, before.first[1] + 4}));
+
+    std::vector<decltype (state())> undone;
+    while (f.undoSteps() > steps)
+    {
+        undone.push_back (state());
+        f.run ("edit.undo");
+    }
+    CHECK (same (state(), before));
+    for (; !undone.empty(); undone.pop_back())
+    {
+        f.run ("edit.redo");
+        CHECK (same (state(), undone.back()));
+    }
+    CHECK (same (state(), after));
+}
+
+TEST_CASE ("T-124 mixer.adjust leaves no undo step when the master volume ends where it started",
+           "[mixer][gestures][undo]")
+{
+    Fixture f;
+    // Values whose fader position changes on the way to dB and back.
+    const double volumeDb = GENERATE (-4.6, -5.0);
+    CAPTURE (volumeDb);
+    f.run ("mixer.setVolume", {{"trackId", "master"}, {"volumeDb", volumeDb}});
+    const auto steps = f.undoSteps();
+    const auto adjust = [&] (double deltaDb, const json& gesture)
+    {
+        json params{{"trackIds", {"master"}}, {"volumeDeltaDb", deltaDb}};
+        if (!gesture.is_null())
+            params["gesture"] = gesture;
+        f.run ("mixer.adjust", params);
+    };
+    adjust (0, nullptr);
+    CHECK (f.undoSteps() == steps);
+    adjust (3, {{"id", "m"}, {"phase", "begin"}});
+    CHECK (near (f.read ("volumeDb", {"master"}), {volumeDb + 3}));
+    adjust (0, {{"id", "m"}, {"phase", "end"}});
+    CHECK (near (f.read ("volumeDb", {"master"}), {volumeDb}));
+    CHECK (f.undoSteps() == steps);
 }
 
 TEST_CASE ("T-124 a mixer.adjust gesture of a client that disconnects leaves one undo step", "[mixer][gestures][undo]")

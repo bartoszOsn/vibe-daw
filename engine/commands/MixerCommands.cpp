@@ -127,6 +127,7 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
     }
 
     const auto volumeKey = [] (const Channel& channel) { return channel.id + ":volume"; };
+    const std::string masterPositionKey = "master:position"; // the stored value of the master volume
     const auto panKey = [] (const Channel& channel) { return channel.id + ":pan"; };
     std::map<std::string, double> starts;
     if (begun != nullptr)
@@ -136,6 +137,8 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
         {
             starts[volumeKey (channel)] = channel.volumeDb (edit);
             starts[panKey (channel)] = channel.pan (edit);
+            if (channel.track == nullptr)
+                starts[masterPositionKey] = model::readStoredValue (edit, model::masterVolumeValue (edit));
         }
 
     // The master's volume is not in a fader of ours (Master.h).
@@ -163,12 +166,19 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
             for (const auto& channel : channels)
             {
                 if (params.volumeDeltaDb)
-                    channel.setVolumeDb (
-                        edit,
-                        static_cast<float> (std::clamp (starts.at (volumeKey (channel)) + *params.volumeDeltaDb,
-                                                        static_cast<double> (audio::TrackFaderPlugin::minVolumeDb),
-                                                        static_cast<double> (audio::TrackFaderPlugin::maxVolumeDb))),
-                        mode);
+                {
+                    const auto start = starts.at (volumeKey (channel));
+                    const auto volumeDb = static_cast<float> (std::clamp (
+                        start + *params.volumeDeltaDb, static_cast<double> (audio::TrackFaderPlugin::minVolumeDb),
+                        static_cast<double> (audio::TrackFaderPlugin::maxVolumeDb)));
+                    // The master's stored fader position does not always survive the way to dB and back, which would
+                    // leave an undo step that changes nothing.
+                    if (channel.track == nullptr && juce::exactlyEqual (volumeDb, static_cast<float> (start)))
+                        model::writeStoredValue (edit, model::masterVolumeValue (edit), starts.at (masterPositionKey),
+                                                 model::undoManagerFor (edit, mode));
+                    else
+                        channel.setVolumeDb (edit, volumeDb, mode);
+                }
                 if (params.panDelta)
                     channel.setPan (
                         edit,
@@ -181,8 +191,13 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
             const bool missing =
                 std::any_of (channels.begin(), channels.end(), [&] (const Channel& channel)
                              { return needsFader (channel) && model::findFader (channel.plugins (edit)) == nullptr; });
-            if (missing) // adds the missing faders; the step then covers the values of all of them
+            if (missing)
+            {
+                // Adds the missing faders. The step covers the values of all of them, so what other open gestures
+                // changed so far has to be a step before it.
+                gesture_support::splitOpenGestures (context, sc::MixerAdjust::name);
                 model::coverStoredValues (edit, storedValues());
+            }
             return missing;
         });
 
@@ -198,18 +213,9 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
     {
         schema::MixerLevel level;
         level.trackId = channel.id;
-        if (channel.track != nullptr)
-        {
-            const auto reported = model::toSchemaTrack (*channel.track);
-            level.volumeDb = reported.volumeDb;
-            level.pan = reported.pan;
-        }
-        else
-        {
-            const auto reported = model::toSchemaMaster (edit);
-            level.volumeDb = reported.volumeDb;
-            level.pan = reported.pan;
-        }
+        // Not toSchemaTrack: that also describes the clips and devices, and a drag calls this about 30 times a second.
+        level.volumeDb = model::reportedMixerValue (channel.volumeDb (edit));
+        level.pan = model::reportedMixerValue (channel.pan (edit));
         result.levels.push_back (std::move (level));
     }
     return result;

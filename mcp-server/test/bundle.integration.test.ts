@@ -1,8 +1,8 @@
 // T-100 AC1: dist/main.js is self-contained. Copied alone into a temp folder (no node_modules there or in any
 // parent folder), it runs with plain `node`, lists the tools over MCP and reaches a headless engine. This is the
 // file the desktop app ships (app/CMakeLists.txt copies it into the app).
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -48,6 +48,21 @@ describe("T-100 self-contained MCP server bundle", () => {
 
     const notices = readFileSync(join(mcpServerDir, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
     for (const name of ["@modelcontextprotocol/sdk", "ws", "zod", "ajv"]) expect(notices).toContain(`\n${name} `);
+  });
+
+  // run-scenario.sh builds while other test files start servers; an empty main.js would exit with 0 and no output.
+  it("T-124 main.js is complete at every moment while another build runs", async () => {
+    const size = statSync(serverEntry).size;
+    const build = spawn(process.execPath, ["build.mjs"], { cwd: mcpServerDir, stdio: "inherit" });
+    let exitCode: number | null | undefined;
+    build.once("exit", (code) => (exitCode = code));
+    const sizes = new Set<number>();
+    while (exitCode === undefined) {
+      for (let i = 0; i < 200; ++i) sizes.add(statSync(serverEntry).size);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(exitCode).toBe(0);
+    expect([...sizes]).toEqual([size]);
   });
 
   it("T-100 AC1 the bundle copied to a temp folder without node_modules runs with plain node and lists the tools", async () => {

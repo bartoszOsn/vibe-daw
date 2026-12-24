@@ -184,6 +184,53 @@ model::GestureUndoRecorder unlessCreationIsNewest (CommandContext& context, mode
 }
 } // namespace
 
+std::vector<const OpenGesture*> recordGestureSteps (CommandContext& context, const std::vector<OpenGesture*>& gestures)
+{
+    std::vector<const OpenGesture*> recorded;
+    auto* const project = context.project();
+    if (project == nullptr || gestures.empty())
+        return recorded;
+
+    auto& undoManager = project->undoManager();
+    undoManager.beginNewTransaction (juce::String (gestures.front()->method));
+    try
+    {
+        for (auto* gesture : gestures)
+        {
+            const auto before = undoManager.getNumActionsInCurrentTransaction();
+            gesture->recordUndoStep();
+            if (undoManager.getNumActionsInCurrentTransaction() > before)
+                recorded.push_back (gesture);
+        }
+        project->settlePendingChanges();
+    }
+    catch (...)
+    {
+        undoManager.undoCurrentTransactionOnly();
+        return {};
+    }
+    if (undoManager.getNumActionsInCurrentTransaction() > 0)
+        project->savePoint().stepAdded();
+    // Split gestures (still open) restart at their next call (OpenGesture); closed ones are discarded anyway.
+    for (auto* gesture : gestures)
+    {
+        gesture->recordUndoStep = {};
+        gesture->restartPending = true;
+    }
+    return recorded;
+}
+
+void splitOpenGestures (CommandContext& context, std::string_view method)
+{
+    const auto open = context.gestures().splittable();
+    if (open.empty())
+        return;
+    auto& undoManager = context.requireProject().undoManager();
+    jassert (undoManager.getNumActionsInCurrentTransaction() == 0); // their step comes before the command's
+    recordGestureSteps (context, open);
+    undoManager.beginNewTransaction (juce::String (std::string (method)));
+}
+
 void openAfterCreation (CommandContext& context, const schema::Gesture& gesture, std::string_view method,
                         const std::string& target, model::GestureUndoRecorder recorder)
 {
