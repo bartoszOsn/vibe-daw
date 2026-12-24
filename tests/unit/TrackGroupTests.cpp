@@ -1068,13 +1068,24 @@ TEST_CASE ("T-123 AC2 mixer.getMeters reports a group's level after its effects,
     const auto a = f.sineTrack ("A", 440.0, 20.0);
     const auto b = f.sineTrack ("B", 440.0, 20.0);
     const auto group = f.group ({a, b}, "Bus");
-    const auto peak = [&f] (const std::string& id)
+    /** The highest level that may be read now: what the track plays, or played before the last change. */
+    constexpr double tolerance = 0.3;
+    std::map<std::string, double> ceiling{{a, -12.04}, {b, -12.04}, {group, -6.02}};
+    /** Reads all meters: no reading may be above its ceiling, at any time (a burst when the files open). */
+    const auto peak = [&] (const std::string& id)
     {
-        const auto meters = f.run ("mixer.getMeters").at ("tracks");
-        const auto found =
-            std::find_if (meters.begin(), meters.end(), [&] (const json& m) { return m.at ("trackId") == id; });
-        REQUIRE (found != meters.end());
-        return found->at ("peakDb").get<double>();
+        double result = 0.0;
+        const auto readings = f.run ("mixer.getMeters").at ("tracks");
+        for (const auto& meter : readings)
+        {
+            const auto trackId = meter.at ("trackId").get<std::string>();
+            const auto level = meter.at ("peakDb").get<double>();
+            INFO ("track " << trackId);
+            CHECK (level <= ceiling.at (trackId) + tolerance);
+            if (trackId == id)
+                result = level;
+        }
+        return result;
     };
     const auto loudest = [&] (const std::string& id)
     {
@@ -1092,29 +1103,33 @@ TEST_CASE ("T-123 AC2 mixer.getMeters reports a group's level after its effects,
     CHECK (meters.at (1).at ("trackId") == a);
     CHECK (peak (group) < -100.0);
 
-    /** The loudest reading of a track once it is in this range (or at the deadline). */
-    const auto settled = [&] (const std::string& id, double lowest, double highest)
+    /** Waits until the loudest reading of a track is `expected`, which is then its ceiling. */
+    const auto settlesAt = [&] (const std::string& id, double expected)
     {
         double level = 0.0;
-        waitUntil (
+        const auto settled = waitUntil (
             [&]
             {
                 level = loudest (id);
-                return level >= lowest && level <= highest;
+                return std::abs (level - expected) <= tolerance;
             },
             [] {});
-        return level;
+        INFO ("level " << level << ", expected " << expected);
+        CHECK (settled);
+        ceiling[id] = expected;
     };
 
+    vibe::test::fillScratchBuffersWithNoise();
     f.run ("transport.play");
     // Two equal sines: each track peaks at -12 dBFS, their sum at -6 dBFS.
-    CHECK (settled (a, -12.34, -11.74) == Catch::Approx (-12.04).margin (0.3));
-    CHECK (settled (group, -6.32, -5.72) == Catch::Approx (-6.02).margin (0.3));
+    settlesAt (a, -12.04);
+    settlesAt (group, -6.02);
     f.run ("mixer.setVolume", {{"trackId", group}, {"volumeDb", -20.0}});
-    CHECK (settled (group, -26.32, -25.72) == Catch::Approx (-26.02).margin (0.3));
-    CHECK (settled (a, -12.34, -11.74) == Catch::Approx (-12.04).margin (0.3));
+    settlesAt (group, -26.02);
+    settlesAt (a, -12.04);
     f.run ("track.setMute", {{"trackId", group}, {"muted", true}});
-    CHECK (settled (group, vibe::audio::meterFloorDb, -100.0) < -100.0);
+    const auto silent = waitUntil ([&] { return loudest (group) < -100.0; }, [] {});
+    CHECK (silent);
     f.run ("transport.stop");
 }
 
@@ -1131,7 +1146,15 @@ TEST_CASE ("T-123 live playback follows mute and solo at once when tracks change
     f.run ("track.setMute", {{"trackId", group}, {"muted", true}});
     const auto* master = vibe::masterOutputMeter (f.testEngine.engine());
     REQUIRE (master != nullptr);
-    const auto masterPeak = [master] { return vibe::audio::levelToMeterDb (master->read().peak[0]); };
+    /** The louder channel. Never above one sine: only one of the tracks is audible at a time. */
+    double loudestEver = vibe::audio::meterFloorDb;
+    const auto masterPeak = [master, &loudestEver]
+    {
+        const auto reading = master->read();
+        const auto level = vibe::audio::levelToMeterDb (std::max (reading.peak[0], reading.peak[1]));
+        loudestEver = std::max (loudestEver, static_cast<double> (level));
+        return level;
+    };
     /** Runs one command and nothing else on the message thread. */
     const auto dispatchOnly = [&f] (std::string_view method, const json& params = json::object())
     {
@@ -1147,10 +1170,18 @@ TEST_CASE ("T-123 live playback follows mute and solo at once when tracks change
         return waitUntil ([&] { return loudestWithoutMessages (400, masterPeak) < -40.0; }, [] {});
     };
 
+    vibe::test::fillScratchBuffersWithNoise();
     f.run ("transport.play");
-    REQUIRE (waitUntil ([&] { return f.run ("transport.get").at ("position").get<double>() > 1.0; },
-                        [] { pumpMessageLoop (20); }));
-    CHECK (becomesSilent());
+    // Everything is muted: silent from the start.
+    double loudestAtStart = vibe::audio::meterFloorDb;
+    const auto started = waitUntil ([&] { return f.run ("transport.get").at ("position").get<double>() > 1.0; },
+                                    [&]
+                                    {
+                                        pumpMessageLoop (20);
+                                        loudestAtStart = std::max (loudestAtStart, static_cast<double> (masterPeak()));
+                                    });
+    REQUIRE (started);
+    CHECK (loudestAtStart < -100.0);
 
     dispatchOnly ("track.move", {{"trackId", a}, {"index", 0}, {"parentId", nullptr}}); // out of the muted group
     CHECK (isAudible());
@@ -1168,6 +1199,7 @@ TEST_CASE ("T-123 live playback follows mute and solo at once when tracks change
     dispatchOnly ("track.delete", {{"trackId", group}});
     CHECK (isAudible());
     f.run ("transport.stop");
+    CHECK (loudestEver <= -12.04 + 0.3);
 }
 
 TEST_CASE ("T-123 AC3 volume automation of a group is audible in the render", "[tracks][groups][automation][render]")
