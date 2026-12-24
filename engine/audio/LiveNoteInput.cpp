@@ -38,13 +38,19 @@ bool LiveNoteInput::isHeld (int pitch) const noexcept
     return (keys[static_cast<std::size_t> (pitch)].load (std::memory_order_relaxed) & heldBit) != 0;
 }
 
+void LiveNoteInput::trackSilenced() noexcept
+{
+    endSounding = true;
+}
+
 void LiveNoteInput::process (tracktion::MidiMessageArray& midi, bool instrumentActive) noexcept
 {
     const auto latest = changes.load (std::memory_order_acquire);
-    if (latest == seenChanges && !(notesOffPending && instrumentActive))
+    if (latest == seenChanges && !((notesOffPending || endSounding) && instrumentActive))
         return;
     seenChanges = latest;
     notesOffPending = false;
+    const bool endHeldNotes = instrumentActive && std::exchange (endSounding, false);
 
     for (std::size_t i = 0; i < keys.size(); ++i)
     {
@@ -61,7 +67,7 @@ void LiveNoteInput::process (tracktion::MidiMessageArray& midi, bool instrumentA
         }
 
         const auto pitch = static_cast<int> (i);
-        if (sounding[i] && (newlyStruck || !held))
+        if (sounding[i] && (newlyStruck || !held || endHeldNotes))
         {
             midi.addMidiMessage (juce::MidiMessage::noteOff (midiChannel, pitch), 0.0, {});
             sounding[i] = false;
@@ -144,7 +150,10 @@ public:
         // The live notes are due at time 0, so they go first.
         // In the block in which the track is silenced its plugins still run once, for "all notes off": a note-on that
         // got in there would hang, because no later message reaches the instrument.
-        notes->process (midi, instrument->isEnabled() && trackPlays());
+        const bool plays = trackPlays();
+        if (!plays)
+            notes->trackSilenced();
+        notes->process (midi, plays && instrument->isEnabled());
         midi.mergeFrom (source.midi);
     }
 

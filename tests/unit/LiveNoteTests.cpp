@@ -643,6 +643,37 @@ TEST_CASE ("T-125 grouping, ungrouping and deleting while a live note is held le
     }
 }
 
+TEST_CASE ("T-125 a held note does not come back after unmute if the graph is rebuilt right after the mute",
+           "[livenotes][groups][realtime]")
+{
+    Fixture f;
+    const auto mute = [&] (bool muted) { f.call ("track.setMute", {{"trackId", f.track}, {"muted", muted}}); };
+    // Mostly no block sees the mute before the new graph starts, so the instrument gets no "all notes off".
+    for (int i = 0; i < 6; ++i)
+    {
+        INFO ("round " << i);
+        const bool releasedWhileMuted = i % 2 == 1;
+        f.noteOn (60);
+        f.requireSounding();
+        mute (true);
+        const auto group = f.group ({f.track});
+        f.requireSilent();
+        if (releasedWhileMuted)
+            CHECK (f.noteOff (60));
+        pumpMessageLoop (50);
+        mute (false);
+        f.requireSilent();
+        if (!releasedWhileMuted)
+            CHECK (f.noteOff (60));
+        f.requireSilent();
+        f.noteOn (60); // the key works again
+        f.requireSounding();
+        CHECK (f.noteOff (60));
+        f.requireSilent();
+        f.call ("track.ungroup", {{"trackId", group}});
+    }
+}
+
 TEST_CASE ("T-125 live note commands refuse a group; track.noteOff has nothing to stop there", "[livenotes][groups]")
 {
     vibe::test::TestEngine testEngine; // no audio device: the group is refused before that matters
@@ -765,6 +796,33 @@ TEST_CASE ("T-125 the key state reaches the audio thread without losing notes", 
         CHECK (blockOf (input, true) == std::vector{-60});
         input.noteOff (62);
         CHECK (blockOf (input).empty());
+    }
+    SECTION ("silenced track: a note still held ends when the instrument runs again, and does not come back")
+    {
+        input.noteOn (60, 100);
+        input.noteOn (62, 100);
+        CHECK (blockOf (input) == std::vector{60, 62});
+        for (int i = 0; i < 2; ++i)
+        {
+            input.trackSilenced();
+            CHECK (blockOf (input, false).empty());
+        }
+        input.noteOn (62, 90); // struck in the block in which the track is heard again: sounds
+        CHECK (blockOf (input) == std::vector{-60, -62, 62});
+        CHECK (blockOf (input).empty());
+        input.noteOff (60);
+        CHECK (blockOf (input).empty());
+        input.noteOff (62);
+        CHECK (blockOf (input) == std::vector{-62});
+    }
+    SECTION ("bypassed instrument: a note still held goes on afterwards")
+    {
+        input.noteOn (60, 100);
+        CHECK (blockOf (input) == std::vector{60});
+        CHECK (blockOf (input, false).empty());
+        CHECK (blockOf (input).empty());
+        input.noteOff (60);
+        CHECK (blockOf (input) == std::vector{-60});
     }
     SECTION ("the count of note-ons wraps")
     {

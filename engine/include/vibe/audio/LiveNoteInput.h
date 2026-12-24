@@ -24,6 +24,7 @@ namespace vibe::audio
     - Several presses of one key between two blocks sound as one (the last velocity).
     - While the instrument does not run (bypassed, or its track is silenced by mute or solo, its own or a group's) it
    gets no MIDI, so note-ons are dropped and note-offs wait until it runs again.
+    - Mute and solo end the notes that sound, also those still held: see trackSilenced().
 
     The state outlives the playback graph (the graph is rebuilt while notes sound).
 */
@@ -51,6 +52,12 @@ public:
         maxMessagesPerBlock more, and never locks, logs or does I/O. */
     void process (tracktion::MidiMessageArray& midi, bool instrumentActive) noexcept;
 
+    /** Mute or solo silence the track in this block; call it before process(). Every note that sounds now gets a
+        note-off as soon as the instrument runs again, also if its key is still held. Usually Tracktion's "all notes
+        off" has ended it already and the note-off changes nothing; but Tracktion sends none if the graph was rebuilt
+        before a block saw the mute, and the note would come back. Audio thread. */
+    void trackSilenced() noexcept;
+
 private:
     /** Layout of a key: bit 0 held, bits 1..7 velocity, bits 8..31 count of note-ons. */
     std::array<std::atomic<std::uint32_t>, numKeys> keys{};
@@ -63,6 +70,7 @@ private:
     std::array<bool, numKeys> sounding{};        ///< note-on sent, note-off not yet
     std::uint32_t seenChanges = 0;
     bool notesOffPending = false;
+    bool endSounding = false; ///< the track was silenced: end every sounding note when the instrument runs again
 };
 
 /** The LiveNoteInputs of the open projects' tracks in one engine (T-125). An Edit takes part between add() and remove()
