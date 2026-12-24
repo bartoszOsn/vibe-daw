@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/audio/MidiControllers.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TestAudioInput.h"
 
@@ -20,8 +21,9 @@ namespace vibe::audio
 /** Name of the T-069 virtual MIDI input (a Tracktion virtual MIDI input device). */
 inline constexpr const char* testMidiInputName = "Vibe Test MIDI In";
 
-/** The Tracktion device ID of the test MIDI input ("vmidiin_<hash of the name>", as Tracktion builds it). */
-[[nodiscard]] juce::String testMidiInputDeviceId();
+/** The Tracktion device ID of the test MIDI input ("vmidiin_<hash of the name>", as Tracktion builds it), or of another
+    virtual input. */
+[[nodiscard]] juce::String testMidiInputDeviceId (const juce::String& name = testMidiInputName);
 
 /** Adds (true) or removes (false) the test MIDI input from Tracktion's list of virtual MIDI devices in the engine
     settings. Tracktion builds its virtual MIDI devices from that persisted list, so EngineHost adds it only with
@@ -31,19 +33,24 @@ inline constexpr const char* testMidiInputName = "Vibe Test MIDI In";
     changed. Message thread, before DeviceManager::initialise() (or followed by a MIDI rescan). */
 bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered, bool keepDeviceSettings = false);
 
+/** T-190: makes `names` the further virtual MIDI inputs of a test-device run in Tracktion's list (as
+    setTestMidiInputRegistered does for the test MIDI input); empty = none, which also removes the leftovers of a killed
+    run. Message thread, before DeviceManager::initialise() (or followed by a MIDI rescan). */
+void setTestMidiPortsRegistered (tracktion::Engine& engine, const juce::StringArray& names);
+
 /** Removes a stored audio device setup of the test device type ("Vibe Test", persisted by Tracktion after a
     test-device run) and a stored audio.setDevice choice of it (T-070, audio::audioDeviceSettingKey) from the engine
     settings, so an engine without test devices never starts from it and falls back to its normal device. Other stored
     setups are kept. Returns true if the settings changed. Message thread, before DeviceManager::initialise(). */
 bool discardStoredTestDeviceSetup (tracktion::Engine& engine);
 
-/** One MIDI event for the test MIDI input: 1-3 bytes of a channel or system common/real-time message (no SysEx),
-    due at stream sample `sampleTime` of the test audio device (DeviceStreamClock: device stream samples, not
-    Tracktion's stream time). */
+/** One MIDI event for the test MIDI input: 1-3 bytes of a channel or system common/real-time message, or a complete
+    short SysEx (T-190: MIDI Machine Control, F0 ... F7, at most 8 bytes), due at stream sample `sampleTime` of the test
+   audio device (DeviceStreamClock: device stream samples, not Tracktion's stream time). */
 struct TestMidiEvent
 {
     std::int64_t sampleTime = 0;
-    std::array<std::uint8_t, 3> bytes{};
+    std::array<std::uint8_t, 8> bytes{};
     int size = 0;
 };
 
@@ -76,8 +83,12 @@ struct TestMidiEvent
     another stream (stream samples restart at 0 with every device start), so when the device restarts (e.g.
     audio.setDevice changes the buffer size) or stops (e.g. switched to "Vibe Null") before the event is due, the
     event is discarded (discardedCount()) instead of being delivered at a wrong time.
+
+    T-190: further virtual inputs ("ports", e.g. the control port of a keyboard) can be given by name. As a
+    MidiPortBackend they can be opened by MidiControllers like hardware ports: an opened port gets its messages here
+    instead of Tracktion.
 */
-class TestMidiInput final
+class TestMidiInput final : public MidiPortBackend
 {
 public:
     /** Capacity of the injection FIFO (events not yet taken by the delivery thread). */
@@ -87,8 +98,9 @@ public:
     /** Poll interval while waiting for a block boundary to pass. */
     static constexpr int quietPollMicroseconds = 100;
 
-    TestMidiInput (tracktion::Engine& engine, std::shared_ptr<const DeviceStreamClock> clock);
-    ~TestMidiInput();
+    TestMidiInput (tracktion::Engine& engine, std::shared_ptr<const DeviceStreamClock> clock,
+                   const juce::StringArray& furtherPorts = {});
+    ~TestMidiInput() override;
 
     TestMidiInput (const TestMidiInput&) = delete;
     TestMidiInput& operator= (const TestMidiInput&) = delete;
@@ -104,8 +116,10 @@ public:
 
     /** Queues `events` (all or none). With `relativeToNow`, each sampleTime is an offset from the start of the
         device's current block. Fails if an event is not a valid short MIDI message, if relativeToNow is set and the
-        device is not streaming, or if the FIFO is full. Any thread except the audio thread. */
-    InjectResult inject (std::span<const TestMidiEvent> events, bool relativeToNow = false);
+        device is not streaming, or if the FIFO is full. `port` (T-190): the name of the input, by default the
+        test MIDI input. Any thread except the audio thread. */
+    InjectResult inject (std::span<const TestMidiEvent> events, bool relativeToNow = false,
+                         const juce::String& port = testMidiInputName);
 
     /** Events handed to the Tracktion device / dropped because it did not exist. Thread-safe. */
     [[nodiscard]] std::uint64_t deliveredCount() const noexcept { return delivered.load(); }
@@ -114,10 +128,45 @@ public:
         Thread-safe. */
     [[nodiscard]] std::uint64_t discardedCount() const noexcept { return discarded.load(); }
 
-    /** Checks one event (size matches the status byte, data bytes < 0x80, no SysEx); empty if valid. */
+    /** Checks one event (size matches the status byte, data bytes < 0x80, SysEx complete); empty if valid. */
     [[nodiscard]] static std::string validate (const TestMidiEvent& event);
 
+    // MidiPortBackend (message thread)
+    [[nodiscard]] juce::StringArray inputNames() override;
+    [[nodiscard]] tracktion::SettingID settingId() const override { return tracktion::SettingID::virtualmidiin; }
+    [[nodiscard]] bool hasInput (const juce::String& id) override;
+    [[nodiscard]] std::unique_ptr<MidiPortConnection> open (const juce::String& id,
+                                                            juce::MidiInputCallback& callback) override;
+    [[nodiscard]] std::unique_ptr<MidiPortConnection> listen (std::shared_ptr<tracktion::MidiInputDevice> device,
+                                                              juce::MidiInputCallback& callback) override;
+    [[nodiscard]] std::unique_ptr<MidiLightOutput> openLights (const juce::String& inputName) override;
+
+    /** Test hook (T-190): plugs a further port in or out, as hardware would (Tracktion rescans its MIDI devices).
+        rescan false: Tracktion has not scanned yet and still lists the port as before. */
+    void setPortPresent (const juce::String& name, bool present, bool rescan = true);
+    /** Test hook (T-190): the port cannot be opened by MidiControllers, as if another program had it. */
+    void setPortBusy (const juce::String& name, bool busy);
+    /** Test hook (T-190): the light messages MidiControllers has sent to the port. */
+    [[nodiscard]] std::vector<ShortMidiMessage> sentLights (const juce::String& name) const;
+
 private:
+    class PortConnection;
+    class PortLights;
+
+    struct TestPort
+    {
+        juce::String name;
+        juce::String id;
+        bool present = true;                         // message thread
+        bool busy = false;                           // message thread
+        std::vector<ShortMidiMessage> lights;        // message thread
+        juce::MidiInputCallback* callback = nullptr; // guarded by callbackMutex
+        bool exclusive = false;                      // guarded by callbackMutex: Tracktion gets nothing
+    };
+
+    [[nodiscard]] TestPort* findPort (const juce::String& name);
+    /** Delivery thread: gives the message to the connection of the port, if any; false if Tracktion gets it too. */
+    bool deliverToConnection (TestPort& port, const juce::MidiMessage& message);
     class DeliveryThread;
     void runDelivery (juce::Thread& thread);
     /** True while Tracktion's per-block MIDI timing state cannot change (see the class comment). */
@@ -128,10 +177,13 @@ private:
     {
         TestMidiEvent event;
         std::uint64_t epoch = 0;
+        std::size_t port = 0; // index in ports
     };
 
     tracktion::Engine& engine;
     const std::shared_ptr<const DeviceStreamClock> clock;
+    std::vector<TestPort> ports; // the test MIDI input first; never resized after construction
+    std::mutex callbackMutex;
     juce::AbstractFifo fifo{fifoCapacity};
     std::vector<QueuedEvent> fifoStorage = std::vector<QueuedEvent> (static_cast<size_t> (fifoCapacity));
     std::mutex producerMutex;
@@ -186,7 +238,9 @@ private:
 class TestDevices final
 {
 public:
-    TestDevices (tracktion::Engine& engine, std::shared_ptr<const TestAudioInput> input);
+    /** `midiPorts` (T-190): names of further virtual MIDI inputs. */
+    TestDevices (tracktion::Engine& engine, std::shared_ptr<const TestAudioInput> input,
+                 const juce::StringArray& midiPorts = {});
     ~TestDevices();
 
     TestDevices (const TestDevices&) = delete;

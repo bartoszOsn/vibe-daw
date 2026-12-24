@@ -9,7 +9,7 @@ import type { RecordingStore } from "./recordingStore";
 import type { InputChoice, InputDevices } from "./inputOptions";
 
 /** Causes of project.changed after which the offered inputs may differ. */
-const DEVICE_CAUSES = new Set(["audio.setDevice", "midi.setInputEnabled"]);
+const DEVICE_CAUSES = new Set(["audio.setDevice", "midi.setInputController", "midi.setInputEnabled"]);
 
 export interface TrackRecording {
   /** Input devices of the engine; null until loaded. */

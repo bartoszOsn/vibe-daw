@@ -1,0 +1,27 @@
+{
+  "name": "transport.buttonRefused",
+  "description": "Sent by the engine to every connected client when a transport button of a MIDI keyboard could not do its command, e.g. record without an armed track. There is no caller that would get the error, so the app shows it.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "description": "The command the button sent, e.g. transport.record.",
+        "type": "string"
+      },
+      "code": {
+        "description": "The error code of the command (error.data.code of a failed call), e.g. not_supported.",
+        "type": "string"
+      },
+      "reason": {
+        "description": "The reason of the command's error (error.data.reason), if it has one, e.g. nothing_armed.",
+        "type": "string"
+      },
+      "message": {
+        "description": "The error message of the command.",
+        "type": "string"
+      }
+    },
+    "required": ["command", "code", "message"],
+    "additionalProperties": false
+  }
+}

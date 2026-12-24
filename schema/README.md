@@ -64,6 +64,9 @@ notes recorded so far, T-074), so a client can draw the clips growing. The finis
 take the engine ended by itself (or a recording that could not start) is announced by a project.changed with cause
 `transport.record`.
 
+`transport.buttonRefused` (T-190) is sent when a transport button of a MIDI keyboard could not do its command (`command`,
+`code`, `reason`, `message`, as in the error of a call), because no client called the command and would get the error.
+
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array), `properties`, `required`,
 `additionalProperties` (boolean only; `false` makes parsing reject unknown properties), `items`,

@@ -10,10 +10,38 @@
 
 namespace vibe::audio
 {
-juce::String testMidiInputDeviceId()
+namespace
+{
+/** Key in Tracktion's settings file: the virtual inputs of setTestMidiPortsRegistered(), separated by ";". */
+constexpr const char* testMidiPortsKey = "vibeTestMidiPorts";
+} // namespace
+
+juce::String testMidiInputDeviceId (const juce::String& name)
 {
     // tracktion::DeviceManager::MIDIDeviceList names virtual MIDI devices "vmidiin_" + hex (name hash).
-    return "vmidiin_" + juce::String::toHexString (juce::String (testMidiInputName).hashCode());
+    return "vmidiin_" + juce::String::toHexString (name.hashCode());
+}
+
+void setTestMidiPortsRegistered (tracktion::Engine& engine, const juce::StringArray& names)
+{
+    auto& storage = engine.getPropertyStorage();
+    auto& file = storage.getPropertiesFile();
+    const auto previous = juce::StringArray::fromTokens (file.getValue (testMidiPortsKey), ";", {});
+    if (previous == names || (names.isEmpty() && !file.containsKey (testMidiPortsKey)))
+        return;
+
+    auto registered = juce::StringArray::fromTokens (
+        storage.getProperty (tracktion::SettingID::virtualmididevices).toString(), ";", {});
+    registered.removeEmptyStrings();
+    for (const auto& name : previous)
+        registered.removeString (name);
+    registered.addArray (names);
+    storage.setProperty (tracktion::SettingID::virtualmididevices, registered.joinIntoString (";"));
+
+    if (names.isEmpty())
+        file.removeValue (testMidiPortsKey);
+    else
+        file.setValue (testMidiPortsKey, names.joinIntoString (";"));
 }
 
 bool setTestMidiInputRegistered (tracktion::Engine& engine, bool registered, bool keepDeviceSettings)
@@ -72,14 +100,22 @@ bool discardStoredTestDeviceSetup (tracktion::Engine& engine)
 //==============================================================================
 std::string TestMidiInput::validate (const TestMidiEvent& event)
 {
-    if (event.size < 1 || event.size > 3)
-        return "a MIDI event has 1 to 3 bytes";
+    if (event.size < 1 || event.size > static_cast<int> (event.bytes.size()))
+        return "a MIDI event has 1 to 8 bytes";
 
     const auto status = event.bytes[0];
     if (status < 0x80)
         return "the first byte of a MIDI event must be a status byte (0x80-0xFF)";
-    if (status == 0xF0 || status == 0xF7)
-        return "SysEx is not supported by the test MIDI input";
+    if (status == 0xF7)
+        return "0xF7 is the end of a SysEx message, not a message";
+    if (status == 0xF0) // T-190: MIDI Machine Control
+    {
+        const auto last = event.bytes.begin() + event.size - 1;
+        if (event.size < 3 || *last != 0xF7 ||
+            std::any_of (event.bytes.begin() + 1, last, [] (std::uint8_t byte) { return byte >= 0x80; }))
+            return "a SysEx message needs data bytes below 0x80 and 0xF7 at the end";
+        return {};
+    }
 
     int expected = 0;
     if (status < 0xF0)
@@ -121,11 +157,52 @@ private:
     TestMidiInput& owner;
 };
 
-TestMidiInput::TestMidiInput (tracktion::Engine& engineToUse, std::shared_ptr<const DeviceStreamClock> clockToUse)
+class TestMidiInput::PortConnection final : public MidiPortConnection
+{
+public:
+    PortConnection (TestMidiInput& ownerToUse, TestPort& portToUse, juce::MidiInputCallback& callback, bool exclusive)
+        : owner (ownerToUse)
+        , port (portToUse)
+    {
+        const std::scoped_lock lock (owner.callbackMutex);
+        port.callback = &callback;
+        port.exclusive = exclusive;
+    }
+
+    ~PortConnection() override
+    {
+        const std::scoped_lock lock (owner.callbackMutex);
+        port.callback = nullptr;
+        port.exclusive = false;
+    }
+
+private:
+    TestMidiInput& owner;
+    TestPort& port;
+};
+
+class TestMidiInput::PortLights final : public MidiLightOutput
+{
+public:
+    explicit PortLights (TestPort& portToUse)
+        : port (portToUse)
+    {
+    }
+    void send (const ShortMidiMessage& message) override { port.lights.push_back (message); }
+
+private:
+    TestPort& port;
+};
+
+TestMidiInput::TestMidiInput (tracktion::Engine& engineToUse, std::shared_ptr<const DeviceStreamClock> clockToUse,
+                              const juce::StringArray& furtherPorts)
     : engine (engineToUse)
     , clock (std::move (clockToUse))
     , deliveryThread (std::make_unique<DeliveryThread> (*this))
 {
+    ports.push_back ({testMidiInputName, testMidiInputDeviceId()});
+    for (const auto& name : furtherPorts)
+        ports.push_back ({name, testMidiInputDeviceId (name)});
     deliveryThread->startThread (juce::Thread::Priority::high);
 }
 
@@ -136,9 +213,94 @@ TestMidiInput::~TestMidiInput()
     deliveryThread->stopThread (-1);
 }
 
-TestMidiInput::InjectResult TestMidiInput::inject (std::span<const TestMidiEvent> events, bool relativeToNow)
+TestMidiInput::TestPort* TestMidiInput::findPort (const juce::String& name)
+{
+    const auto port = std::find_if (ports.begin(), ports.end(), [&] (const TestPort& p) { return p.name == name; });
+    return port != ports.end() ? &*port : nullptr;
+}
+
+juce::StringArray TestMidiInput::inputNames()
+{
+    juce::StringArray names;
+    for (const auto& port : ports)
+        if (port.present)
+            names.add (port.name);
+    return names;
+}
+
+bool TestMidiInput::hasInput (const juce::String& id)
+{
+    return std::any_of (ports.begin(), ports.end(), [&] (const TestPort& p) { return p.present && p.id == id; });
+}
+
+std::unique_ptr<MidiPortConnection> TestMidiInput::open (const juce::String& id, juce::MidiInputCallback& callback)
+{
+    for (auto& port : ports)
+        if (port.id == id && port.present && !port.busy)
+            return std::make_unique<PortConnection> (*this, port, callback, true);
+    return nullptr;
+}
+
+std::unique_ptr<MidiPortConnection> TestMidiInput::listen (std::shared_ptr<tracktion::MidiInputDevice> device,
+                                                           juce::MidiInputCallback& callback)
+{
+    for (auto& port : ports)
+        if (port.id == device->getDeviceID())
+            return std::make_unique<PortConnection> (*this, port, callback, false);
+    return nullptr;
+}
+
+std::unique_ptr<MidiLightOutput> TestMidiInput::openLights (const juce::String& inputName)
+{
+    auto* port = findPort (inputName);
+    return port != nullptr ? std::make_unique<PortLights> (*port) : nullptr;
+}
+
+void TestMidiInput::setPortPresent (const juce::String& name, bool present, bool rescan)
+{
+    if (auto* port = findPort (name))
+        port->present = present;
+    if (!rescan)
+        return;
+    auto names = inputNames();
+    names.removeString (testMidiInputName);
+    setTestMidiPortsRegistered (engine, names);
+    engine.getDeviceManager().rescanMidiDeviceList();
+}
+
+void TestMidiInput::setPortBusy (const juce::String& name, bool busy)
+{
+    if (auto* port = findPort (name))
+        port->busy = busy;
+}
+
+std::vector<ShortMidiMessage> TestMidiInput::sentLights (const juce::String& name) const
+{
+    for (const auto& port : ports)
+        if (port.name == name)
+            return port.lights;
+    return {};
+}
+
+bool TestMidiInput::deliverToConnection (TestPort& port, const juce::MidiMessage& message)
+{
+    const std::scoped_lock lock (callbackMutex);
+    if (port.callback != nullptr)
+        port.callback->handleIncomingMidiMessage (nullptr, message);
+    return port.exclusive;
+}
+
+TestMidiInput::InjectResult TestMidiInput::inject (std::span<const TestMidiEvent> events, bool relativeToNow,
+                                                   const juce::String& port)
 {
     InjectResult result;
+    const auto* target = findPort (port);
+    if (target == nullptr)
+    {
+        result.error = "there is no test MIDI input named '" + port.toStdString() + "'";
+        return result;
+    }
+    const auto portIndex = static_cast<std::size_t> (target - ports.data());
     const auto snapshot = clock->read();
     result.referenceSample = snapshot.has_value() ? snapshot->blockStartSample : -1;
 
@@ -186,7 +348,7 @@ TestMidiInput::InjectResult TestMidiInput::inject (std::span<const TestMidiEvent
                 auto event = events[source++];
                 if (relativeToNow)
                     event.sampleTime += snapshot->blockStartSample;
-                fifoStorage[static_cast<size_t> (index)] = QueuedEvent{event, epoch};
+                fifoStorage[static_cast<size_t> (index)] = QueuedEvent{event, epoch, portIndex};
             });
     }
 
@@ -245,20 +407,21 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
             const auto dueWallMs = [] (const DeviceStreamClock::Snapshot& s, std::int64_t sample)
             { return s.blockStartWallMs + static_cast<double> (sample - s.blockStartSample) * 1000.0 / s.sampleRate; };
 
-            const auto device = [this]() -> std::shared_ptr<tracktion::MidiInputDevice>
+            const auto deviceOf = [this] (const TestPort& port) -> std::shared_ptr<tracktion::MidiInputDevice>
             {
-                const auto id = testMidiInputDeviceId();
                 for (auto& candidate : engine.getDeviceManager().getMidiInDevices())
-                    if (candidate != nullptr && candidate->getDeviceID() == id)
+                    if (candidate != nullptr && candidate->getDeviceID() == port.id)
                         return candidate;
                 return nullptr;
-            }();
+            };
 
             size_t done = 0;
             while (done < pending.size() &&
                    dueWallMs (*snapshot, pending[done].event.sampleTime) <= juce::Time::getMillisecondCounterHiRes())
             {
                 const auto& event = pending[done].event;
+                auto& port = ports[pending[done].port];
+                const auto device = deviceOf (port);
                 if (device == nullptr)
                 {
                     dropped.fetch_add (1);
@@ -281,7 +444,8 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
                     static_cast<double> (event.sampleTime - clock->tracktionOffset()) / latest->sampleRate;
                 const juce::MidiMessage message (event.bytes.data(), event.size,
                                                  streamSeconds - device->getAdjustSecs());
-                device->handleIncomingMidiMessage (message, device->getMPESourceID());
+                if (!deliverToConnection (port, message))
+                    device->handleIncomingMidiMessage (message, device->getMPESourceID());
                 delivered.fetch_add (1);
                 ++done;
             }
@@ -389,9 +553,10 @@ private:
     double lastStreamEnd = -1.0;
 };
 
-TestDevices::TestDevices (tracktion::Engine& engine, std::shared_ptr<const TestAudioInput> inputToUse)
+TestDevices::TestDevices (tracktion::Engine& engine, std::shared_ptr<const TestAudioInput> inputToUse,
+                          const juce::StringArray& midiPorts)
     : input (inputToUse != nullptr ? std::move (inputToUse) : TestAudioInput::silent())
-    , midi (engine, streamClock)
+    , midi (engine, streamClock, midiPorts)
 {
 }
 
