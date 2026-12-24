@@ -268,21 +268,38 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "auto buffer = to
 # Pasted in rather than #included: an #include would carry this worktree's path and defeat ccache between worktrees.
 vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const juce::AudioChannelSet sourceChannelSet;"
                           "const juce::AudioChannelSet sourceChannelSet;\n${_vibe_te_loop_code}")
+# Local patch (T-123): the resampler never uses a sample that was not read. After blocks of another size it can need more
+# file samples than readResampling() reads for a block of a few samples (the end of a transport loop); it then took
+# whatever the scratch buffer held after them. Now the last sample read is repeated there, and at least one is read.
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "AudioScratchBuffer fileData ((int) numChannels, numSourceFramesToRead);"
+                          "const int numFramesRead = std::max (1, numSourceFramesToRead), numFramesHeld = 8; // Vibe DAW patch (T-123)
+        AudioScratchBuffer fileData ((int) numChannels, numFramesRead + numFramesHeld);")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "auto fileDataView = toBufferView (fileData.buffer);"
+                          "auto fileDataView = toBufferView (fileData.buffer).getStart ((choc::buffer::FrameCount) numFramesRead); // Vibe DAW patch (T-123)")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const bool ok = sourceReader.readSamples (fileDataView);"
+                          "const bool ok = sourceReader.readSamples (fileDataView);
+        for (int ch = 0; ch < (int) numChannels; ++ch) // Vibe DAW patch (T-123)
+            juce::FloatVectorOperations::fill (fileData.buffer.getWritePointer (ch, numFramesRead), fileData.buffer.getSample (ch, numFramesRead - 1), numFramesHeld);")
 # Marker for tests (tests/unit/ClipLoopTests.cpp): the patched reader is the one compiled in.
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
 
-# Copies the module's unity file <unity> to the patched folder. It includes the patched <dir>/<name> from there and
-# every other file of the module at its original absolute path; other includes are found on the include path as before.
-function(vibe_write_patched_tracktion_unity unity dir name)
+# Copies the module's unity file <unity> to the patched folder. It includes the patched files (<dir>/<name>, any number)
+# from there and every other file of the module at its original absolute path; other includes are found on the include
+# path as before.
+function(vibe_write_patched_tracktion_unity unity)
   file(READ "${_vibe_te_module_dir}/${unity}" _text)
-  vibe_replace_exactly_once(${unity} _text "#include \"${dir}/${name}\"" "#include \"vibe_patched/${name}\"")
+  foreach(_patched IN LISTS ARGN)
+    get_filename_component(_name "${_patched}" NAME)
+    vibe_replace_exactly_once(${unity} _text "#include \"${_patched}\"" "#include \"vibe_patched/${_name}\"")
+  endforeach()
   string(REGEX MATCHALL "#include \"[^\"]+\"" _includes "${_text}")
   list(REMOVE_DUPLICATES _includes)
   foreach(_include IN LISTS _includes)
     string(REGEX REPLACE "#include \"([^\"]+)\"" "\\1" _path "${_include}")
-    if(_path STREQUAL "vibe_patched/${name}")
-      string(REPLACE "${_include}" "#include \"${name}\"" _text "${_text}")
+    if(_path MATCHES "^vibe_patched/(.+)$")
+      string(REPLACE "${_include}" "#include \"${CMAKE_MATCH_1}\"" _text "${_text}")
     elseif(EXISTS "${_vibe_te_module_dir}/${_path}")
       string(REPLACE "${_include}" "#include \"${_vibe_te_module_dir}/${_path}\"" _text "${_text}")
     endif()
@@ -290,7 +307,7 @@ function(vibe_write_patched_tracktion_unity unity dir name)
   vibe_write_if_different("${_vibe_te_patched_dir}/${unity}" "${_text}")
 endfunction()
 
-vibe_write_patched_tracktion_unity(tracktion_engine_playback.cpp playback/graph tracktion_WaveNode.cpp)
+vibe_write_patched_tracktion_unity(tracktion_engine_playback.cpp playback/graph/tracktion_WaveNode.cpp)
 
 # Local patch (T-123), same technique: a failed read from the audio file cache gives silence in every channel.
 # Unpatched, AudioFileCache::Reader::readSamples returns false while a file is not open yet (the first milliseconds of
@@ -305,8 +322,39 @@ foreach(_vibe_te_channels IN ITEMS numSourceChans 2)
   vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache "if (${_vibe_te_read})"
                             "if (! ${_vibe_te_read}) destBuffer.clear (startOffsetInDestBuffer, numSamples); else // Vibe DAW patch (T-123)")
 endforeach()
+# Two places forgot the offset into the destination buffer: the copy of a mono file's channel into the other one, and
+# the silence before the file start. Both left samples unwritten when a caller passed an offset.
+foreach(_vibe_te_channels IN ITEMS "0;1" "1;0")
+  list(GET _vibe_te_channels 0 _vibe_te_to)
+  list(GET _vibe_te_channels 1 _vibe_te_from)
+  vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache
+                            "copy (destBuffer.getWritePointer (${_vibe_te_to}), chans[${_vibe_te_from}], numSamples);"
+                            "copy (destBuffer.getWritePointer (${_vibe_te_to}, startOffsetInDestBuffer), chans[${_vibe_te_from}], numSamples); // Vibe DAW patch (T-123)")
+endforeach()
+vibe_replace_exactly_once(tracktion_AudioFileCache.cpp _vibe_te_cache "clear ((float*) destSamples[i], silence);"
+                          "clear ((float*) destSamples[i] + startOffsetInDestBuffer, silence); // Vibe DAW patch (T-123)")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AudioFileCache.cpp" "${_vibe_te_cache}")
-vibe_write_patched_tracktion_unity(tracktion_engine_audio_files.cpp audio_files tracktion_AudioFileCache.cpp)
+
+# Local patch (T-123): BufferedAudioReader (FLAC and other compressed files) honours startOffsetInDestBuffer. Unpatched,
+# a read that begins before the file start (a clip that does not start on an audio block boundary) wrote the audio too
+# early by that offset, left as many samples at the end of the block unwritten and reported success. Loops that wrap
+# inside a block have the same offset. Channels that the file does not have are cleared, as JUCE's readers do.
+file(READ "${_vibe_te_module_dir}/audio_files/tracktion_BufferedAudioReader.cpp" _vibe_te_buffered)
+vibe_replace_exactly_once(tracktion_BufferedAudioReader.cpp _vibe_te_buffered
+                          "const auto destSize = choc::buffer::Size::create (numChannelsToRead, numSamples);"
+                          "const auto destSize = choc::buffer::Size::create (numChannelsToRead, numSamples);
+    const auto destOffset = static_cast<FrameCount> (startOffsetInDestBuffer); // Vibe DAW patch (T-123)
+
+    for (int i = static_cast<int> (numChannelsToRead); i < numDestChannels; ++i)
+        if (destSamples[i] != nullptr)
+            juce::FloatVectorOperations::clear (reinterpret_cast<float*> (destSamples[i]) + startOffsetInDestBuffer, numSamples);
+")
+vibe_replace_exactly_once(tracktion_BufferedAudioReader.cpp _vibe_te_buffered "destSize.getFrameRange().size());"
+                          "destSize.getFrameRange().size() + destOffset).fromFrame (destOffset); // Vibe DAW patch (T-123)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_BufferedAudioReader.cpp" "${_vibe_te_buffered}")
+
+vibe_write_patched_tracktion_unity(tracktion_engine_audio_files.cpp audio_files/tracktion_AudioFileCache.cpp
+                                   audio_files/tracktion_BufferedAudioReader.cpp)
 
 # Replace the unity files. They are looked up by their normalised path, whatever slash form JUCE stored them with.
 get_target_property(_vibe_te_sources tracktion_engine INTERFACE_SOURCES)
@@ -334,7 +382,10 @@ unset(_vibe_te_unity)
 unset(_vibe_te_loop_code)
 unset(_vibe_te_wave)
 unset(_vibe_te_cache)
+unset(_vibe_te_buffered)
 unset(_vibe_te_channels)
+unset(_vibe_te_to)
+unset(_vibe_te_from)
 unset(_vibe_te_read)
 unset(_vibe_te_module_dir)
 unset(_vibe_te_patched_dir)

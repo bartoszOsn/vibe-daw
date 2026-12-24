@@ -1170,7 +1170,18 @@ TEST_CASE ("T-123 live playback follows mute and solo at once when tracks change
         return waitUntil ([&] { return loudestWithoutMessages (400, masterPeak) < -40.0; }, [] {});
     };
 
+    // First with A audible while the files open (muted, nothing could be heard of what plays then): no burst.
+    f.run ("track.setMute", {{"trackId", group}, {"muted", false}});
     vibe::test::fillScratchBuffersWithNoise();
+    f.run ("transport.play");
+    CHECK (isAudible());
+    CHECK (loudestWithoutMessages (200, masterPeak) <= -12.04 + 0.3);
+    f.run ("transport.stop");
+    f.run ("track.setMute", {{"trackId", group}, {"muted", true}});
+    f.run ("transport.setPosition", {{"position", 0}});
+    // Silent all along a whole window, so that nothing of this is left in the meter.
+    CHECK (waitUntil ([&] { return loudestWithoutMessages (400, masterPeak) < -100.0; }, [] {}));
+
     f.run ("transport.play");
     // Everything is muted: silent from the start.
     double loudestAtStart = vibe::audio::meterFloorDb;
