@@ -1,8 +1,26 @@
-// The clip's notes in the piano roll, and the rubber band of a box selection.
-import type { Note } from "@vibe-daw/schema";
+// The clip's notes in the piano roll, the notes being added, and the rubber band of a box selection.
+import type { Note, NoteInput } from "@vibe-daw/schema";
 import { type CSSProperties, memo } from "react";
+import { DEFAULT_VELOCITY } from "./notePreview";
 import type { SelectionBox } from "./tools/gesture";
 import { noteName, pitchTop } from "./pianoRollMath";
+import "./Notes.css";
+
+/** Position and size of a note; a very short one is still 2 px wide. */
+function noteStyle(
+  note: NoteInput,
+  offsetBeats: number,
+  pixelsPerBeat: number,
+  rowHeight: number,
+): CSSProperties {
+  return {
+    left: `${String((offsetBeats + note.start) * pixelsPerBeat)}px`,
+    top: `${String(pitchTop(note.pitch, rowHeight))}px`,
+    "--note-width": `${String(Math.max(note.length * pixelsPerBeat, 2))}px`,
+    height: `${String(rowHeight)}px`,
+    "--note-velocity": String((note.velocity ?? DEFAULT_VELOCITY) / 127),
+  } as CSSProperties;
+}
 
 /** Clip-relative beats for labels, e.g. 1.5 -> "1.5", 0.333333 -> "0.333". */
 function formatBeats(beats: number): string {
@@ -38,19 +56,12 @@ export const Notes = memo(function Notes({
   return (
     <div className="pianoroll-notes" role="listbox" aria-multiselectable="true" aria-label="Notes">
       {notes.map((note) => {
-        const style = {
-          left: `${String((offsetBeats + note.start) * pixelsPerBeat)}px`,
-          top: `${String(pitchTop(note.pitch, rowHeight))}px`,
-          width: `${String(Math.max(note.length * pixelsPerBeat, 2))}px`,
-          height: `${String(rowHeight)}px`,
-          "--note-velocity": String(note.velocity / 127),
-        } as CSSProperties;
         const isSelected = selected.has(note.id);
         return (
           <div
             key={note.id}
             className="pianoroll-note"
-            style={style}
+            style={noteStyle(note, offsetBeats, pixelsPerBeat, rowHeight)}
             role="option"
             aria-selected={isSelected}
             aria-label={noteLabel(note, isSelected)}
@@ -64,13 +75,40 @@ export const Notes = memo(function Notes({
             data-muted={note.muted}
             data-selected={isSelected}
           >
-            <div className="pianoroll-note-edge" data-testid="pianoroll-note-edge" />
+            <div className="pianoroll-note-edge" data-note-zone="start" data-testid="pianoroll-note-start" />
+            <div className="pianoroll-note-edge" data-note-zone="end" data-testid="pianoroll-note-edge" />
           </div>
         );
       })}
     </div>
   );
 });
+
+/** Notes the engine does not have yet. They let the mouse through, because there is nothing to edit yet. */
+export function DraftNotes({
+  notes,
+  offsetBeats,
+  pixelsPerBeat,
+  rowHeight,
+}: {
+  notes: readonly NoteInput[];
+  offsetBeats: number;
+  pixelsPerBeat: number;
+  rowHeight: number;
+}) {
+  return notes.map((note, index) => (
+    <div
+      key={index}
+      className="pianoroll-note pianoroll-note-draft"
+      style={noteStyle(note, offsetBeats, pixelsPerBeat, rowHeight)}
+      aria-hidden="true"
+      data-testid="pianoroll-draft"
+      data-pitch={note.pitch}
+      data-start={note.start}
+      data-length={note.length}
+    />
+  ));
+}
 
 export function SelectionRect({ box }: { box: SelectionBox }) {
   return (

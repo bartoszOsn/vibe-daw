@@ -143,21 +143,24 @@ void replaceKeepingTransport (CommandContext& context, std::unique_ptr<model::Pr
     auto& project = context.requireProject();
     auto& edit = project.edit();
     model::setMetronome (edit, metronome);
-    if (!playing || !anchor.runningFrom)
+    if (!playing)
     {
         model::setPlayheadBeats (edit, beats);
-        if (playing)
-            project.playback().playFrom (edit.getTransport().getPosition(), startBeats);
         return;
     }
 
-    // Allocate the playback context first (the slow part of starting playback), then add all the time since the
-    // old project stopped.
-    edit.getTransport().ensureContextAllocated();
+    // Allocate the playback context first (the slow part of starting playback) and let compressed audio get ready
+    // (T-193), then add all the time since the old project stopped.
+    const auto carriedOver = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, beats)));
+    const auto positionNow = [&]
+    {
+        return anchor.runningFrom ? model::continuedPlayheadTime (edit, carriedOver, elapsedSince (stoppedAt))
+                                  : carriedOver;
+    };
+    model::allocatePlaybackContext (edit);
+    project.playback().waitForCompressedAudio (positionNow());
     context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::contextAllocated);
-    const auto resumeAt = model::continuedPlayheadTime (
-        edit, edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, beats))),
-        elapsedSince (stoppedAt));
+    const auto resumeAt = positionNow();
     // playFrom: a resume point in the last 0.1 s of the loop must not jump to the loop start.
     project.playback().playFrom (resumeAt, startBeats);
     context.noteVersionSwitchPhase (CommandContext::VersionSwitchPhase::playStarted);

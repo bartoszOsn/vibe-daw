@@ -192,12 +192,20 @@ DrumVoice BuiltinDrumSynthPlugin::makeVoice (Drum drum, const DrumHit& hit, Valu
     return {};
 }
 
-std::vector<float> BuiltinDrumSynthPlugin::renderHit (Drum drum) const
+BuiltinDrumSynthPlugin::Values BuiltinDrumSynthPlugin::setValues() const
+{
+    Values values{};
+    for (std::size_t i = 0; i < values.size(); ++i)
+        values[i] = parameter (i).getCurrentExplicitValue();
+    return values;
+}
+
+std::vector<float> BuiltinDrumSynthPlugin::renderHit (Drum drum, const Values& values)
 {
     const auto index = static_cast<std::size_t> (drum);
-    const auto setValue = [this] (std::size_t i) { return parameter (i).getCurrentExplicitValue(); };
-    auto voice = makeVoice (drum, {1.0, hitSeed (index, 1), renderHitSampleRate}, setValue);
-    const auto gain = juce::Decibels::decibelsToGain (static_cast<double> (setValue (volumeIndex[index])));
+    auto voice = makeVoice (drum, {1.0, hitSeed (index, 1), renderHitSampleRate},
+                            [&values] (std::size_t i) { return values[i]; });
+    const auto gain = juce::Decibels::decibelsToGain (static_cast<double> (values[volumeIndex[index]]));
 
     std::vector<float> samples;
     std::visit (

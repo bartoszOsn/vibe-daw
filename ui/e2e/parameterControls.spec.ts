@@ -356,7 +356,13 @@ async function checkMixerControl(
   expect(await read()).toBeCloseTo(typed[1], 6);
 
   // The same travel with Shift moves a tenth as far (compared as positions of the control).
+  let loops = 0;
   const travel = async (shift: boolean): Promise<number> => {
+    // A step with a name of its own below the drag's: the typed value before it has the same name as the drag.
+    loops += 1;
+    const mark = `before drag ${String(loops)} of ${label}`;
+    const setLoop = { method: "transport.setLoop", params: { enabled: false, start: 0, length: 4 + loops } };
+    await agent.call("edit.batch", { label: mark, commands: [setLoop] });
     const before = Number(await slider.getAttribute("aria-valuenow"));
     const { x, y } = await centre(slider);
     if (shift) await page.keyboard.down("Shift");
@@ -366,9 +372,13 @@ async function checkMixerControl(
     await expect.poll(read).not.toBeCloseTo(before, 6); // live
     await page.mouse.up();
     if (shift) await page.keyboard.up("Shift");
+    // The release and the agent's calls take different connections. An undo that overtakes the drag's last call undoes
+    // the drag so far, and the last call then sets the value again, as for every undo by an agent during a drag.
+    await expect.poll(() => undoStep(agent)).not.toBe(mark);
     const after = (await read()) ?? Number.NaN;
     await agent.call("edit.undo", {}); // one step
     expect(await read()).toBeCloseTo(before, 6);
+    expect(await undoStep(agent)).toBe(mark);
     await expect(slider).toHaveAttribute("aria-valuenow", String(before));
     return after - before;
   };

@@ -9,11 +9,14 @@
 // wheel gesture send their value live (device.setParameter calls with `gesture`), and each gesture, key press or
 // typed value is one undo step. Double-clicking the name restores the default of every kind of control.
 // The binding of a parameter to its control is useParameterControl, shared with the graphical panels.
+//
+// T-163: a built-in device with a graphical panel (panels/panelRegistry) shows that instead of the list.
 import type { Device } from "@vibe-daw/schema";
-import type { ReactNode } from "react";
-import { ChoiceControl, ToggleControl } from "../controls/OptionControls";
-import { ValueSlider } from "../controls/ValueControl";
 import type { EngineClient } from "../engine/rpcClient";
+import { GraphicalPanel } from "../panels/GraphicalPanel";
+import { panelDefinitionOf } from "../panels/panelRegistry";
+import type { TransportStore } from "../transport/transportStore";
+import { ParameterInput } from "./ParameterInput";
 import type { EditorAvailability } from "./useEditorAvailability";
 import { useDeviceParameters, useDevicePresets } from "./useDeviceParameters";
 import { type ParameterControlOptions, useParameterControl } from "./useParameterControl";
@@ -27,19 +30,31 @@ export function DevicePanel({
   device,
   canEdit,
   editors,
+  transport,
   onError,
 }: {
   client: EngineClient;
   device: Device;
   canEdit: boolean;
   editors: EditorAvailability;
+  transport: TransportStore;
   onError: (message: string) => void;
 }) {
   const { parameters, clock } = useDeviceParameters(client, device.id, onError);
   const presets = useDevicePresets(client, device.id);
+  const definition = panelDefinitionOf(device);
+  // A panel may work without parameters (T-163), e.g. for the sampler, whose settings are no parameters.
+  const nothingToShow =
+    parameters?.length === 0 && (definition === null || definition.parameterIds.length > 0);
   const showEditor = device.kind === "vst3" && editors.available(device.id);
+  const shared = { client, device, clock, canEdit, onError };
   return (
-    <div className="device-body" data-testid={`device-panel-${device.id}`}>
+    <div
+      className="device-body"
+      data-testid={`device-panel-${device.id}`}
+      // Its room is reserved before the parameters are there, so the chain does not jump.
+      style={definition === null ? undefined : { width: definition.width }}
+    >
       {presets.length > 0 || showEditor ? (
         <div className="device-panel-bar">
           {presets.length > 0 ? (
@@ -83,22 +98,30 @@ export function DevicePanel({
           ) : null}
         </div>
       ) : null}
-      {parameters === null ? null : parameters.length === 0 ? (
+      {parameters === null ? null : nothingToShow ? (
         <p className="device-kind">{device.kind === "vst3" ? "VST3, no parameters" : "No parameters"}</p>
       ) : (
         // A group, not a list: the chain's list items are the devices.
-        <div className="device-parameters" role="group" aria-label={`${device.name} parameters`}>
-          {parameters.map((parameter) => (
-            <ParameterRow
-              key={parameter.id}
-              client={client}
-              device={device}
-              parameter={parameter}
-              clock={clock}
-              canEdit={canEdit}
-              onError={onError}
+        <div
+          className={
+            definition === null ? "device-parameters" : "device-parameters device-parameters-graphical"
+          }
+          role="group"
+          aria-label={`${device.name} parameters`}
+        >
+          {definition === null ? (
+            parameters.map((parameter) => (
+              <ParameterRow key={parameter.id} {...shared} parameter={parameter} />
+            ))
+          ) : (
+            <GraphicalPanel
+              {...shared}
+              definition={definition}
+              parameters={parameters}
+              transport={transport}
+              row={(parameter) => <ParameterRow key={parameter.id} {...shared} parameter={parameter} />}
             />
-          ))}
+          )}
         </div>
       )}
     </div>
@@ -108,33 +131,8 @@ export function DevicePanel({
 /** One parameter: its name and the control that fits its type (T-126 `type`, T-161). */
 function ParameterRow(props: ParameterControlOptions) {
   const { parameter } = props;
-  const { shown, defaultValue, change, restoreDefault, common, numberProps } = useParameterControl(props);
-  const { choices } = parameter;
-  const control = (): ReactNode => {
-    if (choices === undefined || choices.length < 2) return <ValueSlider {...numberProps} />;
-    const last = choices.length - 1;
-    const selected = Math.round(shown.normalized * last);
-    const title = `${parameter.name}: ${choices[selected] ?? ""}${defaultValue === null ? "" : ". Delete for the default"}`;
-    return parameter.type === "toggle" ? (
-      <ToggleControl
-        {...common}
-        title={title}
-        on={selected === last}
-        text={choices[selected] ?? ""}
-        onToggle={(on) => change(on ? 1 : 0)}
-        onReset={restoreDefault}
-      />
-    ) : (
-      <ChoiceControl
-        {...common}
-        title={title}
-        options={choices}
-        selected={selected}
-        onSelect={(index) => change(index / last)}
-        onReset={restoreDefault}
-      />
-    );
-  };
+  const control = useParameterControl(props);
+  const { defaultValue, restoreDefault } = control;
   const unit = parameter.unit === "" ? "" : ` (${parameter.unit})`;
   return (
     <div className="device-parameter" data-parameter-type={parameter.type}>
@@ -145,7 +143,7 @@ function ParameterRow(props: ParameterControlOptions) {
       >
         {parameter.name}
       </span>
-      {control()}
+      <ParameterInput control={control} />
     </div>
   );
 }

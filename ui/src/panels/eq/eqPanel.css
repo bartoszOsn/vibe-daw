@@ -1,0 +1,32 @@
+/* Panel of the built-in EQ (T-163): the graph takes the room that the numbers leave. */
+.eq-panel {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr) 256px;
+  gap: var(--space-4);
+  min-height: 110px;
+}
+
+.eq-panel[data-bypassed="true"] .graph-curve,
+.eq-panel[data-bypassed="true"] .graph-point-mark {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.eq-numbers {
+  display: grid;
+  grid-template-columns: auto minmax(0, 12fr) minmax(0, 11fr) minmax(0, 9fr);
+  align-content: center;
+  align-items: center;
+  gap: var(--space-3) var(--space-2);
+}
+
+.eq-numbers-band {
+  display: contents;
+}
+
+.eq-numbers-head {
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}

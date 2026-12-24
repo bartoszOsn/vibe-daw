@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { NoteInput } from "@vibe-daw/schema";
 import type { EngineClient } from "../src/engine/rpcClient";
-import { engineUrl, expect, openUi, test } from "./fixtures";
+import { controllableConnection, engineUrl, expect, openUi, test } from "./fixtures";
 
 const screenshotDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "test-results");
 
@@ -239,6 +239,39 @@ test("T-170 AC2 drawing sounds once; dragging sounds once per new pitch and not 
   await expectSilent(agent, trackId);
 });
 
+test("T-172 resizing, velocity drags and the clicks of a double click are silent; an added note sounds once", async ({
+  page,
+  agent,
+}) => {
+  const { trackId, noteIds, sent } = await openClip(page, agent, [{ pitch: 60, start: 2, length: 1 }]);
+  const shown = note(page, noteIds[0]);
+  const edge = await centre(shown.getByTestId("pianoroll-note-edge"));
+  const laneY = (await centre(page.getByTestId("pianoroll-velocity-lane"))).y;
+  /** Drags across several rows, or over a good part of the velocity lane. */
+  const dragFrom = async (from: Point): Promise<void> => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await moveSlowly(page, from, { x: from.x - 60, y: from.y - 18 }, 5);
+    await page.mouse.up();
+  };
+  await dragFrom(edge);
+  await expect(shown).not.toHaveAttribute("data-length", "1");
+  await dragFrom(await centre(shown.getByTestId("pianoroll-note-start")));
+  await expect(shown).not.toHaveAttribute("data-start", "2");
+  await dragFrom({ x: (await shown.boundingBox())?.x ?? 0, y: laneY });
+  await expect(shown).not.toHaveAttribute("data-velocity", "100");
+  await page.mouse.dblclick((await centre(shown)).x, (await centre(shown)).y);
+  await expect(shown).toHaveCount(0);
+  expect(sent).toEqual([]);
+  expect(await peakDb(agent, trackId)).toBeLessThan(SILENT_DB);
+
+  await page.mouse.dblclick(edge.x, (await centre(key(page, 58))).y);
+  await expect(page.getByTestId("pianoroll-note")).toHaveCount(1);
+  await expectSounding(agent, trackId);
+  expect(sent).toEqual(["play 58"]);
+  await expectSilent(agent, trackId);
+});
+
 test("T-170 AC2 of several moved notes only the dragged one sounds", async ({ page, agent }) => {
   const { noteIds, sent } = await openClip(page, agent, [
     { pitch: 60, start: 0, length: 1 },
@@ -409,4 +442,38 @@ test("T-170 the sound follows a fast mouse although the engine answers late", as
   expect(started(sent).length).toBeLessThan(40);
   await page.mouse.up();
   await expect.poll(() => sent.at(-1)).toBe("off 56");
+});
+
+test("T-172 a connection lost while a key is held leaves no sound, also after the reconnect", async ({
+  page,
+  agent,
+}) => {
+  const connection = await controllableConnection(page);
+  const { trackId } = await openClip(page, agent, []);
+  const at = await centre(key(page, 60));
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await expectSounding(agent, trackId);
+  connection.setOffline(true);
+  await expectSilent(agent, trackId);
+  await page.mouse.up();
+  connection.setOffline(false);
+  await expect(page.getByRole("status", { name: "Engine connection" })).toHaveText("Connected");
+  await page.waitForTimeout(500);
+  expect(await peakDb(agent, trackId)).toBeLessThan(SILENT_DB);
+
+  // The next key plays and ends as usual.
+  await page.mouse.down();
+  await expectSounding(agent, trackId);
+  await page.mouse.up();
+  await expectSilent(agent, trackId);
+});
+
+test("T-172 a screen reader gets the keyboard as one named group without loose key names", async ({
+  page,
+  agent,
+}) => {
+  await openClip(page, agent, []);
+  await expect(page.getByTestId("pianoroll-keys")).toMatchAriaSnapshot(`- group "Piano keyboard"`);
+  expect(await page.getByTestId("pianoroll-keys").ariaSnapshot()).toBe('- group "Piano keyboard"');
 });

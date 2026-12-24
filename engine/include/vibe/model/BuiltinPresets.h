@@ -22,4 +22,7 @@ struct BuiltinPreset
 
 /** The synth's presets; the first one ("Init") is the default sound. */
 [[nodiscard]] std::span<const BuiltinPreset> synthPresets();
+
+/** The drum synth's kits (T-145, DrumSynthKits.cpp); the first one ("Init") is the default sound. */
+[[nodiscard]] std::span<const BuiltinPreset> drumSynthPresets();
 } // namespace vibe::model

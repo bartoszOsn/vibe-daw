@@ -2,6 +2,7 @@
 
 #include "vibe/audio/AutomationState.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -43,13 +44,38 @@ std::optional<AttachedParameter> attachedParameter (tracktion::Edit& edit, const
     return std::nullopt;
 }
 
+/** What a gesture has to put back: the value, and whether the property existed. An undo step recorded before or after
+   the gesture may add or remove the property, so it has to find it as it was (T-197). */
+struct StoredState
+{
+    juce::var value;
+    bool present = false;
+};
+
+StoredState readState (tracktion::Edit& edit, const StoredValue& value)
+{
+    return {readStoredValue (edit, value), value.tree.hasProperty (value.property)};
+}
+
+/** Writes outside the undo history. */
+void writeState (tracktion::Edit& edit, const StoredValue& value, const StoredState& state)
+{
+    writeStoredValue (edit, value, state.value, nullptr);
+    auto tree = value.tree;
+    if (state.present && !tree.hasProperty (value.property))
+        tree.setProperty (value.property, state.value, nullptr);
+    else if (!state.present && tree.hasProperty (value.property))
+        tree.removeProperty (value.property, nullptr); // it holds the default, which absent means, too
+}
+
 /** Undo action of a value that a gesture changed outside the undo history (the effect of JUCE's own property change
     action, which only the ValueTree itself can create). It writes with writeStoredValue, so undo and redo of an
     automated attached parameter change its explicit value (the command value) as T-077 commands do. */
 class StoredValueChangeAction final : public juce::UndoableAction
 {
 public:
-    StoredValueChangeAction (tracktion::Edit& editToUse, StoredValue valueToChange, juce::var before, juce::var after)
+    StoredValueChangeAction (tracktion::Edit& editToUse, StoredValue valueToChange, StoredState before,
+                             StoredState after)
         : edit (editToUse)
         , value (std::move (valueToChange))
         , oldValue (std::move (before))
@@ -60,13 +86,13 @@ public:
     bool perform() override
     {
         // No-op (no notification) when recorded: the value is already set.
-        writeStoredValue (edit, value, newValue, nullptr);
+        writeState (edit, value, newValue);
         return true;
     }
 
     bool undo() override
     {
-        writeStoredValue (edit, value, oldValue, nullptr);
+        writeState (edit, value, oldValue);
         return true;
     }
 
@@ -75,8 +101,8 @@ public:
 private:
     tracktion::Edit& edit; // the UndoManager holding this action belongs to the Edit
     const StoredValue value;
-    const juce::var oldValue;
-    const juce::var newValue;
+    const StoredState oldValue;
+    const StoredState newValue;
 };
 
 /** Undo action of coverStoredValues(). */
@@ -105,31 +131,45 @@ public:
 
     int getSizeInUnits() override
     {
-        return static_cast<int> (sizeof (*this) + values.size() * (sizeof (StoredValue) + 2 * sizeof (juce::var)));
+        return static_cast<int> (sizeof (*this) + values.size() * (sizeof (StoredValue) + 2 * sizeof (StoredState)));
     }
 
 private:
-    [[nodiscard]] std::vector<juce::var> read() const
+    [[nodiscard]] std::vector<StoredState> read() const
     {
-        std::vector<juce::var> result;
+        std::vector<StoredState> result;
         result.reserve (values.size());
         for (const auto& value : values)
-            result.push_back (readStoredValue (edit, value));
+            result.push_back (readState (edit, value));
         return result;
     }
 
-    void write (const std::vector<juce::var>& newValues)
+    void write (const std::vector<StoredState>& newValues)
     {
         for (std::size_t i = 0; i < newValues.size(); ++i)
-            writeStoredValue (edit, values[i], newValues[i], nullptr);
+            writeState (edit, values[i], newValues[i]);
     }
 
     tracktion::Edit& edit; // the UndoManager holding this action belongs to the Edit
     const std::vector<StoredValue> values;
-    const std::vector<juce::var> starts;
-    std::vector<juce::var> finals;
+    const std::vector<StoredState> starts;
+    std::vector<StoredState> finals;
 };
 } // namespace
+
+bool GestureRecording::claim (const juce::ValueTree& tree, const juce::Identifier& property)
+{
+    const auto claimed = std::make_pair (tree, property);
+    if (std::find (properties.begin(), properties.end(), claimed) != properties.end())
+        return false;
+    properties.push_back (claimed);
+    return true;
+}
+
+bool GestureRecording::claim (const std::string& key)
+{
+    return keys.insert (key).second;
+}
 
 juce::var readStoredValue (tracktion::Edit& edit, const StoredValue& value)
 {
@@ -165,25 +205,32 @@ GestureUndoRecorder storedValuesUndoRecorder (tracktion::Edit& edit, std::vector
     struct Start
     {
         StoredValue value;
-        juce::var start;
+        StoredState start;
     };
     std::vector<Start> starts;
     starts.reserve (values.size());
     for (auto& value : values)
     {
-        auto start = readStoredValue (edit, value);
+        auto start = readState (edit, value);
         starts.push_back (Start{std::move (value), std::move (start)});
     }
 
-    return [&edit, starts = std::move (starts)]
+    return [&edit, starts = std::move (starts)] (GestureRecording& recording)
     {
         for (const auto& [value, start] : starts)
         {
             if (!value.tree.isValid() || value.tree.getRoot() != edit.state)
                 continue; // removed from the project meanwhile
-            const auto now = readStoredValue (edit, value);
-            if (now == start)
+            if (!recording.claim (value.tree, value.property))
+                continue; // T-197: recorded from the start of an older gesture
+            const auto now = readState (edit, value);
+            if (now.value == start.value)
+            {
+                // Back where it started: no undo step, but steps that can be redone need the property as it was.
+                if (now.present != start.present)
+                    writeState (edit, value, start);
                 continue;
+            }
             // The UndoManager takes ownership and performs the action (which changes nothing).
             edit.getUndoManager().perform (
                 std::make_unique<StoredValueChangeAction> (edit, value, start, now).release());
