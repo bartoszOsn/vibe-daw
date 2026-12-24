@@ -1,0 +1,5 @@
+{
+  "title": "DrumSynthDrum",
+  "description": "A drum of the built-in drum synth. Its parameter ids start with this name. Keys: kick 36, snare 38, clap 39, closedHat 42, openHat 46, lowTom 45, highTom 50, cymbal 49.",
+  "enum": ["kick", "snare", "clap", "closedHat", "openHat", "lowTom", "highTom", "cymbal"]
+}

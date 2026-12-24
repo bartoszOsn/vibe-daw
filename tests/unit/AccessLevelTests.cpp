@@ -40,6 +40,7 @@ struct ProjectIds
     std::string audioClip;
     std::string device;          // T-041: the MIDI track's built-in synth
     std::string sampler;         // T-045: a second MIDI track's built-in Sampler
+    std::string drumSynth;       // T-144: a third MIDI track's drum synth
     std::string instrumentTrack; // T-125
     std::string sampleFolder;    // T-148
 };
@@ -81,13 +82,20 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
     const auto samplerTrack = call (dispatcher, "track.create", json{{"kind", "midi"}});
     const auto sampler = call (dispatcher, "device.addInstrument",
                                json{{"trackId", samplerTrack.at ("track").at ("id")}, {"pluginId", "sampler"}});
+    const auto drumTrack = call (dispatcher, "track.create", json{{"kind", "midi"}});
+    const auto drumSynth = call (dispatcher, "device.addInstrument",
+                                 json{{"trackId", drumTrack.at ("track").at ("id")}, {"pluginId", "drumSynth"}});
     vibe::test::pumpMessageLoop();
     const auto sampleFolder = testEngine.tempDir().path().getFullPathName().toStdString();
     call (dispatcher, "samples.addFolder", json{{"path", sampleFolder}});
     waitForSampleScan (dispatcher);
-    return {clip.at ("clip").at ("id").get<std::string>(),     audioClip.at ("clip").at ("id").get<std::string>(),
-            device.at ("device").at ("id").get<std::string>(), sampler.at ("device").at ("id").get<std::string>(),
-            track.at ("track").at ("id").get<std::string>(),   sampleFolder};
+    return {clip.at ("clip").at ("id").get<std::string>(),
+            audioClip.at ("clip").at ("id").get<std::string>(),
+            device.at ("device").at ("id").get<std::string>(),
+            sampler.at ("device").at ("id").get<std::string>(),
+            drumSynth.at ("device").at ("id").get<std::string>(),
+            track.at ("track").at ("id").get<std::string>(),
+            sampleFolder};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
@@ -106,6 +114,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"trackId", ids.instrumentTrack}, {"pitch", 60}};
     if (method == "sampler.getSounds")
         return json{{"deviceId", ids.sampler}};
+    if (method == "drumSynth.getWaveform") // T-144
+        return json{{"deviceId", ids.drumSynth}, {"drum", "kick"}};
     if (method == "analysis.audition")
         return json{{"pluginId", "synth"}};
     if (method == "automation.listTargets") // T-077
@@ -144,7 +154,8 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
                                         "track.playNote",                                   // T-125
                                         "audio.getDevices",       "midi.listInputs",        // T-070
                                         "samples.getFolders",     "samples.listSubfolders", // T-148
-                                        "samples.rescan",         "samples.search"};
+                                        "samples.rescan",         "samples.search",
+                                        "drumSynth.getWaveform"}; // T-144
 
     for (const auto& info : vibe::schema::commandRegistry)
     {

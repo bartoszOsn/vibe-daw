@@ -43,6 +43,7 @@ test("T-052 the browser lists built-in instruments, audio effects and scanned pl
   await expect(panel.getByRole("listbox", { name: "Instruments" }).getByRole("option")).toHaveText([
     "Synth",
     "Sampler",
+    "Drum Synth",
   ]);
   await expect(panel.getByRole("listbox", { name: "Audio Effects" }).getByRole("option")).toHaveText([
     "EQ",
@@ -217,6 +218,8 @@ test("T-052 Enter on a browser item adds it to the selected track; without a sel
   await item(page, "Synth").focus();
   await page.keyboard.press("ArrowDown");
   await expect(item(page, "Sampler")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(item(page, "Drum Synth")).toBeFocused();
   // ArrowDown crosses from the last instrument into the next category.
   await page.keyboard.press("ArrowDown");
   await expect(item(page, "EQ")).toBeFocused();

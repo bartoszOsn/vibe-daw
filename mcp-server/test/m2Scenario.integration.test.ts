@@ -37,7 +37,7 @@ const SONG_BEATS = 8;
 const LEVEL_TOLERANCE_DB = 0.1;
 
 /** Built-in devices in plugins.list order (ADR-071: synth, sampler, then the effects). */
-const BUILT_INS = ["synth", "sampler", "eq", "compressor", "reverb", "delay", "chorus", "filter"];
+const BUILT_INS = ["synth", "sampler", "drumSynth", "eq", "compressor", "reverb", "delay", "chorus", "filter"];
 
 interface Clip {
   id: string;

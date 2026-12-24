@@ -54,7 +54,7 @@ namespace vibe::audio
 
     MIDI handling is sample accurate: the block is split at each event's timestamp. Note on (velocity > 0)
     starts a voice, note off releases every held voice of that note, all-notes-off / all-sound-off and
-    Tracktion's isAllNotesOff flag release all voices.
+    Tracktion's isAllNotesOff flag release all voices. Bypass and mute end them (SkippedBlocks.h).
 
     Registered with Tracktion's PluginManager as a built-in type (EngineHost); the Edit stores it as a PLUGIN with type
     xmlTypeName. Parameters are state properties (BuiltinParameters.h).
