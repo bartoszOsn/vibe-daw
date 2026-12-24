@@ -361,7 +361,6 @@ export function ArrangementView({
             <AutomationContext.Provider value={automation.shown ? automation.value : null}>
               <TrackList
                 tracks={project?.tracks ?? NO_TRACKS}
-                loaded={project !== null}
                 notes={notes}
                 peaks={peaks}
                 pixelsPerBeat={pixelsPerBeat}
@@ -377,7 +376,10 @@ export function ArrangementView({
         <ClipGhosts ghosts={clipEditing.ghosts} />
 
         <div className="drop-row">
-          <div className="lane-filler" />
+          {/* The text is in the timeline part of this row, so the header column has no gap above it (T-202). */}
+          <div className="lane-filler">
+            {project?.tracks.length === 0 ? <p className="tracks-empty">No tracks yet</p> : null}
+          </div>
           {children}
         </div>
       </div>
