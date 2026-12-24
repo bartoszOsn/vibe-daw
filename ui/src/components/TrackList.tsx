@@ -18,8 +18,8 @@ import type { PeaksByClip } from "../arrangement/useClipPeaks";
 import type { TrackEditActions, TrackEditing } from "../arrangement/useTrackEditing";
 import { RecordingClip } from "../recording/RecordingClip";
 
-// Ableton-like palette (--track-palette-N in theme/tokens.css); a track's colour is derived from its id
-// so it stays stable.
+// Ableton-like palette (--track-palette-N in theme/tokens.css); a track without a colour of its own
+// (Track.color) gets one derived from its id, so it stays stable.
 const TRACK_PALETTE_SIZE = 8;
 
 function colorFor(id: string): string {
@@ -219,7 +219,7 @@ export const TrackList = memo(function TrackList({
             data-drag-source={track.id === draggedTrackId || undefined}
             data-drop={marker?.row === index ? marker.edge : undefined}
             data-automation={automationShown || undefined}
-            style={{ "--track-color": colorFor(track.id) } as CSSProperties}
+            style={{ "--track-color": track.color ?? colorFor(track.id) } as CSSProperties}
           >
             <Lane track={track} notes={notes} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
             <TrackHeader

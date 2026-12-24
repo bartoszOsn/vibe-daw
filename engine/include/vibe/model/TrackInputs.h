@@ -96,6 +96,9 @@ void setTrackArmed (tracktion::AudioTrack& track, bool armed);
     input present and enabled), else nullptr. */
 [[nodiscard]] tracktion::InputDevice* findInputDevice (const tracktion::AudioTrack& track);
 
+/** Removes the arm state from a copied track state (T-124). */
+void removeArmState (juce::ValueTree& copiedTrackState);
+
 /** Removes runtime input state from a serialised Edit (model::flushedEditXml): the tracks' arm state and
     Tracktion's input assignments (INPUTDEVICES), which TrackInputSync derives again after loading. */
 void stripRuntimeInputState (juce::XmlElement& editXml);

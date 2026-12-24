@@ -1,6 +1,6 @@
 {
   "title": "VersionChangeKind",
-  "description": "What a VersionChange (version.diff) is about. Project: \"tempo\" (from/to BPM), \"timeSignature\" (fromText/toText e.g. \"4/4\"), \"loop\" (property enabled|start|length). Tracks: \"trackAdded\", \"trackRemoved\", \"trackRenamed\" (fromText/toText), \"trackMoved\" (from/to index in the track list). Clips: \"clipAdded\", \"clipRemoved\", \"clipMoved\" (from/to start in beats; fromText/toText the track ids if it moved to another track), \"clipChanged\" (one property: length, name, color, muted, gainDb, fadeIn, fadeOut, offset or audioFile), \"clipNotes\" (the clip's notes changed; from/to note count). Devices: \"deviceAdded\", \"deviceRemoved\", \"deviceMoved\" (from/to index in the chain), \"deviceBypass\" (from/to 0|1), \"deviceParameter\" (one parameter value). Mixer: \"mixer\" (property volumeDb, pan, muted or soloed). Sends: \"sendAdded\", \"sendRemoved\", \"sendChanged\" (property levelDb or preFader). Automation: \"automationAdded\", \"automationRemoved\", \"automationChanged\" (property points: from/to point count, or enabled: from/to 0|1).",
+  "description": "What a VersionChange (version.diff) is about. Project: \"tempo\" (from/to BPM), \"timeSignature\" (fromText/toText e.g. \"4/4\"), \"loop\" (property enabled|start|length). Tracks: \"trackAdded\", \"trackRemoved\", \"trackRenamed\" (fromText/toText), \"trackMoved\" (from/to index in the track list), \"trackColor\" (fromText/toText; absent = none set). Clips: \"clipAdded\", \"clipRemoved\", \"clipMoved\" (from/to start in beats; fromText/toText the track ids if it moved to another track), \"clipChanged\" (one property: length, name, color, muted, gainDb, fadeIn, fadeOut, offset or audioFile), \"clipNotes\" (the clip's notes changed; from/to note count). Devices: \"deviceAdded\", \"deviceRemoved\", \"deviceMoved\" (from/to index in the chain), \"deviceBypass\" (from/to 0|1), \"deviceParameter\" (one parameter value). Mixer: \"mixer\" (property volumeDb, pan, muted or soloed). Sends: \"sendAdded\", \"sendRemoved\", \"sendChanged\" (property levelDb or preFader). Automation: \"automationAdded\", \"automationRemoved\", \"automationChanged\" (property points: from/to point count, or enabled: from/to 0|1).",
   "type": "string",
   "enum": [
     "tempo",
@@ -10,6 +10,7 @@
     "trackRemoved",
     "trackRenamed",
     "trackMoved",
+    "trackColor",
     "clipAdded",
     "clipRemoved",
     "clipMoved",

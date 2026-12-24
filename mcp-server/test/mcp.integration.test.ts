@@ -294,6 +294,26 @@ describe("MCP server against a headless engine", () => {
     expect(await call(mcp(), "list_tracks")).toEqual(before);
   });
 
+  it("T-124 duplicate_track, set_color_track and adjust_mixer work on tracks, one undo step each", async () => {
+    await call(mcp(), "new_project");
+    const { track } = (await call(mcp(), "create_track", { kind: "midi", name: "Lead" })) as { track: Track };
+    await call(mcp(), "set_color_track", { trackId: track.id, color: "#3fa9f5" });
+    const { tracks } = (await call(mcp(), "duplicate_track", { trackIds: [track.id] })) as {
+      tracks: (Track & { color?: string })[];
+    };
+    expect(tracks).toMatchObject([{ name: "Lead", kind: "midi", color: "#3FA9F5" }]);
+    const copyId = tracks[0]?.id ?? "";
+    expect(copyId).not.toBe(track.id);
+
+    const trackIds = [track.id, copyId, "master"];
+    const { levels } = (await call(mcp(), "adjust_mixer", { trackIds, volumeDeltaDb: -3 })) as { levels: unknown };
+    expect(levels).toEqual(trackIds.map((trackId) => ({ trackId, volumeDb: -3, pan: 0 })));
+    await call(mcp(), "undo_edit");
+    await call(mcp(), "undo_edit");
+    const listed = (await call(mcp(), "list_tracks")) as { tracks: (Track & { volumeDb: number })[] };
+    expect(listed.tracks.map(({ id, volumeDb }) => ({ id, volumeDb }))).toEqual([{ id: track.id, volumeDb: 0 }]);
+  });
+
   it("T-010 AC2 tools/list contains exactly the schema commands marked mcp: true", async () => {
     const { tools } = await mcp().client.listTools();
     const names = tools.map((tool) => tool.name).sort();

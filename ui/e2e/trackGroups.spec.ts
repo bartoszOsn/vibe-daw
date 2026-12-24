@@ -5,6 +5,32 @@ import { expect, openUi, test } from "./fixtures";
 
 const screenshotDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "test-results");
 
+test("T-124 a track shows the color set with track.setColor, and so does its copy", async ({
+  page,
+  agent,
+}) => {
+  await openUi(page);
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Lead" });
+  const rows = page.getByRole("list", { name: "Tracks" }).getByRole("listitem");
+  const color = (index: number) =>
+    rows.nth(index).evaluate((row) => row.style.getPropertyValue("--track-color"));
+  await expect(rows).toHaveCount(1);
+  const defaultColor = await color(0);
+  expect(defaultColor).toContain("--track-palette-");
+
+  await agent.call("track.setColor", { trackId: track.id, color: "#3fa9f5" });
+  await expect.poll(() => color(0)).toBe("#3FA9F5");
+  await agent.call("track.duplicate", { trackIds: [track.id] });
+  await expect(rows).toHaveCount(2);
+  expect(await color(1)).toBe("#3FA9F5");
+  mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: resolve(screenshotDir, "T-124-color.png") });
+
+  await agent.call("edit.undo", {});
+  await agent.call("edit.undo", {});
+  await expect.poll(() => color(0)).toBe(defaultColor);
+});
+
 // The plain display of a group; folding and nesting in the arrangement come with T-160.
 test("T-122 the UI shows a project with a group and keeps working", async ({ page, agent }) => {
   const errors: string[] = [];

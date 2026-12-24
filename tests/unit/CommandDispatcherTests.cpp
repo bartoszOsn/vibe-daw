@@ -191,6 +191,12 @@ std::vector<UndoCase> undoCases()
          {{"track.create", {{"kind", "midi"}}},
           {"track.create", {{"kind", "audio"}}},
           {"track.group", {{"trackIds", {"$track0", "$track1"}}}}}},
+        // T-124.
+        {"track.duplicate", {{"trackIds", {"$track0"}}}, clipWithNotesSetup()},
+        {"track.setColor", {{"trackId", "$track0"}, {"color", "#3FA9F5"}}, clipWithNotesSetup()},
+        {"mixer.adjust",
+         {{"trackIds", {"$track0", "$track1", "master"}}, {"volumeDeltaDb", -3}, {"panDelta", 0.25}},
+         clipWithNotesSetup()},
         // T-015: clips and notes.
         {"clip.createMidi",
          {{"trackId", "$track0"}, {"start", 4}, {"length", 4}},

@@ -41,7 +41,44 @@ void GestureRegistry::closeForReplacement (std::chrono::steady_clock::time_point
     forgetIdleClosed (now);
     for (const auto& [key, gesture] : gestures)
         closedByReplacement.insert_or_assign (key, now);
+    for (const auto& [key, start] : keptStarts) // their callers may go on, too
+        closedByReplacement.insert_or_assign (key, now);
     gestures.clear();
+    keptStarts.clear();
+}
+
+void GestureRegistry::keepStartValues (const OpenGesture& gesture)
+{
+    if (gesture.startValues.empty())
+        return;
+    const auto isOwners = [&gesture] (const auto& entry) { return entry.first.first == gesture.owner; };
+    if (static_cast<std::size_t> (std::count_if (keptStarts.begin(), keptStarts.end(), isOwners)) >= maxOpenGestures)
+    {
+        auto oldest = keptStarts.end();
+        for (auto it = keptStarts.begin(); it != keptStarts.end(); ++it)
+            if (isOwners (*it) && (oldest == keptStarts.end() || it->second.order < oldest->second.order))
+                oldest = it;
+        keptStarts.erase (oldest);
+    }
+    keptStarts.insert_or_assign ({gesture.owner, gesture.id},
+                                 KeptStart{gesture.target, gesture.startValues, nextStartSerial()});
+}
+
+const std::map<std::string, double>* GestureRegistry::keptStartValues (GestureOwner owner, const std::string& id,
+                                                                       const std::string& target) const
+{
+    const auto it = keptStarts.find ({owner, id});
+    return it != keptStarts.end() && it->second.target == target ? &it->second.values : nullptr;
+}
+
+void GestureRegistry::forgetStartValues (GestureOwner owner, const std::string& id)
+{
+    keptStarts.erase ({owner, id});
+}
+
+void GestureRegistry::forgetStartValuesOf (GestureOwner owner)
+{
+    std::erase_if (keptStarts, [owner] (const auto& entry) { return entry.first.first == owner; });
 }
 
 bool GestureRegistry::isClosedByReplacement (GestureOwner owner, const std::string& id,

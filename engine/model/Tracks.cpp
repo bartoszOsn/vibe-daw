@@ -6,6 +6,7 @@
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/TrackColours.h"
 #include "vibe/model/TrackInputs.h"
 
 #include <algorithm>
@@ -116,6 +117,7 @@ schema::Track toSchemaTrack (const tracktion::Track& track)
     result.id = track.itemID.toString().toStdString();
     result.name = track.getName().toStdString();
     result.kind = trackKind (track);
+    result.color = trackColourString (track);
     if (const auto* group = parentGroup (track))
         result.parentId = group->itemID.toString().toStdString();
     auto& mutableTrack = const_cast<tracktion::Track&> (track);              // Tracktion's accessors are not const

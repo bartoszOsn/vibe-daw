@@ -39,7 +39,7 @@
       "type": "string"
     },
     "color": {
-      "description": "Display color as \"#RRGGBB\" (uppercase hex, e.g. \"#3FA9F5\"). New clips get a color from their track; change it with clip.update.",
+      "description": "Display color as \"#RRGGBB\" (uppercase hex, e.g. \"#3FA9F5\"). New clips get the color of their track if it has one; change it with clip.update.",
       "type": "string",
       "examples": ["#3FA9F5"]
     },

@@ -2224,6 +2224,45 @@ TEST_CASE ("T-122 grouping and ungrouping the recorded tracks does not end or da
     CHECK (rig.project().at ("tracks") == finished);
 }
 
+TEST_CASE ("T-124 duplicating the recorded tracks does not end or damage the takes; the copies are not recorded",
+           "[recording][midi][tracks][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = armedMidiTrack (rig);
+    for (const auto& track : {audio, midi})
+        call (rig.dispatcher, "track.setColor", {{"trackId", track}, {"color", "#102030"}});
+    const auto recorded = json::array ({audio, midi});
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    call (rig.dispatcher, "transport.record");
+    waitForBeat (rig, 1.0);
+
+    const auto copies = call (rig.dispatcher, "track.duplicate", {{"trackIds", recorded}}).at ("tracks");
+    REQUIRE (copies.size() == 2);
+    for (const auto& copy : copies)
+    {
+        CHECK (copy.at ("armed") == false);
+        CHECK (copy.contains ("input"));
+        CHECK (copy.at ("clips").empty());
+    }
+    waitForBeat (rig, 3.0);
+    const auto recording = rig.transport().at ("recording");
+    CHECK (recording.at ("active") == true);
+    CHECK (recording.at ("trackIds") == recorded);
+    const auto stopPosition = call (rig.dispatcher, "transport.stop").at ("position").get<double>();
+
+    for (const auto& track : {audio, midi})
+    {
+        const auto clips = rig.clipsOf (track);
+        REQUIRE (clips.size() == 1);
+        CHECK (endOf (clips[0]) >= stopPosition - 0.05);
+        CHECK (clips[0].at ("color") == "#102030"); // recorded clips get the track's colour
+    }
+    checkContiguousTake (readAll (rig.audioFileOf (rig.clipsOf (audio)[0])), rig.source, 0, rig.deviceReport());
+    for (const auto& copy : copies)
+        CHECK (rig.clipsOf (copy.at ("id")).empty());
+}
+
 TEST_CASE ("T-074 AC4 the recording progress carries the notes recorded so far per MIDI track",
            "[recording][midi][realtime][testdevices]")
 {

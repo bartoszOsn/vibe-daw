@@ -447,6 +447,7 @@ recovery::AutosaveOutcome CommandDispatcher::runAutosave (std::chrono::steady_cl
 
 std::vector<std::string> CommandDispatcher::closeGesturesOf (GestureOwner owner)
 {
+    commandContext.gestures().forgetStartValuesOf (owner); // T-124
     return closeGestures (
         commandContext.gestures().takeIf ([owner] (const OpenGesture& gesture) { return gesture.owner == owner; }));
 }
@@ -454,8 +455,11 @@ std::vector<std::string> CommandDispatcher::closeGesturesOf (GestureOwner owner)
 std::vector<std::string> CommandDispatcher::closeIdleGestures (std::chrono::steady_clock::time_point now,
                                                                std::chrono::milliseconds idle)
 {
-    return closeGestures (commandContext.gestures().takeIf ([now, idle] (const OpenGesture& gesture)
-                                                            { return now - gesture.lastCall >= idle; }));
+    auto closed = commandContext.gestures().takeIf ([now, idle] (const OpenGesture& gesture)
+                                                    { return now - gesture.lastCall >= idle; });
+    for (const auto& gesture : closed)
+        commandContext.gestures().keepStartValues (gesture); // T-124
+    return closeGestures (std::move (closed));
 }
 
 std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGesture> gestures)

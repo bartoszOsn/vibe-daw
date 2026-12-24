@@ -63,6 +63,10 @@ struct OpenGesture
     /** Order of the gestures' start states (GestureRegistry::nextStartSerial): steps recorded together are recorded
         oldest start first, so undoing them restores the oldest start last. */
     std::uint64_t startSerial = 0;
+    /** T-124: only for relative changes (mixer.adjust): the values from before the first call by the command's own key,
+        which every call's change is added to. A split does not change them, so the next call sets the same values as
+        without it, like a call with an absolute value. */
+    std::map<std::string, double> startValues;
 };
 
 /** The open gestures of the open project (CommandContext::gestures()). Message thread only. */
@@ -95,6 +99,20 @@ public:
     /** Forgets that gesture `id` of `owner` was closed by a replacement (its "end" arrived, or the id begins anew). */
     void forgetClosedByReplacement (GestureOwner owner, const std::string& id);
 
+    /** T-124: keeps the start values of a relative gesture that the engine closed because it was idle (nothing to keep
+        for others). Its caller may still go on, e.g. after holding a fader for a while; its next call then opens the
+        gesture again and must add its change to these values, not to the changed ones. Forgotten when the id ends or
+        begins anew, when the caller disconnects, and when the project is replaced; the oldest go first when a caller
+        has more than maxOpenGestures. */
+    void keepStartValues (const OpenGesture& gesture);
+
+    /** The kept start values of gesture `id` of `owner` for `target`, or nullptr. */
+    [[nodiscard]] const std::map<std::string, double>* keptStartValues (GestureOwner owner, const std::string& id,
+                                                                        const std::string& target) const;
+
+    void forgetStartValues (GestureOwner owner, const std::string& id);
+    void forgetStartValuesOf (GestureOwner owner);
+
     [[nodiscard]] std::size_t size() const noexcept { return gestures.size(); }
 
     /** The open gestures that have something to record (split by interleaved undo steps, see OpenGesture), oldest
@@ -111,6 +129,14 @@ private:
     std::map<std::pair<GestureOwner, std::string>, OpenGesture> gestures;
     /** Gestures closed by a project replacement, with the time of their last call (T-080). */
     std::map<std::pair<GestureOwner, std::string>, std::chrono::steady_clock::time_point> closedByReplacement;
+    /** See keepStartValues(). */
+    struct KeptStart
+    {
+        std::string target;
+        std::map<std::string, double> values;
+        std::uint64_t order = 0;
+    };
+    std::map<std::pair<GestureOwner, std::string>, KeptStart> keptStarts;
     std::uint64_t startCounter = 0;
 
     void forgetIdleClosed (std::chrono::steady_clock::time_point now);
