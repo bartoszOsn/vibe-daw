@@ -141,6 +141,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "ab_not_set";
     case ErrorCode::stillStretching: // T-132
         return "still_stretching";
+    case ErrorCode::projectChanged: // T-132
+        return "project_changed";
     }
     return "internal_error";
 }
@@ -288,6 +290,16 @@ std::vector<std::string> CommandDispatcher::registeredCommands() const
     return names;
 }
 
+namespace
+{
+/** Commands that render the open project, so they need the stretched audio of its warped clips (T-132). */
+bool rendersProject (std::string_view method)
+{
+    return method == schema::commands::ProjectRender::name || method == schema::commands::ExportAudio::name ||
+           method == schema::commands::AnalysisAnalyze::name;
+}
+} // namespace
+
 CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohmann::json& params,
                                            AccessLevel access) noexcept
 {
@@ -313,6 +325,14 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
         // T-024: checked before params and project, so a read-only caller learns nothing but the refusal.
         if (access == AccessLevel::read && it->second.spec.mutates)
             return permissionDenied (method);
+
+        // T-132: the request waited while another client replaced the project it was meant for.
+        if (const auto expected = commandContext.expectedProjectGeneration();
+            expected && *expected != commandContext.projectGeneration() && rendersProject (method))
+            return CommandResult::failure (ErrorCode::projectChanged,
+                                           "Nothing was rendered: while " + std::string (method) +
+                                               " waited for warped clips, another client opened, created or switched "
+                                               "to another project or version");
 
         if (!params.is_null() && !params.is_object())
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",
@@ -563,7 +583,7 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     auto* const project = commandContext.project();
-    if (project == nullptr || project->warpedAudio() == nullptr)
+    if (project == nullptr || project->warpedAudio() == nullptr || !rendersProject (method))
         return false;
     std::optional<std::vector<std::string>> trackIds;
     if (method == schema::commands::AnalysisAnalyze::name)
@@ -576,8 +596,6 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
                     trackIds->push_back (id.get<std::string>());
         }
     }
-    else if (method != schema::commands::ProjectRender::name && method != schema::commands::ExportAudio::name)
-        return false;
     return project->warpedAudio()->shouldWaitBeforeRender (trackIds, firstCheck);
 }
 

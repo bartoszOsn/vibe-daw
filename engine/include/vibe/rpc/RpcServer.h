@@ -80,7 +80,9 @@ struct RpcServerOptions
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
     (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
     Exception to the arrival order (T-132): a command that renders warped clips whose stretched audio is still being
-   made waits in the queue (up to 30 s), with all later requests of its client, while other clients' commands run.
+    made waits in the queue, with all later requests of its client, while other clients' commands run. After
+    StretchedAudioCache::waitLimitSeconds() it runs anyway and fails with still_stretching: commands started here never
+    wait themselves. If another client replaced the open project meanwhile, it fails with project_changed.
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer
@@ -114,6 +116,15 @@ public:
     [[nodiscard]] std::uint64_t projectVersion() const noexcept { return version; }
 
 private:
+    /** T-132: a request that could not run when it was its turn, or that is behind one. */
+    struct Wait
+    {
+        std::chrono::steady_clock::time_point since;
+        /** The project it is meant for (CommandContext::projectGeneration()): the one that was open then, or that its
+            own client opened since. */
+        std::uint64_t projectGeneration = 0;
+    };
+
     struct PendingRequest
     {
         std::uint64_t client;
@@ -121,6 +132,8 @@ private:
         std::string message;
         /** T-101: not a request: the client disconnected (close its gestures). */
         bool disconnected = false;
+        std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
+        bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
     };
 
     void handleAsyncUpdate() override;
@@ -133,7 +146,11 @@ private:
         during one processQueue(). */
     std::optional<PendingRequest> takeNextRequest (std::set<std::uint64_t>& held);
     /** T-132: true if the request renders warped clips and should wait for their stretched audio. */
-    bool shouldHold (const PendingRequest& request);
+    bool shouldHold (PendingRequest& request);
+    /** T-132: notes since when, and for which project, a request waits, unless it is noted already. */
+    void startWait (PendingRequest& request);
+    /** T-132: after a client's own command replaced the project: its waiting requests are meant for the new one. */
+    void expectCurrentProject (std::uint64_t client);
     /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
     void broadcastClosedGestures (const std::vector<std::string>& causes);
     /** Broadcasts one project.changed (with its reason) per change the engine made on its own (T-073, T-110). */
@@ -153,9 +170,7 @@ private:
     std::deque<PendingRequest> queue;                     // guarded by queueMutex
     std::map<std::uint64_t, PendingTotals> pendingTotals; // per client, guarded by queueMutex
 
-    /** T-132: clients whose next request waits for stretched audio, and since when. Message thread only. */
-    std::map<std::uint64_t, std::chrono::steady_clock::time_point> waitingSince;
-
+    bool requestsWait = false; // T-132: for stretched audio; message thread only
     bool processing = false;   // message thread only
     std::uint64_t version = 0; // message thread only
 };

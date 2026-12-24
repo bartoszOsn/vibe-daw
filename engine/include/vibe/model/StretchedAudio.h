@@ -61,7 +61,7 @@ struct StretchWait
     so they are neither project state nor saved. A copy of a file in a project's audio store is identified by the
    content hash in its name, so it stays valid when the project is saved somewhere else. The folder of a running
    engine is protected by a juce::InterProcessLock with the folder's name; the constructor deletes the folders of
-   engines that crashed.
+   engines that crashed (vibe::runWithAbandonedLock).
 
     Owned by the EngineHost. Message thread only.
 */
@@ -69,7 +69,8 @@ class StretchedAudioCache final : private juce::AsyncUpdater, private juce::Time
 {
 public:
     static constexpr std::int64_t defaultMaxUnwantedBytes = std::int64_t{2} * 1024 * 1024 * 1024;
-    /** A render fails instead of waiting longer than this. Well below the MCP server's request timeout (55 s). */
+    /** A render fails instead of waiting longer than this, wherever it waits (RPC queue or command). Well below the MCP
+     * server's request timeout (55 s). */
     static constexpr double defaultWaitLimitSeconds = 30.0;
 
     explicit StretchedAudioCache (tracktion::Engine& engine, std::int64_t maxUnwantedBytes = defaultMaxUnwantedBytes);
@@ -90,8 +91,8 @@ public:
         /** Replaces the set of copies this user needs. */
         void setWanted (const std::vector<StretchRequest>& requests);
         /** Blocks until every wanted copy is finished, running the message loop meanwhile. Copies that failed before
-            are tried again. Gives up at once if that would take longer than the wait limit, and when the message loop
-            quits. */
+            are tried again. Gives up at once if that would take longer than the wait limit, when the limit is over, and
+            when the message loop quits. During a ScopedNoWaiting it only looks: it neither waits nor tries again. */
         [[nodiscard]] StretchWait waitUntilReady();
 
     protected:
@@ -119,6 +120,31 @@ public:
 
     [[nodiscard]] double waitLimitSeconds() const noexcept { return waitLimit; }
     void setWaitLimitSeconds (double seconds) noexcept { waitLimit = seconds; }
+
+    /** While it exists, waitUntilReady() never blocks. For callers that did the waiting before (the RPC server, in its
+        queue), so that a second wait never holds up everybody. */
+    class ScopedNoWaiting
+    {
+    public:
+        explicit ScopedNoWaiting (StretchedAudioCache* cacheToUse) noexcept
+            : cache (cacheToUse)
+            , previous (cache != nullptr && cache->mayWait)
+        {
+            if (cache != nullptr)
+                cache->mayWait = false;
+        }
+        ~ScopedNoWaiting()
+        {
+            if (cache != nullptr)
+                cache->mayWait = previous;
+        }
+        ScopedNoWaiting (const ScopedNoWaiting&) = delete;
+        ScopedNoWaiting& operator= (const ScopedNoWaiting&) = delete;
+
+    private:
+        StretchedAudioCache* cache;
+        bool previous;
+    };
 
     using StretchFunction =
         std::function<audio::StretchResult (const juce::File& source, const juce::File& destination, double timeRatio,
@@ -198,6 +224,7 @@ private:
     const juce::File folder;
     std::unique_ptr<juce::InterProcessLock> folderLock; ///< held while the folder exists
     double waitLimit = defaultWaitLimitSeconds;
+    bool mayWait = true;     ///< see ScopedNoWaiting
     double samplesPerSecond; ///< of one worker, all channels counted
     TestHooks hooks;
     std::vector<User*> users;

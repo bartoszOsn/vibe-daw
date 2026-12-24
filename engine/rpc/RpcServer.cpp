@@ -1,12 +1,14 @@
 #include "vibe/rpc/RpcServer.h"
 
 #include "WebSocketTransport.h"
+#include "vibe/EngineHost.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Transport.h"
 #include "vibe/rpc/JsonRpc.h"
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 namespace vibe::rpc
 {
@@ -72,7 +74,7 @@ void RpcServer::stop()
         dispatcher.context().setRpcPort (0);
     transport.reset();
     cancelPendingUpdate();
-    waitingSince.clear();
+    requestsWait = false;
 
     const std::lock_guard lock (queueMutex);
     queue.clear();
@@ -144,7 +146,7 @@ void RpcServer::timerCallback()
     // T-073: a take Tracktion ended on its own, or a recording that could not start (one project.changed each).
     broadcastEngineChanges (dispatcher.takeEngineChanges());
 
-    if (!waitingSince.empty())
+    if (requestsWait)
     {
         processQueue(); // T-132
         if (transport == nullptr)
@@ -169,35 +171,53 @@ void RpcServer::timerCallback()
         transport->broadcast (std::move (notification));
 }
 
-bool RpcServer::shouldHold (const PendingRequest& request)
+void RpcServer::startWait (PendingRequest& request)
 {
-    auto* const project = dispatcher.context().project();
-    if (project == nullptr || project->warpedAudio() == nullptr || !project->warpedAudio()->lacksCopies())
+    if (!request.wait)
+        request.wait = Wait{std::chrono::steady_clock::now(), dispatcher.context().projectGeneration()};
+}
+
+void RpcServer::expectCurrentProject (std::uint64_t client)
+{
+    const std::lock_guard lock (queueMutex);
+    for (auto& request : queue)
+        if (request.client == client && request.wait)
+            request.wait->projectGeneration = dispatcher.context().projectGeneration();
+}
+
+bool RpcServer::shouldHold (PendingRequest& request)
+{
+    auto& context = dispatcher.context();
+    auto* const project = context.project();
+    if (request.disconnected || project == nullptr || project->warpedAudio() == nullptr ||
+        !project->warpedAudio()->lacksCopies())
         return false;
 
-    const auto now = std::chrono::steady_clock::now();
-    const auto [since, first] = waitingSince.try_emplace (request.client, now);
-    // After the limit the command runs anyway, and fails if the audio still needs longer.
-    const std::chrono::duration<double> waited = now - since->second;
-    if (!request.disconnected && waited.count() < model::StretchedAudioCache::defaultWaitLimitSeconds)
+    if (request.wait)
     {
-        const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
-        if (message.is_object() && message.contains ("method") && message["method"].is_string())
-        {
-            const auto params = message.value ("params", nlohmann::json::object());
-            if (params.is_object() &&
-                dispatcher.shouldWaitForStretching (message["method"].get<std::string>(), params, first))
-                return true;
-        }
+        if (request.wait->projectGeneration != context.projectGeneration())
+            return false; // a render fails now (project_changed)
+        const auto* const cache = stretchedAudioCache (context.engine());
+        const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - request.wait->since;
+        if (cache == nullptr || waited.count() >= cache->waitLimitSeconds())
+            return false; // a render fails now unless its audio is ready (still_stretching)
     }
-    return false;
+
+    const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
+    if (!message.is_object() || !message.contains ("method") || !message["method"].is_string())
+        return false;
+    const auto params = message.value ("params", nlohmann::json::object());
+    if (!params.is_object())
+        return false;
+    const bool firstCheck = !std::exchange (request.stretchesRetried, true);
+    return dispatcher.shouldWaitForStretching (message["method"].get<std::string>(), params, firstCheck);
 }
 
 std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::set<std::uint64_t>& held)
 {
     for (std::size_t index = 0;; ++index)
     {
-        const PendingRequest* candidate = nullptr;
+        PendingRequest* candidate = nullptr;
         {
             const std::lock_guard lock (queueMutex);
             if (index >= queue.size())
@@ -205,14 +225,12 @@ std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::set<st
             candidate = &queue[index];
         }
         // Network threads only append, which keeps references to the elements of a deque valid.
-        if (held.count (candidate->client) > 0)
-            continue;
-        if (shouldHold (*candidate))
+        if (held.count (candidate->client) > 0 || shouldHold (*candidate))
         {
+            startWait (*candidate);
             held.insert (candidate->client);
             continue;
         }
-        waitingSince.erase (candidate->client);
 
         const std::lock_guard lock (queueMutex);
         const auto position = queue.begin() + static_cast<std::ptrdiff_t> (index);
@@ -255,9 +273,21 @@ void RpcServer::processQueue()
             continue;
         }
 
-        dispatcher.context().setCaller (request->client); // T-101: gesture ids are per client
-        auto outcome = handleJsonRpcMessage (request->message, dispatcher, request->access);
-        dispatcher.context().setCaller (0);
+        auto& context = dispatcher.context();
+        const auto generationBefore = context.projectGeneration();
+        context.setCaller (request->client); // T-101: gesture ids are per client
+        if (request->wait)
+            context.setExpectedProjectGeneration (request->wait->projectGeneration); // T-132
+        auto outcome = [&]
+        {
+            // T-132: the wait was in the queue; one inside the command would hold up every client.
+            const model::StretchedAudioCache::ScopedNoWaiting noWaiting (stretchedAudioCache (context.engine()));
+            return handleJsonRpcMessage (request->message, dispatcher, request->access);
+        }();
+        context.setExpectedProjectGeneration (std::nullopt);
+        context.setCaller (0);
+        if (context.projectGeneration() != generationBefore)
+            expectCurrentProject (request->client);
 
         // stop() may have been called by a command (e.g. a future shutdown command) or from a nested loop.
         if (transport == nullptr)
@@ -275,6 +305,7 @@ void RpcServer::processQueue()
         }
     }
 
+    requestsWait = !held.empty();
     processing = false;
 }
 

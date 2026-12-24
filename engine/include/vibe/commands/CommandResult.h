@@ -45,6 +45,8 @@ enum class ErrorCode
     // T-132: audio warp.
     stillStretching, ///< "still_stretching": a render needs warped audio that is not ready (data.clipIds,
                      ///< data.estimatedSeconds)
+    projectChanged,  ///< "project_changed": while a render waited for warped audio, another client opened, created or
+                     ///< switched to another project or version
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

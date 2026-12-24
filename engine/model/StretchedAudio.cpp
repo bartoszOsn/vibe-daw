@@ -76,14 +76,8 @@ void deleteStaleFolders()
         const auto name = folder.getFileName();
         if (name.startsWith (own))
             continue;
-        {
-            juce::InterProcessLock lock (name);
-            if (!lock.enter (0))
-                continue;
-            folder.deleteRecursively();
-            lock.exit();
-        }
-        vibe::deleteLockFile (name);
+        // False if the engine still runs, or if that cannot be told: then the folder stays.
+        juce::ignoreUnused (vibe::runWithAbandonedLock (name, [&folder] { folder.deleteRecursively(); }));
     }
 }
 } // namespace
@@ -159,11 +153,12 @@ StretchWait StretchedAudioCache::User::waitUntilReady()
     JUCE_ASSERT_MESSAGE_THREAD
 
     const auto requests = wanted; // the message loop may change the set
-    for (const auto& request : requests)
-        owner.retry (request);
+    if (owner.mayWait)
+        for (const auto& request : requests)
+            owner.retry (request);
 
     const auto start = nowMs();
-    const auto limit = owner.waitLimit;
+    const auto limit = owner.mayWait ? owner.waitLimit : 0.0;
     if (const auto seconds = owner.secondsUntilReady (requests); seconds > limit)
         return {"The audio of warped clips is still being stretched", seconds};
 
@@ -179,8 +174,7 @@ StretchWait StretchedAudioCache::User::waitUntilReady()
         }
         if (ready)
             return {};
-        // The estimate was wrong; the margin keeps a small error from wasting the time already spent.
-        if ((nowMs() - start) / 1000.0 > limit * 4.0 / 3.0)
+        if ((nowMs() - start) / 1000.0 > limit) // the estimate was too low
             return {"The audio of warped clips is still being stretched",
                     std::max (1.0, owner.secondsUntilReady (requests))};
         if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))

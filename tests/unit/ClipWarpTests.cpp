@@ -16,6 +16,7 @@
 #include "support/GoldenCompare.h"
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
+#include "vibe/Paths.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/TimeStretch.h"
@@ -26,6 +27,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
+#include <tracktion_graph/tracktion_graph.h>
 
 #include <algorithm>
 #include <atomic>
@@ -249,12 +252,55 @@ private:
     std::atomic<int> written{0};
 };
 
+/** Copies the null device's output into memory at the place in the song that the play head reports for each block.
+    Not by order of arrival: Tracktion starts the play head and then posts the start position to it. If an audio block
+    runs in between, that block sounds twice (about 1 of 400 starts on a busy machine). The rest of the song is on time,
+    but one block late relative to the first sound. */
+class SongTap final : public vibe::audio::OutputTap
+{
+public:
+    SongTap (tracktion::graph::PlayHead& playHeadToFollow, int capacity)
+        : playHead (playHeadToFollow)
+        , samples (2, capacity)
+    {
+        samples.clear();
+    }
+
+    void outputBlock (std::int64_t, const float* const* channels, int numChannels, int numSamples) noexcept override
+    {
+        const auto position = playHead.getPosition(); // of this block: it changes when the next one starts
+        if (!playHead.isPlaying() || position < 0 || full.load (std::memory_order_relaxed))
+            return;
+        if (position <= lastPosition)
+            repeated.store (true, std::memory_order_relaxed);
+        lastPosition = position;
+        const auto todo = std::min<std::int64_t> (numSamples, samples.getNumSamples() - position);
+        for (int ch = 0; todo > 0 && ch < std::min (numChannels, samples.getNumChannels()); ++ch)
+            std::memcpy (samples.getWritePointer (ch, static_cast<int> (position)), channels[ch],
+                         sizeof (float) * static_cast<std::size_t> (todo));
+        if (todo < numSamples)
+            full.store (true, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool isFull() const noexcept { return full.load (std::memory_order_acquire); }
+    /** The play head was set back: a part of the song was played twice. */
+    [[nodiscard]] bool wentBack() const noexcept { return repeated.load(); }
+    [[nodiscard]] const juce::AudioBuffer<float>& buffer() const noexcept { return samples; }
+
+private:
+    tracktion::graph::PlayHead& playHead;
+    juce::AudioBuffer<float> samples;
+    std::int64_t lastPosition = -1; ///< audio thread only
+    std::atomic<bool> repeated{false}, full{false};
+};
+
 struct Fixture
 {
     ControlledStretch stretch; // used after controlStretching(); outlives the engine's worker threads
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher{testEngine.engine()};
     std::string track;
+    bool startRepeated = false; ///< by the last play(): see SongTap
 
     explicit Fixture (double tempo = sourceTempo, vibe::AudioDeviceMode device = vibe::AudioDeviceMode::none)
         : testEngine (device)
@@ -391,26 +437,26 @@ struct Fixture
         REQUIRE_FALSE (project().warpedAudio()->isStretching());
     }
 
-    /** Plays from the start and returns `seconds` of the output, from its first sample above -60 dBFS on. */
+    /** Plays the first `seconds` of the song and returns the output, sample 0 = the start of the song. */
     juce::AudioBuffer<float> play (double seconds)
     {
         auto* device = testEngine.engineHost().nullAudioDevice();
         REQUIRE (device != nullptr);
-        CaptureTap tap (static_cast<int> ((seconds + 1.0) * renderRate));
+        auto& transport = project().edit().getTransport();
+        transport.ensureContextAllocated();
+        auto* playHead = transport.getCurrentPlaybackContext()->getNodePlayHead();
+        REQUIRE (playHead != nullptr);
+        SongTap tap (*playHead, static_cast<int> (seconds * renderRate));
         device->setOutputTap (&tap);
         run ("transport.play");
         for (int i = 0; i < 1000 && !tap.isFull(); ++i)
             pumpMessageLoop (10);
         device->setOutputTap (nullptr);
+        CHECK (project().playback().restartCount() == 0);
         run ("transport.stop");
         REQUIRE (tap.isFull());
-        const auto start = firstSound (tap.buffer());
-        const auto length = static_cast<int> (seconds * renderRate);
-        REQUIRE (start + length <= tap.buffer().getNumSamples());
-        juce::AudioBuffer<float> result (2, length);
-        for (int ch = 0; ch < 2; ++ch)
-            result.copyFrom (ch, 0, tap.buffer(), ch, start, length);
-        return result;
+        startRepeated = tap.wentBack();
+        return tap.buffer();
     }
 
     static int firstSound (const juce::AudioBuffer<float>& buffer)
@@ -550,20 +596,27 @@ TEST_CASE ("T-132 AC3 a warped clip plays in real time what it renders offline",
 {
     const auto tempo = GENERATE (90.0, 150.0);
     CAPTURE (tempo);
-    Fixture f (tempo, vibe::AudioDeviceMode::nullRealtime);
-    const auto id = f.audioClip (0, drumLoop (8));
-    f.setWarp (id, sourceTempo);
-    f.waitForStretching();
-    pumpMessageLoop (300); // let Tracktion settle its device and playback graph
-
     constexpr double seconds = 2.0;
-    const auto played = f.play (seconds);
-    const auto rendered = f.render (8);
-    const auto start = Fixture::firstSound (rendered);
-    CHECK (start < static_cast<int> (renderRate * toleranceMs / 1000.0));
+    juce::AudioBuffer<float> played, rendered;
+    // Tracktion plays the first block after a repeated start (see SongTap) slightly differently, and a second play()
+    // likewise. This test compares sample by sample, so it then starts again with a new project.
+    bool startRepeated = true;
+    for (int attempt = 0; attempt < 5 && startRepeated; ++attempt)
+    {
+        Fixture f (tempo, vibe::AudioDeviceMode::nullRealtime);
+        const auto id = f.audioClip (0, drumLoop (8));
+        f.setWarp (id, sourceTempo);
+        f.waitForStretching();
+        pumpMessageLoop (300); // let Tracktion settle its device and playback graph
+        played = f.play (seconds);
+        rendered = f.render (8);
+        startRepeated = f.startRepeated;
+    }
+    REQUIRE_FALSE (startRepeated);
+    CHECK (Fixture::firstSound (rendered) < static_cast<int> (renderRate * toleranceMs / 1000.0));
     juce::AudioBuffer<float> expected (2, played.getNumSamples());
     for (int ch = 0; ch < 2; ++ch)
-        expected.copyFrom (ch, 0, rendered, ch, start, expected.getNumSamples());
+        expected.copyFrom (ch, 0, rendered, ch, 0, expected.getNumSamples());
     CHECK (largestDifference (played, expected) < 1.0e-4f);
 }
 
@@ -584,6 +637,7 @@ TEST_CASE ("T-132 a clip plays in time while its audio is still being stretched"
     }
     const auto played = f.play (5.0);
     REQUIRE (f.project().warpedAudio()->isStretching());
+    CHECK (Fixture::firstSound (played) < static_cast<int> (renderRate * toleranceMs / 1000.0));
     const auto worst = worstHitErrorMs (played, 0, 7, 90);
     CAPTURE (worst);
     CHECK (worst < toleranceMs);
@@ -822,6 +876,37 @@ TEST_CASE ("T-132 stretched files are reused, replaced and deleted", "[clip-warp
         CHECK_FALSE (cache.find ({testEngine.tempDir().file ("missing.wav"), 2.0}).has_value());
     }
 }
+
+#if !JUCE_WINDOWS // a named mutex there, no lock file
+TEST_CASE ("T-132 the folder of another engine is deleted only if its lock file proves that it is gone",
+           "[clip-warp][stretch-cache]")
+{
+    vibe::test::TestEngine testEngine;
+    const auto name = "vibe-stretched-0-" + juce::Uuid().toString(); // no engine has process id 0
+    const auto folder = vibe::temporaryDirectory().getChildFile (name);
+    REQUIRE (folder.getChildFile ("1.wav").create().wasOk());
+#if JUCE_MAC
+    const auto lockFile = juce::File ("~/Library/Caches/com.juce.locks").getChildFile (name);
+#else
+    const auto lockFile = juce::File ("/var/tmp").getChildFile (name);
+#endif
+    const auto startAnotherCache = [&] { vibe::model::StretchedAudioCache cache (testEngine.engine()); };
+
+    startAnotherCache(); // no lock file: the engine may run without one
+    CHECK (folder.getChildFile ("1.wav").existsAsFile());
+    CHECK_FALSE (lockFile.exists());
+
+    REQUIRE (lockFile.createDirectory().wasOk()); // cannot be opened as a file, not even by root
+    startAnotherCache();
+    CHECK (folder.getChildFile ("1.wav").existsAsFile());
+    REQUIRE (lockFile.deleteFile());
+
+    REQUIRE (lockFile.create().wasOk()); // left by a crash
+    startAnotherCache();
+    CHECK_FALSE (folder.exists());
+    CHECK_FALSE (lockFile.exists());
+}
+#endif
 
 TEST_CASE ("T-132 stretching can be cancelled and leaves no file behind", "[clip-warp][stretch-cache]")
 {

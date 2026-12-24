@@ -95,6 +95,15 @@ public:
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
 
+    /** T-132: the projectGeneration() a request was meant for, if it waited before it runs. A command that renders the
+        project fails with project_changed if another project is open now. rpc::RpcServer sets it around each command.
+     */
+    [[nodiscard]] std::optional<std::uint64_t> expectedProjectGeneration() const noexcept { return expectedGeneration; }
+    void setExpectedProjectGeneration (std::optional<std::uint64_t> generationToExpect) noexcept
+    {
+        expectedGeneration = generationToExpect;
+    }
+
     /** T-189: the dispatcher finished a recording right before the current command, on its behalf (the transport ran
         until then). transport.stop needs it to tell "stop the take" from "stop while stopped". */
     [[nodiscard]] bool recordingFinishedForCommand() const noexcept { return finishedRecording; }
@@ -141,7 +150,8 @@ private:
     GestureOwner currentCaller = 0;
     bool finishedRecording = false; // recordingFinishedForCommand()
     std::uint64_t generation = 0;
-    std::function<void()> takesChangedHandler; // T-108
+    std::optional<std::uint64_t> expectedGeneration; // T-132
+    std::function<void()> takesChangedHandler;       // T-108
     recovery::AutosaveManager autosaveManager;
 };
 
@@ -284,8 +294,8 @@ public:
     std::vector<EngineChange> takeEngineChanges();
 
     /** T-132: true if `method` (with `params`, an object) renders warped clips whose stretched audio will be ready
-        within the wait limit. The RPC server then runs other clients' commands first; the command itself would wait
-        too, but block everything. `firstCheck`: also tries failed stretches again. */
+        within the wait limit. The RPC server then keeps the request and runs other clients' commands; the command
+        itself would wait too, but block everything. `firstCheck`: also tries failed stretches again. */
     [[nodiscard]] bool shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck);
 
 private:

@@ -1,5 +1,13 @@
 #include "vibe/Paths.h"
 
+#include <memory>
+#include <vector>
+
+#if !JUCE_WINDOWS
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace vibe
 {
 namespace
@@ -35,18 +43,83 @@ juce::File userApplicationDataDirectory()
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
 }
 
-void deleteLockFile (const juce::String& name)
+#if !JUCE_WINDOWS
+namespace
+{
+/** Where juce::InterProcessLock may keep the file of the lock `name`. */
+std::vector<juce::File> lockFileCandidates (const juce::String& name)
 {
 #if JUCE_MAC
-    juce::File ("~/Library/Caches/com.juce.locks").getChildFile (name).deleteFile();
-    juce::File ("/tmp/com.juce.locks").getChildFile (name).deleteFile();
-#elif JUCE_LINUX || JUCE_BSD
-    juce::File tempFolder ("/var/tmp");
-    if (!tempFolder.isDirectory())
-        tempFolder = juce::File ("/tmp");
-    tempFolder.getChildFile (name).deleteFile();
+    return {juce::File ("~/Library/Caches/com.juce.locks").getChildFile (name),
+            juce::File ("/tmp/com.juce.locks").getChildFile (name)};
 #else
+    const juce::File varTmp ("/var/tmp");
+    return {(varTmp.isDirectory() ? varTmp : juce::File ("/tmp")).getChildFile (name)};
+#endif
+}
+
+/** Locks an existing file as juce::InterProcessLock does; the lock ends with this object. */
+class ExistingFileLock final
+{
+public:
+    explicit ExistingFileLock (const juce::File& file)
+        : handle (open (file.getFullPathName().toRawUTF8(), O_RDWR | O_CLOEXEC))
+    {
+        struct flock request = {};
+        request.l_whence = SEEK_SET;
+        request.l_type = F_WRLCK;
+        held = handle >= 0 && fcntl (handle, F_SETLK, &request) == 0;
+    }
+    ~ExistingFileLock()
+    {
+        if (handle >= 0)
+            close (handle); // also releases the lock
+    }
+    ExistingFileLock (const ExistingFileLock&) = delete;
+    ExistingFileLock& operator= (const ExistingFileLock&) = delete;
+
+    [[nodiscard]] bool isHeld() const noexcept { return held; }
+
+private:
+    int handle;
+    bool held = false;
+};
+} // namespace
+#endif
+
+void deleteLockFile (const juce::String& name)
+{
+#if JUCE_WINDOWS
     juce::ignoreUnused (name);
+#else
+    for (const auto& file : lockFileCandidates (name))
+        file.deleteFile();
+#endif
+}
+
+bool runWithAbandonedLock (const juce::String& name, const std::function<void()>& action)
+{
+#if JUCE_WINDOWS
+    juce::InterProcessLock lock (name); // a named mutex, which the system frees when its process ends
+    if (!lock.enter (0))
+        return false;
+    action();
+    lock.exit();
+    return true;
+#else
+    std::vector<std::unique_ptr<ExistingFileLock>> locks;
+    for (const auto& file : lockFileCandidates (name))
+        if (file.exists())
+        {
+            locks.push_back (std::make_unique<ExistingFileLock> (file));
+            if (!locks.back()->isHeld())
+                return false;
+        }
+    if (locks.empty())
+        return false;
+    action();
+    deleteLockFile (name);
+    return true;
 #endif
 }
 } // namespace vibe
