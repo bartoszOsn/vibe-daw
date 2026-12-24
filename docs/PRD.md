@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.5 (2026-12-23): dodane fazy 2, 3 i 4 (sekcje 9, 10 i 11)
+Wersja: 1.6 (2026-12-24): dodana faza 2,5 (sekcja 12) i sterowanie odtwarzaniem (9.18)
 
 ## 1. Wizja
 
@@ -41,7 +41,7 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 | 6 | Wersjonowanie | Wersje projektu i porównanie A/B, dostępne także w UI dla zwykłego użytkownika. |
 | 7 | Eksport | WAV i MP3. |
 
-## 5. Poza MVP (później, poza fazami 2, 3 i 4)
+## 5. Poza MVP (później, poza fazami 2, 2,5, 3 i 4)
 
 - Import i eksport projektów Abletona (mocne nice to have).
 - Kreator „połącz z AI”.
@@ -51,6 +51,7 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 - Uruchamianie wtyczek w osobnym procesie (izolacja awarii).
 - Katalog brzmień: indeks wtyczek i presetów użytkownika z automatycznymi opisami, dostępny dla agenta i człowieka (pomysł do rozważenia).
 - Przypisywanie dowolnych przycisków i pokręteł klawiatury MIDI do funkcji i parametrów.
+- Makra w grupach wtyczek (12.5): wspólne pokrętła, z których każde steruje kilkoma parametrami różnych wtyczek naraz. Po fazach 3 i 4.
 
 ## 6. Platformy
 
@@ -312,3 +313,80 @@ subskrypcji AI. Użytkownik opisuje, czego chce, zwykłym językiem. Zasada: **u
 - Skrypt ma dostęp tylko do projektu. Dostęp do plików i internetu wymaga zgody użytkownika.
 - Automaty w projekcie otrzymanym od kogoś innego startują wyłączone.
 - Nagły, bardzo głośny dźwięk jest obcinany, a skrypt, który za mocno obciąża komputer lub się zawiesza, wyłącza się z komunikatem.
+
+## 12. Faza 2,5: pełnoprawna wersja 1
+
+Cel: uzupełnić to, czego brakuje, żeby uznać Vibe DAW za pełnoprawną pierwszą wersję. Faza jest realizowana
+po fazie 2, a przed fazami 3 i 4. Jest opisana na końcu dokumentu, żeby numery wcześniejszych sekcji się nie
+zmieniły. Każda funkcja działa w UI i przez MCP, a zmiany w projekcie można cofnąć.
+
+### 12.1. Zakładki w przeglądarce
+
+- Lewy panel ma zakładki zamiast sekcji: Instruments, Audio Effects, Plugins, Templates i Samples.
+- Zakładka Samples przejmuje przeglądarkę sampli z fazy 2 (9.5).
+- Po wpisaniu tekstu w wyszukiwarkę zakładki znikają. Wyniki ze wszystkich zakładek są na jednej liście podzielonej na sekcje, bez folderów. Obok nazwy wtyczki widać firmę.
+- Jeśli użytkownik nie zaznaczył żadnego wyniku, po wyczyszczeniu wyszukiwania wraca ta sama zakładka i te same otwarte foldery co przed wyszukiwaniem.
+- Jeśli użytkownik zaznaczył wynik, po wyczyszczeniu wyszukiwania przeglądarka przechodzi do miejsca, w którym ten element jest. Na przykład dla wtyczki otwiera zakładkę Plugins i folder jej firmy, a wtyczka pozostaje zaznaczona i widoczna na liście.
+
+### 12.2. Wtyczki w folderach firm
+
+- Zakładka Plugins ma jeden folder na firmę, na przykład Melda, a w nim wszystkie jej wtyczki.
+- Zapisy tej samej firmy różniące się wielkością liter lub spacjami trafiają do jednego folderu.
+- Wtyczki bez podanej firmy są na najwyższym poziomie zakładki, bez folderu, pod folderami firm.
+
+### 12.3. Szablony
+
+**Zakładka Templates**
+
+- Wszystkie szablony są w jednej zakładce, podzielonej na trzy sekcje: szablony projektów, szablony ścieżek i grupy wtyczek (12.5).
+- W każdej sekcji użytkownik sam układa szablony w foldery: tworzy je, zmienia im nazwy, usuwa, zagnieżdża i przeciąga do nich szablony. Szablon może też być poza folderem.
+- Przy zapisywaniu szablonu można od razu wybrać folder. Szablon można zmienić z nazwy, nadpisać i usunąć.
+- Usunięcie folderu z szablonami wymaga potwierdzenia.
+
+**Szablony ścieżek**
+
+- Dowolną ścieżkę można zapisać jako szablon i później dodać ją do dowolnego projektu.
+- Szablon zapamiętuje głośność, panoramę, wybrane wejście, wszystkie efekty z ustawieniami, instrument (na ścieżce MIDI) oraz nazwę i kolor ścieżki. Sample użyte w samplerze są kopiowane razem z szablonem.
+- Szablon nie zawiera klipów ani automatyki.
+- Wysyłki na ścieżki powrotne są zapamiętywane po nazwie. Jeśli w projekcie nie ma ścieżki powrotnej o tej nazwie, wysyłka jest pomijana.
+- Szablon zapisuje się z menu pod prawym przyciskiem myszy na ścieżce, a dodaje podwójnym kliknięciem lub przeciągnięciem z przeglądarki.
+- Jeśli na komputerze brakuje wejścia lub wtyczki z szablonu, ścieżka i tak powstaje, a program mówi, czego brakuje.
+
+**Szablony całego projektu**
+
+- Cały projekt można zapisać jako szablon. Nowy projekt z szablonu to jego kopia, więc zmiany w niej nie wpływają na szablon.
+- Szablon zawiera wszystko, co jest w projekcie: ścieżki z efektami, ścieżki powrotne, master, tempo, tonację, sekcje oraz klipy MIDI i audio z automatyką.
+- Szablon nie zawiera wersji projektu. Nowy projekt zaczyna z pustą listą wersji i pustą historią cofania.
+- Pliki audio użyte w klipach i samplerze są kopiowane do szablonu, więc działa on także po usunięciu oryginalnego projektu.
+- Szablon zapisuje się z menu File, a wybiera podwójnym kliknięciem w zakładce Templates albo przy tworzeniu nowego projektu, obok pustego projektu. Jeśli otwarty projekt ma niezapisane zmiany, program najpierw pyta, co z nimi zrobić.
+- Jeden szablon można ustawić jako domyślny dla nowych projektów.
+
+### 12.4. Foldery z wtyczkami
+
+- W ustawieniach jest lista folderów, w których program szuka wtyczek VST3. Foldery można dodawać i usuwać.
+- Przycisk „Znajdź wtyczki na komputerze” szuka plików .vst3 na dyskach lokalnych, z pominięciem folderów systemowych. Pokazuje foldery, w których są wtyczki, razem z ich liczbą, a użytkownik zaznacza, które dodać.
+- Szukanie na komputerze i zwykłe skanowanie wtyczek działają w tle, więc w tym czasie można normalnie pracować. Szukanie pokazuje postęp i można je przerwać.
+- Program obsługuje tylko VST3. Na dole tych ustawień jest krótki tekst: „Vibe DAW nie obsługuje wtyczek VST2”.
+
+### 12.5. Grupy wtyczek na ścieżce
+
+- Kilka sąsiednich urządzeń na ścieżce można połączyć w grupę. Dźwięk przechodzi przez nie po kolei, tak jak przed zgrupowaniem.
+- Grupa może zawierać wtyczki VST3 i wbudowane efekty, a na ścieżce MIDI także instrument.
+- Grupę tworzy się z zaznaczonych urządzeń skrótem Ctrl+G lub z menu pod prawym przyciskiem myszy. Tak samo można ją rozgrupować. Urządzenia można przeciągać do grupy i z niej.
+- Grupa ma nazwę i kolor. Można ją zwinąć, wyłączyć jednym kliknięciem, przesunąć, skopiować i usunąć w całości.
+- Grupę można zapisać jako szablon i dodać do dowolnej ścieżki z zakładki Templates. Dodana grupa jest niezależną kopią, więc zmiany w niej nie wpływają na szablon.
+
+### 12.6. Nazwa klipu
+
+- Klawisz F2 na zaznaczonym klipie pozwala wpisać nazwę bezpośrednio na nim, tak jak na ścieżce. Uzupełnia to polecenie z menu klipu (9.13).
+
+### 12.7. Kolejność ścieżek w mikserze
+
+- Mikser pokazuje ścieżki w tej samej kolejności co widok ścieżek, razem ze ścieżkami powrotnymi. Master pozostaje na końcu.
+
+### 12.8. Ostatnio otwierane projekty
+
+- W menu File jest lista do 10 ostatnich projektów, od najnowszego. Kliknięcie otwiera projekt (wzór: Ableton).
+- Po najechaniu myszą widać pełną ścieżkę pliku, a listę można wyczyścić.
+- Jeśli otwarty projekt ma niezapisane zmiany, program najpierw pyta, co z nimi zrobić.
+- Jeśli pliku już nie ma, program mówi o tym i proponuje usunięcie go z listy.
