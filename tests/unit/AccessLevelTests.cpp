@@ -106,7 +106,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
     if (method == "clip.getPeaks")
         return json{{"clipId", ids.audioClip}, {"pointsPerBeat", 4}};
     if (method == "device.listParameters" || method == "device.listPresets" || method == "device.openEditor" ||
-        method == "device.closeEditor")
+        method == "device.closeEditor" || method == "live.watch" || method == "live.unwatch" ||
+        method == "live.getData") // T-127
         return json{{"deviceId", ids.device}};
     if (method == "device.getParameter")
         return json{{"deviceId", ids.device}, {"parameterId", "level"}};
@@ -137,25 +138,49 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // Opening or closing a plugin editor window changes none of these (ADR-021, T-044); neither does writing a
     // spectrogram into the engine-owned temp folder (analysis.analyze, T-063); nor does auditioning a plugin in a
     // temporary edit (analysis.audition, T-065); nor does playing a live note (track.noteOn/noteOff/playNote, T-125);
-    // nor does refreshing the in-memory sample index (samples.rescan, T-148).
-    const std::set<std::string> queries{"analysis.analyze",       "analysis.audition",
-                                        "app.getMcpInfo",         "clip.getPeaks",
-                                        "device.getParameter",    "device.listParameters",
-                                        "device.listPresets",     "edit.getHistory",
-                                        "mixer.getMeters",        "notes.list",
-                                        "plugins.list",           "project.get",
-                                        "sampler.getSounds",      "track.list",
-                                        "transport.get",          "device.openEditor",
-                                        "device.closeEditor",     "automation.get",
-                                        "automation.listTargets", "version.list",
-                                        "version.diff",           "settings.get",
-                                        "recovery.list", // T-086
-                                        "track.noteOn",           "track.noteOff",
-                                        "track.playNote",                                   // T-125
-                                        "audio.getDevices",       "midi.listInputs",        // T-070
-                                        "samples.getFolders",     "samples.listSubfolders", // T-148
-                                        "samples.rescan",         "samples.search",
-                                        "drumSynth.getWaveform"}; // T-144
+    // nor does refreshing the in-memory sample index (samples.rescan, T-148);
+    // nor does watching or measuring live data (live.watch/unwatch/getData, T-127).
+    // One per line and sorted, so that parallel tasks do not conflict here.
+    // clang-format off
+    const std::set<std::string> queries{
+        "analysis.analyze",
+        "analysis.audition",
+        "app.getMcpInfo",
+        "audio.getDevices",
+        "automation.get",
+        "automation.listTargets",
+        "clip.getPeaks",
+        "device.closeEditor",
+        "device.getParameter",
+        "device.listParameters",
+        "device.listPresets",
+        "device.openEditor",
+        "drumSynth.getWaveform",
+        "edit.getHistory",
+        "live.getData",
+        "live.unwatch",
+        "live.watch",
+        "midi.listInputs",
+        "mixer.getMeters",
+        "notes.list",
+        "plugins.list",
+        "project.get",
+        "recovery.list",
+        "sampler.getSounds",
+        "samples.getFolders",
+        "samples.listSubfolders",
+        "samples.rescan",
+        "samples.search",
+        "settings.get",
+        "track.list",
+        "track.noteOff",
+        "track.noteOn",
+        "track.playNote",
+        "transport.get",
+        "version.diff",
+        "version.list",
+    };
+    // clang-format on
 
     for (const auto& info : vibe::schema::commandRegistry)
     {
@@ -212,9 +237,9 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
         if (info.mutates)
             continue;
         const std::string method (info.name);
-        if (method == "track.noteOn" || method == "track.playNote")
+        if (method == "track.noteOn" || method == "track.playNote" || method == "live.getData")
         {
-            // T-125: allowed on read connections, but this engine has no audio device to play the note on.
+            // T-125, T-127: allowed on read connections, but this engine has no audio device.
             const auto read = dispatcher.dispatch (method, queryParams (method, ids), AccessLevel::read);
             INFO (method << " -> " << read.toJson().dump());
             REQUIRE_FALSE (read.ok());

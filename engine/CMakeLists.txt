@@ -70,6 +70,9 @@ target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp
 target_sources(vibe_engine_lib PRIVATE audio/LevelMeter.cpp model/Meters.cpp)
 # T-125: live notes on a track's instrument (track.noteOn, track.noteOff, track.playNote).
 target_sources(vibe_engine_lib PRIVATE audio/LiveNoteInput.cpp model/LiveNotes.cpp commands/LiveNoteCommands.cpp)
+# T-127: live device and track data for the graphical panels (live.watch, live.data).
+target_sources(vibe_engine_lib PRIVATE audio/SignalTap.cpp analysis/LiveSpectrum.cpp model/LiveWatches.cpp
+                                       commands/LiveWatchCommands.cpp)
 # T-023: waveform peaks (clip.getPeaks) from an in-memory per-file peak cache.
 target_sources(vibe_engine_lib PRIVATE model/AudioPeaks.cpp)
 target_link_libraries(vibe_engine_lib PRIVATE juce::juce_cryptography)

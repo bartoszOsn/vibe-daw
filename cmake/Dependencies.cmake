@@ -371,10 +371,57 @@ vibe_replace_exactly_once(
   tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
   "if (! params.forRendering) node = vibe::insertLiveNoteNode (at, std::move (node), [&muteState = *trackMuteState] { return muteState.shouldTrackContentsBeProcessed(); }); // Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n    ${_vibe_te_builder_call}"
 )
+# Local patch (T-127), same file: live playback graphs use a copy of Tracktion's PluginNode, VibePluginNode, that also
+# hands the plugin's input and output to vibe::audio::SignalTap (engine/include/vibe/audio/SignalTap.h), for the live
+# graphs of the device panels. Works for hosted plugins too, and for a bypassed plugin, which Tracktion does not call.
+# Not nodes of our own around the plugin's node: those cost 3 to 7 % of the graph with nobody watching, this at most 1 %
+# (16 tracks with 4 built-in devices, Release build).
+# Not a patch of PluginNode itself: its header is compiled into three unity files. Offline renders use the original.
+foreach(_vibe_te_var IN ITEMS h cpp)
+  file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_PluginNode.${_vibe_te_var}" _vibe_te_node_${_vibe_te_var})
+  string(REPLACE "PluginNode" "VibePluginNode" _vibe_te_node_${_vibe_te_var} "${_vibe_te_node_${_vibe_te_var}}")
+endforeach()
+# A static function that the unity file already has from the original.
+string(REPLACE "shouldUseFineGrainAutomation" "vibeShouldUseFineGrainAutomation" _vibe_te_node_cpp "${_vibe_te_node_cpp}")
+vibe_replace_exactly_once(tracktion_PluginNode.h _vibe_te_node_h "bool isPrepared = false, canUseSourceBuffers = false;"
+                          "bool isPrepared = false, canUseSourceBuffers = false;
+    std::shared_ptr<vibe::audio::SignalTap> vibeTap; // Vibe DAW patch (T-127); nullptr: not a device of an open project")
+vibe_replace_exactly_once(tracktion_PluginNode.cpp _vibe_te_node_cpp "initialisePlugin (sampleRateToUse, blockSizeToUse);"
+                          "initialisePlugin (sampleRateToUse, blockSizeToUse);
+    vibeTap = vibe::deviceSignalTap (*plugin); // Vibe DAW patch (T-127)")
+# Before the plugin runs: it may process in the buffer of its input.
+vibe_replace_exactly_once(tracktion_PluginNode.cpp _vibe_te_node_cpp "auto& outputBuffers = pc.buffers;"
+                          "if (vibeTap != nullptr) vibe::audio::captureTapInput (*vibeTap, inputAudioBlock); // Vibe DAW patch (T-127)
+    auto& outputBuffers = pc.buffers;")
+vibe_replace_exactly_once(tracktion_PluginNode.cpp _vibe_te_node_cpp "sanitise (outputAudioView);"
+                          "sanitise (outputAudioView);
+    if (vibeTap != nullptr) vibe::audio::captureTapOutput (*vibeTap, outputAudioView, sampleRate); // Vibe DAW patch (T-127)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder
+                          "node = tracktion::graph::makeNode<PluginNode> (std::move (node),"
+                          "node = makeVibePluginNode (params.forRendering, std::move (node), // Vibe DAW patch (T-127), see cmake/Dependencies.cmake
+                                                  ")
+# A device without a node (e.g. a hosted plugin that is still loading) passes its input on: a node of our own there.
+set(_vibe_te_builder_call "node = createNodeForPlugin (*p, trackMuteState, std::move (node), params);")
+vibe_replace_exactly_once(
+  tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+  "const auto* const vibeNodeBefore = node.get(); // Vibe DAW patch (T-127)
+            ${_vibe_te_builder_call}
+            if (! params.forRendering && node.get() == vibeNodeBefore) node = vibe::tapUnprocessedDevice (*p, std::move (node)); // Vibe DAW patch (T-127)"
+)
 string(PREPEND _vibe_te_builder
-       "// Vibe DAW patch (T-125), see cmake/Dependencies.cmake\n"
+       "// Vibe DAW patches (T-125, T-127), see cmake/Dependencies.cmake\n"
+       "namespace vibe::audio { class SignalTap; "
+       "void captureTapInput (SignalTap&, choc::buffer::ChannelArrayView<float>) noexcept; "
+       "void captureTapOutput (SignalTap&, choc::buffer::ChannelArrayView<float>, double sampleRate) noexcept; }\n"
        "namespace vibe { std::unique_ptr<tracktion::graph::Node> insertLiveNoteNode (tracktion::AudioTrack&, "
-       "std::unique_ptr<tracktion::graph::Node>, std::function<bool()>); }\n")
+       "std::unique_ptr<tracktion::graph::Node>, std::function<bool()>); "
+       "std::shared_ptr<audio::SignalTap> deviceSignalTap (tracktion::Plugin&); "
+       "std::unique_ptr<tracktion::graph::Node> tapUnprocessedDevice (tracktion::Plugin&, std::unique_ptr<tracktion::graph::Node>); }\n"
+       "${_vibe_te_node_h}\n${_vibe_te_node_cpp}\n"
+       "namespace tracktion { inline namespace engine { template <typename... Args> "
+       "std::unique_ptr<tracktion::graph::Node> makeVibePluginNode (bool forRendering, Args&&... args) { "
+       "if (forRendering) return tracktion::graph::makeNode<PluginNode> (std::forward<Args> (args)...); "
+       "return tracktion::graph::makeNode<VibePluginNode> (std::forward<Args> (args)...); } }}\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
@@ -388,7 +435,7 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
                        audio_files/tracktion_AudioFileCache.cpp
                        audio_files/tracktion_BufferedAudioReader.cpp)
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder
-                     builder_call)
+                     builder_call node_h node_cpp)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)

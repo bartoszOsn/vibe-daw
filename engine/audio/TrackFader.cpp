@@ -178,8 +178,16 @@ void TrackFaderPlugin::applyToBuffer (const tracktion::PluginRenderContext& cont
 
     // T-050: post-fader meter, live playback only (an offline render runs faster than real time).
     if (!context.isRendering)
+    {
         levelMeter.process (*context.destBuffer, context.bufferStartSample, context.bufferNumSamples,
                             requestedSampleRate.load());
+        // T-127
+        const auto& buffer = *context.destBuffer;
+        const auto channels = buffer.getNumChannels();
+        const auto* const left = channels > 0 ? buffer.getReadPointer (0, context.bufferStartSample) : nullptr;
+        const auto* const right = channels > 1 ? buffer.getReadPointer (1, context.bufferStartSample) : left;
+        liveTap->captureOutput (left, right, context.bufferNumSamples, requestedSampleRate.load());
+    }
 }
 
 void TrackFaderPlugin::applyGains (const tracktion::PluginRenderContext& context) noexcept
