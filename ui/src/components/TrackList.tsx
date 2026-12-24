@@ -13,6 +13,7 @@ import { AutomationRow } from "../arrangement/AutomationRow";
 import { ClipView } from "../arrangement/ClipView";
 import { type TrackDragHandlers, TrackHeader } from "../arrangement/TrackHeader";
 import { ClipEditingContext } from "../arrangement/useClipEditing";
+import { dropIndex } from "../arrangement/trackOrder";
 import type { NotesByClip } from "../arrangement/useClipNotes";
 import type { PeaksByClip } from "../arrangement/useClipPeaks";
 import type { TrackEditActions, TrackEditing } from "../arrangement/useTrackEditing";
@@ -34,39 +35,28 @@ const DRAG_THRESHOLD_PX = 4;
 interface DragState {
   trackId: string;
   pointerId: number;
-  from: number;
   startY: number;
   active: boolean;
-  /** Position the track would have after the drop (the track.move index). */
-  target: number;
 }
 
 /** Where to draw the drop marker: above row `row` ("before") or below the last row ("after"). */
 interface DropMarker {
-  trackId: string;
   row: number;
   edge: "before" | "after";
 }
 
-/**
- * Index the dragged track gets when dropped at `clientY`: the gap between rows nearest to the pointer,
- * minus one if that gap is below the track's current row.
- */
-function dropIndex(rows: readonly Element[], from: number, clientY: number): number {
+/** The gap between rows nearest to `clientY`: 0 = above the first row, n = below row n - 1. */
+function gapAt(rows: readonly Element[], clientY: number): number {
   let gap = 0;
   for (const row of rows) {
     const box = row.getBoundingClientRect();
     if (clientY > box.top + box.height / 2) gap++;
   }
-  return gap > from ? gap - 1 : gap;
+  return gap;
 }
 
-function markerFor(trackId: string, target: number, from: number, count: number): DropMarker | null {
-  if (target === from) return null;
-  // Moving up: the track lands above row `target`; moving down: below it (= above the next row).
-  if (target < from) return { trackId, row: target, edge: "before" };
-  if (target + 1 < count) return { trackId, row: target + 1, edge: "before" };
-  return { trackId, row: count - 1, edge: "after" };
+function markerAt(gap: number, count: number): DropMarker {
+  return gap < count ? { row: gap, edge: "before" } : { row: count - 1, edge: "after" };
 }
 
 /** Drag-to-reorder over the track rows; sends one track.move on drop. */
@@ -83,16 +73,10 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
   const [draggedTrackId, setDraggedTrackId] = useState<string | null>(null);
 
   const handlers = useMemo<TrackDragHandlers>(() => {
-    /**
-     * Updates the drag's source index and drop target from the current track list and rows. Returns false
-     * if the dragged track no longer exists.
-     */
-    const aim = (state: DragState, clientY: number): boolean => {
-      const from = tracksRef.current.findIndex((track) => track.id === state.trackId);
-      if (from < 0) return false;
-      state.from = from;
-      state.target = dropIndex(Array.from(listRef.current?.children ?? []), from, clientY);
-      return true;
+    /** The gap at the pointer and the track.move index of a drop there (null: no move), from the current rows. */
+    const aim = (state: DragState, clientY: number): { gap: number; index: number | null } => {
+      const gap = gapAt(Array.from(listRef.current?.children ?? []), clientY);
+      return { gap, index: dropIndex(tracksRef.current, state.trackId, gap) };
     };
     const end = (): void => {
       drag.current = null;
@@ -101,15 +85,12 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
     };
     return {
       onPointerDown: (event: ReactPointerEvent<HTMLElement>, trackId: string) => {
-        const from = tracksRef.current.findIndex((track) => track.id === trackId);
-        if (from < 0) return;
+        if (!tracksRef.current.some((track) => track.id === trackId)) return;
         drag.current = {
           trackId,
           pointerId: event.pointerId,
-          from,
           startY: event.clientY,
           active: false,
-          target: from,
         };
         event.currentTarget.setPointerCapture(event.pointerId);
       },
@@ -121,11 +102,13 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
           state.active = true;
           setDraggedTrackId(state.trackId);
         }
-        if (!aim(state, event.clientY)) {
+        // The dragged track is gone (an agent deleted it).
+        if (!tracksRef.current.some((track) => track.id === state.trackId)) {
           end();
           return;
         }
-        setMarker(markerFor(state.trackId, state.target, state.from, tracksRef.current.length));
+        const { gap, index } = aim(state, event.clientY);
+        setMarker(index === null ? null : markerAt(gap, tracksRef.current.length));
       },
       onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
         const state = drag.current;
@@ -133,8 +116,9 @@ function useTrackDrag(tracks: readonly Track[], actions: TrackEditActions) {
         end();
         // The track list may have changed since the last move (an agent added, deleted or moved tracks):
         // aim again against the current rows.
-        if (state.active && aim(state, event.clientY) && state.target !== state.from)
-          actions.move(state.trackId, state.target);
+        if (!state.active) return;
+        const { index } = aim(state, event.clientY);
+        if (index !== null) actions.move(state.trackId, index);
       },
       onPointerCancel: end,
     };
@@ -224,8 +208,6 @@ export const TrackList = memo(function TrackList({
             <Lane track={track} notes={notes} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
             <TrackHeader
               track={track}
-              index={index}
-              trackCount={tracks.length}
               selected={track.id === selectedTrackId}
               renaming={track.id === renamingTrackId}
               focusSequence={focusRequest?.trackId === track.id ? focusRequest.sequence : 0}
