@@ -186,16 +186,17 @@ std::unique_ptr<Node> makeSidechainOutputNode (tracktion::Plugin& plugin, std::u
 
 std::function<bool()> playsForSidechain (tracktion::Track& track, bool contents)
 {
-    if (contents && isSidechainSource (track))
+    const auto isTapped = [] (const tracktion::Track& t) { return isSidechainSource (t) || isRenderedTrack (t); };
+    if (contents && isTapped (track))
         return [] { return true; };
 
-    // The track and everything around it, from the inside out, and which of these are sources.
+    // The track and everything around it, from the inside out, and which of these are sources (or rendered).
     std::vector<tracktion::Track::Ptr> path{&track};
     std::vector<std::size_t> sources; // indexes into path
     for (auto* around = track.getParentTrack(); around != nullptr; around = around->getParentTrack())
     {
         path.emplace_back (around);
-        if (isSidechainSource (*around))
+        if (isTapped (*around))
             sources.push_back (path.size() - 1);
     }
     if (sources.empty())
@@ -227,15 +228,14 @@ bool isRenderedTrack (const tracktion::Track& track)
     return track.state.hasProperty (renderedTrackProperty());
 }
 
+const juce::Identifier& onlyRenderedTracksProperty()
+{
+    static const juce::Identifier property ("vibeOnlyRendered");
+    return property;
+}
+
 bool rendersOnlySomeTracks (tracktion::Edit& edit)
 {
-    bool found = false;
-    edit.visitAllTracksRecursive (
-        [&found] (tracktion::Track& track)
-        {
-            found = found || isRenderedTrack (track);
-            return !found;
-        });
-    return found;
+    return edit.state.hasProperty (onlyRenderedTracksProperty());
 }
 } // namespace vibe

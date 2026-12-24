@@ -10,6 +10,7 @@
 #include "vibe/analysis/AnalysisRender.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Project.h"
+#include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
 #include <catch2/catch_approx.hpp>
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -598,6 +600,138 @@ TEST_CASE ("T-136 renders of single tracks keep their sidechains", "[sidechain][
     juce::AudioBuffer<float> exported (2, static_cast<int> (reader->lengthInSamples));
     REQUIRE (reader->read (&exported, 0, exported.getNumSamples(), 0, true, true));
     CHECK (maxDifference (exported, ducked) < 1.0e-6f);
+}
+
+TEST_CASE ("T-136 which tracks a render lists does not change what a source group plays",
+           "[sidechain][analysis][groups]")
+{
+    Fixture f;
+    const auto pad = f.pad();
+    const auto dry = f.render ({pad});
+    const auto kick = f.kick();
+    const auto hat = f.pad ("Hat", 5000.0); // steady: heard in the source it would hold the pad down between the kicks
+    const auto hatAlone = f.render ({hat});
+    const auto kickAlone = f.render ({kick});
+    f.mute (hat);
+
+    /** The sum of these renders. */
+    const auto sumOf = [] (juce::AudioBuffer<float> sum, const juce::AudioBuffer<float>& other)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            sum.addFrom (ch, 0, other, ch, 0, sum.getNumSamples());
+        return sum;
+    };
+
+    SECTION ("a listed track that is muted in the source group is heard, but not in the source")
+    {
+        const auto drums = f.group ({kick, hat});
+        f.compressor (pad, drums);
+        const auto ducked = f.render ({pad});
+        checkDucked (ducked, dry);
+        CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+        f.mute (drums);
+        CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+        CHECK (maxDifference (f.render ({pad, kick}), sumOf (ducked, kickAlone)) < 1.0e-5f);
+        CHECK (maxDifference (f.render ({pad, drums}), sumOf (ducked, kickAlone)) < 1.0e-5f);
+    }
+    SECTION ("a listed track in a muted inner group does not bring back the tracks next to it")
+    {
+        const auto empty = f.createTrack ("midi", "Empty");
+        f.mute (hat, false);
+        const auto inner = f.group ({hat, empty}, "Inner");
+        f.mute (inner);
+        const auto drums = f.group ({kick, inner});
+        f.compressor (pad, drums);
+        const auto ducked = f.render ({pad});
+        checkDucked (ducked, dry);
+        CHECK (maxDifference (f.render ({pad, empty}), ducked) < 1.0e-6f);
+        CHECK (maxDifference (f.render ({pad, inner}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+        CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+    }
+    SECTION ("a listed track that is a muted source itself is heard, but not its sends to another source")
+    {
+        const auto room = f.createTrack ("return", "Room");
+        const auto preFader = GENERATE (false, true);
+        f.run ("send.add", {{"trackId", hat}, {"returnTrackId", room}, {"preFader", preFader}});
+        f.run ("send.add", {{"trackId", kick}, {"returnTrackId", room}});
+        const auto onPad = f.compressor (pad, room);
+        const auto ducked = f.render ({pad});
+        checkDucked (ducked, dry);
+        CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+
+        // Now the hat is a source as well, of a device on the kick that does nothing.
+        const auto onKick = f.compressor (kick, hat);
+        f.set (onKick, "threshold", 0.0);
+        CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+        CHECK (f.sourceOf (onPad) == room);
+    }
+}
+
+TEST_CASE ("T-136 a listed return track is silent, also if it is a source", "[sidechain][analysis]")
+{
+    Fixture f;
+    const auto pad = f.pad();
+    const auto dry = f.render ({pad});
+    const auto kick = f.kick();
+    const auto room = f.createTrack ("return", "Room");
+    f.run ("send.add", {{"trackId", kick}, {"returnTrackId", room}});
+    f.compressor (pad, room);
+    const auto ducked = f.render ({pad});
+    checkDucked (ducked, dry);
+    CHECK (maxDifference (f.render ({pad, room}), ducked) < 1.0e-6f);
+    CHECK (peakOf (f.render ({room})) < 1.0e-6f);
+
+    // Nor is the source of a device on the return heard.
+    const auto snare = f.kick ("Snare");
+    f.compressor (room, snare);
+    CHECK (peakOf (f.render ({room})) < 1.0e-6f);
+}
+
+TEST_CASE ("T-136 opening a project removes sidechains without a source and feedback loops", "[sidechain][project]")
+{
+    Fixture f;
+    const auto pad = f.pad();
+    const auto kick = f.kick();
+    const auto bass = f.pad ("Bass", 80.0);
+    const auto onPad = f.compressor (pad, kick);
+    const auto onKick = f.compressor (kick);
+    const auto onBass = f.compressor (bass, kick);
+    const auto onMaster = f.compressor ("master", kick);
+    const auto folder = f.testEngine.tempDir().file ("Old.vibe");
+    f.run ("project.save", {{"path", folder.getFullPathName().toStdString()}});
+
+    // As an older Vibe can leave it: it ignores sidechains, so it neither removes nor checks them.
+    const auto editFile = folder.getChildFile (vibe::model::projectFiles::editFileName);
+    auto state = juce::ValueTree::fromXml (editFile.loadFileAsString());
+    REQUIRE (state.isValid());
+    const auto setSource = [&state] (const std::string& device, const std::string& source)
+    {
+        const std::function<bool (juce::ValueTree)> visit = [&] (juce::ValueTree node)
+        {
+            if (node.hasType (te::IDs::PLUGIN) && node.getProperty (te::IDs::id).toString() == juce::String (device))
+            {
+                node.setProperty (te::IDs::sidechainSourceID, juce::String (source), nullptr);
+                return true;
+            }
+            return std::any_of (node.begin(), node.end(), visit);
+        };
+        REQUIRE (visit (state));
+    };
+    setSource (onKick, pad);         // a loop with the device on the pad
+    setSource (onMaster, "9999999"); // a deleted track
+    REQUIRE (editFile.replaceWithText (state.toXmlString()));
+
+    f.run ("project.new");
+    f.run ("project.open", {{"path", folder.getFullPathName().toStdString()}});
+    CHECK (f.sourceOf (onPad) == ""); // the first one in the loop
+    CHECK (f.sourceOf (onKick) == pad);
+    CHECK (f.sourceOf (onBass) == kick); // listens to the loop, but is not in it
+    CHECK (f.sourceOf (onMaster) == "");
+    CHECK (f.run ("project.get").at ("dirty") == false);
+    CHECK (f.run ("edit.getHistory").at ("canUndo") == false);
+    const auto& devices = f.edit().getMasterPluginList();
+    CHECK (std::none_of (devices.begin(), devices.end(), [] (const te::Plugin* plugin)
+                         { return plugin->state.hasProperty (te::IDs::sidechainSourceID); }));
 }
 
 TEST_CASE ("T-136 AC3 undo, redo, save and open keep the sidechain", "[sidechain][undo][project]")

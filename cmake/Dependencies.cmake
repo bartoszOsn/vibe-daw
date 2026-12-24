@@ -481,7 +481,8 @@ string(PREPEND _vibe_te_builder
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
 # Local patch (T-136): mute and solo do not stop a sidechain. A muted source is still processed, and so are the tracks of
-# a silent group that is a source (vibe::playsForSidechain()); neither is heard, nor are their sends. Clips that a
+# a silent group that is a source (vibe::playsForSidechain()); neither is heard, nor are their sends. The same goes for
+# the tracks that a render lists (vibe::isRenderedTrack()), which are heard through a send of their own. Clips that a
 # running (MIDI) take silences stay silent for a sidechain too, so the state for clips does not ask for processing while
 # muted.
 # The header is compiled into two unity files, so both use the patched copy.
@@ -489,17 +490,19 @@ file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_TrackMutingNode.h" _v
 vibe_replace_exactly_once(tracktion_TrackMutingNode.h _vibe_te_mute_h "bool shouldTrackMidiBeProcessed() const;"
                           "bool shouldTrackMidiBeProcessed() const;
 
-    /** Vibe DAW patch (T-136): true if the track is silent and plays only for the sidechain of a group around it. */
-    bool vibePlaysForSidechainOnly() const { return track != nullptr && vibePlaysForSidechain && ! track->shouldBePlayed() && vibePlaysForSidechain(); }")
+    /** Vibe DAW patch (T-136): true if the track is silent in the mix and plays only for the sidechain of a group around it or because a render lists it. */
+    bool vibePlaysUnheard() const { return track != nullptr && ! track->shouldBePlayed() && (vibeIsRendered || (vibePlaysForSidechain && vibePlaysForSidechain())); }")
 vibe_replace_exactly_once(tracktion_TrackMutingNode.h _vibe_te_mute_h
                           "juce::Array<InputDeviceInstance*> inputDevicesToMuteFor;"
                           "juce::Array<InputDeviceInstance*> inputDevicesToMuteFor;
-    std::function<bool()> vibePlaysForSidechain; // Vibe DAW patch (T-136)")
+    std::function<bool()> vibePlaysForSidechain; // Vibe DAW patch (T-136)
+    bool vibeIsRendered = false;")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_TrackMutingNode.h" "${_vibe_te_mute_h}")
 file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_TrackMutingNode.cpp" _vibe_te_mute_cpp)
 vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp
                           "callInputWhileMuted = t.processAudioNodesWhileMuted();"
-                          "callInputWhileMuted = ! muteForInputsWhenRecording && (t.processAudioNodesWhileMuted() || vibe::isSidechainSource (t)); // Vibe DAW patch (T-136)
+                          "callInputWhileMuted = ! muteForInputsWhenRecording && (t.processAudioNodesWhileMuted() || vibe::isSidechainSource (t) || vibe::isRenderedTrack (t)); // Vibe DAW patch (T-136)
+    vibeIsRendered = vibe::isRenderedTrack (t);
     vibePlaysForSidechain = vibe::playsForSidechain (t, muteForInputsWhenRecording);")
 vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp
                           "wasBeingPlayedFlag = t.shouldBePlayed();"
@@ -507,12 +510,12 @@ vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp
 vibe_replace_exactly_once(tracktion_TrackMutingNode.cpp _vibe_te_mute_cpp "track->shouldBePlayed()"
                           "(track->shouldBePlayed() || (vibePlaysForSidechain && vibePlaysForSidechain()))")
 string(PREPEND _vibe_te_mute_cpp
-       "namespace vibe { bool isSidechainSource (const tracktion::Track&); "
+       "namespace vibe { bool isSidechainSource (const tracktion::Track&); bool isRenderedTrack (const tracktion::Track&); "
        "std::function<bool()> playsForSidechain (tracktion::Track&, bool); }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_TrackMutingNode.cpp" "${_vibe_te_mute_cpp}")
 file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_AuxSendNode.cpp" _vibe_te_send_cpp)
 vibe_replace_exactly_once(tracktion_AuxSendNode.cpp _vibe_te_send_cpp "auto gain = volumeFaderPositionToGain"
-                          "if (trackMuteState != nullptr && trackMuteState->vibePlaysForSidechainOnly()) // Vibe DAW patch (T-136)
+                          "if (trackMuteState != nullptr && trackMuteState->vibePlaysUnheard()) // Vibe DAW patch (T-136)
                         return 0.0f;
 
                     auto gain = volumeFaderPositionToGain")

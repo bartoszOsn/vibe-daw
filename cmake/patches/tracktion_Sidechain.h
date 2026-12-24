@@ -3,10 +3,14 @@
 // What the functions of namespace vibe do: engine/include/vibe/audio/Sidechain.h.
 
 /** Behind a source's devices, in front of its pre-fader sends and its fader: the signal for the sidechains. A source is
-    processed also while mute or solo silences it, so from here on it has to be muted. */
+    processed also while mute or solo silences it, so from here on it has to be muted. Not
+    if a render lists it: then it is heard at vibeRenderedTrackTap(), and AuxSendNode silences its sends. */
 std::unique_ptr<Node> vibeSidechainTap (Track& source, std::unique_ptr<Node> node)
 {
     node = makeNode<SendNode> (std::move (node), getSidechainBusID (source.itemID));
+    if (vibe::isRenderedTrack (source))
+        return node;
+
     return makeNode<TrackMutingNode> (std::make_unique<TrackMuteState> (source, false, false), std::move (node), false);
 }
 
@@ -42,7 +46,8 @@ void vibeConnectReturns (Edit& edit, Node& root)
 }
 
 /** Renders of single tracks (engine/analysis/AnalysisRender.cpp): only the output of these tracks is heard, the others
-    are there for the sidechains. */
+    are there for the sidechains. It is taken in front of the node that mutes the track, so a muted one is heard here,
+    but still not in the group around it. */
 constexpr int vibeRenderedTracksBusID = 0x56524e44;
 
 std::unique_ptr<Node> vibeRenderedTrackTap (Track& track, std::unique_ptr<Node> node)

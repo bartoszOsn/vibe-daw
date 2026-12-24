@@ -6,6 +6,7 @@
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/TrackInputs.h"
 
 #include "vibe/Version.h"
@@ -382,6 +383,7 @@ loadProjectFromEditFile (tracktion::Engine& engine, const juce::File& editFile, 
     assignMissingNoteIds (*edit);
     // Audio clips saved before T-022 (or by other hosts) may allow proxies; play them directly, like new clips.
     useDirectAudioPlayback (*edit);
+    removeInvalidSidechains (*edit); // T-136: an older Vibe may have deleted a source or closed a loop
 
     auto project = std::make_unique<Project> (std::move (edit));
     project->setFolder (folder); // before anything reads clips: relative audio paths resolve in this folder

@@ -81,6 +81,19 @@ void removeSidechainsFrom (tracktion::Edit& edit, const tracktion::Track& source
                   });
 }
 
+void removeInvalidSidechains (tracktion::Edit& edit)
+{
+    visitPlugins (edit,
+                  [] (tracktion::Plugin& plugin, tracktion::Track* channel)
+                  {
+                      if (!plugin.getSidechainSourceID().isValid())
+                          return;
+                      if (auto* source = sidechainSourceOf (plugin);
+                          source == nullptr || signalReaches (channel, source))
+                          setSidechainSource (plugin, nullptr);
+                  });
+}
+
 bool signalReaches (tracktion::Track* from, tracktion::Track* to)
 {
     std::set<tracktion::Track*> seen{from};

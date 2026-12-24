@@ -60,6 +60,13 @@ void collectTargets (const juce::ValueTree& parent, const std::set<juce::String>
     }
 }
 
+/** The bus of a return track, or -1. */
+int returnBusOf (tracktion::Track& track)
+{
+    auto* audioTrack = dynamic_cast<tracktion::AudioTrack*> (&track);
+    return audioTrack != nullptr ? model::returnBusNumber (*audioTrack) : -1;
+}
+
 /** What a render of single tracks needs of the project. */
 struct NeededTracks
 {
@@ -81,8 +88,7 @@ public:
     void add (tracktion::Track& track, bool asSource)
     {
         const auto isNew = needed.tracks.insert (track.itemID.toString()).second;
-        auto* audioTrack = dynamic_cast<tracktion::AudioTrack*> (&track);
-        const auto bus = audioTrack != nullptr ? model::returnBusNumber (*audioTrack) : -1;
+        const auto bus = returnBusOf (track);
         if (asSource && bus >= 0 && needed.returnBuses.insert (juce::String (bus)).second)
             for (auto* sender : model::displayTracks (edit))
                 if (model::findSend (*sender, bus) != nullptr)
@@ -144,21 +150,17 @@ void removeSendsAndSolo (juce::ValueTree track, const NeededTracks& needed)
     Reduces a copied Edit state to a render of the given tracks and groups (EditItemIDs) as they go into the group
    around them or the master. Every track that is not `needed` is removed, needed ones leave a group that is not needed.
    All lose their solo and the sends that no sidechain needs. Only the given ones are heard
-   (vibe::renderedTrackProperty()), also if they are muted; a track listed with its group is not added twice, and in a
-   group the tracks keep their mute (T-122, T-123). The master plugins are dropped: the render leaves out the master
-   chain anyway, this avoids instantiating them.
+   (vibe::renderedTrackProperty()), also if they are muted. Every track keeps its mute flag, so what a group plays, also
+   as a source, does not depend on what is listed; a track listed with its group is not added twice (T-122, T-123). The
+   master plugins are dropped: the render leaves out the master chain anyway, this avoids instantiating them.
 */
 void keepOnlyTracks (juce::ValueTree& state, const std::set<juce::String>& keep, const NeededTracks& needed)
 {
     std::vector<juce::ValueTree> targets;
     collectTargets (state, keep, targets);
     for (auto& target : targets)
-    {
         target.setProperty (vibe::renderedTrackProperty(), true, nullptr);
-        // The groups around it are only there if they are sources themselves.
-        for (auto track = target; isTrackState (track); track = track.getParent())
-            track.setProperty (tracktion::IDs::mute, false, nullptr);
-    }
+    state.setProperty (vibe::onlyRenderedTracksProperty(), true, nullptr);
 
     std::vector<juce::ValueTree> taken;
     takeNeededTracks (state, needed, taken);
@@ -196,10 +198,18 @@ std::unique_ptr<tracktion::Edit> createRenderCopy (tracktion::Edit& edit, const 
     if (keep != nullptr)
     {
         NeededTracksFinder finder (edit);
+        auto heard = *keep;
         for (auto* track : model::displayTracks (edit))
-            if (keep->count (track->itemID.toString()) > 0)
-                finder.add (*track, false);
-        keepOnlyTracks (state, *keep, finder.result());
+        {
+            const auto id = track->itemID.toString();
+            if (heard.count (id) == 0)
+                continue;
+            finder.add (*track, false);
+            // Without its senders a return is silent (T-078). It can be here with them, but only for a sidechain.
+            if (returnBusOf (*track) >= 0)
+                heard.erase (id);
+        }
+        keepOnlyTracks (state, heard, finder.result());
     }
     writeCurrentPluginStates (edit, state);
 

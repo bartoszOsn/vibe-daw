@@ -53,15 +53,19 @@ makeSidechainOutputNode (tracktion::Plugin& plugin, std::unique_ptr<tracktion::g
 
 /**
     Says, block by block on the audio thread, whether `track` has to play for a sidechain although mute or solo silences
-    it. Empty if never. That is the case while a group around it is a source and silent, unless the track itself or a
-    group between them is muted: a muted track is not part of its group's sum. (While the group is heard, its sum is
-    what is heard, also with a solo inside it.) `contents`: asks for the track's clips and devices, which also play if
-    the track itself is a source.
+    it. Empty if never. That is the case while a group around it is a source (or a rendered group) and silent, unless
+   the track itself or a group between them is muted: a muted track is not part of its group's sum. (While the group is
+   heard, its sum is what is heard, also with a solo inside it.) `contents`: asks for the track's clips and devices,
+   which also play if the track itself is a source (or a rendered track).
 */
 [[nodiscard]] std::function<bool()> playsForSidechain (tracktion::Track& track, bool contents);
 
-/** On the state of a track in a render copy of the project: the render has only the tracks marked with it. */
+/** In a render copy of the project. On the state of a track or group: the render lists it, so it is heard although it
+   is muted, but its mute still keeps it out of the group around it and silences its sends, as in the mix. */
 [[nodiscard]] const juce::Identifier& renderedTrackProperty();
 [[nodiscard]] bool isRenderedTrack (const tracktion::Track& track);
+
+/** On the state of the Edit: only the tracks with renderedTrackProperty() are heard (maybe none). */
+[[nodiscard]] const juce::Identifier& onlyRenderedTracksProperty();
 [[nodiscard]] bool rendersOnlySomeTracks (tracktion::Edit& edit);
 } // namespace vibe

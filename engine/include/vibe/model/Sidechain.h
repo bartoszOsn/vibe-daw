@@ -29,6 +29,11 @@ void setSidechainSource (tracktion::Plugin& device, tracktion::Track* source);
 /** Removes `source` as the source of every device that listens to it, with undo. For a channel that is deleted. */
 void removeSidechainsFrom (tracktion::Edit& edit, const tracktion::Track& source);
 
+/** Removes sidechains that no command would have made: from a source that does not exist, or in a feedback loop (of
+   each loop the first one in display order). For a loaded project: an older Vibe ignores sidechains and does not check
+    them. */
+void removeInvalidSidechains (tracktion::Edit& edit);
+
 /** True if the signal of channel `from` arrives at channel `to` (nullptr: the master), or if they are the same: through
     the groups around it, its sends, and devices that listen to it. A new connection from B to A makes a feedback loop
     exactly if signalReaches (A, B). Bypassed devices count, as they can be switched on. */
