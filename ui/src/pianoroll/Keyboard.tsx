@@ -25,6 +25,8 @@ const Key = memo(function Key({
   return (
     <div
       className={black ? "pianoroll-key pianoroll-key-black" : "pianoroll-key pianoroll-key-white"}
+      // The mouse plays the keys; without a way to do that here they would only be 128 loose names.
+      aria-hidden="true"
       data-testid={`pianoroll-key-${String(pitch)}`}
       data-pitch={pitch}
       data-note-name={name}

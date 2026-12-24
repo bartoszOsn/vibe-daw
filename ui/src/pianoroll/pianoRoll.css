@@ -292,6 +292,31 @@
   cursor: crosshair;
 }
 
+/* During a drag the cursor stays the one of the gesture, whatever is under the mouse. */
+.pianoroll-grid[data-gesture="select"] {
+  cursor: default;
+}
+
+.pianoroll-grid[data-gesture="draw"] {
+  cursor: crosshair;
+}
+
+.pianoroll-grid[data-gesture="move"] {
+  cursor: move;
+}
+
+.pianoroll-grid[data-gesture="resize"] {
+  cursor: ew-resize;
+}
+
+.pianoroll-grid[data-gesture]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: inherit;
+}
+
 .pianoroll-note {
   cursor: move;
 }
@@ -299,16 +324,6 @@
 .pianoroll-note[data-selected="true"] {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 1px var(--color-accent);
-}
-
-/* Right edge grip: dragging it resizes the note. */
-.pianoroll-note-edge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(6px, 33%);
-  cursor: ew-resize;
 }
 
 .pianoroll-selection-box {

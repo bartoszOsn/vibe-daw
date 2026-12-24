@@ -19,7 +19,7 @@ import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
 import { useElementSize } from "../layout/useElementSize";
 import { Keyboard } from "./Keyboard";
 import { noteGrid } from "./noteGrid";
-import { Notes, SelectionRect } from "./Notes";
+import { DraftNotes, Notes, SelectionRect } from "./Notes";
 import { KEYS_WIDTH, RULER_HEIGHT } from "./pianoRollLayout";
 import { clipBeatRange } from "./pianoRollMath";
 import { usePianoRollSettings } from "./pianoRollSettings";
@@ -213,6 +213,12 @@ function PianoRollEditor({
               <Notes
                 notes={editing.displayNotes}
                 selected={editing.selected}
+                offsetBeats={clip.start - range.start}
+                pixelsPerBeat={pixelsPerBeat}
+                rowHeight={rowHeight}
+              />
+              <DraftNotes
+                notes={editing.drafts}
                 offsetBeats={clip.start - range.start}
                 pixelsPerBeat={pixelsPerBeat}
                 rowHeight={rowHeight}
