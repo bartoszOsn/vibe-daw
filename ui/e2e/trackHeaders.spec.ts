@@ -292,7 +292,9 @@ for (const late of ["reply", "event"] as const) {
     await expect.poll(names).toEqual(["B", "G", "A", "C", "E", "D"]);
     await expect(rowNames(page)).toHaveText(["B", "G", "A", "C", "E", "D"]);
 
-    // Several quick presses, without waiting for anything; the next press still moves the same track.
+    // Several quick presses, without waiting for anything; the next press still moves the same track. Only the
+    // focus is checked here: a press before the last move has arrived can get lost, so the number of places
+    // moved is not asserted. The lost presses belong to T-204.
     messages.hold();
     for (let press = 0; press < 3; press++) await page.keyboard.press("Alt+ArrowUp");
     await expect.poll(messages.heldCount).toBeGreaterThan(0);
@@ -341,6 +343,32 @@ for (const late of ["reply", "event"] as const) {
     await messages.release();
     await expect(rowNames(page)).toHaveText(["A", "C"]);
     await expect(header(page, cId)).toBeFocused();
+  });
+
+  test(`T-201 deleting a group focuses the next track, also from a track inside it, when the ${late} comes late`, async ({
+    page,
+    agent,
+  }) => {
+    const [, bId, cId, dId] = await createTracks(agent, ["A", "B", "C", "D"]);
+    if (bId === undefined || cId === undefined || dId === undefined) throw new Error("tracks not created");
+    const { group } = await agent.call("track.group", { trackIds: [bId, cId], name: "G" }); // A G B C D
+    const messages = await lateMessages(page, "track.delete", late);
+    await openUi(page);
+    await expect(rowNames(page)).toHaveText(["A", "G", "B", "C", "D"]);
+    messages.hold();
+    // In one go: the user reaches the track inside the group before the engine's answer does.
+    await header(page, group.id).focus();
+    await header(page, group.id).evaluate((element, childTestId) => {
+      element.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+      const child = document.querySelector<HTMLElement>(`[data-testid="${childTestId}"]`);
+      child?.focus();
+      child?.click();
+    }, `track-header-${cId}`);
+    await expect.poll(messages.heldCount).toBe(1);
+    await messages.release();
+    await expect(rowNames(page)).toHaveText(["A", "D"]);
+    await expect(header(page, dId)).toBeFocused();
+    await expect(header(page, dId)).toHaveAttribute("data-selected", "true");
   });
 }
 

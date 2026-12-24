@@ -64,11 +64,12 @@ function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-/** Whether the focus is still in the row of the deleted track, or nowhere because that row is already gone. */
-function focusIsFreeAfterDelete(trackId: string): boolean {
+/** Whether the focus is still in a row of the deleted tracks, or nowhere because that row is already gone. */
+function focusIsFreeAfterDelete(deletedIds: ReadonlySet<string>): boolean {
   const focused = document.activeElement;
   if (focused === null || focused === document.body) return true;
-  return focused.closest(`[data-track-id="${CSS.escape(trackId)}"]`) !== null;
+  const rowId = focused.closest("[data-track-id]")?.getAttribute("data-track-id") ?? null;
+  return rowId !== null && deletedIds.has(rowId);
 }
 
 /**
@@ -174,11 +175,13 @@ export function useTrackEditing({
         // A group goes with everything in it (T-123).
         const block = trackBlock(list, trackId);
         const neighbour = block === null ? undefined : (list[block.end] ?? list[block.start - 1]);
+        const deletedIds = new Set(list.slice(block?.start, block?.end).map((track) => track.id));
         run("Could not delete track", engine.call("track.delete", { trackId }), () => {
           if (neighbour === undefined) return;
-          // The user may have gone on to something else since: leave the selection and the focus there (T-201).
-          setSelected((current) => (current === trackId ? neighbour.id : current));
-          if (focusNext && focusIsFreeAfterDelete(trackId)) requestFocus(neighbour.id);
+          // The user may have gone on to something else since: leave the selection and the focus there (T-201),
+          // except on a track that was deleted along with the group.
+          setSelected((current) => (current !== null && deletedIds.has(current) ? neighbour.id : current));
+          if (focusNext && focusIsFreeAfterDelete(deletedIds)) requestFocus(neighbour.id);
         });
       },
       move,
