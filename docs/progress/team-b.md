@@ -4,8 +4,8 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-161 (fixes after review), T-147 (review), T-170 (review).
-- Next step: T-146, T-145, T-192, then the device panels.
+- Working on: T-161 and T-147 (verification), T-146.
+- Next step: T-163, T-172, T-145, T-192, then the device panels.
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours.
 
 ## Log
