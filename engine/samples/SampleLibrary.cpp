@@ -10,6 +10,7 @@
 #include <windows.h>
 #endif
 
+#include "vibe/SettingsFile.h"
 #include "vibe/model/AudioFiles.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -1061,7 +1062,7 @@ bool SampleLibrary::store (const std::vector<juce::File>& folders)
         settings.setValue (sampleFoldersKey, &xml);
     };
     write (folders);
-    if (settings.saveIfNeeded()) // now: a kill right after the command must not lose the change
+    if (storeSettings (engine)) // now: a kill right after the command must not lose the change
         return true;
     write (folderList()); // the state before
     return false;

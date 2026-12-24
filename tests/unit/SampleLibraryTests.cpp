@@ -7,6 +7,7 @@
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "vibe/SettingsFile.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/samples/SampleLibrary.h"
 
@@ -688,6 +689,115 @@ TEST_CASE ("T-148 AC2 the sample folders survive an engine restart", "[samples]"
             CHECK (names (folders.at ("folders")) == Names{"two", "one"});
             CHECK (search (dispatcher) == Names{"a.wav", "b.wav"});
         });
+}
+
+TEST_CASE ("T-148 AC1 no command waits for a slow write of the settings, and quitting at once keeps the last change",
+           "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir settings;
+    const TempDir samples;
+    for (const auto* name : {"one", "two", "three"})
+        writeSample (samples.file (name).getChildFile ("a.wav"));
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = settings.path();
+
+    std::atomic<int> writes{0};
+    {
+        vibe::EngineHost host (options);
+        CommandDispatcher dispatcher (host.engine());
+        auto& file = dynamic_cast<vibe::SettingsFile&> (host.engine().getPropertyStorage().getPropertiesFile());
+        file.setWriteHookForTests (
+            [&writes]
+            {
+                ++writes;
+                juce::Thread::sleep (300);
+            });
+
+        double slowest = 0.0;
+        const auto timed = [&] (std::string_view method, const json& params = json::object())
+        {
+            const auto start = std::chrono::steady_clock::now();
+            const auto result = dispatcher.dispatch (method, params);
+            slowest = std::max (slowest, elapsedMs (start));
+            REQUIRE (result.ok());
+        };
+        for (const auto* name : {"one", "two", "three"})
+        {
+            timed ("samples.addFolder", {{"path", pathOf (samples.file (name))}});
+            timed ("samples.getFolders");
+            timed ("settings.get");
+        }
+        timed ("samples.removeFolder", {{"path", pathOf (samples.file ("two"))}});
+        timed ("samples.rescan");
+        CHECK (slowest < 50.0);
+        CHECK (writes <= 1); // the first write still runs, so every command came back during it
+    }
+    CHECK (writes >= 2);
+    CHECK (settings.file ("Settings.xml").loadFileAsString().contains ("three"));
+    CHECK_FALSE (settings.file ("Settings.xml.journal").exists()); // a clean quit
+
+    vibe::EngineHost host (options);
+    CommandDispatcher dispatcher (host.engine());
+    CHECK (names (call (dispatcher, "samples.getFolders").at ("folders")) == Names{"one", "three"});
+}
+
+TEST_CASE ("T-148 AC2 a crash right after a command keeps the change, even before the settings file is written",
+           "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir settings;
+    const TempDir afterCrash;
+    const TempDir samples;
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = settings.path();
+
+    std::promise<void> finishWrites;
+    {
+        vibe::EngineHost host (options);
+        CommandDispatcher dispatcher (host.engine());
+        auto& file = dynamic_cast<vibe::SettingsFile&> (host.engine().getPropertyStorage().getPropertiesFile());
+        // A command that waited for the write would wait 10 s.
+        file.setWriteHookForTests ([released = finishWrites.get_future().share()]
+                                   { (void)released.wait_for (std::chrono::seconds (10)); });
+        for (const auto* name : {"one", "two", "three"})
+            call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file (name))}});
+        call (dispatcher, "samples.removeFolder", {{"path", pathOf (samples.file ("one"))}});
+
+        // What a killed engine leaves behind: the files as they are now.
+        CHECK_FALSE (settings.file ("Settings.xml").loadFileAsString().contains ("two"));
+        for (const auto& left : settings.path().findChildFiles (juce::File::findFiles, false))
+        {
+            juce::MemoryBlock content;
+            REQUIRE (left.loadFileAsData (content));
+            REQUIRE (afterCrash.file (left.getFileName()).replaceWithData (content.getData(), content.getSize()));
+        }
+        finishWrites.set_value();
+    }
+
+    options.settingsDirectory = afterCrash.path();
+    vibe::EngineHost host (options);
+    CommandDispatcher dispatcher (host.engine());
+    CHECK (names (call (dispatcher, "samples.getFolders").at ("folders")) == Names{"two", "three"});
+}
+
+TEST_CASE ("T-148 a folder that cannot be stored is not added", "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir folder;
+    REQUIRE (folder.file ("file").replaceWithText ("not a folder"));
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = folder.file ("file/settings");
+    vibe::EngineHost host (options);
+    CommandDispatcher dispatcher (host.engine());
+
+    const auto result = dispatcher.dispatch ("samples.addFolder", {{"path", pathOf (folder.path())}});
+    REQUIRE_FALSE (result.ok());
+    CHECK (result.error().code == ErrorCode::ioError);
+    CHECK (call (dispatcher, "samples.getFolders").at ("folders").empty());
 }
 
 TEST_CASE ("T-148 AC3 Unicode folder and file names are listed and found ignoring case", "[samples]")

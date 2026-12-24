@@ -136,6 +136,20 @@ class SampleFolderTests(unittest.TestCase):
         self.assertEqual([f["name"] for f in self.wait_for_scan(client)], ["Próbki", "missing"])
         self.assertEqual(self.names(client), ["Werbel.wav"])
 
+    def test_ac2_folders_survive_a_kill_right_after_the_command(self) -> None:
+        for i in range(5):
+            engine = self.start_engine()
+            client = engine.connect()
+            self.result(client, "samples.addFolder", {"path": str(self.samples / f"{i}")})
+            engine.proc.kill()
+            engine.proc.wait(timeout=15)
+            client.close()
+            engine.stop()
+        client = self.start_engine().connect()
+        self.addCleanup(client.close)
+        folders = self.result(client, "samples.getFolders")["folders"]
+        self.assertEqual([f["name"] for f in folders], [f"{i}" for i in range(5)])
+
     def test_read_only_connection_cannot_change_the_folders(self) -> None:
         engine = self.start_engine()
         full = engine.connect()

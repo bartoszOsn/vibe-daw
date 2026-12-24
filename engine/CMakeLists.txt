@@ -11,6 +11,7 @@ target_sources(
   vibe_engine_lib
   PRIVATE src/EngineInfo.cpp
           src/Paths.cpp
+          src/SettingsFile.cpp
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp

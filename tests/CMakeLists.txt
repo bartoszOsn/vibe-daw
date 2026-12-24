@@ -249,7 +249,7 @@ target_sources(vibe-tests PRIVATE unit/PluginCatalogueTests.cpp)
 add_dependencies(vibe-tests vibe-engine)
 target_compile_definitions(vibe-tests PRIVATE VIBE_ENGINE_EXE="$<TARGET_FILE:vibe-engine>")
 # T-148: sample folders, background index and search (samples.*); AC1-AC3 also through `vibe-engine --headless`.
-target_sources(vibe-tests PRIVATE unit/SampleLibraryTests.cpp)
+target_sources(vibe-tests PRIVATE unit/SampleLibraryTests.cpp unit/SettingsFileTests.cpp)
 add_test(NAME "T-148 sample folders RPC integration (AC1 AC2 AC3)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_samples.py" $<TARGET_FILE:vibe-engine>)
 set_tests_properties("T-148 sample folders RPC integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 120)
