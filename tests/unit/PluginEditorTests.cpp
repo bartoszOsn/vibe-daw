@@ -326,6 +326,18 @@ TEST_CASE ("T-044 editor windows close with their device, track and project", "[
         CHECK (f.log->destroyed == 1);
     }
 
+    SECTION ("track.delete of a group closes the windows of its tracks and its own (T-123)")
+    {
+        const auto inner = call (d, "track.group", {{"trackIds", {f.trackId}}}).at ("group").at ("id");
+        const auto outer = call (d, "track.group", {{"trackIds", {inner}}}).at ("group").at ("id");
+        openEditor (d, f.gainId);
+        openEditor (d, f.addEffect (inner.get<std::string>(), f.testGain));
+        openEditor (d, f.addEffect (outer.get<std::string>(), f.testGain));
+        REQUIRE (f.log->created == 3);
+        call (d, "track.delete", {{"trackId", outer}});
+        CHECK (f.log->destroyed == 3);
+    }
+
     SECTION ("project.new")
     {
         openEditor (d, f.gainId);

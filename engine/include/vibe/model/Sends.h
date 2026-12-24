@@ -24,9 +24,9 @@ namespace vibe::model
         devices..., pre-fader sends..., fader (TrackFaderPlugin), post-fader sends...
     so a pre-fader send taps the signal after the devices and before volume/pan, a post-fader send after them.
     Tracktion's AuxSendNode passes the track's signal on unchanged and sends nothing while the track is muted or
-    silenced by a solo. Sends and returns are not devices (Devices.h does not report or count them). Only MIDI and
-    audio tracks have sends (at most one per return track); return tracks do not, so the aux routing never has a
-    feedback loop.
+    silenced by a solo. Sends and returns are not devices (Devices.h does not report or count them). MIDI and
+    audio tracks and groups (T-123: the group's processed sum) have sends, at most one per return track. Return tracks
+    have none and are never in a group, so the aux routing never has a feedback loop.
 
     Tracktion's send-level parameter does not follow undo of its stored value; SendLevelSync keeps it in step.
 
@@ -47,7 +47,7 @@ namespace vibe::model
 [[nodiscard]] tracktion::AudioTrack* findReturnTrack (tracktion::Edit& edit, int busNumber);
 
 /** The track's send to `busNumber`, or nullptr. */
-[[nodiscard]] tracktion::AuxSendPlugin* findSend (tracktion::AudioTrack& track, int busNumber);
+[[nodiscard]] tracktion::AuxSendPlugin* findSend (tracktion::Track& track, int busNumber);
 
 /** Level of a send in dB (-100 = -inf .. +6). */
 [[nodiscard]] float sendLevelDb (tracktion::AuxSendPlugin& send);
@@ -56,15 +56,15 @@ namespace vibe::model
 [[nodiscard]] bool isPreFaderSend (tracktion::AuxSendPlugin& send);
 
 /** The track's sends as reported in project.get (plugin-list order: pre-fader, then post-fader). */
-[[nodiscard]] std::vector<schema::Send> sendList (tracktion::AudioTrack& track);
+[[nodiscard]] std::vector<schema::Send> sendList (tracktion::Track& track);
 
 /** True if one more plugin (a send) fits on the track (Tracktion's per-track plugin limit). */
-[[nodiscard]] bool canAddSend (tracktion::AudioTrack& track);
+[[nodiscard]] bool canAddSend (tracktion::Track& track);
 
 /** Adds a send from `track` to `returnTrack` (a return track) at `levelDb` (clamped to -100..+6), before
     (preFader) or after the track's fader; gives the track its fader first if it has none. Throws
     std::runtime_error if Tracktion refuses the plugin. */
-tracktion::AuxSendPlugin& addSend (tracktion::AudioTrack& track, tracktion::AudioTrack& returnTrack, float levelDb,
+tracktion::AuxSendPlugin& addSend (tracktion::Track& track, tracktion::AudioTrack& returnTrack, float levelDb,
                                    bool preFader);
 
 /** Sets a send's level (clamped to -100..+6 dB); records nothing if it is unchanged. */
@@ -75,7 +75,7 @@ void setSendLevelDb (tracktion::AuxSendPlugin& send, float levelDb, ChangeMode m
 
 void removeSend (tracktion::AuxSendPlugin& send);
 
-/** Removes every send to `busNumber` from all arrangement tracks (before a return track is deleted). */
+/** Removes every send to `busNumber` from all tracks and groups (before a return track is deleted). */
 void removeSendsTo (tracktion::Edit& edit, int busNumber);
 
 /**

@@ -1,6 +1,6 @@
 {
   "title": "TrackMeter",
-  "description": "The post-fader level meter of one track (after its devices, volume and pan; a muted track reads silence). Same fields as Meter plus trackId.",
+  "description": "The post-fader level meter of one track or group (after its devices, volume and pan; a muted track reads silence). Same fields as Meter plus trackId.",
   "type": "object",
   "properties": {
     "trackId": {

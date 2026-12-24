@@ -197,6 +197,17 @@ std::vector<UndoCase> undoCases()
          {{"track.create", {{"kind", "midi"}}},
           {"track.create", {{"kind", "audio"}}},
           {"track.group", {{"trackIds", {"$track0", "$track1"}}}}}},
+        // T-123: into a group, and deleting a group with its tracks.
+        {"track.move",
+         {{"trackId", "$track0"}, {"index", 1}, {"parentId", "$track1"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"track.create", {{"kind", "audio"}}},
+          {"track.group", {{"trackIds", {"$track1"}}}}}},
+        {"track.delete",
+         {{"trackId", "$track0"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"track.create", {{"kind", "audio"}}},
+          {"track.group", {{"trackIds", {"$track0", "$track1"}}}}}},
         // T-015: clips and notes.
         {"clip.createMidi",
          {{"trackId", "$track0"}, {"start", 4}, {"length", 4}},
