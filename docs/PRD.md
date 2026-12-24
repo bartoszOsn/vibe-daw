@@ -50,6 +50,7 @@ Użytkownik podłącza własną subskrypcję AI (np. Claude) przez rozbudowany s
 - Generowanie audio modelem text-to-audio.
 - Uruchamianie wtyczek w osobnym procesie (izolacja awarii).
 - Katalog brzmień: indeks wtyczek i presetów użytkownika z automatycznymi opisami, dostępny dla agenta i człowieka (pomysł do rozważenia).
+- Przypisywanie dowolnych przycisków i pokręteł klawiatury MIDI do funkcji i parametrów.
 
 ## 6. Platformy
 
@@ -240,6 +241,12 @@ Każdy instrument, nie tylko perkusyjny, można podzielić na części z osobnym
 - Dotyczy każdego instrumentu VST3, który ma więcej niż jedno wyjście: perkusji, samplera, syntezatora.
 - Każde używane wyjście pojawia się jako osobny kanał pod ścieżką instrumentu, z nazwą podaną przez wtyczkę oraz własnymi efektami, głośnością i sendami.
 - Jeśli wtyczka wysyła wszystko jednym wyjściem, interfejs mówi wprost, że rozdzielenie nie jest dostępne.
+
+### 9.18. Sterowanie odtwarzaniem
+
+- Przycisk Play podczas grania zmienia się w Pauzę, która zatrzymuje odtwarzanie w bieżącym miejscu.
+- Stop podczas grania wraca do miejsca, z którego zaczęto grać. Stop bez grania przechodzi na początek utworu.
+- Przyciski play, stop i record na klawiaturach MIDI działają jak przyciski w UI. Dotyczy to KeyLab Essential 88 i innych modeli używających popularnych standardów.
 
 ## 10. Faza 3: Pitch Editor
 
