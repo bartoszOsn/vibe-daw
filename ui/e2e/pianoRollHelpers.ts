@@ -94,3 +94,67 @@ export function shape(notes: readonly Note[]): Omit<Note, "muted">[] {
 }
 
 export const editor = (page: Page): Locator => page.getByRole("group", { name: "Note editor" });
+
+export interface HeldMessages {
+  /** From now on nothing from the engine reaches the page's code; what the page sends still goes out. */
+  hold(): Promise<void>;
+  /** The held messages in the order they arrived: "answer to notes.add", "project.changed" and so on. */
+  held(): Promise<string[]>;
+  /**
+   * Delivers the first `count` held messages, or all and ends the holding. The page draws only after the last
+   * of them, as it does when messages arrive faster than it can draw.
+   */
+  release(count?: number): Promise<void>;
+}
+
+/** Lets a test decide when the page gets the engine's messages. Must be called before the UI is opened. */
+export async function holdableMessages(page: Page): Promise<HeldMessages> {
+  interface HoldingWindow {
+    heldMessages: { holding: boolean; queue: { socket: WebSocket; data: string; name: string }[] };
+  }
+  await page.addInitScript(() => {
+    const state: HoldingWindow["heldMessages"] = { holding: false, queue: [] };
+    (window as unknown as HoldingWindow).heldMessages = state;
+    window.WebSocket = class extends WebSocket {
+      private readonly methods = new Map<unknown, string>();
+
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        // The first listener of the socket, so it can keep a message from the others. Released messages
+        // are not trusted events.
+        this.addEventListener("message", (event) => {
+          if (!event.isTrusted || !state.holding) return;
+          event.stopImmediatePropagation();
+          const data = String(event.data);
+          const { id, method } = JSON.parse(data) as { id?: number; method?: string };
+          const name = method ?? `answer to ${this.methods.get(id) ?? "nothing"}`;
+          state.queue.push({ socket: this, data, name });
+        });
+      }
+
+      override send(data: string): void {
+        const { id, method } = JSON.parse(data) as { id?: number; method: string };
+        this.methods.set(id, method);
+        super.send(data);
+      }
+    };
+  });
+  return {
+    hold: () =>
+      page.evaluate(() => {
+        (window as unknown as HoldingWindow).heldMessages.holding = true;
+      }),
+    held: () =>
+      page.evaluate(() => (window as unknown as HoldingWindow).heldMessages.queue.map(({ name }) => name)),
+    release: (count) =>
+      page.evaluate(async (count) => {
+        const state = (window as unknown as HoldingWindow).heldMessages;
+        for (const { socket, data } of state.queue.splice(0, count ?? state.queue.length)) {
+          socket.dispatchEvent(new MessageEvent("message", { data }));
+          // Promise callbacks run between two messages, as in the browser; drawing does not.
+          for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+        }
+        if (count === undefined) state.holding = false;
+      }, count),
+  };
+}

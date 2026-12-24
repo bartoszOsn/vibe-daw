@@ -133,7 +133,10 @@ export function useNoteEditing({
   const frame = useRef<number | null>(null);
   const clicks = useRef<ClickMemory>({ last: null });
 
-  const { baseNotes, addedNotes, currentNotes, addPending } = usePendingNotes(engineNotes, notesRequestedAt);
+  const { baseNotes, addedNotes, currentNotes, currentAddedNotes, addPending } = usePendingNotes(
+    engineNotes,
+    notesRequestedAt,
+  );
   const displayNotes = useMemo(
     () => (drag === null ? baseNotes : applyUpdates(baseNotes, dragUpdates(drag, baseNotes, clip.length))),
     [baseNotes, drag, clip.length],
@@ -177,6 +180,7 @@ export function useNoteEditing({
             setMode,
             engineNotes: notes,
             currentNotes,
+            currentAddedNotes,
             selected,
             setSelected,
             setDrag,
@@ -195,6 +199,7 @@ export function useNoteEditing({
     rangeStart,
     mode,
     currentNotes,
+    currentAddedNotes,
     selected,
     commands,
     preview,

@@ -37,6 +37,8 @@ export interface EditContext {
   engineNotes: readonly Note[];
   /** The latest engine notes plus the edits still in flight: what the next edit starts from. */
   currentNotes: () => readonly Note[];
+  /** Notes sent to the engine that it has not listed yet; they are shown, but cannot be edited. */
+  currentAddedNotes: () => readonly NoteInput[];
   selected: ReadonlySet<string>;
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
   /** Preview of a drag on top of the notes (null = none). */

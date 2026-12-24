@@ -44,6 +44,11 @@ function withPending(
   return result;
 }
 
+/** The sent new notes that a notes.list reply requested at `requestedAt` may not contain yet. */
+function addedIn(edits: readonly PendingEdit[], requestedAt: number): readonly NoteInput[] {
+  return unconfirmed(edits, requestedAt).flatMap((edit) => edit.added ?? []);
+}
+
 export interface PendingNotes {
   /** The engine's notes with the pending edits applied, for rendering. */
   baseNotes: readonly Note[];
@@ -51,6 +56,8 @@ export interface PendingNotes {
   addedNotes: readonly NoteInput[];
   /** The same at this moment, also between an edit and the next render: what the next edit starts from. */
   currentNotes: () => readonly Note[];
+  /** `addedNotes` at this moment, also between an edit and the next render. */
+  currentAddedNotes: () => readonly NoteInput[];
   /** Shows a change until the engine's notes contain it; `sent` is its command. */
   addPending: (change: NoteChange, sent: Promise<unknown>) => void;
 }
@@ -79,10 +86,7 @@ export function usePendingNotes(engineNotes: readonly Note[], notesRequestedAt: 
     [engineNotes, pending, notesRequestedAt],
   );
 
-  const addedNotes = useMemo(
-    () => unconfirmed(pending, notesRequestedAt).flatMap((edit) => edit.added ?? []),
-    [pending, notesRequestedAt],
-  );
+  const addedNotes = useMemo(() => addedIn(pending, notesRequestedAt), [pending, notesRequestedAt]);
 
   const latest = useRef({ engineNotes, notesRequestedAt });
   useLayoutEffect(() => {
@@ -91,6 +95,11 @@ export function usePendingNotes(engineNotes: readonly Note[], notesRequestedAt: 
   const currentNotes = useCallback(
     (): readonly Note[] =>
       withPending(latest.current.engineNotes, pendingRef.current, latest.current.notesRequestedAt),
+    [],
+  );
+
+  const currentAddedNotes = useCallback(
+    (): readonly NoteInput[] => addedIn(pendingRef.current, latest.current.notesRequestedAt),
     [],
   );
 
@@ -110,5 +119,5 @@ export function usePendingNotes(engineNotes: readonly Note[], notesRequestedAt: 
     [updatePending],
   );
 
-  return { baseNotes, addedNotes, currentNotes, addPending };
+  return { baseNotes, addedNotes, currentNotes, currentAddedNotes, addPending };
 }

@@ -13,6 +13,7 @@ import {
   boxOf,
   drag,
   geometry,
+  holdableMessages,
   listNotes,
   openClipWithNotes,
   pianoNote,
@@ -167,8 +168,6 @@ test("T-172 AC1 what is not a double click neither adds nor deletes", async ({ p
   await drag(page, empty, pointAt(g, 4, 65));
   await page.waitForTimeout(200);
   expect(await spans(agent, clipId)).toEqual(before);
-  // The track, the clip and its notes.
-  expect(await undoSteps(agent)).toBe(3);
 
   // A quick click and then a drag of the note moves it.
   await click(page, onNote);
@@ -178,6 +177,9 @@ test("T-172 AC1 what is not a double click neither adds nor deletes", async ({ p
     [64, 3, 1],
     [67, 5, 1],
   ]);
+  // The track, the clip, its notes and the move. Counted at the end: while the steps are undone and done again
+  // the clip is gone from the page for a moment, and the mouse would miss the note.
+  expect(await undoSteps(agent)).toBe(4);
 });
 
 test("T-172 AC1 a third click does not delete the note that a double click added", async ({
@@ -204,6 +206,76 @@ test("T-172 AC1 a third click does not delete the note that a double click added
     [62, 2, 0.25],
     [62, 4, 0.25],
   ]);
+});
+
+for (const engine of ["fast", "slow"] as const) {
+  test(`T-172 many quick clicks add one note, also a very short one, with a ${engine} engine`, async ({
+    page,
+    agent,
+  }) => {
+    const messages = await holdableMessages(page);
+    const { clipId } = await openClipWithNotes(page, agent, []);
+    const g = await geometry(page);
+    /** Clicks quickly; the slow engine answers only after all clicks. */
+    const clicks = async (at: Point, count: number): Promise<void> => {
+      if (engine === "slow") await messages.hold();
+      for (let index = 0; index < count; index++) {
+        await click(page, at);
+        await page.waitForTimeout(30);
+      }
+      await messages.release();
+      await page.waitForTimeout(200);
+    };
+    const expected: Span[] = [];
+    const expectAdded = async (span: Span): Promise<void> => {
+      expected.push(span);
+      await expectSpans(agent, clipId, expected);
+      await expect(page.getByTestId("pianoroll-note")).toHaveCount(expected.length);
+      await expect(page.getByTestId("pianoroll-draft")).toHaveCount(0);
+    };
+    await clicks(pointAt(g, 1.1, 62), 6);
+    await expectAdded([62, 1, 0.25]);
+    await drawMode(page);
+    await clicks(pointAt(g, 2.1, 62), 5);
+    await expectAdded([62, 2, 0.25]);
+
+    // With Alt a note of 1/32 beat, the last used length from now on. The clicks lie beside the new notes.
+    await page.keyboard.down("Alt");
+    const from = pointAt(g, 3, 62);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 5, from.y);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await expect(page.getByTestId("pianoroll-note")).toHaveCount(3);
+    const drawn = (await spans(agent, clipId))[2];
+    if (drawn === undefined) throw new Error("no note was drawn");
+    expect(drawn[2]).toBeLessThan(0.1);
+    expected.push(drawn);
+    await clicks(pointAt(g, 4.2, 62), 5);
+    await expectAdded([62, 4, drawn[2]]);
+    await page.getByTestId("pianoroll-draw").click();
+    await clicks(pointAt(g, 5.2, 62), 6);
+    await expectAdded([62, 5, drawn[2]]);
+  });
+}
+
+test("T-172 a click on a note that the engine has not answered yet does nothing", async ({ page, agent }) => {
+  const messages = await holdableMessages(page);
+  const { clipId } = await openClipWithNotes(page, agent, []);
+  const g = await geometry(page);
+  await drawMode(page);
+  await messages.hold();
+  await drag(page, pointAt(g, 1.1, 62), pointAt(g, 2.9, 62));
+  await expectSpans(agent, clipId, [[62, 1, 2]]);
+  await click(page, pointAt(g, 2.1, 62));
+  await messages.release();
+  await expect(page.getByTestId("pianoroll-note")).toHaveCount(1);
+  await page.waitForTimeout(200);
+  await expectSpans(agent, clipId, [[62, 1, 2]]);
+  // The track, the clip and the note.
+  expect(await undoSteps(agent)).toBe(3);
 });
 
 test("T-172 AC1 in draw mode a double click also adds one note, or deletes; also with a slow engine", async ({
@@ -368,6 +440,75 @@ test("T-172 AC3 the left edge resizes and keeps the end, also of several notes",
   await agent.call("edit.undo", {});
   expect(shape(await listNotes(agent, clipId))).toEqual(before);
 });
+
+// The page gets the answer to an edit, the edit's project.changed and the one of an undo right after it. It may
+// draw after each of them or only after several.
+for (const undoneBy of ["an agent", "Ctrl+Z"] as const) {
+  for (const { name, first } of [
+    { name: "all messages at once", first: null },
+    { name: "the answer first", first: "answer" },
+    { name: "the answer and the edit first", first: "project.changed" },
+  ]) {
+    test(`T-172 an edit undone at once by ${undoneBy} does not stay on the screen: ${name}`, async ({
+      page,
+      agent,
+    }) => {
+      const messages = await holdableMessages(page);
+      const { clipId, noteIds } = await openClipWithNotes(page, agent, [{ pitch: 60, start: 2, length: 2 }]);
+      const note = pianoNote(page, noteIds[0] ?? "");
+      const g = await geometry(page);
+      // No note sounds, so the page sends only the edits.
+      await page.getByTestId("pianoroll-preview").click();
+      const undo = async (): Promise<void> => {
+        if (undoneBy === "Ctrl+Z") await page.keyboard.press("Control+z");
+        else await agent.call("edit.undo", {});
+      };
+      const releaseInOrder = async (command: string): Promise<void> => {
+        const answers = [`answer to ${command}`, "answer to edit.undo"];
+        const relevant = [...answers, "project.changed"];
+        await expect
+          .poll(async () => (await messages.held()).filter((message) => relevant.includes(message)))
+          .toEqual([
+            answers[0],
+            "project.changed",
+            ...(undoneBy === "Ctrl+Z" ? [answers[1]] : []),
+            "project.changed",
+          ]);
+        if (first !== null) {
+          const last = first === "answer" ? `answer to ${command}` : first;
+          await messages.release((await messages.held()).indexOf(last) + 1);
+          // Time to draw and to ask for the notes; that answer is held as well.
+          await page.waitForTimeout(100);
+        }
+        await messages.release();
+      };
+
+      await messages.hold();
+      const from = await grip(page, noteIds[0], "start");
+      await drag(page, from, shifted(g, from, 0.8));
+      await expectSpans(agent, clipId, [[60, 2.75, 1.25]]);
+      await expect(note).toHaveAttribute("data-start", "2.75");
+      await undo();
+      await expectSpans(agent, clipId, [[60, 2, 2]]);
+      await releaseInOrder("notes.update");
+      await expect(note).toHaveAttribute("data-start", "2");
+
+      // An added note.
+      await messages.hold();
+      await doubleClick(page, pointAt(g, 5.1, 62));
+      await expectSpans(agent, clipId, [
+        [60, 2, 2],
+        [62, 5, 1.25],
+      ]);
+      await expect(page.getByTestId("pianoroll-draft")).toHaveCount(1);
+      await undo();
+      await expectSpans(agent, clipId, [[60, 2, 2]]);
+      await releaseInOrder("notes.add");
+      await expect(page.getByTestId("pianoroll-draft")).toHaveCount(0);
+      await expect(page.getByTestId("pianoroll-note")).toHaveCount(1);
+    });
+  }
+}
 
 test("T-172 AC3 the left edge of a note that crosses the clip end stays inside the clip", async ({
   page,

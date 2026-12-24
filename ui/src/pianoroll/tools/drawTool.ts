@@ -26,13 +26,21 @@ function pressedCell(context: EditContext, press: GridPress): (DrawAnchor & { pi
   return { pitch, start, end: roundBeats(start + (step ?? 0)) };
 }
 
+/** Sends a new note, unless the same note is already there: nobody would see the second one. */
+function addNote(context: EditContext, note: NoteInput): void {
+  const isSame = (other: NoteInput): boolean =>
+    other.pitch === note.pitch && other.start === note.start && other.length === note.length;
+  if (context.currentNotes().some(isSame) || context.currentAddedNotes().some(isSame)) return;
+  context.commands.addNotes([note], "add the note");
+}
+
 /** Adds a note of the last used length at a press; nothing outside the clip. */
 export function addNoteAt(context: EditContext, press: GridPress): void {
   const cell = pressedCell(context, press);
   if (cell === null) return;
   const { pitch, start } = cell;
   const length = context.newNoteLength();
-  context.commands.addNotes([{ pitch, start, length, velocity: DEFAULT_VELOCITY }], "add the note");
+  addNote(context, { pitch, start, length, velocity: DEFAULT_VELOCITY });
   context.preview?.strike(pitch, DEFAULT_VELOCITY);
 }
 
@@ -67,7 +75,7 @@ export function startDraw(context: EditContext, press: GridPress): PointerGestur
       now.setDraft(null);
       if (!commit) return;
       if (dragged) rememberNoteLength(note.length);
-      now.commands.addNotes([note], "add the note");
+      addNote(now, note);
     },
   };
 }
