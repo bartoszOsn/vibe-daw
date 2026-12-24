@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.6 (2026-12-24): dodana faza 2,5 (sekcja 12) i sterowanie odtwarzaniem (9.18)
+Wersja: 1.7 (2026-12-24): wystukiwanie tempa w fazie 2,5 (12.9)
 
 ## 1. Wizja
 
@@ -390,3 +390,10 @@ zmieniły. Każda funkcja działa w UI i przez MCP, a zmiany w projekcie można 
 - Po najechaniu myszą widać pełną ścieżkę pliku, a listę można wyczyścić.
 - Jeśli otwarty projekt ma niezapisane zmiany, program najpierw pyta, co z nimi zrobić.
 - Jeśli pliku już nie ma, program mówi o tym i proponuje usunięcie go z listy.
+
+### 12.9. Wystukiwanie tempa
+
+- Obok pola BPM jest przycisk Tap. Użytkownik klika go w rytm, a program ustawia tempo projektu na podstawie odstępów między kliknięciami.
+- Tempo jest liczone jako średnia z ostatnich kliknięć i zmienia się na bieżąco, zaokrąglone do pełnych BPM. Działa to także podczas odtwarzania.
+- Po dwóch sekundach przerwy wystukiwanie zaczyna się od nowa. Cała seria kliknięć to jeden krok cofania.
+- Przycisk tap tempo na klawiaturze MIDI działa jak przycisk w UI, na tej samej zasadzie co play, stop i record (9.18). Dotyczy to KeyLab Essential 88 i innych modeli, które wysyłają naciśnięcie tego przycisku do programu.
