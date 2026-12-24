@@ -33,10 +33,16 @@ json call (CommandDispatcher& dispatcher, std::string_view method, const json& p
 
 /** project.get output as the exact string a client would receive (nlohmann sorts object keys), followed by the
     device.listParameters output of every device (T-041: parameter values are not part of project.get) and the
-    sampler.getSounds output of every sampler (T-045). */
+    sampler.getSounds output of every sampler (T-045). Without the state of stretched audio (T-132), which changes on
+    its own. */
 std::string projectJson (CommandDispatcher& dispatcher)
 {
     auto project = call (dispatcher, "project.get");
+    if (project.contains ("tracks"))
+        for (auto& track : project.at ("tracks"))
+            for (auto& clip : track.at ("clips"))
+                if (clip.contains ("warp"))
+                    clip.at ("warp").erase ("state");
     auto text = project.dump();
     if (project.contains ("tracks"))
         for (const auto& track : project.at ("tracks"))
@@ -300,6 +306,16 @@ std::vector<UndoCase> undoCases()
              return setup;
          }()},
         {"clip.setLoop", {{"clipId", "$clip0"}, {"enabled", true}, {"loopStart", 0.5}}, audioClipSetup()},
+        // T-132: warp, switched on (the clip gets longer) and off.
+        {"clip.setWarp", {{"clipId", "$clip0"}, {"enabled", true}, {"sourceBpm", 150}}, audioClipSetup()},
+        {"clip.setWarp",
+         {{"clipId", "$clip0"}, {"enabled", false}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.setWarp", {{"clipId", "$clip0"}, {"enabled", true}, {"sourceBpm", 90}}});
+             return setup;
+         }()},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",
@@ -377,6 +393,33 @@ std::vector<UndoCase> undoCases()
           {"sounds",
            {{{"filePath", importFixturePath()}, {"rootNote", 36}, {"lowNote", 36}, {"highNote", 36}},
             {{"filePath", importFixturePath()}, {"rootNote", 38}, {"lowNote", 38}, {"highNote", 38}, {"gainDb", -6}}}}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}},
+          {"sampler.setSounds", {{"deviceId", "$device0"}, {"sounds", {{{"filePath", importFixturePath()}}}}}}}},
+        // T-147: single sampler sounds.
+        {"sampler.addSound",
+         {{"deviceId", "$device0"}, {"sound", {{"filePath", importFixturePath()}, {"pan", -0.5}, {"chokeGroup", 2}}}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}},
+          {"sampler.setSounds", {{"deviceId", "$device0"}, {"sounds", {{{"filePath", importFixturePath()}}}}}}}},
+        {"sampler.addKit",
+         {{"deviceId", "$device0"}, {"filePaths", json::array ({importFixturePath(), importFixturePath()})}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}},
+          {"sampler.setSounds", {{"deviceId", "$device0"}, {"sounds", {{{"filePath", importFixturePath()}}}}}}}},
+        {"sampler.updateSound",
+         {{"deviceId", "$device0"},
+          {"soundId", "s1"},
+          {"name", "Other"},
+          {"lowNote", 40},
+          {"gainDb", -6},
+          {"startSeconds", 0.1},
+          {"endSeconds", 0.2}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}},
+          {"sampler.setSounds", {{"deviceId", "$device0"}, {"sounds", {{{"filePath", importFixturePath()}}}}}}}},
+        {"sampler.removeSound",
+         {{"deviceId", "$device0"}, {"soundId", "s1"}},
          {{"track.create", {{"kind", "midi"}}},
           {"device.addInstrument", {{"trackId", "$track0"}, {"pluginId", "sampler"}}},
           {"sampler.setSounds", {{"deviceId", "$device0"}, {"sounds", {{{"filePath", importFixturePath()}}}}}}}},

@@ -30,6 +30,14 @@ export class RpcError extends Error {
   }
 }
 
+/** True if a command failed because its device or track no longer exists (e.g. an agent deleted it meanwhile). */
+export function isTargetGone(reason: unknown): boolean {
+  return (
+    reason instanceof RpcError &&
+    (reason.engineCode === "device_not_found" || reason.engineCode === "track_not_found")
+  );
+}
+
 /** Transport error (code 0) raised when a call gets no response within its timeout. */
 export class RpcTimeoutError extends RpcError {
   constructor(method: string, timeoutMs: number) {

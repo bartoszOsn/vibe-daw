@@ -7,6 +7,8 @@
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/AudioPeaks.h"
+#include "vibe/model/ClipLoops.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Tracks.h"
 
@@ -187,6 +189,52 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
 
             model::setOffset (clip, params.offset, newLength);
             return schema::ClipSetOffsetResult{model::toSchemaClip (clip)};
+        });
+
+    // T-132: warp; model in docs/decisions/T-132.md.
+    dispatcher.registerHandler<sc::ClipSetWarp> (
+        [] (CommandContext& context, const schema::ClipSetWarpParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireAudioClip (edit, params.clipId);
+            const auto current = model::warpSourceBpm (clip);
+
+            std::optional<double> sourceBpm;
+            if (params.enabled)
+            {
+                sourceBpm = params.sourceBpm.value_or (current.value_or (edit.tempoSequence.getTempo (0)->getBpm()));
+                // Enforced by the schema; checked again so the model never sees another value (also rejects NaN).
+                if (!(*sourceBpm >= model::minSourceBpm && *sourceBpm <= model::maxSourceBpm))
+                    throw invalidParam ("params.sourceBpm", "must be between 20 and 999 BPM");
+            }
+            else if (params.sourceBpm)
+                throw invalidParam ("params.sourceBpm", "cannot be set while switching the warp off");
+            if (sourceBpm == current)
+            {
+                model::retryFailedStretch (clip);
+                return schema::ClipSetWarpResult{model::toSchemaClip (clip)}; // no change, no undo step
+            }
+
+            const std::string path = params.sourceBpm ? "params.sourceBpm" : "params.enabled";
+            const auto factor = model::warpBeatsFactor (clip, sourceBpm);
+            if (const auto loop = model::clipLoop (clip))
+            {
+                if (!(loop->length * factor >= model::minClipLoopLengthBeats))
+                    throw invalidParam (path, "the clip's loop would be " + std::to_string (loop->length * factor) +
+                                                  " beats long; it must be at least " +
+                                                  std::to_string (model::minClipLoopLengthBeats) + " beats");
+            }
+            else
+            {
+                const auto span = model::clipSpan (clip);
+                const auto length = (span.end - span.start) * factor;
+                if (!(length > model::minClipLengthBeats))
+                    throw invalidParam (path, "the clip would become too short");
+                requireFreeSpan (requireTrackOf (clip), {span.start, span.start + length}, &clip, path);
+            }
+
+            model::setClipWarp (clip, sourceBpm);
+            return schema::ClipSetWarpResult{model::toSchemaClip (clip)};
         });
 
     // T-023: waveform peaks (query). The file is read once into the engine's in-memory peak cache.

@@ -115,3 +115,23 @@ marketing, the Steinberg ASIO Usage Guidelines in the SDK apply.
 
 **Updating the SDK.** See `third_party/asiosdk/README.md` (update the version, URL and SHA-256 in the README,
 `ASIO-SDK-SOURCE.txt`, `scripts/check-asio-sdk.py` and this section; check whether the wrapper is still needed).
+
+## Rubber Band Library (time stretching) — GPL-2.0-or-later
+
+| | |
+|---|---|
+| Used for | Audio warp (T-132): stretched copies of audio files, made off the audio thread |
+| Licence | GNU GPL v2 or (at your option) any later version (`COPYING` in the repository; a commercial licence also exists, we do not use it). Vibe DAW uses it under **GPLv3**. |
+| Version | 4.0.0 |
+| Source | https://github.com/breakfastquay/rubberband, commit `1d95888bec3ae0a17c0c4af791810d5a63f6bc35` (tag `v4.0.0`) |
+| Pinned in | `cmake/Dependencies.cmake` (`VIBE_RUBBERBAND_COMMIT`; the git commit id is the hash of the content) |
+| Build | `third_party/rubberband/CMakeLists.txt`: upstream's single-file build as a static library (`vibe::rubberband`), with its built-in FFT and resampler (Accelerate on macOS). No further dependency. |
+
+**No modifications.** The sources are downloaded at configure time and not patched.
+
+**Licence text travels with the binary.** The desktop app gets, in `licenses/` next to the executable (macOS:
+`Contents/Resources/licenses/`), `RUBBERBAND-GPL-3.0.txt` (the GPLv3 text) and `RUBBERBAND-SOURCE.txt` (copyright,
+version, source and commit).
+
+**Updating.** Change `VIBE_RUBBERBAND_COMMIT`, this table and `third_party/rubberband/RUBBERBAND-SOURCE.txt` together,
+then run the `T-132` tests: they check timing, pitch and level of the stretched audio.

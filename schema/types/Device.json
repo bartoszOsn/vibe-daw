@@ -22,6 +22,10 @@
     "bypassed": {
       "description": "True if the device is bypassed (device.setBypass): an effect then passes its input through unchanged, an instrument is silent. New devices are not bypassed.",
       "type": "boolean"
+    },
+    "soundsHash": {
+      "description": "Only for a sampler with samples: changes whenever its samples change (read them with sampler.getSounds).",
+      "type": "string"
     }
   },
   "required": ["id", "kind", "pluginId", "name", "bypassed"],

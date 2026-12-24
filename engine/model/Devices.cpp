@@ -149,6 +149,9 @@ std::optional<schema::Device> toSchemaDevice (tracktion::Plugin& plugin)
     device.id = toStd (plugin.itemID.toString());
     device.name = toStd (plugin.getName());
     device.bypassed = isDeviceBypassed (plugin);
+    if (auto* sampler = asSampler (plugin))
+        if (auto hash = samplerSoundsHash (*sampler); !hash.empty())
+            device.soundsHash = std::move (hash);
     return device;
 }
 

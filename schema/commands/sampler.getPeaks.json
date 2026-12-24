@@ -1,0 +1,54 @@
+{
+  "name": "sampler.getPeaks",
+  "description": "Waveform of one sample of a built-in Sampler device for drawing: the lowest and highest value in each of `points` equal parts of the whole file. Gain, pan, start and end are not applied. Fails with not_found for an unknown soundId and io_error if the file is missing or damaged.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "deviceId": {
+        "description": "Id of the Sampler device.",
+        "type": "string"
+      },
+      "soundId": {
+        "description": "Id of the sample (sampler.getSounds).",
+        "type": "string"
+      },
+      "points": {
+        "description": "Default 256.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8192
+      }
+    },
+    "required": ["deviceId", "soundId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "soundId": {
+        "description": "The sample.",
+        "type": "string"
+      },
+      "lengthSeconds": {
+        "description": "Length of the file; the points cover all of it.",
+        "type": "number"
+      },
+      "points": {
+        "description": "Number of parts.",
+        "type": "integer"
+      },
+      "channels": {
+        "description": "One entry for a mono file, two (left, right) for a stereo file.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/PeakChannel.json"
+        }
+      }
+    },
+    "required": ["soundId", "lengthSeconds", "points", "channels"],
+    "additionalProperties": false
+  }
+}
