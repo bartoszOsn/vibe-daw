@@ -194,7 +194,8 @@ public:
         finishTake()). The CommandDispatcher uses it to keep crash recovery's record of the take up to date. */
     void setTakesChangedCallback (std::function<void()> callback) { takesChanged = std::move (callback); }
 
-    /** True if the recording track ids include `trackId` (also during the count-in / before Tracktion started). */
+    /** True if the recording track ids include `trackId` or a track in the group `trackId` (T-123; also during the
+     * count-in / before Tracktion started). */
     [[nodiscard]] bool isRecordingTrack (const std::string& trackId) const;
 
     /** Why (once) the recording ended between commands without finishTake(): Tracktion ended the take on its own

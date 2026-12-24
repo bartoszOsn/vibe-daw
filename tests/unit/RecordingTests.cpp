@@ -11,6 +11,7 @@
 // T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
 // T-107 x T-073: the same with an open value (fader) gesture.
 // T-122 x T-073/T-074: grouping and ungrouping the recorded tracks during a take.
+// T-123 x T-073: moving a recorded track into and out of a group, and deleting its group.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -2271,6 +2272,54 @@ TEST_CASE ("T-122 grouping and ungrouping the recorded tracks does not end or da
     CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "track.group");
     CHECK (call (rig.dispatcher, "edit.redo").at ("description") == "transport.record");
     CHECK (rig.project().at ("tracks") == finished);
+}
+
+TEST_CASE ("T-123 moving a recorded track into and out of a group keeps the take; deleting its group finishes it",
+           "[recording][tracks][groups][undo][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto other = call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id");
+    const auto inner = call (rig.dispatcher, "track.group", {{"trackIds", {other}}}).at ("group").at ("id");
+    const auto outer = call (rig.dispatcher, "track.group", {{"trackIds", {inner}}}).at ("group").at ("id");
+    const auto isActive = [&] { return rig.transport().at ("recording").at ("active") == true; };
+    const auto move = [&] (int index, const json& group)
+    { return json{{"trackId", track}, {"index", index}, {"parentId", group}}; };
+    recordAtLeast (rig, 0.5);
+    call (rig.dispatcher, "track.move", move (2, inner));
+    waitForBeat (rig, 1.0);
+    CHECK (isActive());
+
+    SECTION ("the group is deleted")
+    {
+        call (rig.dispatcher, "track.move", move (0, nullptr));
+        waitForBeat (rig, 1.5);
+        call (rig.dispatcher, "track.move", move (2, inner));
+        CHECK (isActive());
+        waitForBeat (rig, 2.0);
+        call (rig.dispatcher, "track.delete", {{"trackId", outer}});
+    }
+    SECTION ("one batch moves it into the group and deletes the group")
+    {
+        call (rig.dispatcher, "track.move", move (0, nullptr));
+        waitForBeat (rig, 2.0);
+        CHECK (isActive());
+        call (rig.dispatcher, "edit.batch",
+              {{"commands", json::array ({{{"method", "track.move"}, {"params", move (2, inner)}},
+                                          {{"method", "track.delete"}, {"params", {{"trackId", outer}}}}})}});
+    }
+    CHECK_FALSE (isActive());
+    CHECK_FALSE (hasTrack (rig, track));
+    call (rig.dispatcher, "transport.stop");
+
+    // The take was finished first, as a step of its own; undoing the deletion brings the track back with it.
+    call (rig.dispatcher, "edit.undo");
+    REQUIRE (hasTrack (rig, track));
+    const auto clips = rig.clipsOf (track);
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].at ("length").get<double>() >= 1.9);
+    checkContiguousTake (readAll (rig.audioFileOf (clips[0])), rig.source, 0, rig.deviceReport());
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
 }
 
 TEST_CASE ("T-074 AC4 the recording progress carries the notes recorded so far per MIDI track",

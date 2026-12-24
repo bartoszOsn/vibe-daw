@@ -95,6 +95,20 @@ bool commandEndsRecording (std::string_view command, const nlohmann::json& param
         const auto list = params.is_object() ? params.find ("commands") : params.end();
         if (list == params.end() || !list->is_array())
             return false; // invalid params: the batch fails without running anything
+        // T-123: a batch may move the recorded track into a group and then delete the group.
+        const auto contains = [&] (std::string_view method)
+        {
+            return std::any_of (list->begin(), list->end(),
+                                [&] (const nlohmann::json& entry)
+                                {
+                                    const auto name = entry.is_object() ? entry.find ("method") : entry.end();
+                                    return name != entry.end() && name->is_string() &&
+                                           name->get_ref<const std::string&>() == method;
+                                });
+        };
+        if (recorder.isActive() && contains (schema::commands::TrackMove::name) &&
+            contains (schema::commands::TrackDelete::name))
+            return true;
         return std::any_of (list->begin(), list->end(),
                             [&] (const nlohmann::json& entry)
                             {

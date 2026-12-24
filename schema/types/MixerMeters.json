@@ -1,6 +1,6 @@
 {
   "title": "MixerMeters",
-  "description": "Current level meters of every mixer channel: one per track (in project.get order, including return tracks; groups are not metered yet) and the master output.",
+  "description": "Current level meters of every mixer channel: one per track (in project.get order, including return tracks and groups; a group shows the processed sum of its tracks) and the master output.",
   "type": "object",
   "properties": {
     "tracks": {
