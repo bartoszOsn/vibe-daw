@@ -1,0 +1,17 @@
+.loop-sign {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-loop-on);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.loop-sign svg {
+  width: 12px;
+  height: 10px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
