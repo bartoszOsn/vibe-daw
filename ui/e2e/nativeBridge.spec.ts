@@ -283,7 +283,17 @@ test("T-035 AC1 dropping a mocked file on an audio track calls clip.importAudio 
 /** A fake JUCE 8 backend with the same low-level API as WebBrowserComponent's (addEventListener, emitEvent,
     emitByBackend with a JSON string). Native functions answer from `answers`. Like the app (T-096,
     vibe/app/WebViewJson.h), it reads each argument as ASCII JSON text and answers with ASCII JSON text. */
-async function installFakeJuceBackend(page: Page, answers: Record<string, unknown>): Promise<void> {
+async function installFakeJuceBackend(
+  page: Page,
+  answers: Record<string, unknown>,
+  appInfo: { version: string; channel: string; devTools: boolean } = {
+    version: "1.2.3",
+    channel: "production",
+    devTools: false,
+  },
+): Promise<void> {
+  // T-221: what the app's appInfoScript() sets (app/core/NativeBridge.cpp).
+  await page.addInitScript((info) => Object.assign(window, { __vibeAppInfo: info }), appInfo);
   await page.addInitScript((native: Record<string, unknown>) => {
     type Listener = (payload: unknown) => void;
     const listeners = new Map<string, Set<Listener>>();
@@ -298,6 +308,14 @@ async function installFakeJuceBackend(page: Page, answers: Record<string, unknow
         for (const fn of listeners.get(eventId) ?? []) fn(JSON.parse(json));
       },
       emitEvent(eventId: string, payload: unknown) {
+        if (eventId === "vibeEngineLogReady") {
+          // T-221: the staging app sends what it kept from before the page loaded.
+          const early = { level: "error", time: 0, text: "early żółw", repeats: 0 };
+          backend.emitByBackend(
+            "vibeEngineLog",
+            JSON.stringify(JSON.stringify({ entries: [early], dropped: 0 })),
+          );
+        }
         if (eventId !== "__juce__invoke") return;
         const { name, params, resultId } = payload as { name: string; params: string[]; resultId: number };
         const asciiOnly = params.every((param) => typeof param === "string" && /^[\x20-\x7e]*$/.test(param));
@@ -402,4 +420,85 @@ test("T-035 the real bridge script answers ping, opens a native dialog and forwa
     "vibeNative_chooseAudioFile",
   ]);
   await expect(page.locator(".statusbar-error")).toHaveCount(0);
+});
+
+/** The items of the Help menu; opens and closes it. */
+async function helpItems(page: Page): Promise<string[]> {
+  const bar = page.getByRole("navigation", { name: "Application menu" });
+  await bar.getByRole("button", { name: "Help" }).click();
+  const items = await page.getByRole("menu", { name: "Help" }).getByRole("menuitem").allTextContents();
+  await page.keyboard.press("Escape");
+  return items;
+}
+
+function engineConsoleLines(page: Page): string[] {
+  const lines: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("[engine]")) lines.push(`${message.type()} ${message.text()}`);
+  });
+  return lines;
+}
+
+test("T-221 AC2 AC3 AC4 staging: the Help menu opens DevTools, engine errors are in the console", async ({
+  page,
+}) => {
+  const lines = engineConsoleLines(page);
+  await installFakeJuceBackend(
+    page,
+    { vibeNative_openDevTools: true },
+    { version: "1.2.3 (staging)", channel: "staging", devTools: true },
+  );
+  await openUi(page);
+
+  expect(await helpItems(page)).toEqual(["Developer Tools", "Vibe DAW 1.2.3 (staging)"]);
+  await page
+    .getByRole("navigation", { name: "Application menu" })
+    .getByRole("button", { name: "Help" })
+    .click();
+  await page.screenshot({ path: "test-results/T-221-help-menu.png" });
+  await page.getByRole("menuitem", { name: "Developer Tools" }).click();
+  const invoked = () =>
+    page.evaluate(() =>
+      (window as unknown as { __fakeInvocations: { name: string }[] }).__fakeInvocations.map(
+        ({ name }) => name,
+      ),
+    );
+  await expect.poll(invoked).toEqual(["vibeNative_openDevTools"]);
+
+  await page.evaluate(() => {
+    const { backend } = (
+      window as unknown as { __JUCE__: { backend: { emitByBackend(id: string, json: string): void } } }
+    ).__JUCE__;
+    const entries = [
+      { level: "warning", time: 0, text: "slow", repeats: 2 },
+      { level: "error", time: 0, text: "broken", repeats: 0 },
+    ];
+    backend.emitByBackend("vibeEngineLog", JSON.stringify(JSON.stringify({ entries, dropped: 7 })));
+  });
+  const time = String.raw`\d\d:\d\d:\d\d\.\d{3}`;
+  await expect.poll(() => lines).toHaveLength(4);
+  expect(lines[0]).toMatch(new RegExp(`^error \\[engine\\] ${time} early żółw$`));
+  expect(lines[1]).toMatch(new RegExp(`^warning \\[engine\\] ${time} slow \\(and 2 more times\\)$`));
+  expect(lines[2]).toMatch(new RegExp(`^error \\[engine\\] ${time} broken$`));
+  expect(lines[3]).toBe("warning [engine] 7 more messages left out: too many at once");
+});
+
+test("T-221 AC2 AC4 production: the version without DevTools; a browser has no Help menu", async ({
+  page,
+}) => {
+  const lines = engineConsoleLines(page);
+  // Even if it were offered: a production page does not take it.
+  await installFakeJuceBackend(page, {}, { version: "1.2.3", channel: "production", devTools: true });
+  await openUi(page);
+  expect(await helpItems(page)).toEqual(["Vibe DAW 1.2.3"]);
+  expect(await page.evaluate(() => typeof window.vibeNative?.openDevTools)).toBe("undefined");
+  expect(lines).toEqual([]);
+
+  const browser = await page.context().newPage();
+  await openUi(browser);
+  await expect(browser.getByRole("navigation", { name: "Application menu" }).getByRole("button")).toHaveText([
+    "File",
+    "Edit",
+    "Options",
+  ]);
 });

@@ -1,0 +1,25 @@
+# T-221 AC2: JUCE's WebView2 code as it is compiled for each channel (cmake/WebViewDevTools.cmake). Production switches
+# DevTools off without a condition and contains no call that opens them.
+set(_file juce_WebBrowserComponent_windows.cpp)
+file(READ "${PATCHED_DIR}/staging/${_file}" staging)
+file(READ "${PATCHED_DIR}/production/${_file}" production)
+
+function(expect channel text wanted)
+  string(FIND "${${channel}}" "${text}" _at)
+  if(wanted AND _at EQUAL -1)
+    message(SEND_ERROR "${channel}: '${text}' is missing")
+  elseif(NOT wanted AND NOT _at EQUAL -1)
+    message(SEND_ERROR "${channel}: contains '${text}'")
+  endif()
+endfunction()
+
+expect(staging "put_AreDevToolsEnabled (TRUE)" TRUE)
+expect(staging "put_AreDevToolsEnabled (FALSE)" FALSE)
+expect(staging "OpenDevToolsWindow" TRUE)
+expect(production "put_AreDevToolsEnabled (FALSE)" TRUE)
+expect(production "put_AreDevToolsEnabled (TRUE)" FALSE)
+expect(production "OpenDevToolsWindow" FALSE)
+expect(production "vibeOpenWebViewDevTools" FALSE)
+foreach(_channel staging production)
+  expect(${_channel} "JUCE_DEBUG" FALSE)
+endforeach()

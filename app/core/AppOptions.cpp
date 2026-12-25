@@ -59,10 +59,15 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
                 options.smokeTest = true;
                 options.smokeTestKind = SmokeTestKind::mcpInfo;
             }
+            else if (arg == "--smoke-test=devtools")
+            {
+                options.smokeTest = true;
+                options.smokeTestKind = SmokeTestKind::devTools;
+            }
             else if (arg.startsWith ("--smoke-test="))
             {
                 result.error = "unknown smoke test '" + arg.fromFirstOccurrenceOf ("=", false, false).toStdString() +
-                               "' (expected ui, audio-output, bridge, plugin-editor or mcp-info)";
+                               "' (expected ui, audio-output, bridge, plugin-editor, mcp-info or devtools)";
                 return result;
             }
             else if (arg == "--smoke-test-plugin")
@@ -143,8 +148,8 @@ AppOptionsParseResult parseAppOptions (const juce::StringArray& arguments)
 std::string appUsage()
 {
     return "Usage: VibeDAW [--port N] [--ui-dir PATH]\n"
-           "              [--smoke-test[=ui|audio-output|bridge|plugin-editor|mcp-info] [--smoke-test-timeout S]\n"
-           "               [--smoke-test-plugin PATH]] [--version] [--help]\n"
+           "              [--smoke-test[=ui|audio-output|bridge|plugin-editor|mcp-info|devtools]\n"
+           "               [--smoke-test-timeout S] [--smoke-test-plugin PATH]] [--version] [--help]\n"
            "  --port N      engine RPC port (default " +
            std::to_string (rpc::defaultRpcPort) +
            ", a free port if it is taken; 0 = any free port)\n"
@@ -164,6 +169,8 @@ std::string appUsage()
            "                and remove the device (which must close the window)\n"
            "  --smoke-test=mcp-info  as --smoke-test, then check that app.getMcpInfo reports the MCP server\n"
            "                bundled with the app (mcpServerPath: an existing file inside the app folder)\n"
+           "  --smoke-test=devtools  as --smoke-test, then check that a staging app has engine errors in the page's\n"
+           "                console and (Windows) opens DevTools, and that a production app does neither\n"
            "  --smoke-test-timeout S  seconds before --smoke-test fails (default " +
            std::to_string (defaultSmokeTestTimeoutSeconds) +
            ")\n"

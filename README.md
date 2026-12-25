@@ -49,6 +49,16 @@ cmake --preset windows-debug && cmake --build --preset windows-debug
 "build/windows-debug/app/VibeDAW_artefacts/Debug/Vibe DAW.exe" --smoke-test   # exits 0 when the UI loaded the project
 ```
 
+There are two kinds of the app, chosen with the CMake variable `VIBE_CHANNEL` (docs/decisions/T-221.md):
+
+| Kind | Command on Windows (Ninja, from a VS developer shell) | Differences |
+|---|---|---|
+| staging, for testing | `cmake --preset windows-ninja-staging && cmake --build --preset windows-ninja-staging` | **Help → Developer Tools** (or F12) opens DevTools; warnings and errors of the C++ engine are in their console, marked `[engine]`; the version says "(staging)" |
+| production, for users | `cmake --preset windows-ninja-production && cmake --build --preset windows-ninja-production` | no DevTools |
+
+Both are optimised builds, in `build/<preset>/app/VibeDAW_artefacts/Release`. The debug presets build the staging kind; other
+builds are production unless they get `-DVIBE_CHANNEL=staging`. `--smoke-test=devtools` checks an app of either kind.
+
 The engine listens on ws://127.0.0.1:7653 (another free port if that one is taken; `--port N` to choose), so the
 MCP server can drive the open app. On Windows, CMake downloads the pinned Microsoft.Web.WebView2 SDK from nuget.org.
 
@@ -70,16 +80,18 @@ device's own editor in a separate window, titled "<track> - <device>"; knob move
 
 ### Running a CI build (no compiler needed)
 
-Every CI run on Windows uploads the app it built and smoke-tested as the artifact `VibeDAW-windows-debug`
-(kept for 14 days; runs with macOS also upload `VibeDAW-macos-debug`).
+CI runs for code on `develop`, and those of branches that change the app or its build, upload the optimised staging app
+as the artifact `VibeDAW-windows-staging` (kept for 14 days). A manual run (**Run workflow**) does so for any branch, and
+with "Also upload the production app" also gives `VibeDAW-windows-production`. Every run that builds also uploads the slow
+debug app `VibeDAW-windows-debug`; runs with macOS upload `VibeDAW-macos-debug`.
 
 1. On GitHub open **Actions → CI**, pick a green run (e.g. the latest on `develop`) and download
-   `VibeDAW-windows-debug` from the **Artifacts** section at the bottom of the run page.
+   `VibeDAW-windows-staging` from the **Artifacts** section at the bottom of the run page.
 2. Unzip it to any folder (keep `Vibe DAW.exe` next to its `ui` folder) and double-click `Vibe DAW.exe`.
 3. Requirements: Windows 10/11 x64 with the Microsoft Edge WebView2 Runtime (preinstalled on current Windows
    10/11; otherwise install the "Evergreen" runtime from Microsoft). No Visual C++ redistributable is needed.
-4. It is an unsigned Debug build, so Windows SmartScreen may show "Windows protected your PC": click
-   **More info → Run anyway**. Debug builds are slower than release builds.
+4. The app is unsigned, so Windows SmartScreen may show "Windows protected your PC": click
+   **More info → Run anyway**.
 
 macOS: unzip the artifact, then unzip `Vibe DAW.app.zip`. The app is unsigned, so Gatekeeper blocks a
 double-click; right-click the app → **Open** (or run `xattr -dr com.apple.quarantine "Vibe DAW.app"`).

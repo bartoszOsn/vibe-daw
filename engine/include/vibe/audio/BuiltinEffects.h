@@ -107,6 +107,9 @@ private:
     a = exp (-1 / (time * sampleRate)). Output = input * 10^((makeup - y) / 20). A steady sine 20 dB over the
     threshold at 4:1 settles at 15 dB gain reduction; a signal below the threshold passes unchanged.
 
+    Sidechain (T-136): with a source the level is that of the source, in the buffer's channels firstSidechainChannel and
+    the next one. The graph gives a buffer with these channels only to a compressor that has a source (Sidechain.h).
+
     Parameters: threshold -60..0 dB (default -20), ratio 1..20 (default 4), attack 0.1..100 ms (default 10),
     release 10..1000 ms (default 100), makeup 0..24 dB (default 0).
 */
@@ -118,6 +121,7 @@ public:
 
     static const char* xmlTypeName;
     static const char* getPluginName() { return "Compressor"; }
+    static constexpr int firstSidechainChannel = 2;
     juce::String getPluginType() override { return xmlTypeName; }
 
     enum Parameter : std::size_t

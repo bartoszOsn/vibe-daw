@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/app/AppChannel.h"
+
 #include <juce_core/juce_core.h>
 
 #include <optional>
@@ -27,6 +29,13 @@ inline constexpr const char* chooseExportLocationFunction = "vibeNative_chooseEx
     (x, y in CSS pixels of the page, when known). */
 inline constexpr const char* filesDroppedEvent = "vibeNativeDrop";
 
+/** T-221, staging app only: opens the WebView's DevTools; answers whether that worked. */
+inline constexpr const char* openDevToolsFunction = "vibeNative_openDevTools";
+/** T-221, staging app only: warnings and errors of the engine for the page's console (EngineLogForwarder's payload). */
+inline constexpr const char* engineLogEvent = "vibeEngineLog";
+/** T-221, staging app only: the page tells the app that it listens to engineLogEvent (after every load). */
+inline constexpr const char* engineLogReadyEvent = "vibeEngineLogReady";
+
 /** File patterns of the native "Import audio" dialog (the formats clip.importAudio accepts;
     ui/src/files/filePicker.ts AUDIO_FILE_EXTENSIONS). */
 inline constexpr const char* audioFilePatterns = "*.wav;*.aif;*.aiff;*.flac";
@@ -37,6 +46,10 @@ inline constexpr const char* projectFolderExtension = ".vibe";
 
 /** The script that defines `window.vibeNative`, injected with WebBrowserComponent::Options::withUserScript. */
 [[nodiscard]] const char* nativeBridgeScript();
+
+/** T-221: script to run before nativeBridgeScript(): it tells it (window.__vibeAppInfo) the version and the channel,
+   and whether the UI can open DevTools. */
+[[nodiscard]] juce::String appInfoScript (Channel channel, bool canOpenDevTools);
 
 /** Reply of vibeNative.ping(nonce): { pong: nonce, app: "Vibe DAW", version }. */
 [[nodiscard]] juce::var makePingReply (const juce::String& nonce, const juce::String& version);
