@@ -1,6 +1,6 @@
 // The bar above the piano roll: clip name, note count, editing tools, zoom buttons and the close button.
 import type { Clip } from "@vibe-daw/schema";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { ChoiceControl } from "../controls/OptionControls";
 import { type GridChoice, gridOptions } from "./noteGrid";
 import type { EditMode } from "./tools/gesture";
@@ -58,12 +58,24 @@ export function PianoRollToolbar({
 export function GridList({
   choice,
   onChoose,
+  onMouseChoice,
 }: {
   choice: GridChoice;
   onChoose: (choice: GridChoice) => void;
+  /** Called after a choice with the mouse; with the keyboard every step through the list is a choice. */
+  onMouseChoice: () => void;
 }) {
+  const byMouse = useRef(false);
   return (
-    <div className="pianoroll-grid-list">
+    <div
+      className="pianoroll-grid-list"
+      onPointerDownCapture={() => {
+        byMouse.current = true;
+      }}
+      onKeyDownCapture={() => {
+        byMouse.current = false;
+      }}
+    >
       <ChoiceControl
         label="Grid"
         enabled
@@ -72,7 +84,11 @@ export function GridList({
         onReset={() => onChoose("adaptive")}
         options={gridOptions.map((option) => option.label)}
         selected={gridOptions.findIndex((option) => option.choice === choice)}
-        onSelect={(index) => onChoose(gridOptions[index]?.choice ?? "adaptive")}
+        onSelect={(index) => {
+          onChoose(gridOptions[index]?.choice ?? "adaptive");
+          if (byMouse.current) onMouseChoice();
+          byMouse.current = false;
+        }}
       />
     </div>
   );

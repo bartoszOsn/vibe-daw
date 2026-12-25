@@ -153,6 +153,7 @@ function PianoRollEditor({
             forgetNoteLength();
             updateSettings({ grid: choice });
           }}
+          onMouseChoice={() => scrollRef.current?.focus({ preventScroll: true })}
         />
         <PreviewSwitch
           on={settings.notePreview}

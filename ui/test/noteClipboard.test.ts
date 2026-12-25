@@ -1,18 +1,13 @@
 // T-173: the piano roll's grid list, exact beats on triplet grids, and where copied notes go.
 import { describe, expect, it } from "vitest";
 import type { Clip, Note } from "@vibe-daw/schema";
-import {
-  copyNotes,
-  notesEnd,
-  pasteBeatAtPlayhead,
-  placeCopies,
-  repeatDistance,
-} from "../src/pianoroll/noteClipboard";
+import { copyNotes, pasteBeatAtPlayhead, placeCopies, repeatDistance } from "../src/pianoroll/noteClipboard";
 import {
   clampMove,
   dragCopies,
   dragUpdates,
   moveUpdates,
+  notesEnd,
   placeNote,
   snapFloor,
 } from "../src/pianoroll/noteEditing";
@@ -195,5 +190,29 @@ describe("T-173 AC2 copies", () => {
     ]);
     expect(copy(9, 0).map(({ start }) => start)).toEqual([2.25, 3.75]);
     expect(copy(0, 0)).toEqual([]);
+  });
+
+  it("and moves stay before the loop end of a looped clip", () => {
+    const looped = clip(8, 16, { loop: { start: 1, length: 2, offset: 0 } });
+    const inside = [note("a", 0, 1)];
+    const ids = new Set(["a", "z"]);
+    const delta = { beats: 5, semitones: 0 };
+    expect(dragCopies({ kind: "copy", ids, delta, step: 0.25 }, inside, looped)[0]?.start).toBe(2.75);
+    expect(dragUpdates({ kind: "move", ids, delta, step: 0.25 }, inside, looped)).toEqual([
+      { id: "a", start: 2.75, pitch: 60 },
+    ]);
+    expect(
+      dragUpdates({ kind: "resizeStart", ids, deltaBeats: 4, step: 0.25 }, [note("a", 0, 8)], looped),
+    ).toEqual([{ id: "a", start: 2.75, length: 5.25 }]);
+    // A note that already lies after the loop end: its pitch can change, but a copy there would be refused.
+    const both = [...inside, note("z", 6, 1)];
+    const up = { beats: 0, semitones: 1 };
+    expect(dragUpdates({ kind: "move", ids, delta: up, step: 0.25 }, both, looped)).toEqual([
+      { id: "a", pitch: 61 },
+      { id: "z", pitch: 61 },
+    ]);
+    expect(
+      dragCopies({ kind: "copy", ids, delta: up, step: 0.25 }, both, looped).map(({ start }) => start),
+    ).toEqual([0]);
   });
 });

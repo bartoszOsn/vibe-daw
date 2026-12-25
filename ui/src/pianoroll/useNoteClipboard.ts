@@ -1,9 +1,9 @@
 // Copy, cut, paste and duplicate in the note editor (T-173). Every action is one command, so one undo step, and the
 // new notes are selected afterwards.
 //
-// Ctrl+V pastes where the user clicked on empty space, or at the playhead when that was put somewhere else after the
-// click. After a paste the place moves behind the pasted notes, so the next Ctrl+V continues there; when the pasted
-// notes are gone again (undo), the place before the paste counts.
+// Ctrl+V pastes where the user clicked on empty space, or at the playhead when somebody set that after the click.
+// After a paste the place moves behind the pasted notes, so the next Ctrl+V continues there; when the pasted notes are
+// gone again (undo), the place before the paste counts.
 import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
 import {
   type Dispatch,
@@ -14,19 +14,20 @@ import {
   useMemo,
   useState,
 } from "react";
+import type { EngineClient } from "../engine/rpcClient";
 import type { TransportStore } from "../transport/transportStore";
 import { nextEditSequence } from "./editSequence";
 import {
   copiedNotes,
   copyNotes,
-  notesEnd,
   pasteBeatAtPlayhead,
   placeCopies,
   rememberCopiedNotes,
   repeatDistance,
+  spanOf,
 } from "./noteClipboard";
-import { copyOfNote, isSameNote } from "./noteEditing";
-import type { NoteCommands } from "./useNoteCommands";
+import { copyOfNote, isSameNote, notesEnd } from "./noteEditing";
+import type { ArrivingNotes, NoteCommands } from "./useNoteCommands";
 
 export interface NoteClipboard {
   /** These do nothing without selected (paste: copied) notes. */
@@ -77,18 +78,21 @@ function currentPlace(
 }
 
 export function useNoteClipboard({
+  client,
   clip,
   engineNotes,
   notesRequestedAt,
   snapStep,
   transport,
   selectedRef,
+  arrivingRef,
   setSelected,
   currentNotes,
   currentAddedNotes,
   commands,
   setNotice,
 }: {
+  client: EngineClient;
   clip: Clip;
   engineNotes: readonly Note[];
   notesRequestedAt: number;
@@ -96,6 +100,7 @@ export function useNoteClipboard({
   transport: TransportStore;
   /** The selection of the latest render. */
   selectedRef: RefObject<ReadonlySet<string>>;
+  arrivingRef: RefObject<ArrivingNotes>;
   setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>;
   currentNotes: () => readonly Note[];
   currentAddedNotes: () => readonly NoteInput[];
@@ -109,18 +114,31 @@ export function useNoteClipboard({
     [lastPlace, engineNotes, notesRequestedAt],
   );
 
-  // Playing and stopping again leaves the stopped playhead where it was, so the clicked place stays.
+  // When somebody sets the playhead, the clicked place no longer counts. The commands tell this apart from a playhead
+  // that moves because it plays; stopping only takes it back to where playing began. Stop while stopped sets it to
+  // the song start.
   useEffect(() => {
-    let stoppedAt: number | null = null;
+    let playing = false;
     const follow = (): void => {
-      const state = transport.getSnapshot();
-      if (state === null || state.playing) return;
-      if (stoppedAt !== null && Math.abs(state.position - stoppedAt) > 1e-6) setPlace(null);
-      stoppedAt = state.position;
+      playing = transport.getSnapshot()?.playing ?? false;
     };
     follow();
-    return transport.subscribe(follow);
-  }, [transport]);
+    const offTransport = transport.subscribe(follow);
+    const offChanged = client.onNotification("project.changed", ({ cause }) => {
+      if (cause === "transport.play" || cause === "transport.record") {
+        playing = true;
+      } else if (cause === "transport.setPosition") {
+        setPlace(null);
+      } else if (cause === "transport.stop") {
+        if (!playing && (transport.getSnapshot()?.position ?? 0) > 0) setPlace(null);
+        playing = false;
+      }
+    });
+    return () => {
+      offTransport();
+      offChanged();
+    };
+  }, [client, transport]);
 
   const setPasteBeat = useCallback((beat: number) => setPlace({ beat, paste: null }), []);
 
@@ -196,10 +214,12 @@ export function useNoteClipboard({
         });
       },
       duplicate() {
-        const notes = selectedNotes();
-        const content = copyNotes(notes);
-        if (content === null) return;
-        addInside(notes.map(copyOfNote), repeatDistance(content.span, snapStep), "duplicate");
+        // Notes that were just added and are not selected yet are copied too, so quick presses all count.
+        const added = currentAddedNotes();
+        const arriving = arrivingRef.current?.filter((note) => added.includes(note)) ?? [];
+        const notes = arriving.length > 0 ? arriving : selectedNotes().map(copyOfNote);
+        if (notes.length === 0) return;
+        addInside(notes, repeatDistance(spanOf(notes), snapStep), "duplicate");
       },
       addCopies,
       setPasteBeat,
@@ -210,6 +230,7 @@ export function useNoteClipboard({
     snapStep,
     transport,
     selectedRef,
+    arrivingRef,
     setSelected,
     currentNotes,
     currentAddedNotes,

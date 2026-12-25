@@ -1,7 +1,4 @@
 // T-173 AC1: the grid list of the piano roll. Lines are read from a screenshot, results from the engine (notes.list).
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, openUi, test } from "./fixtures";
 import {
@@ -14,17 +11,12 @@ import {
   openClipWithNotes,
   pianoNote,
   pointAt,
+  saveScreenshot,
   spans,
   undoSteps,
 } from "./pianoRollHelpers";
 
-const screenshotDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "test-results");
 const THIRD = 1 / 3;
-
-async function screenshot(page: Page, name: string): Promise<void> {
-  mkdirSync(screenshotDir, { recursive: true });
-  await page.getByTestId("pianoroll").screenshot({ path: resolve(screenshotDir, `T-173-${name}.png`) });
-}
 
 async function chooseGrid(page: Page, label: string): Promise<Geometry> {
   await page.getByTestId("pianoroll-grid-choice").selectOption({ label });
@@ -120,7 +112,7 @@ test("T-173 AC1 with 1/8 triplet, drawn notes start at multiples of 1/3 beat and
     );
   }
   await expectLines(page, g, 65, [4.1, 11.9], multiples(THIRD, 4.1, 11.9));
-  await screenshot(page, "triplet-grid");
+  await saveScreenshot(page, "T-173", "triplet-grid");
 
   // A drag ends on the lines too.
   await drag(page, pointAt(g, 4 + 2.1, 58), pointAt(g, 4 + 3.72, 58));
@@ -199,7 +191,7 @@ test("T-173 AC1 triplets count from the song start, also in 7/8 and across bar l
     [60, 0, 0.666666667],
     [62, near(10 * step - 3.5), near(step)],
   ]);
-  await screenshot(page, "triplets-7-8");
+  await saveScreenshot(page, "T-173", "triplets-7-8");
 });
 
 test("T-173 AC1 a note moved by 1/3 beat many times stays exact, and every step is an undo step", async ({
@@ -254,6 +246,44 @@ test("T-173 AC1 the chosen grid is remembered, keeps its step when zooming, and 
   await expect(list.locator("option:checked")).toHaveText("Adaptive");
   await expect(editor(page)).toHaveAttribute("data-snap-step", String(adaptive.snapStep));
   await expect(page.getByTestId("pianoroll-note")).toHaveCount(2);
+});
+
+test("T-173 after a choice with the mouse the note editor has the focus; the keyboard can step through the list", async ({
+  page,
+  agent,
+}) => {
+  const { clipId } = await openClipWithNotes(page, agent, [{ pitch: 60, start: 0, length: 1 }]);
+  const list = page.getByTestId("pianoroll-grid-choice");
+  const chosen = list.locator("option:checked");
+  const marker = page.getByTestId("pianoroll-paste-marker");
+  const g = await geometry(page);
+  const at = pointAt(g, 4.1, 62);
+  await page.mouse.click(at.x, at.y);
+  await expect(marker).toHaveAttribute("data-beat", "4");
+  await editor(page).focus();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+c");
+
+  // The press is the mouse's; the open list itself is drawn by the system, so the choice in it is made by the test.
+  await list.dispatchEvent("pointerdown", { button: 0, pointerType: "mouse" });
+  await list.focus();
+  await list.selectOption({ label: "1/2" });
+  await expect(editor(page)).toBeFocused();
+  await expect(marker).toHaveAttribute("data-beat", "4");
+  await page.keyboard.press("Control+v");
+  await expectSpans(agent, clipId, [
+    [60, 0, 1],
+    [60, 4, 1],
+  ]);
+
+  // By keyboard, also after the mouse has pressed on the list without a choice.
+  await list.dispatchEvent("pointerdown", { button: 0, pointerType: "mouse" });
+  await list.focus();
+  for (const label of ["1/2 triplet", "1/4", "1/4 triplet"]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(chosen).toHaveText(label);
+    await expect(list).toBeFocused();
+  }
 });
 
 test("T-173 AC1 zoomed out, a dense grid draws only some of its lines", async ({ page, agent }) => {

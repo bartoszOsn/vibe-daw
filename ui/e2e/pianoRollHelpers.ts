@@ -1,8 +1,23 @@
 // Shared by the specs that edit notes in the piano roll: opening a clip, positions in the note area, drags.
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { Note, NoteInput } from "@vibe-daw/schema";
 import type { EngineClient } from "../src/engine/rpcClient";
 import { expect, openUi } from "./fixtures";
+
+const uiDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** A picture of the piano roll in test-results; with VIBE_UPDATE_SCREENSHOTS=1 also in the task's report folder. */
+export async function saveScreenshot(page: Page, task: string, name: string): Promise<void> {
+  const path = resolve(uiDir, "test-results", `${task}-${name}.png`);
+  await page.getByTestId("pianoroll").screenshot({ path });
+  if (process.env.VIBE_UPDATE_SCREENSHOTS !== "1") return;
+  const reportDir = resolve(uiDir, "../docs/reports", task);
+  mkdirSync(reportDir, { recursive: true });
+  copyFileSync(path, resolve(reportDir, `${name}.png`));
+}
 
 export interface Box {
   x: number;

@@ -1,7 +1,9 @@
 // Press on a note: selects it; a drag moves the selected notes, copies them while Ctrl is held (T-173), or resizes
-// them from the pressed edge. The drag
-// is kept as a change relative to the dragged notes (DragEdit) and applied to the latest notes, for the
-// preview and for the command sent on release.
+// them from the pressed edge. The drag is kept as a change relative to the dragged notes (DragEdit) and applied to the
+// latest notes, for the preview and for the command sent on release.
+//
+// Ctrl also adds the pressed note to the selection, but that is for clicks: a drag that starts with Ctrl on a note
+// that was not selected takes only this note.
 //
 // A resize makes the pressed note's new length the length of the next clicked note (T-172).
 //
@@ -13,6 +15,7 @@ import {
   clampMove,
   dragCopies,
   dragUpdates,
+  notesEnd,
   sameDragEdit,
   snapDrag,
 } from "../noteEditing";
@@ -37,7 +40,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
   const anchor = context.currentNotes().find((note) => note.id === id);
   if (anchor === undefined) return null;
   const wasSelected = context.selected.has(anchor.id);
-  const ids: ReadonlySet<string> =
+  let ids: ReadonlySet<string> =
     wasSelected || press.additive ? new Set([...context.selected, anchor.id]) : new Set([anchor.id]);
   context.setSelected(ids);
 
@@ -52,7 +55,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
     const grabbed = moved.find((note) => note.id === anchor.id);
     if (grabbed === undefined) return;
     // Limited to the pitch range like the notes themselves.
-    const pitch = grabbed.pitch + clampMove(moved, delta, now.clip.length, step).semitones;
+    const pitch = grabbed.pitch + clampMove(moved, delta, notesEnd(now.clip), step).semitones;
     if (pitch === heardPitch) return;
     heardPitch = pitch;
     now.preview?.slide(pitch, grabbed.velocity);
@@ -65,6 +68,10 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
     },
     move(now, point) {
       if (!isDrag(point)) return;
+      if (!dragged && kind === "move" && press.copy && !wasSelected) {
+        ids = new Set([anchor.id]);
+        now.setSelected(ids);
+      }
       dragged = true;
       const step = gridStep(now, point);
       const rawBeats = (point.x - press.x) / now.pixelsPerBeat;

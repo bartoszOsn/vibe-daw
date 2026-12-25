@@ -1,8 +1,5 @@
 // T-173 AC2: copy, cut, paste, duplicate and Ctrl+drag in the piano roll. Results are read from the engine
 // (notes.list), and the number of undo steps by undoing.
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
 import type { EngineClient } from "../src/engine/rpcClient";
@@ -17,18 +14,13 @@ import {
   holdableMessages,
   listNotes,
   openClipWithNotes,
+  pianoNote,
   pointAt,
+  saveScreenshot,
   selectedIds,
   spans,
   undoSteps,
 } from "./pianoRollHelpers";
-
-const screenshotDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "test-results");
-
-async function screenshot(page: Page, name: string): Promise<void> {
-  mkdirSync(screenshotDir, { recursive: true });
-  await page.getByTestId("pianoroll").screenshot({ path: resolve(screenshotDir, `T-173-${name}.png`) });
-}
 
 /** Different velocities, a muted note, a chord and a gap. */
 const RIFF: NoteInput[] = [
@@ -135,7 +127,7 @@ test("T-173 AC2 copy in one clip and paste in one of another track keeps distanc
   await expectContent(agent, other.id, riffAt(3.5));
   await expectNewSelected(page, agent, other.id, []);
   await expectContent(agent, clipId, riffAt(0));
-  await screenshot(page, "pasted");
+  await saveScreenshot(page, "T-173", "pasted");
   expect(await undoSteps(agent)).toBe(steps + 1);
 });
 
@@ -196,6 +188,66 @@ test("T-173 AC2 duplicate again continues after the copies; a gap up to the grid
   ]);
 });
 
+test("T-173 AC2 quick Ctrl+D presses all count, each as its own undo step", async ({ page, agent }) => {
+  const messages = await holdableMessages(page);
+  const { clipId } = await openClipWithNotes(page, agent, [
+    { pitch: 60, start: 0, length: 0.5, velocity: 30 },
+    { pitch: 64, start: 0.5, length: 0.5, muted: true },
+  ]);
+  const at = (beat: number): Content[] => [
+    { pitch: 60, start: beat, length: 0.5, velocity: 30, muted: false },
+    { pitch: 64, start: beat + 0.5, length: 0.5, velocity: 100, muted: true },
+  ];
+  const notes = page.getByTestId("pianoroll-note");
+  await selectAll(page, 2);
+  // Four presses before the first answer of the engine.
+  await messages.hold();
+  for (let count = 0; count < 4; count++) await page.keyboard.press("Control+d");
+  await expect(page.getByTestId("pianoroll-draft")).toHaveCount(8);
+  await messages.release();
+  await expectContent(agent, clipId, ...[0, 1, 2, 3, 4].map(at));
+  await expect(notes).toHaveCount(10);
+  // The last copy is selected, so the next press continues after it.
+  await expect(page.locator('[data-testid="pianoroll-note"][data-selected="true"]')).toHaveCount(2);
+  await page.keyboard.press("Control+d");
+  await expectContent(agent, clipId, ...[0, 1, 2, 3, 4, 5].map(at));
+  await expect(notes).toHaveCount(12);
+  // Without holding anything back.
+  await expect(page.locator('[data-testid="pianoroll-note"][data-selected="true"]')).toHaveCount(2);
+  await page.keyboard.press("Control+d");
+  await page.keyboard.press("Control+d");
+  await expectContent(agent, clipId, ...[0, 1, 2, 3, 4, 5, 6, 7].map(at));
+  // The track, the clip, its notes and seven copies.
+  expect(await undoSteps(agent)).toBe(10);
+});
+
+test("T-173 Ctrl+D after a click on another note duplicates that note, not the copies still on their way", async ({
+  page,
+  agent,
+}) => {
+  const messages = await holdableMessages(page);
+  const { clipId } = await openClipWithNotes(page, agent, [
+    { pitch: 60, start: 0, length: 1 },
+    { pitch: 64, start: 0, length: 1 },
+  ]);
+  const g = await geometry(page);
+  await click(page, g, 0.5, 60);
+  await expect.poll(async () => (await selectedIds(page)).length).toBe(1);
+  await messages.hold();
+  await page.keyboard.press("Control+d");
+  await click(page, g, 0.5, 64);
+  await expect.poll(async () => (await selectedIds(page)).length).toBe(1);
+  await page.keyboard.press("Control+d");
+  await expect(page.getByTestId("pianoroll-draft")).toHaveCount(2);
+  await messages.release();
+  await expectSpans(agent, clipId, [
+    [60, 0, 1],
+    [64, 0, 1],
+    [60, 1, 1],
+    [64, 1, 1],
+  ]);
+});
+
 test("T-173 AC2 Ctrl+drag copies the selected notes in one undo step and leaves the originals", async ({
   page,
   agent,
@@ -212,7 +264,7 @@ test("T-173 AC2 Ctrl+drag copies the selected notes in one undo step and leaves 
   await expect(page.getByTestId("pianoroll-draft")).toHaveCount(3);
   await expect(page.getByTestId("pianoroll-note")).toHaveCount(3);
   await expect(page.getByTestId("pianoroll-grid")).toHaveAttribute("data-gesture", "copy");
-  await screenshot(page, "ctrl-drag");
+  await saveScreenshot(page, "T-173", "ctrl-drag");
   await expectContent(agent, clipId, riffAt(0));
   await page.mouse.up();
   await page.keyboard.up("Control");
@@ -264,18 +316,18 @@ test("T-173 AC2 what counts is Ctrl at the end of the drag, also when it changes
   await expect(area).toHaveAttribute("data-gesture", "move");
   await expect(drafts).toHaveCount(0);
   await page.mouse.up();
-  // Ctrl added the pressed note to the selected copy, so both move.
+  // Only the pressed note, not the copy that was selected.
   await expectSpans(agent, clipId, [
+    [60, 3, 1],
     [60, 5, 1],
-    [60, 7, 1],
   ]);
 
   // Back at the start: nothing happens. A click with Ctrl only changes the selection.
-  await expect(page.locator('[data-testid="pianoroll-note"][data-start="7"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="pianoroll-note"][data-start="5"]')).toHaveCount(1);
   await page.keyboard.down("Control");
   await dragTo(5.5, 5.52);
   await page.mouse.up();
-  await click(page, g, 7.5, 60);
+  await click(page, g, 3.5, 60);
   await page.keyboard.up("Control");
   await page.waitForTimeout(200);
   expect(await undoSteps(agent)).toBe(5);
@@ -327,6 +379,134 @@ test("T-173 AC2 paste goes to the last clicked place, or to the playhead if that
   expect(await starts()).toEqual([0, 1, 2, 2.5, 5]);
   // The track, the clip, its note and four pastes.
   expect(await undoSteps(agent)).toBe(7);
+});
+
+test("T-173 AC2 Ctrl+drag of an unselected note copies only that note, so the original can be copied twice", async ({
+  page,
+  agent,
+}) => {
+  const { clipId, noteIds } = await openClipWithNotes(page, agent, [
+    { pitch: 60, start: 0, length: 1 },
+    { pitch: 64, start: 0, length: 1 },
+  ]);
+  const g = await geometry(page);
+  const drafts = page.getByTestId("pianoroll-draft");
+  const [first = "", second = ""] = noteIds;
+  // Something else is selected at the first drag, the first copy at the second one.
+  await pianoNote(page, second).click();
+  await expect.poll(() => selectedIds(page)).toEqual([second]);
+  await page.keyboard.down("Control");
+  for (const [index, beat] of [2, 3].entries()) {
+    const from = pointAt(g, 0.5, 60);
+    const to = pointAt(g, beat + 0.5, 60);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await expect(drafts).toHaveCount(1);
+    await expect.poll(() => selectedIds(page)).toEqual([first]);
+    await page.mouse.up();
+    await expect(page.getByTestId("pianoroll-note")).toHaveCount(3 + index);
+    await expect(drafts).toHaveCount(0);
+    await expect(page.locator(`[data-start="${String(beat)}"][data-selected="true"]`)).toHaveCount(1);
+  }
+  await page.keyboard.up("Control");
+  await expectSpans(agent, clipId, [
+    [60, 0, 1],
+    [64, 0, 1],
+    [60, 2, 1],
+    [60, 3, 1],
+  ]);
+  // The track, the clip, its notes and two copies.
+  expect(await undoSteps(agent)).toBe(5);
+});
+
+test("T-173 Ctrl+click still toggles the selection, and Shift+drag still takes the selected notes along", async ({
+  page,
+  agent,
+}) => {
+  const { clipId, noteIds } = await openClipWithNotes(page, agent, [
+    { pitch: 60, start: 0, length: 1 },
+    { pitch: 64, start: 0, length: 1 },
+  ]);
+  const g = await geometry(page);
+  const [first = "", second = ""] = noteIds;
+  const expectSelected = (ids: string[]): Promise<void> =>
+    expect.poll(async () => (await selectedIds(page)).sort()).toEqual([...ids].sort());
+  await pianoNote(page, second).click();
+  await expectSelected([second]);
+  await pianoNote(page, first).click({ modifiers: ["Control"] });
+  await expectSelected([first, second]);
+  await pianoNote(page, first).click({ modifiers: ["Control"] });
+  await expectSelected([second]);
+
+  await page.keyboard.down("Shift");
+  const from = pointAt(g, 0.5, 60);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 2 * g.pixelsPerBeat, from.y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expectSpans(agent, clipId, [
+    [60, 2, 1],
+    [64, 2, 1],
+  ]);
+});
+
+test("T-173 a playhead set during playback wins over the earlier click, a moving one does not", async ({
+  page,
+  agent,
+}) => {
+  await openClipWithNotes(page, agent, [{ pitch: 60, start: 0, length: 0.5 }], { length: 64 });
+  const g = await geometry(page);
+  const marker = page.getByTestId("pianoroll-paste-marker");
+  const playhead = page.getByTestId("playhead").first();
+  const position = async (): Promise<number> => Number(await playhead.getAttribute("data-position"));
+  await clickPastePlace(page, g, 5.1, 5);
+  await agent.call("transport.play", {});
+  await expect.poll(position).toBeGreaterThan(0.5);
+  await expect(marker).toHaveAttribute("data-beat", "5");
+  // Pausing leaves the playhead where playing took it.
+  await agent.call("transport.pause", {});
+  await expect(playhead).toHaveAttribute("data-playing", "false");
+  await page.waitForTimeout(100);
+  await expect(marker).toHaveAttribute("data-beat", "5");
+
+  await agent.call("transport.play", {});
+  await expect(playhead).toHaveAttribute("data-playing", "true");
+  await agent.call("transport.setPosition", { position: 40 });
+  await expect(marker).toHaveCount(0);
+  await expect.poll(position).toBeGreaterThanOrEqual(40);
+
+  // A click after that wins again, also when stopping takes the playhead back.
+  await clickPastePlace(page, g, 3.1, 3);
+  await agent.call("transport.stop", {});
+  await expect(playhead).toHaveAttribute("data-playing", "false");
+  await expect.poll(position).toBeLessThan(40);
+  await expect(marker).toHaveAttribute("data-beat", "3");
+  // Stop while stopped puts the playhead at the song start.
+  expect(await position()).toBeGreaterThan(0);
+  await agent.call("transport.stop", {});
+  await expect(marker).toHaveCount(0);
+});
+
+test("T-173 a paste after seeking during playback goes to the playhead", async ({ page, agent }) => {
+  const { clipId } = await openClipWithNotes(page, agent, [{ pitch: 60, start: 0, length: 0.5 }], {
+    length: 64,
+  });
+  const g = await geometry(page);
+  await selectAll(page, 1);
+  await page.keyboard.press("Control+c");
+  await clickPastePlace(page, g, 5.1, 5);
+  await agent.call("transport.play", {});
+  await agent.call("transport.setPosition", { position: 40 });
+  await expect(page.getByTestId("pianoroll-paste-marker")).toHaveCount(0);
+  await expect
+    .poll(async () => Number(await page.getByTestId("playhead").first().getAttribute("data-position")))
+    .toBeGreaterThanOrEqual(40);
+  await page.keyboard.press("Control+v");
+  await expect.poll(async () => (await spans(agent, clipId)).length).toBe(2);
+  await agent.call("transport.stop", {});
+  expect((await spans(agent, clipId))[1]?.[1]).toBeGreaterThanOrEqual(40);
 });
 
 test("T-173 playing and stopping keeps the clicked place", async ({ page, agent }) => {
@@ -402,7 +582,7 @@ test("T-173 notes that would start after the clip end are left out, and the user
   await page.keyboard.press("Control+v");
   await expect(notice).toHaveText("1 of 3 notes left out: after the clip end");
   await expectContent(agent, clipId, riffAt(0), riffAt(2).slice(0, 2));
-  await screenshot(page, "left-out");
+  await saveScreenshot(page, "T-173", "left-out");
 
   // Nothing fits: no command. The message goes away with the next action.
   await selectAll(page, 5);
@@ -433,6 +613,54 @@ test("T-173 a looped clip takes notes up to its loop end", async ({ page, agent 
     [60, 0, 0.5],
     [62, 1, 0.5],
     [60, 2, 0.5],
+  ]);
+  await expect(page.locator(".statusbar-error")).toHaveCount(0);
+});
+
+test("T-173 in a looped clip copies and moves stop before the loop end, so the engine takes every drop", async ({
+  page,
+  agent,
+}) => {
+  const { clipId } = await openClipWithNotes(page, agent, [
+    { pitch: 60, start: 0, length: 0.5 },
+    { pitch: 64, start: 5, length: 0.5 },
+  ]);
+  await agent.call("clip.setLoop", { clipId, enabled: true, loopStart: 0, loopLength: 3 });
+  const g = await geometry(page);
+  const from = pointAt(g, 0.25, 60);
+  const to = pointAt(g, 5.25, 60);
+  await page.keyboard.down("Control");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+  await expect(page.getByTestId("pianoroll-draft")).toHaveAttribute("data-start", "2.75");
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expectSpans(agent, clipId, [
+    [60, 0, 0.5],
+    [60, 2.75, 0.5],
+    [64, 5, 0.5],
+  ]);
+  await expect(page.getByTestId("pianoroll-note")).toHaveCount(3);
+  await agent.call("edit.undo", {});
+  await expect(page.getByTestId("pianoroll-note")).toHaveCount(2);
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+  await expect(page.locator('[data-testid="pianoroll-note"][data-start="2.75"]')).toHaveCount(1);
+  await page.mouse.up();
+  await expectSpans(agent, clipId, [
+    [60, 2.75, 0.5],
+    [64, 5, 0.5],
+  ]);
+  await page.keyboard.press("ArrowRight");
+  // A note after the loop end can still get another pitch; it keeps its place.
+  await click(page, g, 5.25, 64);
+  await page.keyboard.press("ArrowUp");
+  await expectSpans(agent, clipId, [
+    [60, 2.75, 0.5],
+    [65, 5, 0.5],
   ]);
   await expect(page.locator(".statusbar-error")).toHaveCount(0);
 });

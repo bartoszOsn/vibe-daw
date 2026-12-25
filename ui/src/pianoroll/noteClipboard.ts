@@ -1,7 +1,7 @@
 // Copied notes (T-173) and where their copies go. The clipboard is the app's own and not the system's: reading that
 // one can open a permission question in WebView2. It is one for all clips and is forgotten when the app is closed.
 import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
-import { copyOfNote, placeNote, roundBeats, snapFloor, snapNearest } from "./noteEditing";
+import { copyOfNote, notesEnd, placeNote, roundBeats, snapFloor, snapNearest } from "./noteEditing";
 
 export interface CopiedNotes {
   /** Starts count from the first note. */
@@ -18,25 +18,25 @@ export function rememberCopiedNotes(notes: CopiedNotes): void {
   copied = notes;
 }
 
+/** From the first start to the last end of `notes`, in beats. */
+export function spanOf(notes: readonly NoteInput[]): number {
+  const first = Math.min(...notes.map((note) => note.start));
+  return roundBeats(Math.max(...notes.map((note) => note.start + note.length)) - first);
+}
+
 /** `notes` as clipboard content, or null for no notes. */
 export function copyNotes(notes: readonly Note[]): CopiedNotes | null {
   if (notes.length === 0) return null;
   const first = Math.min(...notes.map((note) => note.start));
-  const end = Math.max(...notes.map((note) => note.start + note.length));
   return {
     notes: notes.map((note) => ({ ...copyOfNote(note), start: roundBeats(note.start - first) })),
-    span: roundBeats(end - first),
+    span: spanOf(notes),
   };
 }
 
 /** Distance from a group of notes to its next copy: its length, rounded up to whole grid steps. */
 export function repeatDistance(span: number, step: number): number {
   return Math.max(1, Math.ceil(span / step - 1e-6)) * step;
-}
-
-/** Where the notes of a clip that can be heard end, as the engine sees it (it refuses later note starts). */
-export function notesEnd(clip: Clip): number {
-  return clip.loop === undefined ? clip.length : clip.loop.start + clip.loop.length;
 }
 
 /** The notes moved by `beats`, and how many of them were left out because they would start after the clip end. */

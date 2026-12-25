@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  type SetStateAction,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -33,7 +34,7 @@ import type {
 import { type ClickMemory, startGridTool } from "./tools/gridTool";
 import { startVelocityDrag } from "./tools/velocityTool";
 import { useNoteClipboard } from "./useNoteClipboard";
-import { useNoteCommands } from "./useNoteCommands";
+import { type ArrivingNotes, useNoteCommands } from "./useNoteCommands";
 import { usePendingNotes } from "./usePendingNotes";
 
 /** The gesture in progress; the latest pointer position is processed once per animation frame. */
@@ -182,13 +183,18 @@ export function useNoteEditing({
   }, [engineNotes, selectedIds]);
 
   const selectedRef = useRef<ReadonlySet<string>>(selected);
+  const arrivingRef = useRef<ArrivingNotes>(null);
+  /** For the tools and shortcuts: what the user selects counts instead of notes still on their way. */
+  const selectByUser = useCallback((ids: SetStateAction<ReadonlySet<string>>) => {
+    arrivingRef.current = null;
+    setSelected(ids);
+  }, []);
   const commands = useNoteCommands({
     client,
-    clipId: clip.id,
-    clipStart: clip.start,
-    clipLength: clip.length,
+    clip,
     snapStep,
     selectedRef,
+    arrivingRef,
     setSelected,
     currentNotes,
     addPending,
@@ -196,12 +202,14 @@ export function useNoteEditing({
     onError,
   });
   const { clipboard, pasteBeat } = useNoteClipboard({
+    client,
     clip,
     engineNotes,
     notesRequestedAt,
     snapStep,
     transport,
     selectedRef,
+    arrivingRef,
     setSelected,
     currentNotes,
     currentAddedNotes,
@@ -228,7 +236,7 @@ export function useNoteEditing({
             currentNotes,
             currentAddedNotes,
             selected,
-            setSelected,
+            setSelected: selectByUser,
             setDrag,
             setDraft,
             setBox,
@@ -248,6 +256,7 @@ export function useNoteEditing({
     currentNotes,
     currentAddedNotes,
     selected,
+    selectByUser,
     commands,
     clipboard,
     preview,
