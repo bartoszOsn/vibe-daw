@@ -606,7 +606,7 @@ vibe_replace_exactly_once(tracktion_Threads.cpp _vibe_te_threads
                           "    return setThreadPriority (t.native_handle(), priority);"
                           "    // Vibe DAW patch (T-213): 0 is the normal policy on POSIX systems, but idle on Windows
    #ifdef _WIN32
-    constexpr int renderPriority = 3; // below normal
+    constexpr int renderPriority = 5; // normal; below it, any busy program would starve the render
    #else
     constexpr int renderPriority = 0;
    #endif

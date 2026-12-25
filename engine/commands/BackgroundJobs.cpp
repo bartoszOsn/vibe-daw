@@ -55,13 +55,9 @@ void BackgroundJobs::start (Owner owner, BackgroundWork work, Done done)
 
 void BackgroundJobs::startNext()
 {
-    // Playback and the message thread go first. (The threads that render the graph have a lower priority, too.)
-#if JUCE_MAC
-    constexpr auto priority = juce::Thread::Priority::normal; // "low" would keep it on the slow cores
-#else
-    constexpr auto priority = juce::Thread::Priority::low;
-#endif
-    if (jobs.empty() || jobs.front()->startThread (priority))
+    // Not a lower priority: on Windows a thread gets next to nothing while others of a higher priority keep the
+    // processor busy, so a render beside any busy program would not end (docs/decisions/T-213.md, T-213-3).
+    if (jobs.empty() || jobs.front()->startThread (juce::Thread::Priority::normal))
         return;
     jobs.front()->result = CommandResult::failure (ErrorCode::internalError, "Cannot start a thread");
     jobs.front()->finished = true;

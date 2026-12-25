@@ -269,10 +269,11 @@ void RpcServer::sendMeters()
         transport->broadcast (std::move (notification));
 }
 
-void RpcServer::startWait (PendingRequest& request)
+void RpcServer::startWait (PendingRequest& request, bool forJobs)
 {
     if (!request.wait)
         request.wait = Wait{std::chrono::steady_clock::now(), dispatcher.context().projectGeneration()};
+    request.wait->forJobs = forJobs;
 }
 
 void RpcServer::expectCurrentProject (std::uint64_t client)
@@ -419,7 +420,32 @@ const std::optional<RpcServer::LiveNoteRequest>& RpcServer::liveNoteOf (PendingR
     return note;
 }
 
-std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held)
+bool RpcServer::changesProject (const std::string& method) const
+{
+    return !isStop (method) && dispatcher.isMutating (method) && !dispatcher.runsInBackground (method);
+}
+
+bool RpcServer::mayPass (PendingRequest& request, const HeldClient& waiting)
+{
+    // The end of a note that sounds already does not wait. One whose start waits keeps its place behind it.
+    if (const auto& note = liveNoteOf (request); note && note->ends && waiting.notes.count (note->key) == 0)
+        return true;
+    if (!waiting.forJobs || request.disconnected || request.button || request.repeat)
+        return false;
+
+    using commands::DuringCommand;
+    const auto& method = methodOf (request);
+    if (isStop (method))
+        return true;
+    const auto kind = commands::CommandDispatcher::duringCommand (method);
+    const bool passes = method == schema::commands::TransportGet::name ? !waiting.changesTransport
+                        : method == schema::commands::MixerGetMeters::name
+                            ? true
+                            : kind == DuringCommand::read && !waiting.changes;
+    return passes && !mustWaitForJobs (request);
+}
+
+std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<std::uint64_t, HeldClient>& held)
 {
     for (std::size_t index = 0;; ++index)
     {
@@ -433,18 +459,34 @@ std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<st
         // Network threads only append, which keeps references to the elements of a deque valid.
         const auto waiting = held.find (candidate->client);
         const bool behindWaiting = waiting != held.end();
-        // The end of a note that sounds already does not wait. One whose start waits keeps its place behind it.
-        const bool endsSoundingNote = behindWaiting && liveNoteOf (*candidate) && liveNoteOf (*candidate)->ends &&
-                                      waiting->second.count (liveNoteOf (*candidate)->key) == 0;
-        if (!endsSoundingNote && (behindWaiting || mustWaitForJobs (*candidate) || shouldHold (*candidate)))
+        if (behindWaiting ? !mayPass (*candidate, waiting->second)
+                          : mustWaitForJobs (*candidate) || shouldHold (*candidate))
         {
-            startWait (*candidate);
+            auto& client = held[candidate->client];
+            if (!behindWaiting)
+                client.forJobs = candidate->heldForJobs;
+            startWait (*candidate, client.forJobs);
             if (candidate->disconnected)
                 releaseClient (candidate->client); // now, and once more when it is its turn, for what still waits
-            auto& waitingNotes = held[candidate->client];
             if (const auto& note = liveNoteOf (*candidate); note && !note->ends)
-                waitingNotes.insert (note->key);
+                client.notes.insert (note->key);
+            const auto& method = methodOf (*candidate);
+            const bool changes = changesProject (method);
+            client.changes = client.changes || changes;
+            client.changesTransport = client.changesTransport || (changes && affectsTransport (method));
+            client.plays = client.plays || method == schema::commands::TransportPlay::name ||
+                           method == schema::commands::TransportRecord::name;
             continue;
+        }
+
+        if (behindWaiting && waiting->second.plays && isStop (methodOf (*candidate)))
+        {
+            // It stops what plays now, and again in its place, after the waiting request to play.
+            PendingRequest early{candidate->client, candidate->access, candidate->message};
+            early.stop = std::move (candidate->stop);
+            candidate->repeat = methodOf (*candidate);
+            startWait (*candidate, true);
+            return early;
         }
 
         return removeRequest (index);
@@ -519,7 +561,7 @@ void RpcServer::serveDuringCommand()
     bool playWaits = false;                      // a request to play or record waits
     const auto noteChange = [&] (std::uint64_t client, const std::string& method)
     {
-        if (isStop (method) || !dispatcher.isMutating (method))
+        if (!changesProject (method))
             return;
         changing.insert (client);
         if (affectsTransport (method))
@@ -565,7 +607,7 @@ void RpcServer::serveDuringCommand()
         bool now = kind == DuringCommand::live || (kind == DuringCommand::read && changing.count (client) == 0);
         if (method == sc::TransportGet::name && changingTransport.count (client) > 0)
             now = false;
-        if (candidate->wait)
+        if (candidate->wait && !candidate->wait->forJobs)
             behindRender.insert (client); // T-132
         if (behindRender.count (client) > 0)
             now = false;
@@ -578,6 +620,8 @@ void RpcServer::serveDuringCommand()
             else
                 now = notes[client].count (note->key) == 0;
         }
+        if (now && !button && !isStop (method) && mustWaitForJobs (*candidate))
+            now = false; // T-213
 
         if (!now)
         {
@@ -655,7 +699,7 @@ void RpcServer::processQueue()
     }
 
     processing = true;
-    std::map<std::uint64_t, WaitingNotes> held;
+    std::map<std::uint64_t, HeldClient> held;
     const auto started = std::chrono::steady_clock::now();
 
     for (;;)

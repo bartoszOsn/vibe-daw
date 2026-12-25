@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -161,7 +162,7 @@ std::string checkedTagText (const std::optional<std::string>& value, const std::
 }
 
 /** Highest absolute sample value of the file in dBFS (silencePeakDb for silence). */
-std::optional<double> peakDbOf (const juce::File& file)
+std::optional<double> peakDbOf (const juce::File& file, const TaskControl& control)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -171,29 +172,55 @@ std::optional<double> peakDbOf (const juce::File& file)
 
     const auto channels = static_cast<int> (reader->numChannels);
     std::vector<juce::Range<float>> levels (static_cast<std::size_t> (channels));
-    reader->readMaxLevels (0, reader->lengthInSamples, levels.data(), channels);
-
     float peak = 0.0f;
-    for (const auto& level : levels)
-        peak = std::max ({peak, std::abs (level.getStart()), std::abs (level.getEnd())});
+    constexpr juce::int64 part = 1 << 20;
+    for (juce::int64 start = 0; start < reader->lengthInSamples; start += part)
+    {
+        control.throwIfCancelled();
+        reader->readMaxLevels (start, std::min (part, reader->lengthInSamples - start), levels.data(), channels);
+        for (const auto& level : levels)
+            peak = std::max ({peak, std::abs (level.getStart()), std::abs (level.getEnd())});
+    }
 
     if (!(peak > 0.0f))
         return silencePeakDb;
     return std::max (silencePeakDb, 20.0 * std::log10 (static_cast<double> (peak)));
 }
 
-/** T-213: the project as it is now, for the long part of a render. `failed`: how messages of an io_error begin. */
-std::shared_ptr<analysis::RenderCopy> copyForRender (CommandContext& context,
-                                                     const std::optional<std::vector<std::string>>& trackIds,
-                                                     const std::string& failed, const juce::File& destination)
+/** T-213: what the long part of a render uses. When the engine quits, the message thread takes the render apart after
+    the job's thread has ended, and only that closes the file it writes. Windows does not delete an open file, so the
+    temporary files outlive the copy. Destroyed on the message thread. */
+struct RenderSession
 {
-    auto copy = std::make_shared<analysis::RenderCopy> (context.requireProject(), trackIds,
-                                                        [&context] { (void)context.letOthersRun(); });
-    const auto& stretched = copy->warpedAudio();
+    RenderSession (model::Project& project, const std::optional<std::vector<std::string>>& trackIds,
+                   const std::function<void()>& betweenSteps)
+        : copy (project, trackIds, betweenSteps)
+    {
+    }
+
+    /** A hidden file next to `target`, so that a failure never leaves a partial file there. */
+    juce::TemporaryFile& addFile (const juce::File& target)
+    {
+        files.push_back (std::make_unique<juce::TemporaryFile> (target, juce::TemporaryFile::useHiddenFile));
+        return *files.back();
+    }
+
+    std::vector<std::unique_ptr<juce::TemporaryFile>> files; ///< deleted from disk with this
+    analysis::RenderCopy copy;                               ///< destroyed before the files
+};
+
+/** The project as it is now, for the long part of a render. `failed`: how messages of an io_error begin. */
+std::shared_ptr<RenderSession> copyForRender (CommandContext& context,
+                                              const std::optional<std::vector<std::string>>& trackIds,
+                                              const std::string& failed, const juce::File& destination)
+{
+    auto session = std::make_shared<RenderSession> (context.requireProject(), trackIds,
+                                                    [&context] { (void)context.letOthersRun(); });
+    const auto& stretched = session->copy.warpedAudio();
     failIfStretching (stretched.pending());
     if (!stretched.error().empty())
         throw ioFailure (failed + "Cannot stretch the audio of a warped clip: " + stretched.error(), destination);
-    return copy;
+    return session;
 }
 } // namespace
 
@@ -213,23 +240,25 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             const auto range = renderRange (project.edit(), {params.range, params.start, params.end}, sampleRate);
 
             const auto failed = "Rendering to " + destination.getFullPathName().toStdString() + " failed: ";
-            const auto copy = copyForRender (context, std::nullopt, failed, destination);
+            const auto session = copyForRender (context, std::nullopt, failed, destination);
 
             return [=] (const TaskControl& control)
             {
                 // Render into a hidden temporary file next to the destination, then rename it over the destination,
-                // so a failed render never leaves a partial file (the TemporaryFile destructor deletes it).
-                const juce::TemporaryFile temporary (destination, juce::TemporaryFile::useHiddenFile);
+                // so a failed render never leaves a partial file.
+                const auto& temporary = session->addFile (destination);
 
                 RenderOptions options;
                 options.sampleRate = static_cast<double> (sampleRate);
                 options.bitDepth = 32;
-                const auto rendered = copy->render (range, temporary.getFile(), options, control);
+                const auto rendered = session->copy.render (range, temporary.getFile(), options, control);
                 failIfStretching (rendered.pendingStretch);
                 if (!rendered.ok)
                     throw ioFailure (failed + rendered.error, destination);
+                // The render has closed its file: this thread can delete now, and keeps the message thread free.
+                const juce::ScopeGuard deleteFiles{[&] { session->files.clear(); }};
 
-                const auto peakDb = peakDbOf (temporary.getFile());
+                const auto peakDb = peakDbOf (temporary.getFile(), control);
                 if (!peakDb)
                     throw ioFailure ("The rendered file could not be read back: " +
                                          temporary.getFile().getFullPathName().toStdString(),
@@ -331,7 +360,7 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
             // T-123: tracks and groups are rendered as analysis.analyze does.
             const bool onlyTracks = params.trackIds.has_value();
             const auto failed = "Rendering the export to " + destination.getFullPathName().toStdString() + " failed: ";
-            const auto copy = copyForRender (context, params.trackIds, failed, destination);
+            const auto session = copyForRender (context, params.trackIds, failed, destination);
             const auto format = params.format;
 
             return [=] (const TaskControl& control)
@@ -339,34 +368,34 @@ void registerRenderCommands (CommandDispatcher& dispatcher)
                 // Both the float render and the export go to hidden temporary files next to the destination (so a long
                 // render needs room on the destination's volume, not the system temp folder); the export is renamed
                 // over the destination at the end, so a failure never leaves a partial file at `path`. The
-                // TemporaryFile destructors delete both on every path. The render's name
+                // render's name
                 // (".<name>.render_temp<hex>.wav") never matches the export's (".<name>_temp<hex>.wav"/".mp3"). The
                 // render is always a WAV.
-                const juce::TemporaryFile render (
-                    destination.getSiblingFile (destination.getFileNameWithoutExtension() + ".render.wav"),
-                    juce::TemporaryFile::useHiddenFile);
-                const juce::TemporaryFile temporary (destination, juce::TemporaryFile::useHiddenFile);
+                const auto& render = session->addFile (
+                    destination.getSiblingFile (destination.getFileNameWithoutExtension() + ".render.wav"));
+                const auto& temporary = session->addFile (destination);
 
                 RenderOptions options;
                 options.sampleRate = static_cast<double> (sampleRate);
                 options.bitDepth = 32;
                 options.useMasterPlugins = !onlyTracks;
-                const auto rendered = copy->render (range, render.getFile(), options, control);
+                const auto rendered = session->copy.render (range, render.getFile(), options, control);
                 failIfStretching (rendered.pendingStretch);
                 if (!rendered.ok)
                     throw ioFailure (failed + rendered.error, destination);
+                const juce::ScopeGuard deleteFiles{[&] { session->files.clear(); }}; // as in project.render
 
                 const auto encoded = [&]
                 {
                     if (!mp3)
-                        return encodeWav (render.getFile(), temporary.getFile(), encode);
+                        return encodeWav (render.getFile(), temporary.getFile(), encode, &control);
                     Mp3EncodeOptions mp3Options;
                     mp3Options.bitrateKbps = static_cast<int> (bitrate);
                     mp3Options.normalize = encode.normalize;
                     mp3Options.tailStartSample = encode.tailStartSample;
                     mp3Options.title = title;
                     mp3Options.artist = artist;
-                    return encodeMp3 (render.getFile(), temporary.getFile(), mp3Options);
+                    return encodeMp3 (render.getFile(), temporary.getFile(), mp3Options, &control);
                 }();
                 if (!encoded.ok)
                     throw ioFailure ("Exporting to " + destination.getFullPathName().toStdString() +

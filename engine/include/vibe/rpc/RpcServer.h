@@ -118,7 +118,9 @@ struct RpcServerOptions
     analysis.audition only copy what they need when it is their turn (CommandDispatcher::dispatchInBackground); then
     every request runs as usual, also those of the same client, and the response follows when the render is done. So
     responses can come in another order than the requests. They describe the project at their turn. A request that names
-    the file a render is writing waits for it. When a client disconnects, its analyses are given up; its files are
+    the file a render is writing waits for it, and so does one that would start a ninth render or analysis. The later
+    requests of its client wait behind it, except stop, pause, note-off, meters and the reads that do not depend on a
+    waiting change. When a client disconnects, its analyses are given up; its files are
     still written.
 
     Construct, start, stop and destroy on the message thread.
@@ -164,6 +166,7 @@ private:
         /** The project it is meant for (CommandContext::projectGeneration()): the one that was open then, or that its
             own client opened since. */
         std::uint64_t projectGeneration = 0;
+        bool forJobs = false; ///< T-213: only for background jobs, see HeldClient::forJobs
     };
 
     /** T-132: a request that starts or ends a live note. */
@@ -175,6 +178,16 @@ private:
 
     /** T-132: the live notes whose start is among the requests a client has waiting. */
     using WaitingNotes = std::set<std::pair<std::string, double>>;
+
+    /** T-132, T-213: a client whose next request waits, and what is among its waiting requests. */
+    struct HeldClient
+    {
+        WaitingNotes notes;
+        bool forJobs = false;          ///< it waits for a file or a free place, not for stretched audio (T-213)
+        bool changes = false;          ///< something that changes the project: its own reads wait behind it
+        bool changesTransport = false; ///< the same for transport.get
+        bool plays = false;            ///< a request to play or record
+    };
 
     struct PendingRequest
     {
@@ -222,7 +235,11 @@ private:
     void processQueue();
     /** Takes the first request that may run now; nullopt if there is none. `held`: clients whose next request waits,
         during one processQueue(). */
-    std::optional<PendingRequest> takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held);
+    std::optional<PendingRequest> takeNextRequest (std::map<std::uint64_t, HeldClient>& held);
+    /** T-213: whether the request may run before the requests of its client that wait. */
+    bool mayPass (PendingRequest& request, const HeldClient& waiting);
+    /** T-213: whether the client's later reads must see what the command does. A render only writes a file. */
+    [[nodiscard]] bool changesProject (const std::string& method) const;
     /** Removes and returns the request at `index` of the queue. */
     PendingRequest removeRequest (std::size_t index);
     /** T-207: the command name in the message; empty if there is none. Reads the message only once. */
@@ -248,7 +265,7 @@ private:
     /** T-132: true if the request renders warped clips and should wait for their stretched audio. */
     bool shouldHold (PendingRequest& request);
     /** T-132: notes since when, and for which project, a request waits, unless it is noted already. */
-    void startWait (PendingRequest& request);
+    void startWait (PendingRequest& request, bool forJobs);
     /** T-132: after a client's own command replaced the project: its waiting requests are meant for the new one. */
     void expectCurrentProject (std::uint64_t client);
     /** T-127: sends live.ended for watches that ended, and lets the live timer run if there are any left. */

@@ -51,7 +51,7 @@ struct RenderResult
 /**
     T-213: one offline render of an Edit that nothing else uses (a copy of the project, analysis::RenderCopy), on a
    thread of its own. The message thread only does short steps for it, so commands, playback and the window go on. The
-   threads that render have a lower priority than those of live playback (local patch, cmake/Dependencies.cmake).
+   threads that render have normal priority, unlike those of live playback (local patch, cmake/Dependencies.cmake).
 
     Create and destroy on the message thread; destroy it before the Edit, and after the thread that called run() has
     ended or returned from it.

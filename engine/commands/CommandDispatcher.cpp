@@ -353,6 +353,18 @@ bool CommandDispatcher::runsInBackground (std::string_view method) const
     return it != handlers.end() && it->second.inBackground;
 }
 
+namespace
+{
+/** T-213, T-221: tells the log of a fault of the engine, not of the caller. An agent may have been the only one to see
+    the answer. */
+void logInternalError (const std::string& method, const CommandResult& result)
+{
+    if (!result.ok() && result.error().code == ErrorCode::internalError)
+        juce::Logger::writeToLog ("Vibe DAW: " + juce::String (juce::CharPointer_UTF8 (method.c_str())) + ": " +
+                                  juce::String (juce::CharPointer_UTF8 (result.error().message.c_str())));
+}
+} // namespace
+
 std::optional<CommandResult> CommandDispatcher::dispatchInBackground (std::string_view method,
                                                                       const nlohmann::json& params, AccessLevel access,
                                                                       GestureOwner owner,
@@ -365,9 +377,16 @@ std::optional<CommandResult> CommandDispatcher::dispatchInBackground (std::strin
         if (auto result = dispatch (method, params, access); !result.ok() || work == nullptr)
             return result;
     }
+    const std::string name (method);
     jobs.start (
-        owner, [name = std::string (method), work = std::move (work)] (const TaskControl& control)
-        { return resultOf (name, [&] { return work (control); }, {}); }, std::move (done));
+        owner, [name, work = std::move (work)] (const TaskControl& control)
+        { return resultOf (name, [&] { return work (control); }, {}); },
+        [name, done = std::move (done)] (CommandResult result) // not if it was given up
+        {
+            logInternalError (name, result);
+            if (done)
+                done (std::move (result));
+        });
     return std::nullopt;
 }
 

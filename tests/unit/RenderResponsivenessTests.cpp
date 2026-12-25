@@ -10,7 +10,9 @@
 #include "../../cmake/patches/tracktion_RenderThreads.h"
 #include "support/AudioFixtures.h"
 #include "support/ResponsivenessRig.h"
+#include "support/ScopedLogCapture.h"
 #include "support/TestEngine.h"
+#include "vibe/analysis/AudioExport.h"
 #include "vibe/commands/BackgroundJobs.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/ProjectFile.h"
@@ -21,6 +23,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -55,10 +58,11 @@ struct LongWork
     json params;
 };
 
-/** 80 s of the song: a second or more of work, also on a fast machine. */
+/** 40 s of the song: a second or more of work, also on a fast machine. (A Windows debug build with four tests at once
+    needs about 200 ms for each second of the song.) */
 LongWork longWork (const Rig& rig, const std::string& method)
 {
-    json params{{"start", 0.0}, {"end", 160.0}};
+    json params{{"start", 0.0}, {"end", 80.0}};
     if (method == "project.render" || method == "export.audio")
         params["path"] = rig.files.file ("mix.wav").getFullPathName().toStdString();
     if (method == "export.audio")
@@ -407,6 +411,212 @@ TEST_CASE ("T-213 AC1 the analysis of a client that is gone and the render of an
     CHECK (millisecondsBetween (start, Clock::now()) < 3000.0);
     CHECK (folder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0);
     rig.run ("transport.get"); // still in order
+}
+
+TEST_CASE ("T-213 AC1 quitting while an export is encoded does not wait for the end of it",
+           "[export][mp3][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    const auto folder = rig.files.path().getChildFile ("exports");
+    REQUIRE (folder.createDirectory().wasOk());
+    rig.agent->send (1, "export.audio",
+                     {{"path", folder.getChildFile ("mix.mp3").getFullPathName().toStdString()},
+                      {"format", "mp3"},
+                      {"start", 0.0},
+                      {"end", 600.0}});
+    // The encoder creates its file when it begins.
+    REQUIRE (rig.pumpUntil ([&] { return folder.getNumberOfChildFiles (juce::File::findFiles, "*.mp3") > 0; }));
+    REQUIRE (isUnfinished (rig));
+
+    const auto start = Clock::now();
+    rig.server.stop();
+    const auto took = millisecondsBetween (start, Clock::now());
+    INFO ("stopped after " << took << " ms");
+    CHECK (took < 1000.0);
+    CHECK_FALSE (isUnfinished (rig));
+    CHECK (folder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0);
+}
+
+TEST_CASE ("T-213 AC1 encoding ends when its task is given up", "[export][mp3]")
+{
+    const vibe::test::TempDir dir;
+    const auto source = dir.file ("source.wav");
+    REQUIRE (vibe::test::writeSineWav (source, 2.0, 440.0));
+    std::atomic<bool> cancelled{false};
+    const vibe::TaskControl control (cancelled);
+    CHECK (vibe::encodeWav (source, dir.file ("whole.wav"), {}, &control).ok);
+    CHECK (vibe::encodeMp3 (source, dir.file ("whole.mp3"), {}, &control).ok);
+    cancelled = true;
+    CHECK_THROWS_AS (vibe::encodeWav (source, dir.file ("part.wav"), {}, &control), vibe::TaskCancelled);
+    CHECK_THROWS_AS (vibe::encodeMp3 (source, dir.file ("part.mp3"), {}, &control), vibe::TaskCancelled);
+}
+
+TEST_CASE ("T-213 AC1 stop and reads pass a request of the same client that waits for the file of a render",
+           "[render][rpc][transport][testdevices]")
+{
+    const bool duringBatch = GENERATE (false, true);
+    INFO ((duringBatch ? "while another client's batch runs" : "between commands"));
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 4);
+    const auto target = rig.track ("audio");
+    const auto path = rig.files.file ("bounce.wav").getFullPathName().toStdString();
+    rig.play();
+    rig.agent->send (1, "project.render", {{"path", path}, {"start", 0.0}, {"end", 80.0}});
+    rig.agent->send (2, "clip.importAudio", {{"trackId", target}, {"filePath", path}, {"start", 0.0}});
+    REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+    vibe::test::pumpMessageLoop (50); // the import waits now
+
+    double heard = 0.0;
+    const auto ask = [&]
+    {
+        rig.agent->send (3, "transport.get");
+        rig.agent->send (4, "mixer.getMeters");
+        rig.agent->send (5, "project.get"); // depends on the import (AC4)
+        heard = rig.listener.loudMilliseconds();
+        rig.agent->send (6, "transport.stop");
+        rig.agent->send (7, "transport.get");
+    };
+    if (duringBatch)
+    {
+        rig.onStep = [&] (int index)
+        {
+            if (index == 1)
+                ask();
+        };
+        auto commands = json::array();
+        for (int i = 0; i < 20; ++i)
+            commands.push_back (step (20));
+        rig.user->send (1, "edit.batch", {{"commands", commands}});
+    }
+    else
+        ask();
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (6) && rig.agent->response (7); }));
+    vibe::test::pumpMessageLoop (100);
+    CHECK (rig.listener.loudMilliseconds() - heard <= 200.0);
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (5).has_value(); }));
+
+    const auto time = [&] (int id) { return rig.agent->response (id)->time; };
+    for (const int id : {3, 4, 6, 7})
+    {
+        INFO ("request " << id);
+        REQUIRE (rig.agent->response (id).has_value());
+        CHECK (rig.agent->response (id)->content.contains ("result"));
+        CHECK (time (id) < time (1));
+        if (duringBatch)
+            CHECK (time (id) < rig.user->response (1)->time);
+    }
+    CHECK_FALSE (rig.agent->response (7)->content.at ("result").at ("playing").get<bool>());
+    CHECK_FALSE (rig.playing());
+    CHECK (time (1) < time (2));
+    CHECK (time (2) < time (5));
+    INFO (rig.agent->response (2)->content.dump());
+    CHECK (rig.agent->response (2)->content.contains ("result"));
+    bool imported = false;
+    const json tracks = rig.agent->response (5)->content.at ("result").at ("tracks");
+    for (const auto& track : tracks)
+        imported = imported || (track.at ("id") == target && track.at ("clips").size() == 1U);
+    CHECK (imported);
+}
+
+TEST_CASE ("T-213 AC1 a stop that passes a waiting request to play still wins", "[render][rpc][transport][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 4);
+    const auto target = rig.track ("audio");
+    const auto path = rig.files.file ("bounce.wav").getFullPathName().toStdString();
+    rig.play();
+    rig.agent->send (1, "project.render", {{"path", path}, {"start", 0.0}, {"end", 60.0}});
+    rig.agent->send (2, "clip.importAudio", {{"trackId", target}, {"filePath", path}, {"start", 0.0}});
+    rig.agent->send (3, "transport.play");
+    rig.agent->send (4, "transport.stop");
+    rig.agent->send (5, "track.create", {{"kind", "midi"}});
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (4).has_value(); }));
+    CHECK_FALSE (rig.agent->response (1).has_value());
+    CHECK_FALSE (rig.playing());
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (5).has_value(); }));
+    CHECK (rig.agent->response (3)->content.contains ("result"));
+    vibe::test::pumpMessageLoop (100);
+    CHECK_FALSE (rig.playing());
+    int answers = 0;
+    for (const auto& message : rig.agent->messages())
+        answers += message.content.contains ("id") && message.content.at ("id") == 4 ? 1 : 0;
+    CHECK (answers == 1);
+}
+
+TEST_CASE ("T-213 AC1 reads pass an analysis that waits because there are too many", "[analysis][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 4);
+    const int count = static_cast<int> (BackgroundJobs::maxJobs) + 1;
+    rig.agent->send (1, "analysis.analyze", {{"start", 0.0}, {"end", 60.0}});
+    for (int id = 2; id <= count; ++id)
+        rig.agent->send (id, "analysis.analyze", {{"start", 0.0}, {"end", 1.0}});
+    rig.agent->send (50, "project.get");
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (50).has_value(); }));
+    CHECK (rig.dispatcher.backgroundJobs().isFull());
+    CHECK_FALSE (rig.agent->response (1).has_value());
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (count).has_value(); }));
+    CHECK (rig.agent->response (count)->content.contains ("result"));
+}
+
+TEST_CASE ("T-213 AC1 an analysis gets on beside programs that keep every processor busy",
+           "[analysis][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    std::atomic<bool> busy{true};
+    std::vector<std::thread> others;
+    const juce::ScopeGuard join{[&]
+                                {
+                                    busy = false;
+                                    for (auto& thread : others)
+                                        thread.join();
+                                }};
+    for (int i = 0; i < juce::SystemStats::getNumCpus(); ++i)
+        others.emplace_back (
+            [&busy]
+            {
+                while (busy.load())
+                {
+                }
+            });
+    rig.agent->send (1, "analysis.analyze", {{"start", 0.0}, {"end", 16.0}});
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (1).has_value(); }, std::chrono::seconds (30)));
+    CHECK (rig.agent->response (1)->content.contains ("result"));
+}
+
+TEST_CASE ("T-213 AC1 a fault in the long part of a command is in the log, a cancelled one is not",
+           "[analysis][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    const vibe::test::ScopedLogCapture log;
+    // The analysis waits behind a render; meanwhile its folder becomes a file.
+    rig.user->send (
+        1, "project.render",
+        {{"path", rig.files.file ("mix.wav").getFullPathName().toStdString()}, {"start", 0.0}, {"end", 30.0}});
+    REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+    rig.agent->send (1, "analysis.analyze", {{"start", 0.0}, {"end", 1.0}});
+    REQUIRE (rig.pumpUntil ([&] { return rig.dispatcher.backgroundJobs().size() == 2; }));
+    const auto folder = rig.dispatcher.context().analysisOutputs().folder();
+    REQUIRE (folder.deleteRecursively());
+    REQUIRE (folder.replaceWithText ("not a folder"));
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (1).has_value(); }));
+    INFO (rig.agent->response (1)->content.dump());
+    CHECK (rig.agent->response (1)->content.contains ("error"));
+    CHECK (log.linesWith ("Vibe DAW: analysis.analyze: ").size() == 1U);
+    CHECK (log.linesWith ("Vibe DAW: project.render").empty());
+    CHECK (folder.deleteFile());
+
+    rig.agent->send (2, "analysis.analyze", {{"start", 0.0}, {"end", 300.0}});
+    REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+    rig.agent.reset();
+    REQUIRE (rig.pumpUntil ([&] { return !isUnfinished (rig); }));
+    CHECK (log.linesWith ("Vibe DAW: analysis.analyze: ").size() == 1U);
 }
 
 TEST_CASE ("T-213 AC4 a client that asks during its own batch gets the state after it",
