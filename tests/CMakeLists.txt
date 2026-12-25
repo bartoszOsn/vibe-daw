@@ -164,6 +164,9 @@ target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT
 # T-123: reads from audio files that are not open yet.
 target_sources(vibe-tests PRIVATE unit/AudioFileReadTests.cpp)
 
+# T-193: the first samples after playback starts.
+target_sources(vibe-tests PRIVATE unit/PlaybackStartTests.cpp)
+
 # T-050: level metering (LevelMeter, track/master meters, mixer.getMeters).
 target_sources(vibe-tests PRIVATE unit/MeterTests.cpp)
 # T-125: live notes on a track's instrument (AC2 over a connection in RpcServerTests.cpp, AC3 in RecordingTests.cpp).
@@ -213,6 +216,11 @@ add_test(NAME "T-086 recovery.restore keeps unsaved changes (RPC integration)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recovery.py"
                  $<TARGET_FILE:vibe-engine> -k test_restore)
 set_tests_properties("T-086 recovery.restore keeps unsaved changes (RPC integration)" PROPERTIES TIMEOUT 120)
+add_test(NAME "T-191 AC1 the engine shuts down cleanly after its parent died (RPC integration)"
+         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recovery.py"
+                 $<TARGET_FILE:vibe-engine> -k test_t191)
+set_tests_properties("T-191 AC1 the engine shuts down cleanly after its parent died (RPC integration)"
+                     PROPERTIES TIMEOUT 120)
 
 # T-024 AC1: read-only connections against a real `vibe-engine --headless --port 0`, iterating schema/commands.
 add_test(NAME "T-024 read-only RPC connections integration (AC1 AC3)"
@@ -322,6 +330,8 @@ target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
+# T-197: undo and redo of random overlapping gestures of several clients (fixed seeds).
+target_sources(vibe-tests PRIVATE unit/GestureRandomTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MixerAdjustTests.cpp)
 # T-102: live breakpoint gestures on automation.setPoints.
 target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)

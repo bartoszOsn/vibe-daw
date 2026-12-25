@@ -32,6 +32,8 @@ target_sources(
           rpc/WebSocketTransport.cpp)
 # T-016: transport (playback, tempo, time signature, loop).
 target_sources(vibe_engine_lib PRIVATE model/Transport.cpp commands/TransportCommands.cpp)
+# T-193: decompression of FLAC clips before playback starts.
+target_sources(vibe_engine_lib PRIVATE model/CompressedAudio.cpp)
 # T-072: metronome and count-in
 target_sources(vibe_engine_lib PRIVATE model/Metronome.cpp)
 # T-071: track inputs, arm and monitoring

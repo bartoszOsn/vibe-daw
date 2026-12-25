@@ -143,6 +143,12 @@ int runHeadless (int port, const HeadlessOptions& options)
         return 1;
     }
 
+#if !JUCE_WINDOWS
+    // T-191: stdout and stderr may be pipes of a parent process that is gone (--exit-on-stdin-eof). The next message
+    // must then fail, not end the engine before its clean shutdown has saved a recovery copy.
+    std::signal (SIGPIPE, SIG_IGN);
+#endif
+
 #if JUCE_MAC
     juce::initialiseNSApplication();
 #endif

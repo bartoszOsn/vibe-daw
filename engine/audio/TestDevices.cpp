@@ -3,9 +3,7 @@
 #include "vibe/audio/AudioDeviceSettings.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <thread>
 #include <utility>
 
 namespace vibe::audio
@@ -356,16 +354,6 @@ TestMidiInput::InjectResult TestMidiInput::inject (std::span<const TestMidiEvent
     return result;
 }
 
-bool TestMidiInput::isQuiet (const DeviceStreamClock::Snapshot& latest) const noexcept
-{
-    if (clock->processedBlockStart() != latest.blockStartSample)
-        return false; // Tracktion is inside the callback of the latest block (or has not handled any yet)
-
-    const auto blockMs = static_cast<double> (latest.blockSamples) * 1000.0 / latest.sampleRate;
-    const auto guardMs = std::min (quietGuardMs, blockMs * 0.25);
-    return juce::Time::getMillisecondCounterHiRes() < latest.blockStartWallMs + blockMs - guardMs;
-}
-
 void TestMidiInput::runDelivery (juce::Thread& thread)
 {
     std::vector<QueuedEvent> pending; // sorted by sampleTime (stable: injection order for equal times)
@@ -387,7 +375,7 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
         }
 
         double waitMs = 50.0;
-        bool waitForQuiet = false;
+        bool waitForBlock = false;
         const auto snapshot = clock->read();
 
         // T-070: discard events of a stream that has restarted or stopped (their sample times belong to it).
@@ -429,12 +417,13 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
                     continue;
                 }
 
-                // Deliver only while Tracktion's per-block state is stable (see the class comment); otherwise
-                // wait for the block boundary to pass (the timestamp does not depend on when we deliver).
+                // No block runs while this lock is held, so the values the time stamp is made of are still the ones
+                // Tracktion uses when it gets the message (see the class comment).
+                const juce::ScopedLock betweenBlocks (engine.getDeviceManager().deviceManager.getAudioCallbackLock());
                 const auto latest = clock->read();
-                if (!latest.has_value() || latest->epoch != snapshot->epoch || !isQuiet (*latest))
+                if (!latest.has_value() || latest->epoch != snapshot->epoch || clock->processedBlockStart() < 0)
                 {
-                    waitForQuiet = true;
+                    waitForBlock = true; // the stream restarted, or Tracktion has not handled a block of it yet
                     break;
                 }
 
@@ -444,6 +433,8 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
                     static_cast<double> (event.sampleTime - clock->tracktionOffset()) / latest->sampleRate;
                 const juce::MidiMessage message (event.bytes.data(), event.size,
                                                  streamSeconds - device->getAdjustSecs());
+                if (beforeHandOver)
+                    beforeHandOver();
                 if (!deliverToConnection (port, message))
                     device->handleIncomingMidiMessage (message, device->getMPESourceID());
                 delivered.fetch_add (1);
@@ -451,8 +442,8 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
             }
             pending.erase (pending.begin(), pending.begin() + static_cast<std::ptrdiff_t> (done));
 
-            if (waitForQuiet)
-                waitMs = 0.0;
+            if (waitForBlock)
+                waitMs = 1.0;
             else if (!pending.empty())
                 waitMs = std::clamp (dueWallMs (*snapshot, pending.front().event.sampleTime) -
                                          juce::Time::getMillisecondCounterHiRes(),
@@ -463,9 +454,7 @@ void TestMidiInput::runDelivery (juce::Thread& thread)
             waitMs = 5.0; // not streaming (yet): check again soon
         }
 
-        if (waitForQuiet)
-            std::this_thread::sleep_for (std::chrono::microseconds (quietPollMicroseconds));
-        else if (waitMs > 0.0)
+        if (waitMs > 0.0)
             thread.wait (waitMs);
     }
 }

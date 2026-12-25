@@ -8,6 +8,7 @@ export function startBoxSelect(context: EditContext, press: GridPress): PointerG
   const isDrag = dragDetector(press);
   let dragged = false;
   return {
+    kind: "select",
     move(now, point) {
       if (!isDrag(point)) return;
       dragged = true;

@@ -5,6 +5,7 @@
 // - double-click, Delete or Backspace: the default
 // - arrow keys (Shift = fine), Page Up / Page Down, Home / End: one undo step per key press
 // - keys and the wheel do nothing while the mouse button is held
+// - a frequency: a button that opens a piano keyboard (FrequencyPicker, T-162)
 // The caller owns the value (see usePendingValue) and sends the commands. Changes from the engine show up at once,
 // except while the caller previews a drag.
 import {
@@ -17,6 +18,7 @@ import {
   useState,
 } from "react";
 import "./controls.css";
+import { type FrequencyChoice, FrequencyPicker } from "./FrequencyPicker";
 import { NumberField, type TextHandler } from "./NumberField";
 import { isResetKey, type KeyRange, sliderKeyValue } from "./sliderKeys";
 import { useValueDrag, type ValueDragOptions } from "./useValueDrag";
@@ -40,6 +42,8 @@ export interface ValueControlProps extends Omit<ValueDragOptions, "axis"> {
   onText: TextHandler;
   onRefused: (message: string) => void;
   wheelStep?: WheelOptions["step"];
+  /** Only for a frequency in Hz: offers the keyboard. */
+  frequency?: FrequencyChoice | undefined;
 }
 
 /** Why a typed value was not set while the control is disabled. */
@@ -128,7 +132,18 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
       }}
     />
   ) : null;
-  return { sliderProps, pointerProps, field };
+  const picker =
+    props.frequency === undefined ? null : (
+      <FrequencyPicker
+        label={props.label}
+        value={value}
+        frequency={props.frequency}
+        enabled={enabled}
+        onRefused={props.onRefused}
+        onOpen={() => void finishWheel()}
+      />
+    );
+  return { sliderProps, pointerProps, field, picker };
 }
 
 /** Keeps the control inside a track header or a device from starting the gestures of its surroundings. */
@@ -143,13 +158,14 @@ function ControlFrame({ className, children }: { className: string; children: Re
 
 /** A horizontal slider with its number inside. */
 export function ValueSlider(props: ValueControlProps) {
-  const { sliderProps, field } = useValueControl(props, "x", true);
+  const { sliderProps, field, picker } = useValueControl(props, "x", true);
   const fill = `${String(props.scale.toPosition(props.value) * 100)}%`;
   return (
     <ControlFrame className="value-slider-frame">
       <div className="value-slider" style={{ "--value-fill": fill } as CSSProperties} {...sliderProps}>
         <span className={NUMBER_CLASS}>{props.text}</span>
       </div>
+      {picker}
       {field}
     </ControlFrame>
   );
@@ -191,7 +207,7 @@ export function ValueKnob({
   /** Shorter number for a narrow place (without the unit). */
   numberText?: string;
 }) {
-  const { sliderProps, pointerProps, field } = useValueControl(props, "y", showNumber);
+  const { sliderProps, pointerProps, field, picker } = useValueControl(props, "y", showNumber);
   const position = props.scale.toPosition(props.value);
   const pointer = arcPoint(position);
   return (
@@ -208,6 +224,7 @@ export function ValueKnob({
           {numberText ?? props.text}
         </span>
       ) : null}
+      {picker}
       {field}
     </ControlFrame>
   );

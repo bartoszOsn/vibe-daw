@@ -1,0 +1,58 @@
+/* Mouse zones of a note (T-172): a grip on the left and the right edge and the body between them. */
+.pianoroll-notes {
+  /* The zones outside the notes (z-index -1) lie behind all notes, but in front of the rows. */
+  isolation: isolate;
+}
+
+.pianoroll-note {
+  width: var(--note-width);
+  /* The grips take 30% of the note each, at most 6 px, and leave at least 4 px for the body. */
+  --note-grip: clamp(0px, var(--note-width) - 4px, min(6px, var(--note-width) * 0.3));
+  /* A note narrower than the narrowest grid cell (8 px) also gets grips next to it, and at least 4 px of body. */
+  --note-grip-outside: clamp(0px, (8px - var(--note-width)) * 2, 4px);
+  --note-body-outside: max(0px, (4px - var(--note-width)) / 2);
+}
+
+.pianoroll-note::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1px calc(-1px - var(--note-body-outside));
+}
+
+/* Placed on the outer side of the note's 1 px border. */
+.pianoroll-note-edge {
+  position: absolute;
+  inset-block: -1px;
+  width: var(--note-grip);
+  cursor: ew-resize;
+}
+
+.pianoroll-note-edge[data-note-zone="start"] {
+  left: -1px;
+}
+
+.pianoroll-note-edge[data-note-zone="end"] {
+  right: -1px;
+}
+
+.pianoroll-note-edge::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  width: var(--note-grip-outside);
+}
+
+.pianoroll-note-edge[data-note-zone="start"]::before {
+  right: calc(100% + var(--note-body-outside));
+}
+
+.pianoroll-note-edge[data-note-zone="end"]::before {
+  left: calc(100% + var(--note-body-outside));
+}
+
+/* A note that is being drawn, or that the engine has not confirmed yet. */
+.pianoroll-note-draft {
+  pointer-events: none;
+}

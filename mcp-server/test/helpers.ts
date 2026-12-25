@@ -110,10 +110,27 @@ export async function startMcp(options: { args?: string[]; env?: Record<string, 
   return {
     client,
     close: async () => {
+      const engines = spawnedEngines(transport.pid);
       await client.close();
+      await enginesGone(engines);
       rmSync(home, { recursive: true, force: true });
     },
   };
+}
+
+/** The engine a running MCP server started (--spawn-engine), as a list of pids. Empty on Windows, without pgrep. */
+function spawnedEngines(serverPid: number | null | undefined): number[] {
+  return serverPid == null || process.platform === "win32" ? [] : childPids(serverPid);
+}
+
+/**
+ * Waits until these engines have exited. The server stops its engine before it exits, but a client may kill a slow
+ * server (the SDK does after 4 s), and the engine then ends on its own. It writes its settings and a recovery copy
+ * into HOME while it shuts down, so HOME may only be removed afterwards (T-191). An engine that keeps running is an
+ * error, never something to clean up around.
+ */
+async function enginesGone(pids: number[]): Promise<void> {
+  for (const pid of pids) await waitForExit(pid, 15_000);
 }
 
 /** A loopback TCP port that was free a moment ago and has nothing listening (bind, read port, close). */
@@ -197,11 +214,13 @@ export function childPids(pid: number): number[] {
  */
 export interface RawMcpServer {
   child: ChildProcess;
+  /** HOME of the server and its engine; close() removes it. */
+  home: string;
   stdoutLines: string[];
   /** Sends a request and resolves with the response object (matched by id). */
   request(method: string, params?: unknown): Promise<Record<string, unknown>>;
   notify(method: string, params?: unknown): void;
-  /** Ends stdin and waits for the server to exit. */
+  /** Ends stdin and waits for the server and its engine to exit. */
   close(): Promise<void>;
 }
 
@@ -229,6 +248,7 @@ export function startRawMcp(args: string[]): RawMcpServer {
   };
   return {
     child,
+    home,
     stdoutLines,
     request: (method, params) =>
       new Promise((resolveResponse, reject) => {
@@ -245,19 +265,19 @@ export function startRawMcp(args: string[]): RawMcpServer {
     notify: (method, params) => {
       send({ method, ...(params === undefined ? {} : { params }) });
     },
-    close: () =>
-      new Promise<void>((done) => {
-        const finish = (): void => {
-          rmSync(home, { recursive: true, force: true });
-          done();
-        };
-        if (child.exitCode !== null || child.signalCode !== null) {
-          finish();
-          return;
-        }
-        child.once("exit", finish);
-        stdin.end();
-      }),
+    close: async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        const engines = spawnedEngines(child.pid);
+        await new Promise<void>((done) => {
+          child.once("exit", () => {
+            done();
+          });
+          stdin.end();
+        });
+        await enginesGone(engines);
+      }
+      rmSync(home, { recursive: true, force: true });
+    },
   };
 }
 

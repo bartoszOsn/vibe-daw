@@ -1,8 +1,17 @@
 // Process-level tests of `dist/main.js --spawn-engine`: stdout hygiene, engine lifetime and engine crashes.
 // The server runs as a raw child process (no SDK client) so stdout can be checked line by line and the
 // server can be killed. Uses pgrep to find the spawned engine (Linux/macOS).
+import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { childPids, engineBinary, initializeRaw, startRawMcp, waitForExit, type RawMcpServer } from "./helpers.js";
+import {
+  childPids,
+  engineBinary,
+  initializeRaw,
+  isAlive,
+  startRawMcp,
+  waitForExit,
+  type RawMcpServer,
+} from "./helpers.js";
 
 interface ToolCallResult {
   isError?: boolean;
@@ -26,6 +35,10 @@ async function callTool(
  */
 function letServerNoticeExit(): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, 300));
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 }
 
 function enginePidOf(server: RawMcpServer): number {
@@ -134,6 +147,59 @@ describe("MCP server process with --spawn-engine", () => {
       const recovered = await callTool(server, "get_project");
       expect(recovered.isError ?? false).toBe(false);
       expect(enginePidOf(server)).toBe(newPid);
+    } finally {
+      await server.close();
+    }
+  });
+
+  // The engine is stopped (SIGSTOP) while the server shuts down, as on a machine too busy to run it. Before T-191 the
+  // server then exited first, and the engine wrote into a HOME that its owner was already removing (ENOTEMPTY).
+  it.each(["stdin EOF", "SIGTERM"] as const)(
+    "T-191 AC1 after %s the server exits only when its engine has shut down cleanly",
+    async (request) => {
+      const server = startRawMcp(["--spawn-engine", engineBinary()]);
+      try {
+        await initializeRaw(server);
+        expect((await callTool(server, "create_track", { kind: "midi" })).isError ?? false).toBe(false);
+        const enginePid = enginePidOf(server);
+        let engineAliveAtExit: boolean | undefined;
+        const exited = new Promise<number | null>((done) => {
+          server.child.once("exit", (code) => {
+            engineAliveAtExit = isAlive(enginePid);
+            done(code);
+          });
+        });
+
+        process.kill(enginePid, "SIGSTOP");
+        try {
+          if (request === "SIGTERM") server.child.kill("SIGTERM");
+          else server.child.stdin?.end();
+          await delay(700);
+          expect(engineAliveAtExit, "the server exited while its engine was still running").toBeUndefined();
+        } finally {
+          process.kill(enginePid, "SIGCONT");
+        }
+        expect(await exited).toBe(0);
+        expect(engineAliveAtExit).toBe(false);
+        // A clean shutdown, not a kill: the unsaved track is in a last recovery copy.
+        const files = readdirSync(server.home, { recursive: true, encoding: "utf8" });
+        expect(files.filter((file) => file.endsWith("recovery.json"))).toHaveLength(1);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  it("T-191 AC1 an engine that does not react is killed, so it does not outlive the server", async () => {
+    const server = startRawMcp(["--spawn-engine", engineBinary()]);
+    try {
+      await initializeRaw(server);
+      const enginePid = enginePidOf(server);
+      process.kill(enginePid, "SIGSTOP"); // and never continued
+      const exited = new Promise<number | null>((done) => server.child.once("exit", done));
+      server.child.stdin?.end();
+      expect(await exited).toBe(0);
+      await waitForExit(enginePid, 1_000);
     } finally {
       await server.close();
     }

@@ -11,6 +11,8 @@ recovery.restore with the same project.get state.
   (which must survive the restart), for a project that was never saved.
 - test_restore_refuses_to_replace_unsaved_changes: recovery.restore on an engine whose open project has unsaved
   changes (an agent's edits) fails with invalid_params unless discardCurrent is true (review finding #1).
+- test_t191_ac1_parent_gone_shutdown_keeps_unsaved_work: --exit-on-stdin-eof after the parent died (nobody reads the
+  engine's stdout) is still a clean shutdown with a last recovery copy.
 
 ctest runs the test_ac1 cases as one test (LABELS slow) and the others as another.
 
@@ -20,6 +22,7 @@ Usage: test_recovery.py <path-to-vibe-engine> [unittest args]
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import sys
 import tempfile
 import time
@@ -29,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_rpc_server  # noqa: E402
-from test_rpc_server import Engine  # noqa: E402
+from test_rpc_server import Engine, isolated_env  # noqa: E402
 from wsclient import WebSocketClient  # noqa: E402
 
 DEFAULT_INTERVAL_S = 120.0
@@ -155,6 +158,28 @@ class RecoveryTests(unittest.TestCase):
         restored = call(client, "recovery.restore", {"id": entry["id"], "discardCurrent": True})["project"]
         self.assertEqual([track["name"] for track in restored["tracks"]], ["Rescued"])
         engine.stop()
+
+    def test_t191_ac1_parent_gone_shutdown_keeps_unsaved_work(self) -> None:
+        proc = subprocess.Popen(
+            [test_rpc_server.ENGINE_EXE, "--headless", "--port", "0", "--exit-on-stdin-eof"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=isolated_env(self.home),
+            text=True,
+        )
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)  # runs first
+        assert proc.stdin is not None and proc.stdout is not None
+        port = next(int(line.split("=")[1]) for line in proc.stdout if line.startswith("VIBE_RPC_PORT="))
+        client = WebSocketClient("127.0.0.1", port)
+        call(client, "track.create", {"kind": "midi", "name": "Unsaved"})
+        expected = call(client, "project.get")
+        client.close()
+        # What the death of the parent does to its pipes: nobody reads stdout any more, and stdin reaches EOF.
+        proc.stdout.close()
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=30), 0, "clean exit")
+        self.restart_and_restore(expected, "Untitled", None)
 
 
 if __name__ == "__main__":

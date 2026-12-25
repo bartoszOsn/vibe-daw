@@ -1,22 +1,37 @@
-// Press on a note: selects it; a drag moves the selected notes, or resizes them from the right edge. The drag
+// Press on a note: selects it; a drag moves the selected notes, or resizes them from the pressed edge. The drag
 // is kept as a change relative to the dragged notes (DragEdit) and applied to the latest notes, for the
 // preview and for the command sent on release.
+//
+// A resize makes the pressed note's new length the length of the next clicked note (T-172).
 //
 // Of the moved notes only the pressed one sounds, once for every new pitch (T-170).
 import {
   type DragEdit,
+  type GridStep,
   type NoteDelta,
   clampMove,
   dragUpdates,
-  roundBeats,
   sameDragEdit,
-  snapNearest,
+  snapDrag,
 } from "../noteEditing";
-import { type EditContext, type GridPress, type PointerGesture, dragDetector } from "./gesture";
+import { rememberNoteLength } from "../lastNoteLength";
+import {
+  type EditContext,
+  type GridPress,
+  type NoteZone,
+  type PointerGesture,
+  dragDetector,
+  gridStep,
+} from "./gesture";
+
+const DRAG_KINDS = { start: "resizeStart", body: "move", end: "resize" } as const satisfies Record<
+  NoteZone,
+  DragEdit["kind"]
+>;
 
 export function startNoteDrag(context: EditContext, press: GridPress): PointerGesture | null {
   const id = press.noteId;
-  // The pressed note as shown at the press; the grid snaps its start (move) or end (resize).
+  // The pressed note as shown at the press; the grid snaps its start, or its end when that is dragged.
   const anchor = context.currentNotes().find((note) => note.id === id);
   if (anchor === undefined) return null;
   const wasSelected = context.selected.has(anchor.id);
@@ -24,49 +39,45 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
     wasSelected || press.additive ? new Set([...context.selected, anchor.id]) : new Set([anchor.id]);
   context.setSelected(ids);
 
-  const kind = press.onEdge ? "resize" : "move";
+  const kind = DRAG_KINDS[press.zone];
   const isDrag = dragDetector(press);
   let dragged = false;
   let edit: DragEdit | null = null;
   let heardPitch = anchor.pitch;
 
-  const soundNewPitch = (now: EditContext, delta: NoteDelta): void => {
+  const soundNewPitch = (now: EditContext, delta: NoteDelta, step: GridStep): void => {
     const moved = now.currentNotes().filter((note) => ids.has(note.id));
     const grabbed = moved.find((note) => note.id === anchor.id);
     if (grabbed === undefined) return;
     // Limited to the pitch range like the notes themselves.
-    const pitch = grabbed.pitch + clampMove(moved, delta, now.clip.length, now.snapStep).semitones;
+    const pitch = grabbed.pitch + clampMove(moved, delta, now.clip.length, step).semitones;
     if (pitch === heardPitch) return;
     heardPitch = pitch;
     now.preview?.slide(pitch, grabbed.velocity);
   };
 
   return {
+    kind: kind === "move" ? "move" : "resize",
     move(now, point) {
       if (!isDrag(point)) return;
       dragged = true;
-      const { clip, snapStep } = now;
+      const step = gridStep(now, point);
       const rawBeats = (point.x - press.x) / now.pixelsPerBeat;
       let next: DragEdit;
       if (kind === "move") {
         // The dragged note's start snaps to the grid; the others keep their distance to it.
-        const anchorSong = clip.start + anchor.start;
-        const beats = roundBeats(snapNearest(anchorSong + rawBeats, snapStep) - anchorSong);
+        const beats = snapDrag(now.clip.start + anchor.start, rawBeats, step);
         const semitones = -Math.round((point.y - press.y) / now.rowHeight);
-        next = { kind, ids, delta: { beats, semitones } };
+        next = { kind, ids, delta: { beats, semitones }, step };
       } else {
-        // The dragged note's end snaps to the grid; every selected note changes length by the same amount.
-        const anchorEnd = clip.start + anchor.start + anchor.length;
-        next = {
-          kind,
-          ids,
-          deltaBeats: roundBeats(snapNearest(anchorEnd + rawBeats, snapStep) - anchorEnd),
-        };
+        // The dragged edge snaps to the grid; that edge of every selected note moves by the same amount.
+        const edge = now.clip.start + anchor.start + (kind === "resize" ? anchor.length : 0);
+        next = { kind, ids, deltaBeats: snapDrag(edge, rawBeats, step), step };
       }
       if (sameDragEdit(edit, next)) return;
       edit = next;
       now.setDrag(next);
-      if (next.kind === "move") soundNewPitch(now, next.delta);
+      if (next.kind === "move") soundNewPitch(now, next.delta, step);
     },
     end(now, commit) {
       now.setDrag(null);
@@ -85,10 +96,10 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
       if (edit === null) return;
       // Applied to the latest notes: an agent's change to the dragged notes during the drag is kept, and
       // notes deleted meanwhile are left out.
-      now.commands.updateNotes(
-        dragUpdates(edit, now.currentNotes(), now.clip.length, now.snapStep),
-        kind === "move" ? "move the notes" : "resize the notes",
-      );
+      const updates = dragUpdates(edit, now.currentNotes(), now.clip.length);
+      now.commands.updateNotes(updates, kind === "move" ? "move the notes" : "resize the notes");
+      const length = updates.find((update) => update.id === anchor.id)?.length;
+      if (length !== undefined) rememberNoteLength(length);
     },
   };
 }

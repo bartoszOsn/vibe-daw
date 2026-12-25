@@ -293,6 +293,21 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const bool ok = 
                           "const bool ok = sourceReader.readSamples (fileDataView);
         for (int ch = 0; ch < (int) numChannels; ++ch) // Vibe DAW patch (T-123)
             juce::FloatVectorOperations::fill (fileData.buffer.getWritePointer (ch, numFramesRead), fileData.buffer.getSample (ch, numFramesRead - 1), numFramesHeld);")
+# Local patch (T-193): a WAV or AIFF file is open before a live graph plays it. Unpatched, the graph only registers the file
+# with the AudioFileCache, whose thread opens it at its next poll, up to 20 ms later; the audio thread never opens files,
+# so a clip lost its first blocks when its file was played for the first time. The graph is built on the message thread
+# and swapped in afterwards, so the file is opened here: reading one sample with a negative timeout does that through
+# Tracktion's own code (memory mapping, no decoding). A file that cannot be opened is tried again only seconds later.
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,"
+                          "if (! isOfflineRender && ! audioFile.getInfo().needsCachedProxy) // Vibe DAW patch (T-193)
+    {
+        float unused = 0.0f;
+        fileCacheReader->getRange (1, unused, unused, unused, unused, -1);
+        fileCacheReader->setReadPosition (0);
+    }
+
+    auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,")
 # Marker for tests (tests/unit/ClipLoopTests.cpp): the patched reader is the one compiled in.
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
@@ -454,8 +469,24 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_audio_files.cpp
                        audio_files/tracktion_AudioFileCache.cpp
                        audio_files/tracktion_BufferedAudioReader.cpp)
+# Local patch (T-193), same technique, module tracktion_graph: a new playback graph never costs an audio block. Unpatched,
+# LockFreeMultiThreadedNodePlayer::prepareToPlay() calls createThreads() for every graph. That takes processMutex even if
+# the threads are there already, and process() gives up the block if it does not get that lock at once. The lost block is
+# silent, and what happens only in it never happens: a MIDI note at its start, the jump of the play head. Now the lock is
+# not taken while a graph is playing: its threads exist then (clearNode() and setNumThreads() create them again).
+file(TO_CMAKE_PATH "${tracktion_engine_SOURCE_DIR}/modules/tracktion_graph" _vibe_te_graph_dir)
+file(READ "${_vibe_te_graph_dir}/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp" _vibe_te_player)
+string(REPLACE "\r\n" "\n" _vibe_te_player "${_vibe_te_player}")
+vibe_replace_exactly_once(tracktion_LockFreeMultiThreadedNodePlayer.cpp _vibe_te_player
+                          "    createThreads();\n\n    sampleRate.store ("
+                          "    if (lastGraphPosted == nullptr) createThreads(); // Vibe DAW patch (T-193)\n\n    sampleRate.store (")
+vibe_write_if_different("${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
+                        "${_vibe_te_player}")
+vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.cpp
+                       tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp)
+
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder
-                     builder_call node_h node_cpp warp_code render)
+                     builder_call node_h node_cpp graph_dir player warp_code render)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)
