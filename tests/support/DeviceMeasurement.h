@@ -1,0 +1,196 @@
+#pragma once
+
+// Measures what a built-in device does to a signal, by rendering the engine with and without it, and keeps the result
+// as a table in tests/fixtures (T-163, T-164). The UI draws device curves with formulas of its own, and its unit tests
+// compare them with the same tables: so a change of the engine's sound fails in C++, and one of the drawn curve there.
+// VIBE_UPDATE_GOLDENS=1 writes the tables again.
+
+#include "support/GoldenCompare.h"
+#include "support/TestEngine.h"
+#include "vibe/analysis/OfflineRender.h"
+#include "vibe/commands/CommandDispatcher.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vibe::test
+{
+/** A project with one audio track that plays a mono signal. */
+class DeviceMeasurement final
+{
+public:
+    DeviceMeasurement (const std::vector<float>& signal, double sampleRate)
+        : rate (sampleRate)
+        , seconds (static_cast<double> (signal.size()) / sampleRate)
+    {
+        call ("project.new");
+        track = call ("track.create", {{"kind", "audio"}}).at ("track").at ("id");
+        juce::AudioBuffer<float> buffer (1, static_cast<int> (signal.size()));
+        std::copy (signal.begin(), signal.end(), buffer.getWritePointer (0));
+        const auto file = testEngine.tempDir().file ("signal.wav");
+        REQUIRE (writeWav (file, buffer, rate, 32));
+        call ("clip.importAudio",
+              {{"trackId", track}, {"filePath", file.getFullPathName().toStdString()}, {"start", 0}});
+    }
+
+    /** Left channel of the master without a device. */
+    [[nodiscard]] std::vector<float> renderDry() { return render(); }
+
+    struct Wet
+    {
+        nlohmann::json parameters; ///< the values of all parameters, by id
+        std::vector<float> signal;
+    };
+
+    /** The same through a new device with `settings` (parameter id to value; the others keep their defaults). */
+    [[nodiscard]] Wet renderThrough (const std::string& pluginId, const nlohmann::json& settings)
+    {
+        const auto device =
+            call ("device.addEffect", {{"trackId", track}, {"pluginId", pluginId}}).at ("device").at ("id");
+        Wet wet;
+        const auto listed = call ("device.listParameters", {{"deviceId", device}});
+        for (const auto& parameter : listed.at ("parameters"))
+            wet.parameters[parameter.at ("id").get<std::string>()] = parameter.at ("value");
+        for (const auto& [id, value] : settings.items())
+        {
+            call ("device.setParameter", {{"deviceId", device}, {"parameterId", id}, {"value", value}});
+            wet.parameters[id] = value;
+        }
+        wet.signal = render();
+        call ("device.remove", {{"deviceId", device}});
+        return wet;
+    }
+
+private:
+    nlohmann::json call (std::string_view method, const nlohmann::json& params = nlohmann::json::object())
+    {
+        const auto result = dispatcher.dispatch (method, params);
+        INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
+        REQUIRE (result.ok());
+        return result.value();
+    }
+
+    std::vector<float> render()
+    {
+        RenderOptions options;
+        options.sampleRate = rate;
+        const auto file = testEngine.tempDir().file ("render.wav");
+        const auto result =
+            renderToWav (*dispatcher.context().project(),
+                         {tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (seconds)}, file, options);
+        INFO (result.error);
+        REQUIRE (result.ok);
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        REQUIRE (reader != nullptr);
+        juce::AudioBuffer<float> buffer (2, static_cast<int> (reader->lengthInSamples));
+        REQUIRE (reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true));
+        const auto* const left = buffer.getReadPointer (0);
+        return {left, left + buffer.getNumSamples()};
+    }
+
+    TestEngine testEngine;
+    commands::CommandDispatcher dispatcher{testEngine.engine()};
+    double rate;
+    double seconds;
+    std::string track;
+};
+
+/** To 0.001 dB, as the tables keep it. */
+inline double roundedDb (double db)
+{
+    return std::round (db * 1000.0) / 1000.0 + 0.0; // + 0.0: no "-0.0"
+}
+
+/**
+    The lowest gain in the tables. Further down one would measure the rounding of the audio's single-precision samples,
+    which differs between compilers.
+*/
+constexpr double responseFloorDb = -100.0;
+
+/**
+    The frequency response of a device for each of `settings` at `rate`, in dB at `frequencies` (whole Hz).
+    Measured with steady sine waves, not an impulse: some of the engine's filters run in single precision, and at low
+    frequencies the little energy of an impulse drowns in their rounding (errors of several dB at 192 kHz that no real
+    sound has).
+*/
+inline nlohmann::json measureResponses (const std::string& pluginId, const std::vector<nlohmann::json>& settings,
+                                        const std::vector<double>& frequencies, double rate)
+{
+    constexpr int settleSeconds = 2;   // the longest ringing (20 Hz) is gone long before
+    constexpr int measuredSeconds = 1; // whole periods of every frequency, so they do not disturb each other
+    std::vector<float> tones (static_cast<std::size_t> ((settleSeconds + measuredSeconds) * rate));
+    for (std::size_t i = 0; i < tones.size(); ++i)
+    {
+        double sum = 0.0;
+        for (const auto frequency : frequencies)
+            sum += std::sin (juce::MathConstants<double>::twoPi * frequency * static_cast<double> (i) / rate);
+        tones[i] = static_cast<float> (0.05 * sum);
+    }
+    const auto levelAt = [rate] (const std::vector<float>& signal, double frequency)
+    {
+        std::complex<double> sum;
+        const auto omega = juce::MathConstants<double>::twoPi * frequency / rate;
+        for (auto i = static_cast<std::size_t> (settleSeconds * rate); i < signal.size(); ++i)
+            sum += static_cast<double> (signal[i]) * std::polar (1.0, -omega * static_cast<double> (i));
+        return 20.0 * std::log10 (std::abs (sum));
+    };
+
+    DeviceMeasurement measurement (tones, rate);
+    const auto dry = measurement.renderDry();
+    nlohmann::json cases = nlohmann::json::array();
+    for (const auto& setting : settings)
+    {
+        const auto wet = measurement.renderThrough (pluginId, setting);
+        nlohmann::json response = nlohmann::json::array();
+        for (const auto frequency : frequencies)
+            response.push_back (
+                std::max (responseFloorDb, roundedDb (levelAt (wet.signal, frequency) - levelAt (dry, frequency))));
+        cases.push_back ({{"sampleRate", rate}, {"parameters", wet.parameters}, {"responseDb", response}});
+    }
+    return cases;
+}
+
+/**
+    Compares `measured` with tests/fixtures/<name>, or writes that file. Both have the array `cases`, whose entries hold
+    one array of dB values under `valuesKey`; everything else must be equal.
+*/
+inline void checkMeasurementTable (const juce::String& name, const nlohmann::json& measured,
+                                   const std::string& valuesKey, double toleranceDb)
+{
+    using nlohmann::json;
+    const juce::File file (juce::String::fromUTF8 (VIBE_GOLDENS_DIR) + "/../fixtures/" + name);
+    const auto* const update = std::getenv ("VIBE_UPDATE_GOLDENS");
+    if (update != nullptr && std::string (update) == "1")
+        REQUIRE (file.replaceWithText (juce::String::fromUTF8 (measured.dump (1).c_str()) + "\n"));
+
+    const auto table = json::parse (file.loadFileAsString().toStdString());
+    const auto withoutValues = [&valuesKey] (json whole)
+    {
+        for (auto& entry : whole.at ("cases"))
+            entry.erase (valuesKey);
+        return whole;
+    };
+    REQUIRE (withoutValues (table) == withoutValues (measured));
+    for (std::size_t i = 0; i < measured.at ("cases").size(); ++i)
+    {
+        const auto expected = table.at ("cases").at (i).at (valuesKey).get<std::vector<double>>();
+        const auto actual = measured.at ("cases").at (i).at (valuesKey).get<std::vector<double>>();
+        INFO (measured.at ("cases").at (i).dump());
+        REQUIRE (expected.size() == actual.size());
+        double worst = 0.0;
+        for (std::size_t j = 0; j < actual.size(); ++j)
+            worst = std::max (worst, std::abs (expected[j] - actual[j]));
+        CHECK (worst < toleranceDb);
+    }
+}
+} // namespace vibe::test

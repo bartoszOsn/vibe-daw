@@ -52,15 +52,18 @@ allows. The desktop WebView (T-012) will load the UI from its own origin (e.g. a
 
 ## Graphical device panels (T-163)
 
-`src/panels/` is the base of every panel; the EQ (`src/panels/eq/`) is the example. A new panel is one module that exports a
+`src/panels/` is the base of every panel; the EQ (`src/panels/eq/`) and the compressor (`src/panels/compressor/`, live
+drawings of its own) are the examples. A new panel is one module that exports a
 `PanelDefinition` (device, the parameters it shows, width, component) and one line in `panelRegistry.ts`:
 
 - The component has no props. `usePanel()` gives client, device, transport and permissions; `usePanelParameter(id)` binds a
   parameter: give the same result to the graph and to the number (`ParameterInput`), so both follow each other.
-- `Graph` with two axes (`graphAxis.ts`) holds the layers: `SpectrumLayer` or another `LiveCanvas`, `GraphCurve`, `GraphPoint`.
-- `GraphPoint` moves one or two parameters, and a third with the wheel. Drag, undo, keys, defaults and numbers are built in.
+- `Graph` with two axes (`graphAxis.ts`) holds the layers: `SpectrumLayer` or another `LiveCanvas`, `GraphCurve`,
+  `GraphMarker`, `GraphPoint`. `PanelNumbers` lists the numbers next to it.
+- `GraphPoint` moves one or two parameters, and a third (or one of them) with the wheel. Drag, undo,
+  keys, defaults and numbers are built in.
 - `LiveCanvas` subscribes to live data only while the graph is on screen and draws without React. A drawing is an object with
   `receive` and `draw` (`SpectrumDrawing`).
 - Parameters missing in `parameterIds` appear as the generic list below the panel.
 - A curve computed in the UI needs a proof against the engine, such as `tests/unit/EqResponseTests.cpp` with
-  `test/eqResponse.test.ts`.
+  `test/eqResponse.test.ts`; `tests/support/DeviceMeasurement.h` does the measuring.

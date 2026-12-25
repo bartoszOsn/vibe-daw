@@ -1,4 +1,4 @@
-// A point of a device graph that changes one or two parameters, and a third with the wheel (T-163). The rules are those
+// A point of a device graph that changes one or two parameters, and one with the wheel (T-163). The rules are those
 // of the shared controls (ValueControl), whose drag and wheel gestures it uses:
 // - drag: live, one undo step for all values; Shift = ten times finer
 // - wheel: live, one undo step, for the point under the pointer, or for the selected point
@@ -76,6 +76,7 @@ export function useRestoreDefaults(controls: readonly ParameterControl[]): () =>
 
 export function GraphPoint({
   name,
+  title = name,
   mark,
   x,
   y,
@@ -84,11 +85,14 @@ export function GraphPoint({
 }: {
   /** Name of the point within the device, e.g. "Mid 1". */
   name: string;
-  /** One or two characters in the point. */
+  /** What its numbers are called next to them, if not `name`; "" for nothing. */
+  title?: string;
+  /** Up to two characters in the point. */
   mark: string;
   /** The parameter along the axis, or the fixed value on it at which the point stays. */
   x: PointParameter | number;
   y: PointParameter | number;
+  /** A third parameter, or one of `x` and `y`. */
   wheel?: SteppedParameter;
   /** CSS colour. */
   color: string;
@@ -100,7 +104,8 @@ export function GraphPoint({
   const px = typeof x === "number" ? undefined : x;
   const py = typeof y === "number" ? undefined : y;
   const moved = [px, py].filter((parameter) => parameter !== undefined);
-  const all: readonly SteppedParameter[] = [...moved, ...(wheel === undefined ? [] : [wheel])];
+  const wheelIsThird = wheel !== undefined && moved.every(({ control }) => control !== wheel.control);
+  const all: readonly SteppedParameter[] = [...moved, ...(wheelIsThird ? [wheel] : [])];
   const controls = all.map(({ control }) => control);
   const restoreDefaults = useRestoreDefaults(controls);
 
@@ -171,6 +176,7 @@ export function GraphPoint({
         aria-disabled={!canEdit}
         aria-keyshortcuts="Delete"
         data-dragging={dragged}
+        data-axis={px === undefined ? "y" : py === undefined ? "x" : "both"}
         {...{ [WHEEL_CONTROL_ATTRIBUTE]: "" }}
         style={{ left: percentOf(left), top: percentOf(top), "--point-color": color } as CSSProperties}
         {...drag.handlers}
@@ -201,7 +207,7 @@ export function GraphPoint({
         data-side={left < 0.5 ? "right" : "left"}
         data-below={top < 0.3}
       >
-        {[name, ...text].join("  ")}
+        {[...(title === "" ? [] : [title]), ...text].join("  ")}
       </span>
     </>
   );

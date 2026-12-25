@@ -1,0 +1,8 @@
+/* Panel of the built-in filter (T-164): the graph takes the room that the numbers leave. */
+.filter-panel {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  gap: var(--space-4);
+  min-height: 110px;
+}
