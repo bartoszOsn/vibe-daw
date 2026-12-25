@@ -266,6 +266,19 @@ struct Fixture
     /** Its source, or "". */
     std::string sourceOf (const std::string& id) { return device (id).value ("sidechainSourceTrackId", ""); }
 
+    /** How many devices have a source stored in the project, also one that project.get hides as its track is gone. */
+    int storedSources()
+    {
+        const std::function<int (const juce::ValueTree&)> count = [&count] (const juce::ValueTree& state)
+        {
+            int found = state.hasProperty (te::IDs::sidechainSourceID) ? 1 : 0;
+            for (const auto& child : state)
+                found += count (child);
+            return found;
+        };
+        return count (edit().state);
+    }
+
     /** The mix, or the given tracks alone. */
     juce::AudioBuffer<float> render (const Ids& tracks = {})
     {
@@ -508,15 +521,9 @@ TEST_CASE ("T-136 the source's signal is aligned with the device's track when ei
     const auto first = f.pad ("First");
     const auto dry = f.render ({first});
 
-    /** The render is `gain` times the dry signal. Not its first block: if anything in a project is late, Tracktion
-        renders that one without the beginning of the clips (also without sidechains). */
-    const auto isDryTimes = [&dry] (juce::AudioBuffer<float> audio, float gain)
-    {
-        auto reference = dry;
-        audio.clear (0, 512);
-        reference.clear (0, 512);
-        return maxDifference (audio, reference, gain) < 1.0e-5f;
-    };
+    /** The render is `gain` times the dry signal, from its first sample on. */
+    const auto isDryTimes = [&dry] (const juce::AudioBuffer<float>& audio, float gain)
+    { return maxDifference (audio, dry, gain) < 1.0e-5f; };
 
     SECTION ("a late source")
     {
@@ -938,14 +945,18 @@ TEST_CASE ("T-136 AC3 deleting the source removes the sidechain in the same undo
     {
         const auto before = f.run ("project.get");
         const auto sound = f.render();
+        CHECK (f.storedSources() == 2);
         f.run (method, {{"trackId", deleted}});
+        CHECK (f.storedSources() == 0);
         CHECK (f.sourceOf (device) == "");
         CHECK (f.sourceOf (onMaster) == "");
         f.run ("edit.undo");
         CHECK (f.run ("project.get") == before);
+        CHECK (f.storedSources() == 2);
         CHECK (maxDifference (f.render(), sound) < 1.0e-6f);
         f.run ("edit.redo");
         CHECK (f.sourceOf (device) == "");
+        CHECK (f.storedSources() == 0);
         f.run ("edit.undo");
         CHECK (f.sourceOf (device) != "");
     };
