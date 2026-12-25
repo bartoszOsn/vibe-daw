@@ -2,9 +2,9 @@
 // left, bars.beats ruler on top, one row per MIDI pitch (127 at the top), notes shaded by velocity.
 //
 // Coordinates: x = (song beat - range.start) * pixelsPerBeat from the left edge of the note area, where
-// range.start is the bar line at or before the clip start; y = (127 - pitch) * rowHeight. The ruler shows
-// song bars.beats, as in the arrangement. Everything shown comes from the engine (project snapshot and
-// notes.list), plus the local preview of an edit being dragged.
+// range.start is the bar line at or before the clip start (in a looped clip: before the loop, see noteRange.ts);
+// y = (127 - pitch) * rowHeight. The ruler shows song bars.beats, as in the arrangement. Everything shown comes from
+// the engine (project snapshot and notes.list), plus the local preview of an edit being dragged.
 //
 // This file only puts the parts together (T-170):
 //   usePianoRollView   zoom and scroll            noteGrid            grid lines and the snap step
@@ -12,16 +12,22 @@
 //   usePendingNotes    edits still in flight      noteShortcuts       keys of the note editor
 //   useNoteClipboard   copy, cut, paste           PasteMarker         where Ctrl+V pastes
 //   usePianoKeys       lit and pressed key        notePreview         playing notes
+//   noteRange          the clip or its loop: the range that all of the above use
+//   LoopInfo, LoopBrace, LoopPlayhead: what only a looped clip shows (T-220)
 //   Keyboard, Rows, Notes, PianoRollRuler, VelocityLane, PianoRollToolbar: what is drawn
 import type { Clip, Note, Project, TimeSignature } from "@vibe-daw/schema";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { beatsPerBar } from "../arrangement/timeline";
 import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
 import type { TransportStore } from "../transport/transportStore";
 import { useElementSize } from "../layout/useElementSize";
 import { Keyboard } from "./Keyboard";
 import { forgetNoteLength } from "./lastNoteLength";
+import { LoopBrace } from "./LoopBrace";
+import { LoopInfo } from "./LoopInfo";
+import { LoopPlayhead } from "./LoopPlayhead";
 import { noteGrid } from "./noteGrid";
+import { contentOrigin, isInRange, notesRange } from "./noteRange";
 import { DraftNotes, Notes, SelectionRect } from "./Notes";
 import { KEYS_WIDTH, RULER_HEIGHT } from "./pianoRollLayout";
 import { clipBeatRange } from "./pianoRollMath";
@@ -87,8 +93,15 @@ function PianoRollEditor({
   const size = useElementSize(scrollRef);
   const viewWidth = Math.max(0, size.width - KEYS_WIDTH);
 
-  const noteList = notes ?? [];
-  const range = clipBeatRange(clip, noteList, signature);
+  // A looped clip shows only its loop; the notes outside it are shown on request.
+  const isLooped = clip.loop !== undefined;
+  const [showOutside, setShowOutside] = useState({ on: false, fitRequest: 0 });
+  const heard = useMemo(() => notesRange(clip), [clip]);
+  const heardNotes = useMemo(
+    () => (isLooped && notes !== null ? notes.filter((note) => isInRange(note, heard)) : notes),
+    [isLooped, notes, heard],
+  );
+  const range = clipBeatRange(clip, notes ?? [], signature, showOutside.on);
 
   // Opening a clip with the keyboard moves the focus into the note editor.
   // Each request is handled once (the owner remembers it), so a later mount does not steal the focus.
@@ -96,7 +109,14 @@ function PianoRollEditor({
     if (takeFocusRequest()) scrollRef.current?.focus({ preventScroll: true });
   }, [takeFocusRequest]);
 
-  const view = usePianoRollView({ scrollRef, size, clip, notes, signature });
+  const view = usePianoRollView({
+    scrollRef,
+    size,
+    clip,
+    notes: showOutside.on ? notes : heardNotes,
+    range,
+    fitRequest: showOutside.fitRequest,
+  });
   const { pixelsPerBeat, rowHeight, scrollLeft } = view;
   const [settings, updateSettings] = usePianoRollSettings();
   const preview = useNotePreview(client, trackId, settings.notePreview);
@@ -106,10 +126,19 @@ function PianoRollEditor({
   const shownEnd = Math.max(range.end, range.start + visibleBars * bar);
   const timelineWidth = (shownEnd - range.start) * pixelsPerBeat;
   const grid = noteGrid(signature, pixelsPerBeat, settings.grid);
+  const origin = contentOrigin(clip);
+  // Notes outside the shown time cannot be seen or scrolled to, so they cannot be selected or changed either.
+  const shownNotes = useMemo(
+    () =>
+      isLooped && notes !== null
+        ? notes.filter((note) => isInRange(note, { start: range.start - origin, end: shownEnd - origin }))
+        : notes,
+    [isLooped, notes, range.start, shownEnd, origin],
+  );
   const editing = useNoteEditing({
     client,
     clip,
-    notes,
+    notes: shownNotes,
     notesRequestedAt,
     snapStep: grid.snapStep,
     pixelsPerBeat,
@@ -120,8 +149,10 @@ function PianoRollEditor({
     preview,
     transport,
   });
-  const clipStartX = (clip.start - range.start) * pixelsPerBeat;
-  const clipEndX = clipStartX + clip.length * pixelsPerBeat;
+  const offsetBeats = origin - range.start;
+  const startX = (offsetBeats + heard.start) * pixelsPerBeat;
+  const endX = (offsetBeats + heard.end) * pixelsPerBeat;
+  const loop = isLooped ? heard : null;
 
   const rootStyle = {
     "--pr-keys-width": `${String(KEYS_WIDTH)}px`,
@@ -143,7 +174,15 @@ function PianoRollEditor({
     <>
       <PianoRollToolbar
         clip={clip}
-        noteCount={notes?.length ?? null}
+        noteCount={heardNotes?.length ?? null}
+        loopInfo={
+          <LoopInfo
+            clip={clip}
+            outsideCount={(notes?.length ?? 0) - (heardNotes?.length ?? 0)}
+            showsOutside={showOutside.on}
+            onShowOutside={(on) => setShowOutside(({ fitRequest }) => ({ on, fitRequest: fitRequest + 1 }))}
+          />
+        }
         notice={editing.notice}
         onClose={onClose}
       >
@@ -162,7 +201,7 @@ function PianoRollEditor({
         <NoteTools
           mode={editing.mode}
           setMode={editing.setMode}
-          hasNotes={notes !== null && notes.length > 0}
+          hasNotes={shownNotes !== null && shownNotes.length > 0}
           onQuantize={editing.quantize}
         />
         <ZoomButtons
@@ -211,7 +250,11 @@ function PianoRollEditor({
               pixelsPerBeat={pixelsPerBeat}
               scrollLeft={scrollLeft}
               viewWidth={viewWidth}
-            />
+            >
+              {loop === null ? null : (
+                <LoopBrace clip={clip} range={loop} offsetBeats={offsetBeats} pixelsPerBeat={pixelsPerBeat} />
+              )}
+            </PianoRollRuler>
           </div>
           <div className="pianoroll-body">
             <Keyboard
@@ -231,25 +274,34 @@ function PianoRollEditor({
             >
               <Rows />
               <div className="pianoroll-gridlines" aria-hidden="true" />
-              <div className="pianoroll-outside" style={{ left: 0, width: `${String(clipStartX)}px` }} />
-              <div className="pianoroll-outside" style={{ left: `${String(clipEndX)}px`, right: 0 }} />
+              <div className="pianoroll-outside" style={{ left: 0, width: `${String(startX)}px` }} />
+              <div className="pianoroll-outside" style={{ left: `${String(endX)}px`, right: 0 }} />
               <Notes
                 notes={editing.displayNotes}
                 selected={editing.selected}
-                offsetBeats={clip.start - range.start}
+                loop={loop}
+                offsetBeats={offsetBeats}
                 pixelsPerBeat={pixelsPerBeat}
                 rowHeight={rowHeight}
               />
               <DraftNotes
                 notes={editing.drafts}
-                offsetBeats={clip.start - range.start}
+                offsetBeats={offsetBeats}
                 pixelsPerBeat={pixelsPerBeat}
                 rowHeight={rowHeight}
               />
               {editing.pasteBeat === null ? null : (
                 <PasteMarker
                   beat={editing.pasteBeat}
-                  offsetBeats={clip.start - range.start}
+                  offsetBeats={offsetBeats}
+                  pixelsPerBeat={pixelsPerBeat}
+                />
+              )}
+              {loop === null ? null : (
+                <LoopPlayhead
+                  store={transport}
+                  clip={clip}
+                  offsetBeats={offsetBeats}
                   pixelsPerBeat={pixelsPerBeat}
                 />
               )}
@@ -261,7 +313,8 @@ function PianoRollEditor({
       <VelocityLane
         notes={editing.displayNotes}
         selected={editing.selected}
-        offsetBeats={clip.start - range.start}
+        loop={loop}
+        offsetBeats={offsetBeats}
         pixelsPerBeat={pixelsPerBeat}
         scrollLeft={scrollLeft}
         height={VELOCITY_LANE_HEIGHT}

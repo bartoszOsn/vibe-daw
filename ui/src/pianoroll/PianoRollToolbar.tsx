@@ -10,12 +10,15 @@ import "./PianoRollToolbar.css";
 export function PianoRollToolbar({
   clip,
   noteCount,
+  loopInfo = null,
   notice = null,
   onClose,
   children,
 }: {
   clip: Clip | null;
   noteCount: number | null;
+  /** Loop sign and the notes outside the loop (looped clips only). */
+  loopInfo?: ReactNode;
   /** What the last action could not do, or null. */
   notice?: string | null;
   onClose: () => void;
@@ -32,6 +35,7 @@ export function PianoRollToolbar({
           {noteCount === 1 ? "1 note" : `${String(noteCount)} notes`}
         </span>
       )}
+      {loopInfo}
       <span
         className="pianoroll-notice"
         role="status"

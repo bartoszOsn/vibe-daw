@@ -3,6 +3,7 @@ import type { Note, NoteInput } from "@vibe-daw/schema";
 import { type CSSProperties, memo } from "react";
 import { DEFAULT_VELOCITY } from "./notePreview";
 import type { SelectionBox } from "./tools/gesture";
+import { type NotesRange, isInRange } from "./noteRange";
 import { noteName, pitchTop } from "./pianoRollMath";
 import "./Notes.css";
 
@@ -27,7 +28,7 @@ function formatBeats(beats: number): string {
   return String(Math.round(beats * 1000) / 1000);
 }
 
-function noteLabel(note: Note, selected: boolean): string {
+function noteLabel(note: Note, selected: boolean, outside: boolean): string {
   const length = formatBeats(note.length);
   return [
     noteName(note.pitch),
@@ -35,6 +36,7 @@ function noteLabel(note: Note, selected: boolean): string {
     `length ${length} ${length === "1" ? "beat" : "beats"}`,
     `velocity ${String(note.velocity)}`,
     ...(note.muted ? ["muted"] : []),
+    ...(outside ? ["outside the loop"] : []),
     ...(selected ? ["selected"] : []),
   ].join(", ");
 }
@@ -42,13 +44,16 @@ function noteLabel(note: Note, selected: boolean): string {
 export const Notes = memo(function Notes({
   notes,
   selected,
+  loop,
   offsetBeats,
   pixelsPerBeat,
   rowHeight,
 }: {
   notes: readonly Note[];
   selected: ReadonlySet<string>;
-  /** Song beat of the clip start minus the first shown beat. */
+  /** The loop of a looped clip: notes that are not heard in it are dimmed. */
+  loop: NotesRange | null;
+  /** Song beat of content beat 0 minus the first shown beat. */
   offsetBeats: number;
   pixelsPerBeat: number;
   rowHeight: number;
@@ -57,6 +62,7 @@ export const Notes = memo(function Notes({
     <div className="pianoroll-notes" role="listbox" aria-multiselectable="true" aria-label="Notes">
       {notes.map((note) => {
         const isSelected = selected.has(note.id);
+        const outside = loop !== null && !isInRange(note, loop);
         return (
           <div
             key={note.id}
@@ -64,8 +70,8 @@ export const Notes = memo(function Notes({
             style={noteStyle(note, offsetBeats, pixelsPerBeat, rowHeight)}
             role="option"
             aria-selected={isSelected}
-            aria-label={noteLabel(note, isSelected)}
-            title={`${noteName(note.pitch)} · velocity ${String(note.velocity)}${note.muted ? " · muted" : ""}`}
+            aria-label={noteLabel(note, isSelected, outside)}
+            title={`${noteName(note.pitch)} · velocity ${String(note.velocity)}${note.muted ? " · muted" : ""}${outside ? " · outside the loop, not heard" : ""}`}
             data-testid="pianoroll-note"
             data-note-id={note.id}
             data-pitch={note.pitch}
@@ -74,6 +80,7 @@ export const Notes = memo(function Notes({
             data-velocity={note.velocity}
             data-muted={note.muted}
             data-selected={isSelected}
+            data-outside={outside || undefined}
           >
             <div className="pianoroll-note-edge" data-note-zone="start" data-testid="pianoroll-note-start" />
             <div className="pianoroll-note-edge" data-note-zone="end" data-testid="pianoroll-note-edge" />

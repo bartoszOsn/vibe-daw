@@ -4,11 +4,12 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-220 (review, verification), T-209, T-215.
+- Working on: T-209 and T-215 (review, verification). Move to Notion (PR 15): waits for the Notion tools in the team B session.
 - Next step: T-166 to T-169 and T-218 (panels), T-175, T-176, T-205, T-149 to T-151.
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
 ## Log
+- 2026-12-25 — T-220 done: the piano roll of a looped clip shows only the loop, with a loop sign, the number of repeats and a play head (reported by the PM).
 - 2026-12-25 — T-210 done: project.get reports the audio folder; the headless engine keeps the last recovery copy when the terminal closes.
 - 2026-12-25 — T-208 done: shorter MCP results (a volume change 1.2 KB instead of 6.8 KB), filters for get_project and list_tracks, tool names in batch_edit.
 - 2026-12-25 — T-165 done: delay, reverb and chorus panels drawn from the engine's formulas; no stale values after an interrupted drag; frequency picker and key races fixed.
