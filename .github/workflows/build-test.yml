@@ -377,7 +377,7 @@ jobs:
     needs: build
     if: inputs.os != 'macos' # T-215 TEMP
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
 
@@ -418,6 +418,8 @@ jobs:
           load=$!
           status=0
           ctest --preset "$PRESET" -V -R "T-148 AC1 (100|5,000)|T-080 AC2|T-127 AC3 only|T-215" --repeat until-fail:20 > round.log 2>&1 || status=$?
+          ctest --preset "$PRESET" -V -R "T-207 AC3|T-127 the input spectrum" --repeat until-fail:10 > round2.log 2>&1 || status=$?
+          grep -aE "tests passed|FAILED|Test +#" round2.log
           kill $load
           grep -aE "slowest of|slowest search|toggle times|< 50|< 500|>= streamed|per second|Test +#|tests passed" round.log
           echo "=== failures in the load"; grep -aE "Test +#.*Failed" load.log || true
