@@ -26,7 +26,8 @@ import {
   repeatDistance,
   spanOf,
 } from "./noteClipboard";
-import { copyOfNote, isSameNote, notesEnd } from "./noteEditing";
+import { copyOfNote, isSameNote } from "./noteEditing";
+import { BEAT_TOLERANCE, notesRange } from "./noteRange";
 import type { ArrivingNotes, NoteCommands } from "./useNoteCommands";
 
 export interface NoteClipboard {
@@ -38,13 +39,13 @@ export interface NoteClipboard {
   duplicate: () => void;
   /** Adds new notes, except where the same note already is. `verb` completes "Could not ... the notes". */
   addCopies: (notes: readonly NoteInput[], verb: string) => Promise<readonly string[]> | null;
-  /** Sets where the next paste goes, in beats from the clip start. */
+  /** Sets where the next paste goes, in content beats. */
   setPasteBeat: (beat: number) => void;
 }
 
 /** Where Ctrl+V pastes. */
 interface PastePlace {
-  /** Beats from the clip start. */
+  /** Content beats. */
   beat: number;
   /** The paste that moved the place here, or null after a click. */
   paste: {
@@ -109,10 +110,13 @@ export function useNoteClipboard({
   setNotice: (text: string) => void;
 }): { clipboard: NoteClipboard; pasteBeat: number | null } {
   const [lastPlace, setPlace] = useState<PastePlace | null>(null);
-  const place = useMemo(
-    () => currentPlace(lastPlace, engineNotes, notesRequestedAt),
-    [lastPlace, engineNotes, notesRequestedAt],
-  );
+  const place = useMemo(() => {
+    const current = currentPlace(lastPlace, engineNotes, notesRequestedAt);
+    if (current === null || clip.loop === undefined) return current;
+    // The loop can have been changed since the click.
+    const { start, end } = notesRange(clip);
+    return current.beat >= start && current.beat < end - BEAT_TOLERANCE ? current : null;
+  }, [lastPlace, engineNotes, notesRequestedAt, clip]);
 
   // When somebody sets the playhead, the clicked place no longer counts. The commands tell this apart from a playhead
   // that moves because it plays; stopping only takes it back to where playing began. Stop while stopped sets it to
@@ -161,6 +165,12 @@ export function useNoteClipboard({
     /** addCopies for notes that may lie after the clip end; those are left out. */
     const addInside = (notes: readonly NoteInput[], beats: number, verb: string) => {
       const { placed, leftOut } = placeCopies(notes, beats, clip);
+      const { start } = notesRange(clip);
+      if (notes.some((note) => note.start + beats < start - BEAT_TOLERANCE)) {
+        // Copies of notes before the loop.
+        setNotice(`${String(leftOut)} of ${String(notes.length)} notes left out: outside the loop`);
+        return placed.length === 0 ? null : addCopies(placed, verb);
+      }
       if (placed.length === 0) {
         setNotice(`Nothing added: no room before the ${clip.loop === undefined ? "clip" : "loop"} end`);
         return null;
@@ -198,7 +208,7 @@ export function useNoteClipboard({
         if (sent === null) return;
         const next = beat + repeatDistance(content.span, snapStep);
         // Without room for another copy the place stays, so the next paste says that the notes are there.
-        if (next >= notesEnd(clip) - 1e-6) return;
+        if (next >= notesRange(clip).end - BEAT_TOLERANCE) return;
         const paste: NonNullable<PastePlace["paste"]> = { sent, ids: null, answeredAt: 0, before: place };
         setPlace({ beat: next, paste });
         void sent.then((ids) => {

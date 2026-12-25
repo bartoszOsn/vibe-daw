@@ -1,7 +1,9 @@
 // Copied notes (T-173) and where their copies go. The clipboard is the app's own and not the system's: reading that
 // one can open a permission question in WebView2. It is one for all clips and is forgotten when the app is closed.
 import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
-import { copyOfNote, notesEnd, placeNote, roundBeats, snapFloor, snapNearest } from "./noteEditing";
+import { contentBeatAt } from "../arrangement/clipLoop";
+import { BEAT_TOLERANCE, contentOrigin, notesRange } from "./noteRange";
+import { copyOfNote, placeNote, roundBeats, snapFloor, snapNearest } from "./noteEditing";
 
 export interface CopiedNotes {
   /** Starts count from the first note. */
@@ -39,30 +41,32 @@ export function repeatDistance(span: number, step: number): number {
   return Math.max(1, Math.ceil(span / step - 1e-6)) * step;
 }
 
-/** The notes moved by `beats`, and how many of them were left out because they would start after the clip end. */
+/**
+ * The notes moved by `beats`, and how many of them were left out because they would start outside the range of the
+ * clip's notes (notesRange).
+ */
 export function placeCopies(
   notes: readonly NoteInput[],
   beats: number,
   clip: Clip,
 ): { placed: NoteInput[]; leftOut: number } {
+  const { start, end } = notesRange(clip);
   const placed = notes
     .map((note) => ({ ...note, ...placeNote(note.start + beats, note.length, clip) }))
-    .filter((note) => note.start < notesEnd(clip) - 1e-6);
+    .filter((note) => note.start >= start && note.start < end - BEAT_TOLERANCE);
   return { placed, leftOut: notes.length - placed.length };
 }
 
 /**
- * The grid line nearest to the playhead, in beats from the clip start (in a looped clip: of its content). The clip
- * start if the playhead is not in the clip.
+ * The grid line nearest to the playhead, in content beats. The start of the clip or loop if the playhead is
+ * not in the clip.
  */
 export function pasteBeatAtPlayhead(clip: Clip, playhead: number | null, step: number): number {
-  if (playhead === null || playhead < clip.start || playhead >= clip.start + clip.length) return 0;
-  const { loop } = clip;
-  const beat =
-    loop === undefined
-      ? playhead - clip.start
-      : loop.start + ((playhead - clip.start + loop.offset) % loop.length);
-  const nearest = snapNearest(clip.start + beat, step) - clip.start;
-  const inside = nearest < notesEnd(clip) - 1e-6 ? nearest : snapFloor(clip.start + beat, step) - clip.start;
-  return Math.max(0, roundBeats(inside));
+  const { start, end } = notesRange(clip);
+  const beat = playhead === null ? null : contentBeatAt(clip, playhead);
+  if (beat === null) return start;
+  const origin = contentOrigin(clip);
+  const nearest = snapNearest(origin + beat, step) - origin;
+  const inside = nearest < end - BEAT_TOLERANCE ? nearest : snapFloor(origin + beat, step) - origin;
+  return Math.max(start, roundBeats(inside));
 }

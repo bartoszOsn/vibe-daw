@@ -1,5 +1,6 @@
 // Velocity lane: a drag on a bar sets the velocity to the value under the pointer.
 import { type DragEdit, dragUpdates, velocityAt } from "../noteEditing";
+import { contentOrigin } from "../noteRange";
 import type { EditContext, PointerGesture, Press } from "./gesture";
 
 /** Horizontal distance (px) within which a velocity lane press grabs a note's velocity bar. */
@@ -11,10 +12,11 @@ export function startVelocityDrag(
   lane: HTMLElement,
 ): PointerGesture | null {
   const { clip, rangeStart, pixelsPerBeat, selected } = context;
+  const origin = contentOrigin(clip);
   const shown = context.currentNotes();
   // Velocity bars sit at the note starts; grab the nearest one(s) (a chord shares one x).
   const distance = (start: number): number =>
-    Math.abs((clip.start + start - rangeStart) * pixelsPerBeat - press.x);
+    Math.abs((origin + start - rangeStart) * pixelsPerBeat - press.x);
   let nearest = Infinity;
   for (const note of shown) nearest = Math.min(nearest, distance(note.start));
   if (nearest > VELOCITY_HIT_PX) return null;

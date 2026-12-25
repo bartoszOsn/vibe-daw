@@ -1,5 +1,6 @@
 // Bars.beats ruler of the piano roll.
 import type { TimeSignature } from "@vibe-daw/schema";
+import type { ReactNode } from "react";
 import { rulerMarks } from "../arrangement/timeline";
 import type { BeatRange } from "./pianoRollMath";
 
@@ -10,12 +11,15 @@ export function PianoRollRuler({
   pixelsPerBeat,
   scrollLeft,
   viewWidth,
+  children,
 }: {
   signature: TimeSignature;
   range: BeatRange;
   pixelsPerBeat: number;
   scrollLeft: number;
   viewWidth: number;
+  /** Drawn over the marks (the loop brace). */
+  children?: ReactNode;
 }) {
   const originPx = range.start * pixelsPerBeat;
   const marks = rulerMarks(
@@ -56,6 +60,7 @@ export function PianoRollRuler({
           </span>
         );
       })}
+      {children}
     </div>
   );
 }
