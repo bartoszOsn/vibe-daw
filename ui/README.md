@@ -71,6 +71,9 @@ drawings of its own) are the examples. A new panel is one module that exports a
   during a drag. `reach` of a point's parameter lets the drag go on outside such a graph. `GraphStems` draws single events.
 - `EnvelopeGraph` (T-167) draws one or more ADSR envelopes, with points for the selected one; the synth's panel
   (`src/panels/synth/`) is the example, also for several graphs in one panel and for narrow numbers (`hideUnit`).
+- The drum synth's panel (T-169, `src/panels/drumSynth/`) shows one part of the device at a time, so `parameterIds` lists more
+  than is visible. It draws a waveform that the engine renders, and `presets` gives its preset menu texts of its own.
+- `showNumbers={false}` on a `GraphPoint` leaves out its box of numbers, where the graph is too narrow for it.
 - `PanelNumbers` dims a number that has no effect at the moment (`unused`).
 - Parameters missing in `parameterIds` appear as the generic list below the panel.
 - A curve computed in the UI needs a proof against the engine, such as `tests/unit/EqResponseTests.cpp` with

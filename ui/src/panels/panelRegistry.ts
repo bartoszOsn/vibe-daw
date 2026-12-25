@@ -5,6 +5,7 @@ import type { ComponentType } from "react";
 import { chorusPanel } from "./chorus/ChorusPanel";
 import { compressorPanel } from "./compressor/CompressorPanel";
 import { delayPanel } from "./delay/DelayPanel";
+import { drumSynthPanel } from "./drumSynth/DrumSynthPanel";
 import { eqPanel } from "./eq/EqPanel";
 import { filterPanel } from "./filter/FilterPanel";
 import { reverbPanel } from "./reverb/ReverbPanel";
@@ -17,6 +18,12 @@ export interface PanelDefinition {
   parameterIds: readonly string[];
   /** Width of the panel in CSS px. Its height follows the detail view. */
   width: number;
+  /** Texts of the preset menu, if its first preset is the initial sound and the others are something else (T-169). */
+  presets?: {
+    prompt: string;
+    /** Heading over all presets but the first. */
+    others: string;
+  };
   /** Rendered inside a PanelContext, only when the device has all of `parameterIds`. */
   Panel: ComponentType;
 }
@@ -29,6 +36,7 @@ const definitions: readonly PanelDefinition[] = [
   reverbPanel,
   chorusPanel,
   synthPanel,
+  drumSynthPanel,
 ];
 
 export function panelDefinitionOf(device: Pick<Device, "kind" | "pluginId">): PanelDefinition | null {

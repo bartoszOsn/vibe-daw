@@ -50,9 +50,12 @@ export function ParameterInput({
 /** A parameter in a row: its name and the control that fits its type (T-126 `type`, T-161). */
 export function NamedParameter({
   control,
+  name = control.parameter.name,
   unused,
 }: {
   control: ParameterControl;
+  /** Shorter than the parameter's own name, where a part of that stands next to it (T-169). The title has all of it. */
+  name?: string;
   /** Why the parameter has no effect at the moment (T-165); absent if it has. */
   unused?: string | undefined;
 }) {
@@ -70,7 +73,7 @@ export function NamedParameter({
         title={`${parameter.name}${unit}${defaultValue === null ? "" : ". Double-click for the default"}${unused === undefined ? "" : `. ${unused}`}`}
         onDoubleClick={restoreDefault}
       >
-        {parameter.name}
+        {name}
       </span>
       <ParameterInput control={control} />
     </div>

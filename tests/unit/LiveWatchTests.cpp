@@ -1158,3 +1158,92 @@ TEST_CASE ("T-127 a group is watched like a track: the sum behind its effects, v
     std::sort (expected.begin(), expected.end());
     CHECK (ended == expected);
 }
+
+TEST_CASE ("T-169 a watched drum synth reports which drums were hit", "[live][realtime][drumsynth]")
+{
+    Fixture f (vibe::AudioDeviceMode::nullRealtime);
+    const auto track = f.track ("midi");
+    const auto drums = f.call ("device.addInstrument", {{"trackId", track}, {"pluginId", "drumSynth"}})
+                           .at ("device")
+                           .at ("id")
+                           .get<std::string>();
+    using vibe::schema::DrumSynthDrum;
+    std::map<DrumSynthDrum, std::vector<std::int64_t>> hits;
+    const auto collect = [&] (double seconds)
+    {
+        hits.clear();
+        const auto deadline = Clock::now() + std::chrono::duration<double> (seconds);
+        while (Clock::now() < deadline)
+        {
+            f.latest.clear();
+            f.updateFor (0.03);
+            if (const auto data = f.latest.find (drums); data != f.latest.end())
+            {
+                REQUIRE (data->second.drumHits.has_value());
+                for (const auto& hit : *data->second.drumHits)
+                    hits[hit.drum].push_back (hit.velocity);
+            }
+        }
+    };
+    const auto strike = [&] (int pitch, int velocity)
+    { f.call ("track.playNote", {{"trackId", track}, {"pitch", pitch}, {"velocity", velocity}}); };
+
+    // Struck before anybody watched: not reported later.
+    strike (36, 127);
+    pumpMessageLoop (200);
+    f.call ("live.watch", {{"deviceId", drums}});
+    collect (0.3);
+    CHECK (hits.empty());
+
+    // Each hit once, although the drums go on sounding. A key without a drum: nothing.
+    strike (49, 100);
+    strike (38, 30);
+    strike (60, 100);
+    collect (0.8);
+    CHECK (hits == decltype (hits){{DrumSynthDrum::cymbal, {100}}, {DrumSynthDrum::snare, {30}}});
+
+    // From a clip, too. All of a bar's sixteenths are seen, although the cymbal rings on.
+    const auto clip =
+        f.call ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", 4}}).at ("clip").at ("id");
+    json notes = json::array();
+    for (int i = 0; i < 16; ++i)
+        notes.push_back ({{"pitch", 42}, {"start", 0.25 * i}, {"length", 0.1}, {"velocity", 50 + i}});
+    f.call ("notes.add", {{"clipId", clip}, {"notes", notes}});
+    f.call ("transport.play");
+    collect (2.6);
+    REQUIRE (hits.size() == 1);
+    std::vector<std::int64_t> expected;
+    for (int i = 0; i < 16; ++i)
+        expected.push_back (50 + i);
+    CHECK (hits[DrumSynthDrum::closedHat] == expected);
+    f.call ("transport.stop");
+
+    // A muted track plays nothing.
+    f.call ("track.setMute", {{"trackId", track}, {"muted", true}});
+    pumpMessageLoop (200);
+    strike (36, 100);
+    collect (0.4);
+    CHECK (hits.empty());
+    f.call ("track.setMute", {{"trackId", track}, {"muted", false}});
+    f.call ("device.setBypass", {{"deviceId", drums}, {"bypassed", true}});
+    pumpMessageLoop (200);
+    strike (36, 100);
+    collect (0.4);
+    CHECK (hits.empty());
+    f.call ("device.setBypass", {{"deviceId", drums}, {"bypassed", false}});
+    f.call ("live.unwatch", {{"deviceId", drums}});
+    pumpMessageLoop (300);
+
+    // An agent asks once: what was hit while it listened. Other devices and tracks have no such list.
+    f.call ("transport.setPosition", {{"position", 0}});
+    f.call ("transport.play");
+    const auto data = f.call ("live.getData", {{"deviceId", drums}});
+    INFO (data.dump());
+    REQUIRE (data.at ("drumHits").size() == 1);
+    CHECK (data.at ("drumHits").at (0).at ("drum") == "closedHat");
+    CHECK (data.at ("drumHits").at (0).at ("velocity").get<int>() >= 50);
+    CHECK_FALSE (f.call ("live.getData", {{"trackId", track}}).contains ("drumHits"));
+    f.call ("transport.stop");
+    pumpMessageLoop (300);
+    CHECK (f.call ("live.getData", {{"deviceId", drums}}).at ("drumHits").empty());
+}

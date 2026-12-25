@@ -140,9 +140,20 @@ test("T-162 only audible frequencies offer it: the synth and drum synth, not the
   });
   const { parameters } = await agent.call("device.listParameters", { deviceId: device.id });
   await page.getByTestId(`track-header-${drums.track.id}`).click();
-  await expect(page.getByRole("button", { name: /: choose a note$/ })).toHaveCount(
-    parameters.filter(({ type }) => type === "frequency").length,
-  );
+  // The drum synth shows one drum at a time (T-169).
+  const pads = page.locator(".drum-pad");
+  await expect(pads).toHaveCount(8);
+  const frequencies = parameters.filter(({ type }) => type === "frequency");
+  let found = 0;
+  for (const pad of await pads.all()) {
+    await pad.click();
+    const drum = (await pad.getAttribute("aria-label"))?.replace(/^Drum Synth (.*) pad$/, "$1 ") ?? "?";
+    const expected = frequencies.filter(({ name }) => name.startsWith(drum)).length;
+    await expect(page.getByRole("button", { name: /: choose a note$/ })).toHaveCount(expected);
+    found += expected;
+  }
+  expect(found).toBe(frequencies.length);
+  await pads.first().click(); // the kick
   // A narrow range: the other keys cannot be chosen.
   const tune = parameters.find(({ id }) => id === "kickTune");
   if (tune?.maxValue === undefined) throw new Error("kickTune has no range");
