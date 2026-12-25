@@ -6,6 +6,7 @@
 //
 // Detected here and not with the browser's dblclick event, because the target of the first click matters: in
 // draw mode the note added by the first click is under the mouse at the second one and must stay.
+import { contentOrigin } from "../noteRange";
 import { startBoxSelect } from "./boxSelectTool";
 import { addNoteAt, startDraw } from "./drawTool";
 import { type EditContext, type GridPress, type PointerGesture, beatPitchAt, dragDetector } from "./gesture";
@@ -18,7 +19,7 @@ const DOUBLE_CLICK_PX = 4;
 /** True on a new note that is still on its way to the engine. */
 function isOnAddedNote(context: EditContext, press: GridPress): boolean {
   const [songBeat, pitch] = beatPitchAt(context, press);
-  const beat = songBeat - context.clip.start;
+  const beat = songBeat - contentOrigin(context.clip);
   return context
     .currentAddedNotes()
     .some((note) => note.pitch === pitch && beat >= note.start && beat < note.start + note.length);

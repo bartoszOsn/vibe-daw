@@ -56,3 +56,9 @@
 .pianoroll-note-draft {
   pointer-events: none;
 }
+
+/* Outside the loop of a looped clip, so it is not heard (also its bar in the velocity lane). */
+.pianoroll-note[data-outside],
+.pianoroll-velocity-bar[data-outside] {
+  opacity: 0.4;
+}

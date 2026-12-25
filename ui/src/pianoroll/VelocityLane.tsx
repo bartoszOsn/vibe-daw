@@ -7,10 +7,12 @@ import type { Note } from "@vibe-daw/schema";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useRef } from "react";
 import { useElementSize } from "../layout/useElementSize";
 import { velocityBarHeight } from "./noteEditing";
+import { type NotesRange, isInRange } from "./noteRange";
 
 export function VelocityLane({
   notes,
   selected,
+  loop,
   offsetBeats,
   pixelsPerBeat,
   scrollLeft,
@@ -24,7 +26,9 @@ export function VelocityLane({
 }: {
   notes: readonly Note[];
   selected: ReadonlySet<string>;
-  /** Song beat of the clip start minus the first shown beat. */
+  /** The loop of a looped clip: the bars of notes that are not heard in it are dimmed. */
+  loop: NotesRange | null;
+  /** Song beat of content beat 0 minus the first shown beat. */
   offsetBeats: number;
   pixelsPerBeat: number;
   scrollLeft: number;
@@ -78,6 +82,7 @@ export function VelocityLane({
                 data-note-id={note.id}
                 data-velocity={note.velocity}
                 data-selected={selected.has(note.id)}
+                data-outside={(loop !== null && !isInRange(note, loop)) || undefined}
               />
             );
           })}

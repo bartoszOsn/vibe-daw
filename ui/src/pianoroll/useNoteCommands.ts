@@ -2,7 +2,8 @@
 import type { Clip, Note, NoteInput, NoteUpdate } from "@vibe-daw/schema";
 import { type Dispatch, type RefObject, type SetStateAction, useMemo } from "react";
 import type { EngineClient } from "../engine/rpcClient";
-import { clampMove, moveUpdates, notesEnd } from "./noteEditing";
+import { clampMove, moveUpdates } from "./noteEditing";
+import { notesRange } from "./noteRange";
 import type { NotePreview } from "./notePreview";
 import type { PendingNotes } from "./usePendingNotes";
 
@@ -23,7 +24,7 @@ export interface NoteCommands {
   /** Removes notes; they disappear at once. */
   removeNotes: (ids: string[], what: string) => void;
   removeSelected: () => void;
-  /** Moves the selected notes, limited to the clip and the pitch range. A new pitch sounds (one note only). */
+  /** Moves the selected notes, limited to the range of the notes and the pitch range. A new pitch sounds (one note only). */
   moveSelected: (beats: number, semitones: number) => void;
   /** Quantizes the selected notes, or all notes when nothing is selected, to the grid (as in Ableton). */
   quantize: () => void;
@@ -115,7 +116,7 @@ export function useNoteCommands({
       moveSelected(beats, semitones) {
         const ids = selectedRef.current;
         const targets = currentNotes().filter((note) => ids.has(note.id));
-        const delta = clampMove(targets, { beats, semitones }, notesEnd(clip), snapStep);
+        const delta = clampMove(targets, { beats, semitones }, notesRange(clip), snapStep);
         updateNotes(moveUpdates(targets, delta, clip), "move the notes");
         const lead = leadNote(targets);
         if (lead !== null && delta.semitones !== 0) {
