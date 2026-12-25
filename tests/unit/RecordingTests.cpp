@@ -11,6 +11,7 @@
 // T-102 x T-073: edit.undo during a recording with an open breakpoint gesture (take, then gesture split, then undo).
 // T-107 x T-073: the same with an open value (fader) gesture.
 // T-122 x T-073/T-074: grouping and ungrouping the recorded tracks during a take.
+// T-136 x T-073: a sidechain source that is being recorded.
 // T-123 x T-073: moving a recorded track into and out of a group, and deleting its group.
 
 #include "support/AudioFixtures.h"
@@ -1217,6 +1218,74 @@ TEST_CASE ("T-073 a take replaces existing clips in its range and undo brings th
 
     call (rig.dispatcher, "edit.undo");
     CHECK (rig.clipsOf (track) == before);
+}
+
+TEST_CASE ("T-136 a source that is being recorded triggers with what its track plays",
+           "[recording][sidechain][realtime][testdevices]")
+{
+    // The clips of a track keep playing under a take, and a sidechain hears them too, also from a muted source.
+    const auto midi = GENERATE (false, true);
+    const auto muted = GENERATE (false, true);
+    INFO ((midi ? "MIDI take" : "audio take") << (muted ? ", muted source" : ""));
+    RecordingRig rig;
+    const auto file = rig.files.file ("tone.wav");
+    REQUIRE (vibe::test::writeSineWav (file, 30.0));
+    std::string source;
+    if (midi)
+    {
+        source = call (rig.dispatcher, "track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+        call (rig.dispatcher, "device.addInstrument", {{"trackId", source}});
+        const auto clip =
+            call (rig.dispatcher, "clip.createMidi", {{"trackId", source}, {"start", 0.0}, {"length", 60.0}})
+                .at ("clip")
+                .at ("id");
+        json notes = json::array();
+        for (int beat = 0; beat < 60; ++beat)
+            for (const auto pitch : {48, 55, 60})
+                notes.push_back ({{"pitch", pitch}, {"start", beat}, {"length", 0.9}, {"velocity", 127}});
+        call (rig.dispatcher, "notes.add", {{"clipId", clip}, {"notes", notes}});
+        call (rig.dispatcher, "track.setInput",
+              {{"trackId", source}, {"midiInput", vibe::audio::testMidiInputDeviceId().toStdString()}});
+        call (rig.dispatcher, "track.setArmed", {{"trackId", source}, {"armed", true}});
+    }
+    else
+    {
+        source = rig.armedTrack (json::array ({"Test In 1"}));
+        call (rig.dispatcher, "clip.importAudio", {{"trackId", source}, {"filePath", pathOf (file)}, {"start", 0.0}});
+    }
+    call (rig.dispatcher, "track.setMute", {{"trackId", source}, {"muted", muted}});
+
+    const auto pad = call (rig.dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id");
+    call (rig.dispatcher, "clip.importAudio", {{"trackId", pad}, {"filePath", pathOf (file)}, {"start", 0.0}});
+    const auto device = call (rig.dispatcher, "device.addEffect", {{"trackId", pad}, {"pluginId", "compressor"}})
+                            .at ("device")
+                            .at ("id");
+    call (rig.dispatcher, "device.setParameter",
+          {{"deviceId", device}, {"parameterId", "threshold"}, {"value", -50.0}});
+    call (rig.dispatcher, "device.setSidechain", {{"deviceId", device}, {"sourceTrackId", source}});
+    const auto reduction = [&]
+    { return call (rig.dispatcher, "live.getData", {{"deviceId", device}}).at ("gainReductionDb").get<double>(); };
+
+    call (rig.dispatcher, "transport.play");
+    CHECK (waitFor ([&] { return reduction() > 6.0; }));
+    call (rig.dispatcher, "transport.stop");
+    CHECK (waitFor ([&] { return reduction() < 0.5; }));
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 0.0}});
+    call (rig.dispatcher, "transport.record");
+    REQUIRE (waitFor (
+        [&]
+        {
+            const auto recording = call (rig.dispatcher, "transport.get").at ("recording");
+            return recording.at ("active") == true && recording.at ("currentBeat").get<double>() > 1.0;
+        }));
+    CHECK (waitFor ([&] { return reduction() > 6.0; }));
+    const auto meters = call (rig.dispatcher, "mixer.getMeters").at ("tracks");
+    const auto meter = std::find_if (meters.begin(), meters.end(),
+                                     [&source] (const json& entry) { return entry.at ("trackId") == source; });
+    REQUIRE (meter != meters.end());
+    CHECK ((meter->at ("peakDb").get<double>() > -20.0) == !muted);
+    call (rig.dispatcher, "transport.stop");
 }
 
 TEST_CASE ("T-073 transport.record refuses without an armed input and with the loop on",

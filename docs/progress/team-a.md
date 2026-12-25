@@ -9,6 +9,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-25 — T-136 done: sidechains in the engine, joined with the instrument layers.
 - 2026-12-25 — T-221 done: staging app (optimised, DevTools in the Help menu, engine errors in the console) and a production build without them.
 - 2026-12-25 — T-206 done: renders and exports start complete when a plugin has latency.
 - 2026-12-25 — T-216 done: removing automation points during playback no longer crashes the audio thread.
