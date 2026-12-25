@@ -8,6 +8,7 @@
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSampler.h"
 #include "vibe/audio/BuiltinSynth.h"
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/LiveNoteInput.h"
 #include "vibe/audio/MidiControllers.h"
@@ -365,6 +366,7 @@ EngineHost::EngineHost (EngineHostOptions options)
     trackEngine->getPluginManager().createBuiltInType<audio::TrackFaderPlugin>();       // T-047 track fader
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinSamplerPlugin>();   // T-045 sampler
     trackEngine->getPluginManager().createBuiltInType<audio::BuiltinDrumSynthPlugin>(); // T-144
+    trackEngine->getPluginManager().createBuiltInType<audio::InstrumentRackPlugin>();   // T-137
     audio::registerBuiltinEffects (trackEngine->getPluginManager());                    // T-046 built-in effects
 
     // T-072: Tracktion persists its engine-wide record count-in mode; only ScopedCountIn sets it (model/Metronome.h).

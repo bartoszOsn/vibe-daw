@@ -360,11 +360,11 @@ button:disabled {
   letter-spacing: 0.02em;
 }
 
+/* The app icon (app/icon/icon.svg), with its own rounded corners. */
 .brand-mark {
-  width: 14px;
-  height: 14px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--color-accent), var(--color-accent-2));
+  display: block;
+  width: 20px;
+  height: 20px;
 }
 
 .transport {

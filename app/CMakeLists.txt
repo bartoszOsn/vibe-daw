@@ -35,6 +35,14 @@ if(NOT VIBE_BUILD_APP)
   return()
 endif()
 
+# App icon, chosen by the PM: a "V" of waveform bars on orange. icon.svg is the source drawing; the PNGs are 1024 px
+# renders of it. JUCE generates the .ico / .icns from them. The macOS render has the transparent margin macOS icons use.
+if(APPLE)
+  set(_vibe_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/icon/icon-macos.png")
+else()
+  set(_vibe_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/icon/icon-windows.png")
+endif()
+
 # The app executable: "Vibe DAW.exe" (Windows), "Vibe DAW.app" (macOS), "Vibe DAW" (Linux) in
 # <build>/app/VibeDAW_artefacts/<config>/.
 juce_add_gui_app(
@@ -43,6 +51,7 @@ juce_add_gui_app(
   VERSION "${PROJECT_VERSION}"
   COMPANY_NAME "Vibe DAW"
   BUNDLE_ID "dev.vibedaw.VibeDAW"
+  ICON_BIG "${_vibe_app_icon}"
   NEEDS_WEB_BROWSER TRUE)
 target_sources(VibeDAW PRIVATE src/Main.cpp)
 # JUCE modules (incl. juce_gui_extra with JUCE_WEB_BROWSER=1) are compiled into vibe::engine; do not link
