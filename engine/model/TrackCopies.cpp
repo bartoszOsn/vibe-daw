@@ -38,8 +38,9 @@ void writeCurrentState (tracktion::Plugin& plugin, juce::ValueTree& target)
     writeCommandValues (plugin, target, nullptr);
 }
 
-/** The state for a copy of `track` (see duplicateTracks()), not part of the Edit yet. */
-juce::ValueTree copiedState (tracktion::Track& track)
+/** The state for a copy of `track` (see duplicateTracks()), not part of the Edit yet. Adds old and new ids to `newIds`.
+ */
+juce::ValueTree copiedState (tracktion::Track& track, tracktion::EditItemID::IDMap& newIds)
 {
     auto& edit = track.edit;
     auto state = track.state.createCopy();
@@ -53,7 +54,7 @@ juce::ValueTree copiedState (tracktion::Track& track)
                        removeArmState (copy);
                });
 
-    tracktion::EditItemID::remapIDs (state, nullptr, edit);
+    tracktion::EditItemID::remapIDs (state, nullptr, edit, &newIds);
     // remapIDs() also replaces a parameter id that happens to equal the id of an item in the track (hosted plugins
     // have numeric parameter ids); the automation curve would lose its parameter.
     visitBoth (track.state, state,
@@ -70,6 +71,18 @@ juce::ValueTree copiedState (tracktion::Track& track)
                 child[IDs::type].toString() == juce::String (tracktion::AuxReturnPlugin::xmlTypeName))
                 child.setProperty (IDs::busNum, unusedReturnBusNumber (edit), nullptr);
     return state;
+}
+
+/** T-136: devices in a copy listen to the copy of their source if it was copied too, else to the same source.
+   Tracktion's remapIDs() leaves sidechain sources alone. */
+void remapSidechains (juce::ValueTree copy, const tracktion::EditItemID::IDMap& newIds, juce::UndoManager& undoManager)
+{
+    if (copy.hasProperty (IDs::sidechainSourceID))
+        if (const auto found = newIds.find (tracktion::EditItemID::fromProperty (copy, IDs::sidechainSourceID));
+            found != newIds.end())
+            found->second.setProperty (copy, IDs::sidechainSourceID, &undoManager);
+    for (const auto& child : copy)
+        remapSidechains (child, newIds, undoManager);
 }
 } // namespace
 
@@ -100,6 +113,7 @@ std::vector<tracktion::Track*> withGroupContents (tracktion::Edit& edit, const s
 std::vector<tracktion::Track*> duplicateTracks (tracktion::Edit& edit, const std::vector<tracktion::Track*>& tracks)
 {
     std::vector<tracktion::Track*> copies;
+    tracktion::EditItemID::IDMap newIds;
     for (auto* track : tracks)
     {
         auto parent = track->state.getParent();
@@ -112,11 +126,13 @@ std::vector<tracktion::Track*> duplicateTracks (tracktion::Edit& edit, const std
             if (copy->state.getParent() == parent)
                 preceding = copy->state;
 
-        const auto inserted = edit.insertTrack (copiedState (*track), parent, preceding, nullptr);
+        const auto inserted = edit.insertTrack (copiedState (*track, newIds), parent, preceding, nullptr);
         if (inserted == nullptr)
             throw std::runtime_error ("Tracktion did not create the track (track limit reached?)");
         copies.push_back (inserted.get());
     }
+    for (const auto* copy : copies)
+        remapSidechains (copy->state, newIds, edit.getUndoManager());
     return copies;
 }
 } // namespace vibe::model

@@ -5,6 +5,7 @@
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/TrackColours.h"
 #include "vibe/model/TrackCopies.h"
 #include "vibe/model/TrackInputs.h"
@@ -101,7 +102,7 @@ std::vector<tracktion::Track*> requireGroupMembers (tracktion::Edit& edit, const
 }
 
 /** T-123: the group for track.move's parentId (nullptr for null = no group). */
-tracktion::FolderTrack* requireMoveTarget (tracktion::Edit& edit, const tracktion::Track& track,
+tracktion::FolderTrack* requireMoveTarget (tracktion::Edit& edit, tracktion::Track& track,
                                            const std::optional<std::string>& parentId)
 {
     constexpr auto path = "params.parentId";
@@ -117,6 +118,12 @@ tracktion::FolderTrack* requireMoveTarget (tracktion::Edit& edit, const tracktio
         throw invalidParam (path, "a return track cannot be in a group");
     if (group == &track || group->isAChildOf (track))
         throw invalidParam (path, "a group cannot be moved into itself or a group inside it");
+    // T-136: the group would get the signal of a device that listens to it.
+    if (model::signalReaches (group, &track))
+        throw invalidParam (path, "\"" + group->getName().toStdString() +
+                                      "\" is the sidechain source of a device on the moved track (or on one that feeds "
+                                      "it), so this would be a feedback loop; remove the sidechain first "
+                                      "(device.setSidechain)");
     return group;
 }
 

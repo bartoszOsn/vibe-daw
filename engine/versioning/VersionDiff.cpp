@@ -765,6 +765,19 @@ private:
                 item.to = flag (device.bypassed);
                 add (std::move (item));
             }
+            if (before->sidechainSourceTrackId != device.sidechainSourceTrackId)
+            {
+                const auto& source = device.sidechainSourceTrackId;
+                auto item =
+                    withDevice (change (Kind::deviceSidechain, &channel,
+                                        label + " on " + channel.label() +
+                                            (source ? " listens to " + quoted (to.trackName (*source)) + " (sidechain)"
+                                                    : " has no sidechain source any more")),
+                                device);
+                item.fromText = before->sidechainSourceTrackId;
+                item.toText = source;
+                add (std::move (item));
+            }
             parameterChanges (device, channel);
             samplerChanges (device, channel);
         }
@@ -1075,6 +1088,7 @@ std::string summaryOf (const std::vector<schema::VersionChange>& changes)
         {"deviceRemoved", "device removed", "devices removed"},
         {"deviceMoved", "device moved", "devices moved"},
         {"deviceBypass", "bypass change", "bypass changes"},
+        {"deviceSidechain", "sidechain change", "sidechain changes"},
         {"deviceParameter", "parameter change", "parameter changes"},
         {"samplerSoundAdded", "sample added to a sampler", "samples added to samplers"},
         {"samplerSoundRemoved", "sample removed from a sampler", "samples removed from samplers"},

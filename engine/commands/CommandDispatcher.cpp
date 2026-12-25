@@ -406,7 +406,12 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",
                                            nlohmann::json{{"path", "params"}});
 
-        return run (it->second, params.is_null() ? nlohmann::json::object() : params);
+        auto result = run (it->second, params.is_null() ? nlohmann::json::object() : params);
+        // T-221: a fault of the engine, not of the caller. An agent may have been the only one to see the answer.
+        if (!result.ok() && result.error().code == ErrorCode::internalError)
+            juce::Logger::writeToLog ("Vibe DAW: " + juce::String (juce::CharPointer_UTF8 (it->first.c_str())) + ": " +
+                                      juce::String (juce::CharPointer_UTF8 (result.error().message.c_str())));
+        return result;
     }
     catch (...)
     {

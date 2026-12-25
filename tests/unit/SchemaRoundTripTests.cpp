@@ -103,9 +103,9 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
                           12.5,
                           schema::ClipWarpState::ready,
                           {}}}; // T-022: gain, fades, offset; T-119: loop; T-132: warp; T-133: pitch
-    const schema::Device synth{"d1",        schema::DeviceKind::builtin, "synth", "Synth", true,
-                               std::nullopt};                                           // T-040: bypassed
-    const schema::Send send{"t3", -6.5, true};                                          // T-048
+    const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true, std::nullopt, true,
+                               "t2"};          // T-040: bypassed; T-136: sidechain
+    const schema::Send send{"t3", -6.5, true}; // T-048
     const schema::AutomationSummary automation{"volume", false, 2, "0123456789abcdef"}; // T-077
     project.tracks = {{"t1",
                        "Drums",
@@ -163,7 +163,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
     CHECK (j == json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
         "loop":{"enabled":true,"start":8.0,"length":4.0},"tracks":[{"id":"t1","name":"Drums","kind":"midi","clips":[{"id":"c1","trackId":"t1","kind":"midi",
         "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff","color":"#3FA9F5","muted":true}],
-        "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false,"monitor":"auto","armed":false,
+        "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true,"supportsSidechain":true,"sidechainSourceTrackId":"t2"}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false,"monitor":"auto","armed":false,
         "sends":[{"returnTrackId":"t3","levelDb":-6.5,"preFader":true}],
         "automation":[{"target":"volume","enabled":false,"pointCount":2,"pointsHash":"0123456789abcdef"}],"color":"#3FA9F5"},
         {"id":"t2","name":"Vocals","kind":"audio","parentId":"g1","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
@@ -172,7 +172,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "input":{"audioChannels":["In 1","In 2"],"available":true},"monitor":"in","armed":true,"sends":[],"automation":[]},
         {"id":"t3","name":"Reverb","kind":"return","clips":[],"devices":[],"volumeDb":0.0,"pan":0.0,"muted":false,
         "soloed":false,"monitor":"auto","armed":false,"sends":[],"automation":[]}],
-        "master":{"id":"master","devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true}],
+        "master":{"id":"master","devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true,"supportsSidechain":true,"sidechainSourceTrackId":"t2"}],
         "volumeDb":-3.5,"pan":-0.5,"automation":[]},"dirty":true})"));
     CHECK (roundTrip (project) == project);
 

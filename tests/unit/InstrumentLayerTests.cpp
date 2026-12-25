@@ -18,6 +18,7 @@
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/Tracks.h"
 #include "vibe/plugins/PluginCatalogue.h"
 
@@ -145,35 +146,6 @@ private:
     const int lowKey, highKey, lowVelocity, highVelocity, outputNote, chokedBy;
 };
 
-/** An effect with a sidechain input: it plays that signal instead of its input. */
-class SidechainListener final : public TestPlugin
-{
-public:
-    using TestPlugin::TestPlugin;
-    ~SidechainListener() override { notifyListenersOfDeletion(); }
-    static const char* getPluginName() { return "T-137 sidechain listener"; }
-    static constexpr const char* xmlTypeName = "t137SidechainListener";
-
-    juce::String getPluginType() override { return xmlTypeName; }
-    void getChannelNames (juce::StringArray* ins, juce::StringArray* outs) override
-    {
-        if (ins != nullptr)
-            ins->addArray ({"L", "R", "Sidechain L", "Sidechain R"});
-        if (outs != nullptr)
-            outs->addArray ({"L", "R"});
-    }
-    void applyToBuffer (const te::PluginRenderContext& context) override
-    {
-        auto& audio = *context.destBuffer;
-        for (int ch = 0; ch < 2; ++ch)
-            if (ch + 2 < audio.getNumChannels())
-                audio.copyFrom (ch, context.bufferStartSample, audio, ch + 2, context.bufferStartSample,
-                                context.bufferNumSamples);
-            else
-                audio.clear (ch, context.bufferStartSample, context.bufferNumSamples);
-    }
-};
-
 /** Counts the note-ons it gets. */
 class NoteCounter final : public TestPlugin
 {
@@ -251,7 +223,6 @@ struct Fixture
         auto& manager = testEngine.engine().getPluginManager();
         manager.createBuiltInType<LateInverter>();
         manager.createBuiltInType<LayerNotes>();
-        manager.createBuiltInType<SidechainListener>();
         dispatcher.registerCustomCommand ({changeCommand, true},
                                           [this] (auto&, const json&)
                                           {
@@ -1003,44 +974,59 @@ TEST_CASE ("T-137 AC1 a rack layer whose plugin has separate outputs", "[layers]
     CHECK (toneAt (f.mix(), d6) == Approx (0.25).margin (0.002));
 }
 
-TEST_CASE ("T-137 AC1 a layer as the source of a sidechain", "[layers]")
+// The listening device is VibeTestSidechain (input + 0.5 * sidechain): devices without a sidechain bus get no signal
+// (T-136). The High layer (A5, 0.5) therefore adds 0.25 to the A5 of the mix, and nothing else may change.
+TEST_CASE ("T-137 AC1 a layer as the source of a sidechain", "[layers][sidechain]")
 {
     TwoTones f;
+    f.scan (VIBE_TEST_SIDECHAIN_PLUGINS_DIR);
+    const auto listener = f.pluginId ("VibeTestSidechain");
     const auto otherId = f.midiTrack ("Bass", {{45, 0.0, 4.0, 127}});
     f.addPlugin (f.track (otherId), f.synth);
     const auto a2 = 110.0;
-    const auto listen = [&f] (te::Track& to)
+    const auto listen = [&] (te::Track& to)
     {
-        auto& device = f.addPlugin (to, SidechainListener::xmlTypeName);
-        f.change (
-            [&]
-            {
-                f.high().itemID.setProperty (device.state, te::IDs::sidechainSourceID, &f.edit().getUndoManager());
-                device.guessSidechainRouting();
-            });
+        auto& device = f.addPlugin (to, listener);
+        f.change ([&] { vibe::model::setSidechainSource (device, &f.high()); });
     };
+    const auto checkMix = [&] (double highInMix)
+    {
+        const auto audio = f.mix();
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            CAPTURE (channel);
+            CHECK (toneAt (audio, a2, 0.1, channel) == Approx (0.5).margin (0.001));
+            CHECK (toneAt (audio, c4, 0.1, channel) == Approx (0.5).margin (0.001));
+            CHECK (toneAt (audio, a5, 0.1, channel) == Approx (highInMix + 0.25).margin (0.002));
+        }
+    };
+    checkMix (0.25); // nobody listens yet: High alone, 0.5
 
     SECTION ("for a device on another track")
     {
         listen (f.track (otherId));
-        const auto audio = f.mix();
-        CHECK (toneAt (audio, a2) < silent);
-        CHECK (toneAt (audio, c4) == Approx (0.5).margin (0.001));
-        CHECK (toneAt (audio, a5) == Approx (1.0).margin (0.002));
+        checkMix (0.5);
     }
     SECTION ("for a device in the layer next to it")
     {
         listen (f.low());
-        const auto audio = f.mix();
-        CHECK (toneAt (audio, c4) < silent);
-        CHECK (toneAt (audio, a5) == Approx (1.0).margin (0.002));
+        checkMix (0.5);
     }
     SECTION ("for a device of its own track, which is no loop")
     {
         listen (f.track (f.trackId));
-        const auto audio = f.mix();
-        CHECK (toneAt (audio, c4) < silent);
-        CHECK (toneAt (audio, a5) == Approx (0.5).margin (0.001));
+        checkMix (0.5);
+    }
+    SECTION ("whatever its volume, mute and the solo of the layer next to it")
+    {
+        listen (f.track (otherId));
+        f.setVolume (f.high(), -6.0206f);
+        checkMix (0.25);
+        f.setMuted (f.high(), true);
+        checkMix (0.0);
+        f.setMuted (f.high(), false);
+        f.setSolo (f.low(), true);
+        checkMix (0.0);
     }
 }
 

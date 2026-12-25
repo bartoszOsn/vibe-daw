@@ -376,6 +376,20 @@ std::vector<UndoCase> undoCases()
           {"device.addInstrument", {{"trackId", "$track0"}}},
           {"device.setBypass", {{"deviceId", "$device0"}, {"bypassed", true}}}},
          false},
+        // T-136: sidechains.
+        {"device.setSidechain",
+         {{"deviceId", "$device0"}, {"sourceTrackId", "$track1"}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"track.create", {{"kind", "midi"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "compressor"}}}},
+         false},
+        {"device.setSidechain",
+         {{"deviceId", "$device0"}, {"sourceTrackId", nullptr}},
+         {{"track.create", {{"kind", "midi"}}},
+          {"track.create", {{"kind", "midi"}}},
+          {"device.addEffect", {{"trackId", "$track0"}, {"pluginId", "compressor"}}},
+          {"device.setSidechain", {{"deviceId", "$device0"}, {"sourceTrackId", "$track1"}}}},
+         false},
         // T-041: device parameters (built-in synth level; VibeTestGain's gain, whose VST3 parameter id is JUCE's
         // hash of "gainDb" and the same on every platform).
         {"device.setParameter",
