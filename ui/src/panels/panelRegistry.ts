@@ -8,6 +8,7 @@ import { delayPanel } from "./delay/DelayPanel";
 import { eqPanel } from "./eq/EqPanel";
 import { filterPanel } from "./filter/FilterPanel";
 import { reverbPanel } from "./reverb/ReverbPanel";
+import { synthPanel } from "./synth/SynthPanel";
 
 export interface PanelDefinition {
   /** `Device.pluginId` of the built-in device. */
@@ -27,6 +28,7 @@ const definitions: readonly PanelDefinition[] = [
   delayPanel,
   reverbPanel,
   chorusPanel,
+  synthPanel,
 ];
 
 export function panelDefinitionOf(device: Pick<Device, "kind" | "pluginId">): PanelDefinition | null {

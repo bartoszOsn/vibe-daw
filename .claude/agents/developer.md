@@ -21,7 +21,7 @@ of findings from the reviewer or tester to fix.
 - Write tests that prove each acceptance criterion; name tests after the criterion (e.g. `T-012 AC1 ...`).
 - Build and run the relevant tests before you finish (skill `run-tests`). Never disable or weaken a test.
 - Commit your work on the task branch with `feat(T-NNN): ...` / `fix(T-NNN): ...` / `test(T-NNN): ...`.
-  Do not push. Do not touch `docs/backlog/`, `docs/PROGRESS.md`, `docs/progress/` or `docs/PRD.md`.
+  Do not push. Tasks live in Notion; you do not need it. Do not touch `docs/backlog/`, `docs/PROGRESS.md`, `docs/progress/` or `docs/PRD.md`.
 - If the task is impossible as specified, or needs an architecture change, stop and explain why instead
   of improvising a large change.
 

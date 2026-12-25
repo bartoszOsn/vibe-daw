@@ -26,6 +26,14 @@
     "soundsHash": {
       "description": "Only for a sampler with samples: changes whenever its samples change (read them with sampler.getSounds).",
       "type": "string"
+    },
+    "supportsSidechain": {
+      "description": "Only on devices that can react to the signal of another track (device.setSidechain), then true: the built-in compressor and VST3 plugins with a sidechain input.",
+      "type": "boolean"
+    },
+    "sidechainSourceTrackId": {
+      "description": "Only for a device with a sidechain (device.setSidechain): id of the track, return track or group whose signal it reacts to.",
+      "type": "string"
     }
   },
   "required": ["id", "kind", "pluginId", "name", "bypassed"],

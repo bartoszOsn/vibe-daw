@@ -77,6 +77,8 @@ target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp
 target_sources(vibe_engine_lib PRIVATE audio/LevelMeter.cpp model/Meters.cpp)
 # T-125: live notes on a track's instrument (track.noteOn, track.noteOff, track.playNote).
 target_sources(vibe_engine_lib PRIVATE audio/LiveNoteInput.cpp model/LiveNotes.cpp commands/LiveNoteCommands.cpp)
+# T-136: sidechains (device.setSidechain).
+target_sources(vibe_engine_lib PRIVATE audio/Sidechain.cpp model/Sidechain.cpp)
 # T-137: layers of an instrument (racks, plugin outputs): signal path.
 target_sources(vibe_engine_lib PRIVATE audio/InstrumentLayers.cpp)
 # T-127: live device and track data for the graphical panels (live.watch, live.data).

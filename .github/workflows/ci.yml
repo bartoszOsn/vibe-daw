@@ -4,6 +4,8 @@ name: CI
 # - push to develop or task/T-NNN, pull request: Linux + Windows. A task is merged only after its branch is green.
 # - pull request to main, nightly schedule on develop, manual dispatch: also macOS.
 # - nightly schedule, or a manual dispatch with `repeat`: also the 10x repeats of the timing-sensitive tests.
+# - develop, nightly schedule, manual dispatch, and changes of the app or its build: also the optimised staging app for
+#   Windows (staging-app.yml, T-221). A manual dispatch with `production` uploads the production app, too.
 # - only documentation changed (scripts/ci/docs_only.py): no build, only the process checks.
 on:
   push:
@@ -15,6 +17,10 @@ on:
     inputs:
       repeat:
         description: Also repeat the timing-sensitive tests 10 times
+        type: boolean
+        default: false
+      production:
+        description: Also upload the production app for Windows
         type: boolean
         default: false
 
@@ -36,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Validate backlog
+      - name: Validate archived tasks and reports
         run: python3 scripts/backlog.py validate
       - name: Hook self-test
         run: scripts/hooks/selftest.sh
@@ -50,6 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.detect.outputs.code }}
+      app: ${{ steps.detect.outputs.app }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,7 +73,7 @@ jobs:
           if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
             python3 scripts/ci/docs_only.py "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
           else
-            echo "code=true" | tee -a "$GITHUB_OUTPUT"
+            printf 'code=true\napp=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   # Schema codegen, TypeScript type check, lint and the UI unit tests need no engine build. T-025 AC3: the unit tests
@@ -107,23 +114,34 @@ jobs:
       os: ${{ matrix.os }}
       repeat: ${{ github.event_name == 'schedule' || inputs.repeat == true }}
 
+  staging-app:
+    name: staging app
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.app == 'true' || github.ref == 'refs/heads/develop')
+    uses: ./.github/workflows/staging-app.yml
+    with:
+      production: ${{ inputs.production == true }}
+
   # One result to look at (and to require): green only if every job above passed or was skipped because only
   # documentation changed.
   result:
     name: CI result
-    needs: [process, changes, typescript, build-test]
+    needs: [process, changes, typescript, build-test, staging-app]
     if: ${{ !cancelled() }} # a run replaced by a newer push reports nothing
     runs-on: ubuntu-latest
     steps:
       - name: Check the results of all jobs
         env:
           CODE: ${{ needs.changes.outputs.code }}
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: ${{ needs.process.result }} ${{ needs.changes.result }} ${{ needs.typescript.result }} ${{ needs.build-test.result }}
+          STAGING: ${{ needs.staging-app.result }}
         run: |
-          echo "code=$CODE results: $RESULTS"
+          echo "code=$CODE results: $RESULTS, staging app: $STAGING"
           case "$CODE" in
             true) expected="success success success success" ;;
             false) expected="success success skipped skipped" ;;
             *) echo "::error::change detection gave no answer"; exit 1 ;;
           esac
+          # Skipped on task branches that do not touch the app.
+          case "$STAGING" in success | skipped) ;; *) exit 1 ;; esac
           [ "$RESULTS" = "$expected" ]

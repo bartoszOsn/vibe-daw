@@ -12,19 +12,34 @@ export interface FilterSettings {
   resonance: number;
 }
 
-/** Gain in dB at `frequency`; null above half the sample rate, where there is no signal. */
+export type FilterKind = "lowPass" | "highPass" | "bandPass";
+
+/** Gain in dB at `frequency` of such a filter; the band-pass is k s / (s^2 + k s + 1). `damping` is k, `cutoff` the one
+    the engine uses, within its limits. Null above half the sample rate, where there is no signal. */
+export function stateVariableDb(
+  kind: FilterKind,
+  cutoff: number,
+  damping: number,
+  sampleRate: number,
+  frequency: number,
+): number | null {
+  if (frequency > sampleRate / 2) return null;
+  const bent = (hz: number): number => Math.tan((Math.PI * hz) / sampleRate);
+  const ratio = bent(frequency) / bent(cutoff);
+  const poles = 10 * Math.log10((1 - ratio ** 2) ** 2 + (damping * ratio) ** 2);
+  const passed = { lowPass: 1, highPass: ratio ** 2, bandPass: damping * ratio }[kind];
+  return 20 * Math.log10(passed) - poles;
+}
+
+/** Gain in dB of the filter effect at `frequency`; null above half the sample rate. */
 export function filterResponseDb(
   { highPass, cutoff, resonance }: FilterSettings,
   sampleRate: number,
   frequency: number,
 ): number | null {
-  if (frequency > sampleRate / 2) return null;
   const limited = Math.min(0.49 * sampleRate, Math.max(20, cutoff));
-  const bent = (hz: number): number => Math.tan((Math.PI * hz) / sampleRate);
-  const ratio = bent(frequency) / bent(limited);
   const damping = 1 / Math.max(0.5, resonance);
-  const poles = 10 * Math.log10((1 - ratio ** 2) ** 2 + (damping * ratio) ** 2);
-  return (highPass ? 40 * Math.log10(ratio) : 0) - poles;
+  return stateVariableDb(highPass ? "highPass" : "lowPass", limited, damping, sampleRate, frequency);
 }
 
 /** The gain at the cutoff in dB, where the point of the graph stands, and the resonance for it. */

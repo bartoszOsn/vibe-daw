@@ -1,6 +1,6 @@
-// T-164, T-165: what the built-in filter, compressor, delay, reverb and chorus do to a signal, measured from renders,
-// equals the tables in tests/fixtures, which ui/test (filterResponse, compressorCurve, timeEffects) compares with the
-// drawings of the device panels (support/DeviceMeasurement.h).
+// T-164, T-165, T-167: what the built-in filter, compressor, delay, reverb and chorus do to a signal, and the synth to
+// a note, measured from renders, equals the tables in tests/fixtures, which ui/test (filterResponse, compressorCurve,
+// timeEffects, synthPanel) compares with the drawings of the device panels (support/DeviceMeasurement.h).
 
 #include "support/DeviceMeasurement.h"
 
@@ -200,4 +200,137 @@ TEST_CASE ("T-165 the measured delay of the chorus is the wave the UI's drawing 
         }
     }
     vibe::test::checkMeasurementTable ("chorus-delay.json", {{"times", times}, {"cases", cases}}, "delayMs", 0.02);
+}
+
+namespace
+{
+/** The synth with an open filter and an envelope that is up from the first ms on: only the oscillators count. */
+json plainSynth (const json& settings)
+{
+    json all{{"filterCutoff", 20000}, {"ampEnvAttack", 1}, {"ampEnvSustain", 100}, {"osc2Level", 0}};
+    all.update (settings);
+    return all;
+}
+/** Level of an oscillator at 100 % and velocity 127. */
+constexpr double synthFullScale = 0.5;
+} // namespace
+
+TEST_CASE ("T-167 AC2 the measured waves of the synth are those the UI's drawing is tested against", "[devices][synth]")
+{
+    constexpr double rate = 48000.0;
+    constexpr int pitch = 12; // so low that the filter and the rounded edges hardly count
+    const auto noteHz = 440.0 * std::pow (2.0, (pitch - 69) / 12.0);
+    vibe::test::DeviceMeasurement measurement (vibe::test::MeasuredNote{pitch, 1.0}, 1.0, rate);
+    // In waves of the note, from its start.
+    std::vector<double> waves;
+    for (int i = 0; i < 60; ++i)
+        waves.push_back (std::round ((0.037 + i * 0.0713) * 1.0e4) / 1.0e4);
+
+    std::vector<json> settings;
+    for (int waveform = 0; waveform < 4; ++waveform)
+        settings.push_back ({{"osc1Waveform", waveform}, {"osc1Level", 100}});
+    settings.push_back ({{"osc1Waveform", 1}, {"osc1Octave", 3}, {"osc1Level", 35}});
+    settings.push_back ({{"osc1Waveform", 2}, {"osc1Octave", -3}, {"osc1Detune", 100}, {"osc1Level", 80}});
+    settings.push_back ({{"osc1Waveform", 3},
+                         {"osc1Detune", -40},
+                         {"osc1Level", 100},
+                         {"osc2Waveform", 2},
+                         {"osc2Octave", 1},
+                         {"osc2Detune", 25},
+                         {"osc2Level", 70}});
+    json cases = json::array();
+    for (const auto& setting : settings)
+    {
+        const auto wet = measurement.renderThrough ("synth", plainSynth (setting));
+        json values = json::array();
+        for (const auto wave : waves)
+            values.push_back (vibe::test::roundedDb (
+                static_cast<double> (wet.signal.at (static_cast<std::size_t> (std::lround (wave / noteHz * rate)))) /
+                synthFullScale));
+        cases.push_back ({{"parameters", wet.parameters}, {"values", values}});
+    }
+    vibe::test::checkMeasurementTable ("synth-waves.json", {{"waves", waves}, {"cases", cases}}, "values", 0.005);
+}
+
+TEST_CASE ("T-167 the measured envelopes of the synth are those the UI's drawing is tested against", "[devices][synth]")
+{
+    constexpr double rate = 48000.0;
+    constexpr double noteOff = 0.6;
+    vibe::test::DeviceMeasurement measurement (vibe::test::MeasuredNote{0, noteOff}, 3.0, rate);
+    // Away from the steps of the square wave of 1.02 Hz that carries the envelope: every 0.489 s.
+    const std::vector<double> times{0.0005, 0.0015, 0.004, 0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.17,
+                                    0.25,   0.35,   0.45,  0.55, 0.59, 0.61, 0.65, 0.7,  0.75, 0.85,
+                                    0.93,   1.05,   1.2,   1.4,  1.6,  1.8,  2.1,  2.4,  2.7,  2.9};
+    json cases = json::array();
+    for (const auto& [attack, decay, sustain, release] : std::vector<std::array<double, 4>>{{5, 250, 70, 150},
+                                                                                            {1, 1, 50, 10000},
+                                                                                            {40, 100, 40, 1000},
+                                                                                            {300, 1000, 0, 500},
+                                                                                            {1500, 10, 30, 1},
+                                                                                            {200, 10000, 100, 2000},
+                                                                                            {1, 300, 0, 100}})
+    {
+        const auto wet = measurement.renderThrough ("synth", plainSynth ({{"osc1Waveform", 3},
+                                                                          {"osc1Octave", -3},
+                                                                          {"osc1Level", 100},
+                                                                          {"ampEnvAttack", attack},
+                                                                          {"ampEnvDecay", decay},
+                                                                          {"ampEnvSustain", sustain},
+                                                                          {"ampEnvRelease", release}}));
+        json levels = json::array();
+        for (const auto time : times)
+            levels.push_back (vibe::test::roundedDb (
+                std::abs (static_cast<double> (wet.signal.at (static_cast<std::size_t> (std::lround (time * rate))))) /
+                synthFullScale));
+        cases.push_back ({{"parameters", wet.parameters}, {"levels", levels}});
+    }
+    vibe::test::checkMeasurementTable ("synth-envelope.json",
+                                       {{"noteOff", noteOff}, {"times", times}, {"cases", cases}}, "levels", 0.005);
+}
+
+TEST_CASE ("T-167 the measured filter of the synth is the one the UI's curve is tested against", "[devices][synth]")
+{
+    // The harmonics of a saw of 55 Hz through each filter, against the same through the first one, over one second.
+    constexpr double fundamental = 55.0;
+    const std::vector<int> harmonics{1, 2, 4, 9, 18, 36, 73, 145, 218, 290};
+    std::vector<double> frequencies;
+    for (const auto harmonic : harmonics)
+        frequencies.push_back (harmonic * fundamental);
+    std::vector<json> settings{{{"filterCutoff", 20000}}};
+    for (int type = 0; type < 3; ++type)
+        for (const auto& [cutoff, resonance, amount] : std::vector<std::array<double, 3>>{
+                 {1000, 0.707, 0}, {300, 10, 0}, {5000, 0.5, -2}, {400, 3, 2.5}, {9000, 2, 8}})
+            settings.push_back ({{"filterType", type},
+                                 {"filterCutoff", cutoff},
+                                 {"filterResonance", resonance},
+                                 {"filterEnvAmount", amount}});
+    json cases = json::array();
+    for (const auto rate : {44100.0, 96000.0})
+    {
+        vibe::test::DeviceMeasurement measurement (vibe::test::MeasuredNote{33, 2.0}, 2.0, rate);
+        std::vector<double> reference;
+        for (auto setting : settings)
+        {
+            // The envelope stays at its top.
+            setting.update ({{"osc1Level", 100}, {"filterEnvAttack", 1}, {"filterEnvSustain", 100}});
+            const auto wet = measurement.renderThrough ("synth", plainSynth (setting));
+            json response = json::array();
+            for (std::size_t i = 0; i < frequencies.size(); ++i)
+            {
+                std::complex<double> sum;
+                const auto omega = juce::MathConstants<double>::twoPi * frequencies[i] / rate;
+                for (auto at = static_cast<std::size_t> (rate); at < static_cast<std::size_t> (2.0 * rate); ++at)
+                    sum +=
+                        static_cast<double> (wet.signal.at (at)) * std::polar (1.0, -omega * static_cast<double> (at));
+                const auto db = 20.0 * std::log10 (std::abs (sum));
+                if (reference.size() < frequencies.size())
+                    reference.push_back (db);
+                // Further down one would measure the rounding of the samples: the high harmonics are quiet themselves.
+                response.push_back (std::max (-50.0, vibe::test::roundedDb (db - reference[i])));
+            }
+            cases.push_back ({{"sampleRate", rate}, {"parameters", wet.parameters}, {"responseDb", response}});
+        }
+    }
+    vibe::test::checkMeasurementTable ("synth-filter.json", {{"frequencies", frequencies}, {"cases", cases}},
+                                       "responseDb", 0.05);
 }

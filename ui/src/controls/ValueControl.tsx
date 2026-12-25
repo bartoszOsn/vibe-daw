@@ -74,7 +74,7 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     dragging: drag.dragging,
   });
 
-  const onValueKey = useKeysInTurn(props.outdated === true, (event) => {
+  const valueKeys = useKeysInTurn(props.outdated === true, (event) => {
     if (!enabled || drag.dragging()) return; // the release would overwrite it (T-163)
     const from = finishWheel() ?? value;
     if (event.key === "Enter") {
@@ -113,6 +113,7 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     "data-testid": props.testId,
     title: props.title,
     ...pointerProps,
+    onBlur: valueKeys.onBlur,
     onKeyDown: (event: ReactKeyboardEvent) => {
       if (!enabled) return;
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
@@ -121,7 +122,7 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
       if (!opens && !isResetKey(event) && sliderKeyValue(event, value, keys) === null) return;
       event.preventDefault();
       event.stopPropagation();
-      onValueKey(event);
+      valueKeys.onKey(event);
     },
   };
   const field = editing ? (
@@ -163,13 +164,19 @@ function ControlFrame({ className, children }: { className: string; children: Re
 }
 
 /** A horizontal slider with its number inside. */
-export function ValueSlider(props: ValueControlProps) {
+export function ValueSlider({
+  numberText,
+  ...props
+}: ValueControlProps & {
+  /** Shorter number for a narrow place (without the unit). */
+  numberText?: string;
+}) {
   const { sliderProps, field, picker } = useValueControl(props, "x", true);
   const fill = `${String(props.scale.toPosition(props.value) * 100)}%`;
   return (
     <ControlFrame className="value-slider-frame">
       <div className="value-slider" style={{ "--value-fill": fill } as CSSProperties} {...sliderProps}>
-        <span className={NUMBER_CLASS}>{props.text}</span>
+        <span className={NUMBER_CLASS}>{numberText ?? props.text}</span>
       </div>
       {picker}
       {field}

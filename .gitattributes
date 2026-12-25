@@ -1,3 +1,5 @@
+# Scripts that Git Bash runs on Windows too (scripts/ci/stage_windows_app.sh): never CRLF.
+*.sh text eol=lf
 # Audio files (golden renders) are binary: no EOL conversion, no text diffs.
 *.wav binary
 # T-117: vendored Steinberg ASIO SDK files stay byte-identical to the SDK zip (CRLF, scripts/check-asio-sdk.py).

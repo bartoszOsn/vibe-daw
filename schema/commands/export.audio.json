@@ -44,7 +44,7 @@
         "examples": ["The Vibes"]
       },
       "trackIds": {
-        "description": "Export only these tracks and groups, summed (ids from project.get, at least one; duplicates are ignored), instead of the master output. As analysis.analyze target \"tracks\": each with its clips, devices, volume and pan, a group as its processed sum, without sends, return tracks, the master's devices and volume, and ignoring their own mute and every solo. The default range is still the whole song, so files of several exports line up. Default: the master output (the full mix).",
+        "description": "Export only these tracks and groups, summed (ids from project.get, at least one; duplicates are ignored), instead of the master output. As analysis.analyze target \"tracks\": each with its clips, devices, volume and pan, a group as its processed sum, without sends, return tracks, the master's devices and volume, and ignoring their own mute and every solo; sidechains work as in the mix, also from tracks that are not listed (those are not heard). The default range is still the whole song, so files of several exports line up. Default: the master output (the full mix).",
         "type": "array",
         "items": {
           "type": "string"
