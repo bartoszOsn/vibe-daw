@@ -7,6 +7,7 @@ Status: pre-alpha, MVP complete. See `docs/PROGRESS.md`.
 
 ## Documents
 
+- [User manual](docs/manual/README.md)
 - [Product requirements](docs/PRD.md) (Polish)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Backlog](docs/BACKLOG.md) · [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md) (newer: `docs/decisions/`)
