@@ -163,23 +163,25 @@ void applyState (juce::AudioPluginInstance& instance, const PluginState& state)
 class PresetLoadAction final : public juce::UndoableAction
 {
 public:
-    PresetLoadAction (tracktion::Edit& editToUse, juce::String device, PluginState before, PluginState after)
+    PresetLoadAction (tracktion::Edit& editToUse, juce::String device, PluginState before,
+                      std::vector<ParameterValue> commandValuesBefore, PluginState after)
         : edit (editToUse)
         , deviceId (std::move (device))
         , oldState (std::move (before))
+        , oldCommandValues (std::move (commandValuesBefore))
         , newState (std::move (after))
     {
     }
 
     bool perform() override
     {
-        apply (newState);
+        apply (newState, nullptr);
         return true;
     }
 
     bool undo() override
     {
-        apply (oldState);
+        apply (oldState, &oldCommandValues);
         return true;
     }
 
@@ -189,18 +191,29 @@ public:
     }
 
 private:
-    void apply (const PluginState& state) const
+    /** Automated parameters (T-211) get `commandValues`, or the values the plugin has with `state` if it is nullptr. */
+    void apply (const PluginState& state, const std::vector<ParameterValue>* commandValues) const
     {
         const auto location = findDevice (edit, deviceId.toStdString());
         if (!location)
             return;
-        if (auto* instance = hostedInstance (*location->plugin))
+        auto& plugin = *location->plugin;
+        auto* instance = hostedInstance (plugin);
+        if (instance == nullptr)
+            return;
+        std::vector<ParameterValue> values;
+        {
+            const PlayedValuesHold hold (plugin);
             applyState (*instance, state);
+            values = commandValues != nullptr ? *commandValues : automatedPluginValues (plugin);
+        }
+        applyHostedParameterValues (plugin, values);
     }
 
     tracktion::Edit& edit;
     const juce::String deviceId;
     const PluginState oldState;
+    const std::vector<ParameterValue> oldCommandValues; ///< of the parameters automated then
     const PluginState newState;
 };
 } // namespace
@@ -312,6 +325,9 @@ bool loadDevicePreset (tracktion::Plugin& plugin, const schema::DevicePreset& pr
     if (instance == nullptr)
         return false;
 
+    // Automation must not change the plugin again between loading the preset and reading its state.
+    const PlayedValuesHold hold (plugin);
+    auto commandValuesBefore = automatedCommandValues (plugin);
     const auto before = captureState (*instance);
     if (preset.kind == schema::DevicePresetKind::program)
     {
@@ -342,8 +358,10 @@ bool loadDevicePreset (tracktion::Plugin& plugin, const schema::DevicePreset& pr
     // The action applies `after` again: that also makes JUCE re-read the parameter values a preset file changed.
     auto& edit = plugin.edit;
     // The UndoManager takes ownership and performs the action.
-    edit.getUndoManager().perform (
-        std::make_unique<PresetLoadAction> (edit, plugin.itemID.toString(), before, std::move (after)).release());
+    edit.getUndoManager().perform (std::make_unique<PresetLoadAction> (edit, plugin.itemID.toString(), before,
+                                                                       std::move (commandValuesBefore),
+                                                                       std::move (after))
+                                       .release());
     return true;
 }
 
