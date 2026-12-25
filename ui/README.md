@@ -69,6 +69,8 @@ drawings of its own) are the examples. A new panel is one module that exports a
   `ValueSlider` or `ValueKnob` with the `numberProps` of the parameter, shows it without further code. Leave about 80 px.
 - A graph over time (T-165) uses `TimePanel`, `timeAxis` and `useAxisLength`: the axis is as long as its content needs and rests
   during a drag. `reach` of a point's parameter lets the drag go on outside such a graph. `GraphStems` draws single events.
+- `EnvelopeGraph` (T-167) draws one or more ADSR envelopes, with points for the selected one; the synth's panel
+  (`src/panels/synth/`) is the example, also for several graphs in one panel and for narrow numbers (`hideUnit`).
 - `PanelNumbers` dims a number that has no effect at the moment (`unused`).
 - Parameters missing in `parameterIds` appear as the generic list below the panel.
 - A curve computed in the UI needs a proof against the engine, such as `tests/unit/EqResponseTests.cpp` with

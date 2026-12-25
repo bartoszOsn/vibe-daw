@@ -21,6 +21,10 @@ export interface VibeNativePingReply {
 
 export interface VibeNative {
   readonly version: number;
+  /** T-221: the version of the app as it is shown, e.g. "0.1.0 (staging)", and which kind of the app this is. */
+  readonly appInfo?: { readonly version: string; readonly channel: "production" | "staging" };
+  /** T-221: opens the DevTools of the WebView; false if that did not work. Only in a staging app that can do it. */
+  openDevTools?(): Promise<boolean>;
   /** Round trip through a native function; answers with the nonce (used by the app's --smoke-test=bridge). */
   ping(nonce?: string): Promise<VibeNativePingReply>;
   /** Native "open file" dialog for audio files; the absolute path, or null if cancelled. */

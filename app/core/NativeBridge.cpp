@@ -10,6 +10,15 @@ const char* nativeBridgeScript()
     return generated::vibeNativeBridgeScript;
 }
 
+juce::String appInfoScript (Channel channel, bool canOpenDevTools)
+{
+    juce::DynamicObject::Ptr info (new juce::DynamicObject());
+    info->setProperty ("version", juce::String (displayVersion (channel)));
+    info->setProperty ("channel", juce::String (channelName (channel)));
+    info->setProperty ("devTools", channel == Channel::staging && canOpenDevTools);
+    return "window.__vibeAppInfo = " + toAsciiJson (juce::var (info.get())) + ";";
+}
+
 juce::var makePingReply (const juce::String& nonce, const juce::String& version)
 {
     auto reply = std::make_unique<juce::DynamicObject>();

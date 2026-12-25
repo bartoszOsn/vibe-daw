@@ -65,7 +65,14 @@
             "pluginId": "sampler",
             "soundsHash": "<soundsHash:1>"
           },
-          { "bypassed": false, "id": "<device:4>", "kind": "builtin", "name": "Compressor", "pluginId": "compressor" }
+          {
+            "bypassed": false,
+            "id": "<device:4>",
+            "kind": "builtin",
+            "name": "Compressor",
+            "pluginId": "compressor",
+            "supportsSidechain": true
+          }
         ],
         "id": "<track:2>",
         "kind": "midi",

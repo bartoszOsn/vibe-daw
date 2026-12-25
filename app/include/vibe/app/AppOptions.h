@@ -31,12 +31,16 @@ enum class SmokeTestKind
     /** --smoke-test=mcp-info (T-100): as `ui`, then app.getMcpInfo must report an mcpServerPath of an existing file
         inside the app folder (the MCP server bundled with the app). */
     mcpInfo,
+    /** --smoke-test=devtools (T-221): as `ui`, then the page and the WebView must match the channel. Staging: engine
+        errors from before and after the page loaded are in its console, and (Windows) DevTools open. Production:
+       DevTools are off, the UI cannot open them, and no engine error is in the console. */
+    devTools,
 };
 
 /** Command line of the desktop app (app/). */
 struct AppOptions
 {
-    /** --smoke-test[=ui|audio-output|bridge|plugin-editor|mcp-info]: load the UI, wait until it has received a
+    /** --smoke-test[=ui|audio-output|bridge|plugin-editor|mcp-info|devtools]: load the UI, wait until it has received a
        project.get response over the WebSocket bridge, run the check of smokeTestKind, then exit 0; exit 1 on failure or
        after the timeout. */
     bool smokeTest = false;

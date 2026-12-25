@@ -1,6 +1,6 @@
 {
   "name": "track.delete",
-  "description": "Delete a track and everything on it (clips, devices, sends). Deleting a group deletes all tracks and groups in it too (to keep them, use track.ungroup). Deleting a return track also removes every send to it from the other tracks. The tracks below move up. Undoable (one edit.undo restores the track, or the group with all its tracks, with the same ids, positions and content). Fails with track_not_found if no track has this id, and with invalid_params (data.path = \"params.trackId\") for \"master\" (the master cannot be deleted). Deleting the last track of a group leaves the group empty (it plays nothing).",
+  "description": "Delete a track and everything on it (clips, devices, sends). Deleting a group deletes all tracks and groups in it too (to keep them, use track.ungroup). Deleting a return track also removes every send to it from the other tracks. Devices that use a deleted track as their sidechain source (device.setSidechain) lose it and react to their own track again. The tracks below move up. Undoable (one edit.undo restores the track, or the group with all its tracks, with the same ids, positions and content). Fails with track_not_found if no track has this id, and with invalid_params (data.path = \"params.trackId\") for \"master\" (the master cannot be deleted). Deleting the last track of a group leaves the group empty (it plays nothing).",
   "undoable": true,
   "mutates": true,
   "mcp": true,

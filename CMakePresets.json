@@ -26,7 +26,7 @@
       "name": "linux-debug",
       "displayName": "Linux Debug (Ninja)",
       "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VIBE_CHANNEL": "staging" }
     },
     {
       "name": "linux-release",
@@ -45,7 +45,8 @@
     {
       "name": "windows-debug",
       "displayName": "Windows Debug (Visual Studio 2022)",
-      "inherits": "windows-base"
+      "inherits": "windows-base",
+      "cacheVariables": { "VIBE_CHANNEL": "staging" }
     },
     {
       "name": "windows-release",
@@ -59,9 +60,26 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "VIBE_CHANNEL": "staging",
         "CMAKE_C_COMPILER": "cl",
         "CMAKE_CXX_COMPILER": "cl"
       }
+    },
+    {
+      "name": "windows-ninja-staging",
+      "displayName": "Windows staging app: optimised, DevTools in the Help menu (Ninja + MSVC; used by CI)",
+      "inherits": "windows-ninja-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VIBE_CHANNEL": "staging",
+        "VIBE_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "windows-ninja-production",
+      "displayName": "Windows production app: as staging, without DevTools (Ninja + MSVC)",
+      "inherits": "windows-ninja-staging",
+      "cacheVariables": { "VIBE_CHANNEL": "production" }
     },
     {
       "name": "macos-base",
@@ -73,7 +91,7 @@
       "name": "macos-debug",
       "displayName": "macOS Debug (Ninja)",
       "inherits": "macos-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VIBE_CHANNEL": "staging" }
     },
     {
       "name": "macos-release",
@@ -88,6 +106,8 @@
     { "name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug" },
     { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
     { "name": "windows-ninja-debug", "configurePreset": "windows-ninja-debug" },
+    { "name": "windows-ninja-staging", "configurePreset": "windows-ninja-staging", "targets": ["VibeDAW", "VibeDAW_ui"] },
+    { "name": "windows-ninja-production", "configurePreset": "windows-ninja-production", "targets": ["VibeDAW", "VibeDAW_ui"] },
     { "name": "macos-debug", "configurePreset": "macos-debug" },
     { "name": "macos-release", "configurePreset": "macos-release" }
   ],

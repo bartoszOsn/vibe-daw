@@ -17,9 +17,20 @@ check() { # name expected(deny|allow|block|pass) actual-output
 }
 
 cp -a "$SRC/scripts" "$SRC/docs" "$TMP/"
-# Fixture: reset the copied backlog to a pristine state, independent of real project progress.
-find "$TMP/docs/reports" -name 'T-*.md' -delete
-sed -i -E -e 's/^- Status: .*/- Status: todo/' -e 's/^- Attempts: .*/- Attempts: 0\/3/' -e 's/^  - \[x\] /  - [ ] /' "$TMP"/docs/backlog/T-*.md
+# Fixture: an archive with one finished task, independent of the real one.
+find "$TMP/docs/reports" "$TMP/docs/backlog" -name 'T-*.md' -delete
+mkdir -p "$TMP/docs/backlog"
+cat > "$TMP/docs/backlog/T-001.md" <<'T'
+# T-001: One
+- Status: done
+- Depends: none
+- Attempts: 0/3
+- Milestone: M0
+- Description: text
+- Acceptance:
+  - [x] AC1: text
+T
+printf 'Review: APPROVE\nVerdict: PASS\n| AC1 | PASS | log |\n' > "$TMP/docs/reports/T-001.md"
 mkdir -p "$TMP/.claude"
 cd "$TMP"
 git init -q -b main && git config user.email t@t && git config user.name t
@@ -60,55 +71,96 @@ check "developer code allowed"       allow "$(file_in "$TMP/.worktrees/T-001/eng
 # Stop hook
 stop_in() { printf '{"cwd":"%s","agent_type":"%s"}' "$TMP" "$1"; }
 rm -f .claude/state/stop-guard.json
-check "stop blocked for orchestrator with ready tasks" block "$(stop_in orchestrator | python3 "$H/stop_continue.py")"
+mkdir -p .worktrees/T-001
+check "stop blocked for orchestrator with a worktree"  block "$(stop_in orchestrator | python3 "$H/stop_continue.py")"
 check "stop allowed for other sessions"                allow "$(stop_in '' | python3 "$H/stop_continue.py")"
 touch .claude/STOP
 check "stop allowed with STOP file"                    allow "$(stop_in orchestrator | python3 "$H/stop_continue.py")"
 rm .claude/STOP
 for i in 1 2 3; do stop_in orchestrator | python3 "$H/stop_continue.py" >/dev/null; done
 check "loop guard allows stop without progress"        allow "$(stop_in orchestrator | python3 "$H/stop_continue.py" 2>/dev/null)"
+rmdir .worktrees/T-001
+check "stop without a worktree: check Notion first"    block "$(stop_in orchestrator | python3 "$H/stop_continue.py")"
+check "second stop without a worktree allowed"         allow "$(stop_in orchestrator | python3 "$H/stop_continue.py" 2>/dev/null)"
 
 # Session start
 out="$(echo "{\"cwd\":\"$TMP\",\"source\":\"startup\"}" | python3 "$H/session_start.py")"
-if [[ "$out" == *"Ready tasks"* && "$out" == *"T-001"* ]]; then echo "ok   session start context"; else echo "FAIL session start context"; fail=1; fi
+if [[ "$out" == *"Current state"* && "$out" == *"Notion"* ]]; then echo "ok   session start context"; else echo "FAIL session start context"; fail=1; fi
 
-# Backlog tool
+# Archive and report check
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+accepts() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi; }
+refuses() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name"; else ok "$name"; fi; }
 B="python3 $TMP/scripts/backlog.py"
-$B validate >/dev/null && echo "ok   backlog validate" || { echo "FAIL backlog validate"; fail=1; }
-if $B set T-001 done 2>/dev/null; then echo "FAIL done without report accepted"; fail=1; else echo "ok   done without report refused"; fi
-cat > docs/reports/T-001.md <<'R'
-Review: APPROVE
-Verdict: PASS
-| AC1 | PASS | build log |
-| AC2 | PASS | output |
-| AC3 | PASS (deferred to PM) | n/a |
-R
-$B set T-001 done >/dev/null && echo "ok   done with PASS report accepted" || { echo "FAIL done with report refused"; fail=1; }
-$B validate >/dev/null && echo "ok   validate after done" || { echo "FAIL validate after done"; fail=1; }
-$B ready | grep -q "T-002" && echo "ok   T-002 ready after T-001 done" || { echo "FAIL T-002 not ready"; fail=1; }
-if $B claim T-002 team-x 2>/dev/null; then echo "FAIL claim by unknown team accepted"; fail=1; else echo "ok   claim by unknown team refused"; fi
-$B claim T-002 team-a >/dev/null && $B show T-002 | grep -q "Owner: team-a" && echo "ok   claim sets the owner" || { echo "FAIL claim"; fail=1; }
-if $B claim T-002 team-b 2>/dev/null; then echo "FAIL task claimed twice"; fail=1; else echo "ok   second claim refused"; fi
-$B validate >/dev/null && echo "ok   validate after claim" || { echo "FAIL validate after claim"; fail=1; }
-$B attempt T-002 >/dev/null; $B attempt T-002 >/dev/null; $B attempt T-002 >/dev/null
-$B show T-002 | grep -q "Status: blocked" && echo "ok   3 failed attempts -> blocked" || { echo "FAIL attempts not blocking"; fail=1; }
+accepts "archive validates" $B validate
+sed 's/T-001/T-002/; s/Status: done/Status: todo/' docs/backlog/T-001.md > docs/backlog/T-002.md
+refuses "open task in the repo refused" $B validate
+sed -i 's/Status: todo/Status: done/' docs/backlog/T-002.md
+refuses "archived task without a report refused" $B validate
+rm docs/backlog/T-002.md
+refuses "check-done without a report" $B check-done T-003 2
+printf 'Review: APPROVE\nVerdict: PASS\n| AC1 | PASS | log |\n| AC2 | PASS (deferred to PM) | n/a |\n' > docs/reports/T-003.md
+accepts "check-done with a PASS report" $B check-done T-003 2
+refuses "check-done with a criterion missing in the report" $B check-done T-003 3
+refuses "check-done with too few criteria" $B check-done T-003 1
+refuses "check-done without the number of criteria" $B check-done T-003
+sed -i 's/| AC2 | PASS/| AC2 | FAIL/' docs/reports/T-003.md
+refuses "check-done with a failed criterion" $B check-done T-003 2
+rm docs/reports/T-003.md
 
-# Merging a task needs green CI for its current code (stub `gh`: prints the commit CI "tested").
+# Two teams claim through the same origin. `gh` is a stub that prints the commit CI "tested".
 mkdir -p "$TMP/bin" && printf '#!/bin/sh\ncat "%s/ci-sha"\n' "$TMP" > "$TMP/bin/gh" && chmod +x "$TMP/bin/gh"
-printf 'bin/\nci-sha\n.worktrees/\n' >> .git/info/exclude
+printf 'bin/\nci-sha\n.worktrees/\norigin.git/\nteam-b/\n' >> .git/info/exclude
 git add -A && git -c core.hooksPath=/dev/null commit -qm "chore: selftest state"
+git init -q --bare -b develop origin.git && git remote add origin "$TMP/origin.git" && git push -q origin develop
+git clone -q origin.git team-b && git -C team-b config user.email b@b && git -C team-b config user.name b
 W="$TMP/scripts/worktree.sh"
-$W create T-003 >/dev/null 2>&1
-(cd .worktrees/T-003 && echo 1 > code.txt && git add -A && git -c core.hooksPath=/dev/null commit -qm "feat(T-003): code")
+team_b() { (cd "$TMP/team-b" && scripts/worktree.sh "$@"); }
+last_ci_skip() { git --git-dir=origin.git log -1 --format=%s "task/$1" | grep -qF '[skip ci]'; }
+refuses "create without a claim" $W create T-003
+refuses "claim by an unknown team" $W claim T-003 team-x
+accepts "claim" $W claim T-003 team-a
+accepts "a claim does not start CI" last_ci_skip T-003
+refuses "second claim by the other team" team_b claim T-003 team-b
+refuses "release of the other team's task" team_b release T-003 team-b
+accepts "release" $W release T-003 team-a
+refuses "create after release" $W create T-003
+echo n > n.txt && git add n.txt && git -c core.hooksPath=/dev/null commit -qm "chore: develop moves on" && git push -q origin develop
+accepts "claim of a released task" team_b claim T-003 team-b
+accepts "a claim starts from the current develop" git --git-dir=origin.git diff --quiet develop task/T-003
+refuses "claim of a task the other team took after a release" $W claim T-003 team-a
+accepts "release by team-b" team_b release T-003 team-b
+git push -q origin develop:refs/heads/task/T-004
+refuses "claim of a branch pushed before the move to Notion" team_b claim T-004 team-b
+# The race itself: both have read the same state before either pushes.
+race=0
+for i in 5 6 7 8 9; do
+  $W claim "T-00$i" team-a >/dev/null 2>&1 & a=$!
+  team_b claim "T-00$i" team-b >/dev/null 2>&1 & b=$!
+  wins=0; wait $a && wins=$((wins + 1)); wait $b && wins=$((wins + 1))
+  [[ $wins -eq 1 ]] || race=1
+done
+accepts "exactly one team wins a simultaneous claim" test $race -eq 0
+
+# Merging needs a PASS report and green CI for the current code.
+report() { printf 'Review: APPROVE\nVerdict: %s\n| AC1 | %s | log |\n' "$1" "$1" > .worktrees/T-003/docs/reports/T-003.md; }
+commit_task() { git -C .worktrees/T-003 add -A && git -C .worktrees/T-003 -c core.hooksPath=/dev/null commit -qm "$1"; }
+merge() { PATH="$TMP/bin:$PATH" $W merge T-003 1; }
+$W claim T-003 team-a >/dev/null && $W create T-003 >/dev/null 2>&1
+echo 1 > .worktrees/T-003/code.txt && report PASS && commit_task "feat(T-003): code"
 : > ci-sha
-if PATH="$TMP/bin:$PATH" $W merge T-003 >/dev/null 2>&1; then echo "FAIL merge without CI accepted"; fail=1; else echo "ok   merge without CI refused"; fi
+refuses "merge without CI" merge
 git -C .worktrees/T-003 rev-parse HEAD > ci-sha
-(cd .worktrees/T-003 && echo 2 > code.txt && git -c core.hooksPath=/dev/null commit -qam "fix(T-003): untested code")
-if PATH="$TMP/bin:$PATH" $W merge T-003 >/dev/null 2>&1; then echo "FAIL merge of untested code accepted"; fail=1; else echo "ok   merge of code newer than CI refused"; fi
+echo 2 > .worktrees/T-003/code.txt && commit_task "fix(T-003): untested code"
+refuses "merge of code newer than CI" merge
 git -C .worktrees/T-003 rev-parse HEAD > ci-sha
-(cd .worktrees/T-003 && echo r > docs/reports/T-003.md && git add -A && git -c core.hooksPath=/dev/null commit -qm "docs: report")
-if PATH="$TMP/bin:$PATH" $W merge T-003 >/dev/null 2>&1 && [[ "$(git diff --cached --name-only | sort | tr '\n' ' ')" == "code.txt docs/reports/T-003.md " ]]; then
-  echo "ok   merge with green CI plus report accepted"; else echo "FAIL merge with green CI refused"; fail=1; fi
+report FAIL && commit_task "docs: report"
+refuses "merge with a FAIL report" merge
+report PASS && echo "Checked again." >> .worktrees/T-003/docs/reports/T-003.md && commit_task "docs: report again"
+refuses "merge without the number of criteria" env PATH="$TMP/bin:$PATH" $W merge T-003
+merged() { merge && [[ "$(git diff --cached --name-only | sort | tr '\n' ' ')" == "code.txt docs/reports/T-003.md " ]]; }
+accepts "merge with green CI plus report" merged
 git reset -q --hard && $W remove T-003 >/dev/null 2>&1
 
 # Git hooks

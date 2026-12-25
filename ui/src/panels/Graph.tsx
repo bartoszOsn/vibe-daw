@@ -85,6 +85,7 @@ export function GraphCurve({
   fillFrom,
   reference = false,
   second = false,
+  perPx,
   testId,
 }: {
   valueAt: (x: number) => number | null;
@@ -93,10 +94,12 @@ export function GraphCurve({
   reference?: boolean;
   /** The other of two curves in one graph, in white. */
   second?: boolean;
+  /** Points per pixel, more than 1 for a curve with steep edges or corners. */
+  perPx?: number;
   testId?: string;
 }) {
   const { x, y, width, height } = useGraph();
-  const path = curvePath(x, y, width, height, valueAt);
+  const path = curvePath(x, y, width, height, valueAt, perPx);
   const base = fillFrom === undefined ? 0 : (1 - y.toPosition(fillFrom)) * height;
   // The fill runs along the curve and back on the base line, from the first to the last drawn pixel.
   const ends = [...path.matchAll(/[ML]([\d.]+) /g)];
