@@ -4,7 +4,7 @@
 //  - Tools that change tracks return each track with `clipCount` instead of `clips` (type TrackWithoutClips).
 //  - get_project and list_tracks take `trackIds` and `clips`; without them they return everything.
 //  - `batch_edit {results: "ids"}` reduces the result of each command to ids (batchEdit.ts).
-import { resultDocs, type CommandName, type JsonSchema } from "@vibe-daw/schema";
+import { resultDocs, typeDocs, type CommandName, type JsonSchema } from "@vibe-daw/schema";
 import { ArgumentError } from "./argumentError.js";
 
 type JsonObject = Record<string, unknown>;
@@ -213,5 +213,10 @@ export function shortResultSchema<T extends JsonSchema>(command: string, schema:
 
 /** The result schema of a command's tool with type references, for describe_tool. */
 export function toolResultDoc(command: CommandName): JsonSchema {
-  return shortResultSchema(command, resultDocs[command]);
+  const schema = resultDocs[command];
+  const { $ref } = schema;
+  // get_project: only its own Project has two forms of a track, so the type is written out here instead of changed.
+  const project =
+    TRACK_FILTER_COMMANDS.has(command) && typeof $ref === "string" ? typeDocs[$ref.replace("#/types/", "")] : undefined;
+  return shortResultSchema(command, project ?? schema);
 }

@@ -4,7 +4,7 @@
 // them asks for one tool or one type here. Shared types are described once, as "#/types/<Name>" references.
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { commandRegistry, typeDocs, type CommandName, type JsonSchema } from "@vibe-daw/schema";
-import { batchEntrySchema } from "./batchEdit.js";
+import { BATCH_COMMAND, batchEntrySchema, batchResultSchema } from "./batchEdit.js";
 import { toolResultDoc, trackWithoutClipsSchema } from "./shortResults.js";
 import { schemaWithToolNames, withToolNames, type ToolDefinition } from "./tools.js";
 
@@ -73,7 +73,8 @@ export function describe(tools: readonly ToolDefinition[], args: Record<string, 
     if (!tool) return failure("not_found", `no tool or command "${toolName}" in this server's tool list`);
     const command = tool.command as CommandName;
     const { details } = commandRegistry[command];
-    const outputSchema = toolResultDoc(command);
+    const resultDoc = toolResultDoc(command);
+    const outputSchema = command === BATCH_COMMAND ? batchResultSchema(resultDoc) : resultDoc;
     const types: Record<string, JsonSchema> = {};
     collectTypes(outputSchema, types);
     return result({

@@ -136,6 +136,22 @@ describe("T-208 tools that change tracks", () => {
 });
 
 describe("T-208 get_project and list_tracks", () => {
+  it("T-208 AC2 describe_tool shows both forms of a track", () => {
+    for (const tool of ["get_project", "list_tracks"]) {
+      const described = parsed(describeTool(tools, { tool })) as {
+        outputSchema: { properties: { tracks: { items: unknown } } };
+        types: object;
+      };
+      expect(described.outputSchema.properties.tracks.items, tool).toEqual({
+        anyOf: [{ $ref: "#/types/Track" }, { $ref: "#/types/TrackWithoutClips" }],
+      });
+      expect(Object.keys(described.types), tool).toEqual(expect.arrayContaining(["Track", "TrackWithoutClips"]));
+    }
+    // Other tools return a complete project.
+    expect(JSON.stringify(parsed(describeTool(tools, { type: "Project" })))).not.toContain("TrackWithoutClips");
+    expect(JSON.stringify(parsed(describeTool(tools, { tool: "open_project" })))).not.toContain("TrackWithoutClips");
+  });
+
   it("T-208 AC2 the default result is the engine's, and the engine gets no unknown arguments", async () => {
     for (const args of [{}, { clips: true }, { trackIds: null, clips: null }]) {
       const { engine, requests } = fakeEngine(project);

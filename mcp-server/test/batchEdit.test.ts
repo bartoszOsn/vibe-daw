@@ -66,9 +66,11 @@ describe("T-208 batch_edit names", () => {
     for (const [method, similar] of [
       ["set_volume", "set_volume_mixer"],
       ["mixer.volume", "set_volume_mixer"],
+      ["add_track", "create_track"],
       ["track.add", "create_track"],
+      ["delete_send", "remove_send"],
       ["mcp__vibe-daw__move_clip", "move_clip"],
-      ["quantise_notes", "add_notes"],
+      ["quantise_notes", "quantize_notes"],
     ] as const) {
       const { requests, result, value } = await batch({ commands: [{ method: "move_clip" }, { method }] });
       expect(requests).toEqual([]);
@@ -78,8 +80,8 @@ describe("T-208 batch_edit names", () => {
         data: { index: 1, method, path: "params.commands[1].method" },
       });
       const { message } = value["error"] as { message: string };
-      expect(message).toContain(`params.commands[1].method: unknown tool or command "${method}"; did you mean `);
-      if (method !== "track.add" && method !== "quantise_notes") expect(message).toContain(similar);
+      const [, first] = message.split(`params.commands[1].method: unknown tool or command "${method}"; did you mean `);
+      expect(first?.split(/ or |\?/)[0], message).toBe(similar);
     }
     const { value } = await batch({ commands: [{ method: "xyz" }] });
     expect(JSON.stringify(value)).toContain("write the name of an undoable tool");
@@ -92,6 +94,20 @@ describe("T-208 batch_edit names", () => {
     const gesture = { method: "mixer.setVolume", params: { gesture: { id: "g", phase: "begin" } } };
     expect((await batch({ commands: [gesture] })).requests[0]?.params["commands"]).toEqual([gesture]);
     expect((await batch({ commands: "x" })).requests[0]?.params).toEqual({ commands: "x" });
+  });
+
+  it("T-208 tools that cannot be batched go to the engine as they are, which refuses them with their index", async () => {
+    // Converting them here would fail with a path (and an index) inside the entry, or with none.
+    for (const [method, command, params] of [
+      ["batch_edit", "edit.batch", { commands: [{ method: "bogus" }] }],
+      ["edit.batch", "edit.batch", { commands: [{ method: "move_clip" }], results: "short" }],
+      ["get_project", "project.get", { trackIds: [] }],
+      ["list_tracks", "track.list", { clips: "no" }],
+      ["analyze_audio", "analysis.analyze", { spectrogram: null }],
+    ] as const) {
+      const { requests } = await batch({ commands: [{ method: "move_clip" }, { method, params }] });
+      expect(requests[0]?.params["commands"], method).toEqual([{ method: "clip.move" }, { method: command, params }]);
+    }
   });
 
   it("T-208 the description lists what is allowed, as the registry has it, and says that gesture is not", () => {
@@ -148,6 +164,16 @@ describe("T-208 batch_edit results", () => {
       ],
     });
     expect(requests[0]?.params).not.toHaveProperty("results");
+  });
+
+  it('T-208 the texts say what "ids" leaves out and when "full" is large', () => {
+    expect(description).toContain("values the engine limited or rounded are not reported");
+    // Each result of these tools lists all tracks, because their order is the result.
+    const listsAllTracks = /"full" can be very large for (.*?), which return all tracks each time/.exec(description);
+    expect(listsAllTracks?.[1]?.split(/, | and /).sort()).toEqual(["group_track", "move_track", "ungroup_track"]);
+    const described = describeTool(tools, { tool: "batch_edit" }).content[0];
+    const { outputSchema } = JSON.parse(described?.type === "text" ? described.text : "") as { outputSchema: unknown };
+    expect(JSON.stringify(outputSchema)).toContain('With results \\"ids\\" only its ids');
   });
 
   it("T-208 an error is the same in both modes, and an unknown mode is refused", async () => {

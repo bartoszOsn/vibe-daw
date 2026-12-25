@@ -175,6 +175,14 @@ describe("T-208 results on a project with 20 tracks and 200 clips", () => {
           { method: "list_notes", params: { clipId: "x" } },
           { code: "invalid_params", data: { index: 1, path: "params.commands[1].method" } },
         ],
+        [
+          { method: "batch_edit", params: { commands: [{ method: "bogus" }] } },
+          { code: "invalid_params", data: { index: 1, path: "params.commands[1].method" } },
+        ],
+        [
+          { method: "get_project", params: { trackIds: [] } },
+          { code: "invalid_params", data: { index: 1, path: "params.commands[1].method" } },
+        ],
       ] as const) {
         const result = await callRaw("batch_edit", { commands: [first, entry], results });
         const [content] = result.content;

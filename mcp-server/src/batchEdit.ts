@@ -22,7 +22,9 @@ export const BATCH_DESCRIPTION =
   "Nothing can refer to an object created in the same batch, because its id is not known yet. " +
   "At most 256 commands (limit_exceeded). A batch that changes nothing (e.g. an empty list) adds no undo step. " +
   'Undoable: undo_edit reports the label (default "edit.batch") as its description.\n\n' +
-  'With many commands use results: "ids", the full results can be long.';
+  'With many commands use results: "ids" (values the engine limited or rounded are not reported then). "full" can be ' +
+  "very large for move_track, group_track and ungroup_track, which return all tracks each time (50 moves of 20 tracks: " +
+  "hundreds of KB).";
 
 const METHOD_DESCRIPTION = 'Tool name (move_clip) or command name ("clip.move").';
 
@@ -71,6 +73,28 @@ export function batchInputSchema(paramsSchema: JsonSchema & { type: "object" }):
   };
 }
 
+/** The result schema for describe_tool: what an entry of `results` is depends on the argument of that name. */
+export function batchResultSchema(resultSchema: JsonSchema): JsonSchema {
+  const properties = asObject(resultSchema["properties"]) ?? {};
+  const results = asObject(properties["results"]) ?? {};
+  const description =
+    'What the tool returns by itself. With results "ids" only its ids, in the same structure ({} if there are none).';
+  return {
+    ...resultSchema,
+    properties: { ...properties, results: { ...results, items: { ...asObject(results["items"]), description } } },
+  };
+}
+
+/** Other words an agent may use for those in the tool names. */
+const SYNONYMS: ReadonlyMap<string, string> = new Map([
+  ["add", "create"],
+  ["insert", "create"],
+  ["new", "create"],
+  ["delete", "remove"],
+  ["colour", "color"],
+  ["quantise", "quantize"],
+]);
+
 /** The parts of a tool or command name: "mixer.setVolume" and "set_volume_mixer" both give mixer, set, volume. */
 function words(name: string): Set<string> {
   const snake = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
@@ -78,7 +102,8 @@ function words(name: string): Set<string> {
     snake
       .split(/[^a-z0-9]+/)
       .filter((word) => word.length > 0)
-      .map((word) => word.replace(/s$/, "")),
+      .map((word) => word.replace(/s$/, ""))
+      .map((word) => SYNONYMS.get(word) ?? word),
   );
 }
 
@@ -103,8 +128,8 @@ type Convert = (tool: ToolDefinition, args: Record<string, unknown>) => Record<s
 
 /**
  * The engine's params for a batch_edit call: tool names become command names, and the arguments of each entry are
- * converted by `convert`, as for a single call of its tool. What has the wrong shape goes to the engine unchanged,
- * which reports it with its path.
+ * converted by `convert`, as for a single call of its tool. What has the wrong shape or cannot be batched goes to the
+ * engine unchanged, which reports it with its index and path.
  */
 export function batchParams(
   args: Record<string, unknown>,
@@ -135,7 +160,7 @@ export function batchParams(
           path,
         });
       }
-      const entryParams = asObject(object["params"]);
+      const entryParams = isBatchable(tool) ? asObject(object["params"]) : undefined;
       return {
         ...object,
         method: tool.command,
