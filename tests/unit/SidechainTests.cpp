@@ -667,127 +667,150 @@ TEST_CASE ("T-136 which tracks a render lists does not change what a source grou
     }
 }
 
-TEST_CASE ("T-136 a render of single tracks hears the sends of a source's senders as the mix does",
-           "[sidechain][analysis][groups]")
+namespace
 {
-    // The pad listens to the return Room, which gets the kick and the hat. Everything but the pad is inaudible in the
-    // mix, by the faders of Room and of the group Off around the rest, which change no send. So the mix has to be the
-    // render of the pad.
-    Fixture f;
-    const auto pad = f.pad();
-    const auto dry = f.render ({pad});
-    const auto kick = f.kick();
-    const auto hat = f.pad ("Hat", 5000.0); // steady: what it sends holds the pad down between the kicks
-    const auto kickAlone = f.render ({kick});
-    const auto hatAlone = f.render ({hat});
-    const auto room = f.createTrack ("return", "Room");
-    const auto send = [&] (const std::string& track, bool preFader = false)
-    { f.run ("send.add", {{"trackId", track}, {"returnTrackId", room}, {"preFader", preFader}}); };
-    const auto volume = [&] (const std::string& track, double db)
-    { f.run ("mixer.setVolume", {{"trackId", track}, {"volumeDb", db}}); };
-    const auto automate = [&] (const std::string& track, const std::string& target, double from, double to)
+/** The pad listens to the return Room, which gets the kick and what a test adds. Everything but the pad is inaudible in
+    the mix, by the faders of Room and of the group Off around the rest, which change no send. So the mix has to be the
+    render of the pad. The hat is in Inner, in Middle, in Off; it is steady: what it sends holds the pad down between
+   the kicks. */
+struct SendersFixture : Fixture
+{
+    const std::string padTrack = pad();
+    const juce::AudioBuffer<float> dry = render ({padTrack});
+    const std::string kickTrack = kick();
+    const std::string hat = pad ("Hat", 5000.0);
+    const juce::AudioBuffer<float> hatAlone = render ({hat});
+    const std::string room = createTrack ("return", "Room");
+    const std::string inner = group ({hat}, "Inner");
+    const std::string middle = group ({inner}, "Middle");
+    const std::string off = group ({kickTrack, middle}, "Off");
+
+    SendersFixture()
     {
-        f.run ("automation.setPoints", {{"trackId", track},
-                                        {"target", target},
-                                        {"points", {{{"beat", 0}, {"value", from}}, {{"beat", 4}, {"value", to}}}}});
-    };
-    const auto sumOf = [] (juce::AudioBuffer<float> sum, const juce::AudioBuffer<float>& other)
+        send (kickTrack);
+        compressor (padTrack, room);
+        volume (room, -100.0);
+        volume (off, -100.0);
+    }
+
+    void send (const std::string& track, bool preFader = false)
+    {
+        run ("send.add", {{"trackId", track}, {"returnTrackId", room}, {"preFader", preFader}});
+    }
+    void volume (const std::string& track, double db)
+    {
+        run ("mixer.setVolume", {{"trackId", track}, {"volumeDb", db}});
+    }
+    void automate (const std::string& track, const std::string& target, double from, double to)
+    {
+        run ("automation.setPoints", {{"trackId", track},
+                                      {"target", target},
+                                      {"points", {{{"beat", 0}, {"value", from}}, {{"beat", 4}, {"value", to}}}}});
+    }
+
+    static juce::AudioBuffer<float> sumOf (juce::AudioBuffer<float> sum, const juce::AudioBuffer<float>& other)
     {
         for (int ch = 0; ch < 2; ++ch)
             sum.addFrom (ch, 0, other, ch, 0, sum.getNumSamples());
         return sum;
-    };
-
-    send (kick);
-    f.compressor (pad, room);
-    volume (room, -100.0);
-    const auto inner = f.group ({hat}, "Inner");
-    const auto middle = f.group ({inner}, "Middle");
-    const auto off = f.group ({kick, middle}, "Off");
-    volume (off, -100.0);
-
-    SECTION ("a muted group silences the sends of a track in it, at any depth")
-    {
-        send (hat);
-        CHECK (duckingAt (f.render ({pad}), dry, 1).between > 10.0); // the hat sends
-        for (const auto& muted : {hat, inner, middle})
-        {
-            INFO ("muted: " << (muted == hat ? "hat" : muted == inner ? "inner" : "middle"));
-            f.mute (muted);
-            const auto ducked = f.render ({pad});
-            checkDucked (ducked, dry);
-            CHECK (maxDifference (f.render(), ducked) < 1.0e-6f);
-            CHECK (maxDifference (f.render ({pad, kick}), sumOf (ducked, kickAlone)) < 1.0e-5f);
-            CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
-            // A track that is muted itself is not in the sum of its group.
-            CHECK (maxDifference (f.render ({pad, inner}), muted == hat ? ducked : sumOf (ducked, hatAlone)) < 1.0e-5f);
-            f.mute (muted, false);
-        }
     }
-    SECTION ("every combination of mutes, with a send of a track or of a group")
+};
+} // namespace
+
+TEST_CASE ("T-136 a group that a render leaves out silences the sends of the tracks in it if it is muted",
+           "[sidechain][analysis][groups]")
+{
+    SendersFixture f;
+    const auto kickAlone = f.render ({f.kickTrack});
+    f.send (f.hat);
+    CHECK (duckingAt (f.render ({f.padTrack}), f.dry, 1).between > 10.0); // the hat sends
+    for (const auto& muted : {f.hat, f.inner, f.middle})
     {
-        const auto sender = GENERATE (0, 1, 2);
-        send (sender == 2 ? inner : hat, sender == 1);
-        const Ids muteable{hat, inner, middle};
-        for (unsigned mask = 0; mask < (1u << muteable.size()); ++mask)
-        {
-            for (std::size_t i = 0; i < muteable.size(); ++i)
-                f.mute (muteable[i], (mask >> i & 1u) != 0);
-            INFO ("sender " << sender << ", mutes " << mask);
-            CHECK (maxDifference (f.render(), f.render ({pad})) < 1.0e-6f);
-        }
+        INFO ("muted: " << (muted == f.hat ? "hat" : muted == f.inner ? "inner" : "middle"));
+        f.mute (muted);
+        const auto ducked = f.render ({f.padTrack});
+        checkDucked (ducked, f.dry);
+        CHECK (maxDifference (f.render(), ducked) < 1.0e-6f);
+        CHECK (maxDifference (f.render ({f.padTrack, f.kickTrack}), f.sumOf (ducked, kickAlone)) < 1.0e-5f);
+        CHECK (maxDifference (f.render ({f.padTrack, f.hat}), f.sumOf (ducked, f.hatAlone)) < 1.0e-5f);
+        // A track that is muted itself is not in the sum of its group.
+        CHECK (maxDifference (f.render ({f.padTrack, f.inner}),
+                              muted == f.hat ? ducked : f.sumOf (ducked, f.hatAlone)) < 1.0e-5f);
+        f.mute (muted, false);
     }
+}
+
+TEST_CASE ("T-136 a render of single tracks is the mix for every combination of mutes", "[sidechain][analysis][groups]")
+{
+    SendersFixture f;
+    f.send (f.hat, true);
+    f.send (f.inner);
+    const Ids muteable{f.hat, f.inner, f.middle};
+    for (unsigned mask = 0; mask < (1u << muteable.size()); ++mask)
+    {
+        for (std::size_t i = 0; i < muteable.size(); ++i)
+            f.mute (muteable[i], (mask >> i & 1u) != 0);
+        INFO ("mutes " << mask);
+        CHECK (maxDifference (f.render(), f.render ({f.padTrack})) < 1.0e-6f);
+    }
+}
+
+TEST_CASE ("T-136 a render of single tracks is the mix without solos, whatever the groups that it leaves out do",
+           "[sidechain][analysis][groups]")
+{
+    SendersFixture f;
+
     SECTION ("a listed or left out group that is a source itself")
     {
-        send (hat);
+        f.send (f.hat);
         // Middle is the source of a device on the kick that does nothing: muted, it goes on playing for it.
-        f.set (f.compressor (kick, middle), "threshold", 0.0);
-        for (const auto& muted : {inner, middle, off})
+        f.set (f.compressor (f.kickTrack, f.middle), "threshold", 0.0);
+        for (const auto& muted : {f.inner, f.middle, f.off})
         {
             f.mute (muted);
-            CHECK (maxDifference (f.render(), f.render ({pad})) < 1.0e-6f);
+            CHECK (maxDifference (f.render(), f.render ({f.padTrack})) < 1.0e-6f);
             f.mute (muted, false);
         }
     }
     SECTION ("faders, pans and their automation, of tracks and of groups that are left out")
     {
         const auto groupSends = GENERATE (false, true);
-        send (hat);
+        f.send (f.hat);
         if (groupSends)
-            send (inner);
-        volume (middle, -12.0);
-        f.run ("mixer.setPan", {{"trackId", middle}, {"pan", 0.5}});
-        const auto before = f.render ({pad});
+            f.send (f.inner);
+        f.volume (f.middle, -12.0);
+        f.run ("mixer.setPan", {{"trackId", f.middle}, {"pan", 0.5}});
+        const auto before = f.render ({f.padTrack});
         CHECK (maxDifference (f.render(), before) < 1.0e-6f);
 
-        automate (middle, "volume", -40.0, 0.0); // behind every send
-        automate (middle, "pan", -1.0, 1.0);
-        CHECK (maxDifference (f.render ({pad}), before) < 1.0e-6f);
+        f.automate (f.middle, "volume", -40.0, 0.0); // behind every send
+        f.automate (f.middle, "pan", -1.0, 1.0);
+        CHECK (maxDifference (f.render ({f.padTrack}), before) < 1.0e-6f);
         CHECK (maxDifference (f.render(), before) < 1.0e-6f);
 
-        automate (inner, "volume", -40.0, 0.0); // in front of the group's own send only
-        const auto groupFaded = f.render ({pad});
+        f.automate (f.inner, "volume", -40.0, 0.0); // in front of the group's own send only
+        const auto groupFaded = f.render ({f.padTrack});
         CHECK ((maxDifference (groupFaded, before) > 0.01f) == groupSends);
         CHECK (maxDifference (f.render(), groupFaded) < 1.0e-6f);
 
-        automate (hat, "volume", -40.0, 0.0);
-        automate (hat, "send:" + room, -20.0, 0.0);
-        const auto faded = f.render ({pad});
+        f.automate (f.hat, "volume", -40.0, 0.0);
+        f.automate (f.hat, "send:" + f.room, -20.0, 0.0);
+        const auto faded = f.render ({f.padTrack});
         CHECK (maxDifference (faded, groupFaded) > 0.01f);
         CHECK (maxDifference (f.render(), faded) < 1.0e-6f);
     }
     SECTION ("a solo changes the mix, but no render of single tracks")
     {
-        send (hat);
-        send (inner);
-        f.mute (middle);
-        const auto ducked = f.render ({pad});
+        f.send (f.hat);
+        f.send (f.inner);
+        f.mute (f.middle);
+        const auto ducked = f.render ({f.padTrack});
         CHECK (maxDifference (f.render(), ducked) < 1.0e-6f);
-        for (const auto& soloed : {pad, kick, hat, inner, middle, off})
+        for (const auto& soloed : {f.padTrack, f.kickTrack, f.hat, f.inner, f.middle, f.off})
         {
             f.solo (soloed);
-            CHECK (maxDifference (f.render ({pad}), ducked) < 1.0e-6f);
-            CHECK (maxDifference (f.render ({pad, hat}), sumOf (ducked, hatAlone)) < 1.0e-5f);
+            CHECK (maxDifference (f.render ({f.padTrack}), ducked) < 1.0e-6f);
+            CHECK (maxDifference (f.render ({f.padTrack, f.hat}), f.sumOf (ducked, f.hatAlone)) < 1.0e-5f);
             f.solo (soloed, false);
         }
     }
