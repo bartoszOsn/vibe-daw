@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""SessionStart: inject the current project state so any new session can resume from the repo alone."""
+"""SessionStart: inject the current project state so any new session can resume (tasks: Notion)."""
 from __future__ import annotations
 
 import json
 import re
 import subprocess
-import sys
 
 from common import current_branch, main_repo_root, project_dir, read_input
 
@@ -27,9 +26,6 @@ def main() -> None:
         text = progress.read_text(encoding="utf-8")
         m = re.search(r"<!-- current-state:start -->(.*?)<!-- current-state:end -->", text, re.S)
         state = m.group(1).strip() if m else text[:1500]
-    backlog = root / "scripts" / "backlog.py"
-    status = run([sys.executable, str(backlog), "status"], root)
-    ready = run([sys.executable, str(backlog), "ready"], root)
     worktrees = run(["git", "worktree", "list"], root)
     branch = current_branch(root)
 
@@ -39,14 +35,12 @@ Branch of main checkout: {branch}
 Current state (docs/PROGRESS.md):
 {state}
 
-Backlog status: {status}
-Ready tasks:
-{ready}
+Tasks and their statuses are in Notion, not in this repository. Query them as docs/BACKLOG.md describes.
 
 Worktrees:
 {worktrees}
 
-Resume per CLAUDE.md "Resuming work". The repository is the only memory; previous conversations are not available."""
+Resume per CLAUDE.md "Resuming work". The repository and the Notion backlog are the only memory; previous conversations are not available."""
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))
 
 
