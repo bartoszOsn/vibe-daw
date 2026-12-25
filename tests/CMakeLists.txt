@@ -151,6 +151,8 @@ target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 # T-207: everybody else during a long batch
 target_sources(vibe-tests PRIVATE unit/BatchResponsivenessTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
+# T-137: layers of an instrument (prototype)
+target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
 # T-119: clip looping
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp
