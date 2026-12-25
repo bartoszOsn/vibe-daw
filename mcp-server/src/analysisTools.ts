@@ -16,15 +16,15 @@ export const SPECTROGRAM_IMAGE_COMMANDS: ReadonlySet<string> = new Set(["analysi
  */
 export const MAX_SPECTROGRAM_IMAGE_BYTES = 1_000_000;
 
-/** Appended to the command description of the analysis tools (the MCP result shape and the image size cap). */
+/**
+ * Appended to the command description of the analysis tools: the MCP result shape and the image size cap. Short,
+ * because it counts for the description budget (T-192); the `spectrogram` argument describes the choices.
+ */
 export const SPECTROGRAM_IMAGE_NOTE =
-  "\n\nMCP result: a text item with the plain-English description, a text item with the remaining statistics as " +
-  "JSON (the full result is also in structuredContent), and, unless spectrogram is false, the spectrogram as an " +
-  "image item (image/png): time left to right, 20 Hz (bottom) to 20 kHz (top) on a log axis, level as colour " +
-  "(black = -100 dBFS or below, pale yellow = 0 dBFS). Image size cap: at most 1024 px per side and at most " +
-  `${MAX_SPECTROGRAM_IMAGE_BYTES} bytes of PNG (the default 1024x512 stays well below); a larger PNG is not attached, ` +
-  "a text item names its file path instead (ask for a smaller width/height). The spectrogram adds rendering time " +
-  "for long ranges; pass spectrogram: false when only the numbers matter.";
+  "\n\nMCP result: the plain-English description, the other statistics as JSON and, unless spectrogram is false, the " +
+  "spectrogram image (image/png; time left to right, 20 Hz to 20 kHz bottom to top, log; black = -100 dBFS, pale " +
+  `yellow = 0 dBFS), at most 1024 px per side. A PNG over ${MAX_SPECTROGRAM_IMAGE_BYTES} bytes is not attached; a text ` +
+  "item names its file.";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -52,7 +52,7 @@ export function spectrogramImageInputSchema(paramsSchema: JsonSchema & { type: "
       spectrogram: {
         description:
           "Spectrogram image of the analysed audio, returned as MCP image content (image/png). true (default): " +
-          "1024x512 px; false: no image (faster); {width, height}: a custom size, each side at most 1024 px.",
+          "1024x512 px; false: no image (faster, enough when only the numbers matter); {width, height}: a custom size, each side at most 1024 px.",
         anyOf: [
           { type: "boolean" },
           { type: "object", properties: sizeProperties, additionalProperties: false, title: "SpectrogramSize" },

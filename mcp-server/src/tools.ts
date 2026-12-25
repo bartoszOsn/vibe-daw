@@ -43,7 +43,10 @@ export interface ToolDefinition {
   command: string;
   description: string;
   inputSchema: JsonSchema & { type: "object" };
-  /** Present when the command result is a JSON object (MCP structuredContent must be an object). */
+  /**
+   * Present when the command result is a JSON object (MCP structuredContent must be an object). Not sent in tools/list
+   * (T-192): it was 80 % of the list. The description ends with a one-line summary, describe_tool returns the rest.
+   */
   outputSchema?: JsonSchema & { type: "object" };
   /** readOnlyHint = the command is a query (`mutates: false`). */
   annotations: { readOnlyHint: boolean };
@@ -74,8 +77,73 @@ export function toolNameForCommand(command: string): string {
   return name;
 }
 
+const TOOL_NAMES: ReadonlyMap<string, string> = new Map(
+  Object.values(commandRegistry)
+    .filter((info) => info.mcp)
+    .map((info) => [info.name, toolNameForCommand(info.name)]),
+);
+
+/**
+ * Text of the schema for an agent, which can only call tools: "see notes.list" becomes "see list_notes" (T-192). A name
+ * in double quotes is a value (the method of a batch entry, the label of an undo step) and stays.
+ */
+export function withToolNames(text: string): string {
+  return text.replace(/(?<![\w."])[a-z]\w*\.[a-z]\w*(?!\w|\.\w)/g, (name) => TOOL_NAMES.get(name) ?? name);
+}
+
+/** A copy of a JSON Schema with tool names in all its descriptions. */
+export function schemaWithToolNames<T>(schema: T): T {
+  const copy = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(copy);
+    if (typeof node !== "object" || node === null) return node;
+    return Object.fromEntries(
+      Object.entries(node).map(([key, value]) => [
+        key,
+        key === "description" && typeof value === "string" ? withToolNames(value) : copy(value),
+      ]),
+    );
+  };
+  return copy(schema) as T;
+}
+
 function isObjectSchema(schema: JsonSchema): schema is JsonSchema & { type: "object" } {
   return schema["type"] === "object";
+}
+
+interface SchemaNode {
+  type?: unknown;
+  title?: string;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+  required?: string[];
+}
+
+/** "Clip", "Note[]", "string[]", "{...}[]"; undefined for plain values, whose field name says enough. */
+function typeLabel(node: SchemaNode): string | undefined {
+  if (node.type === "array") {
+    const { items = {} } = node;
+    return `${typeLabel(items) ?? String(items.type)}[]`;
+  }
+  if (node.type !== "object") return undefined;
+  return node.title ?? "{...}";
+}
+
+/** One line that says what a command returns, e.g. "Returns {device: Device, index}." ("?" = optional). */
+export function resultSummary(resultSchema: JsonSchema): string {
+  const { title, properties = {}, required = [] } = resultSchema as SchemaNode;
+  const fields = Object.entries(properties).map(([name, node]) => {
+    const label = typeLabel(node);
+    return `${name}${required.includes(name) ? "" : "?"}${label === undefined ? "" : `: ${label}`}`;
+  });
+  return `Returns ${title === undefined ? "" : `${title} `}{${fields.join(", ")}}.`;
+}
+
+/** The description in the tool list: the command's, its result in one line, and a pointer to `details`. */
+function toolDescription(info: CommandInfo, spectrogramImage: boolean): string {
+  const parts = [withToolNames(info.description) + (spectrogramImage ? SPECTROGRAM_IMAGE_NOTE : "")];
+  if (isObjectSchema(info.resultSchema)) parts.push(resultSummary(info.resultSchema));
+  if (info.details !== undefined) parts.push("Rare cases: describe_tool.");
+  return parts.join("\n\n");
 }
 
 export interface BuildToolsOptions {
@@ -106,8 +174,10 @@ export function buildTools(
     const tool: ToolDefinition = {
       name,
       command: info.name,
-      description: spectrogramImage ? info.description + SPECTROGRAM_IMAGE_NOTE : info.description,
-      inputSchema: spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
+      description: toolDescription(info, spectrogramImage),
+      inputSchema: schemaWithToolNames(
+        spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
+      ),
       annotations: { readOnlyHint: !info.mutates },
     };
     if (spectrogramImage) tool.spectrogramImage = true;

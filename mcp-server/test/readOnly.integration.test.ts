@@ -122,7 +122,7 @@ describe("MCP server --read-only against a headless engine", () => {
   it("T-024 AC2 tools/list contains only mutates:false tools", async () => {
     const { tools } = await mcp().client.listTools();
     const names = tools.map((tool) => tool.name).sort();
-    expect(names).toEqual(readOnlyToolNames());
+    expect(names).toEqual([...readOnlyToolNames(), "describe_tool"].sort()); // T-192
     expect(names).toEqual(expect.arrayContaining(["get_project", "list_tracks"]));
     expect(names).not.toContain("create_track");
     for (const tool of tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
@@ -227,7 +227,7 @@ describe("MCP server --read-only with --spawn-engine", () => {
     const session = await startMcp({ args: ["--read-only", "--spawn-engine", engineBinary()] });
     try {
       const { tools } = await session.client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual(readOnlyToolNames());
+      expect(tools.map((tool) => tool.name).sort()).toEqual([...readOnlyToolNames(), "describe_tool"].sort());
       const project = (await call(session, "get_project")) as { tracks: unknown[] };
       expect(project.tracks).toEqual([]);
     } finally {
