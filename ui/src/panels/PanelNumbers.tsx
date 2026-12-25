@@ -2,11 +2,22 @@
 import { NamedParameter } from "../devices/ParameterInput";
 import type { ParameterControl } from "../devices/useParameterControl";
 
-export function PanelNumbers({ controls }: { controls: readonly ParameterControl[] }) {
+export function PanelNumbers({
+  controls,
+  unused,
+}: {
+  controls: readonly ParameterControl[];
+  /** One that has no effect at the moment, and why: dimmed, but it can still be set (T-165). */
+  unused?: { control: ParameterControl; reason: string };
+}) {
   return (
     <div className="panel-numbers">
       {controls.map((control) => (
-        <NamedParameter key={control.parameter.id} control={control} />
+        <NamedParameter
+          key={control.parameter.id}
+          control={control}
+          unused={control === unused?.control ? unused.reason : undefined}
+        />
       ))}
     </div>
   );

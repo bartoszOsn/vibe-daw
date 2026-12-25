@@ -84,12 +84,15 @@ export function GraphCurve({
   valueAt,
   fillFrom,
   reference = false,
+  second = false,
   testId,
 }: {
   valueAt: (x: number) => number | null;
   fillFrom?: number;
   /** A thin dashed line to compare the curve with, e.g. "output = input". */
   reference?: boolean;
+  /** The other of two curves in one graph, in white. */
+  second?: boolean;
   testId?: string;
 }) {
   const { x, y, width, height } = useGraph();
@@ -99,11 +102,55 @@ export function GraphCurve({
   const ends = [...path.matchAll(/[ML]([\d.]+) /g)];
   const [first, last] = [ends[0]?.[1], ends[ends.length - 1]?.[1]];
   return (
-    <svg className="graph-curve" data-reference={reference} width={width} height={height} aria-hidden="true">
+    <svg
+      className="graph-curve"
+      data-reference={reference}
+      data-second={second}
+      width={width}
+      height={height}
+      aria-hidden="true"
+    >
       {fillFrom === undefined || first === undefined || last === undefined ? null : (
         <path className="graph-curve-fill" d={`${path}L${last} ${String(base)}L${first} ${String(base)}Z`} />
       )}
       <path className="graph-curve-line" d={path} data-testid={testId} />
+    </svg>
+  );
+}
+
+export interface GraphStem {
+  /** On the x axis. */
+  at: number;
+  /** The height, on the y axis. */
+  value: number;
+}
+
+/** As in graph.css. */
+const STEM_WIDTH_PX = 3;
+
+/** Upright lines from the bottom of the graph, for single events such as the repeats of a delay (T-165). */
+export function GraphStems({
+  stems,
+  muted = false,
+  testId,
+}: {
+  stems: readonly GraphStem[];
+  /** Grey: for comparison, not what the device adds. */
+  muted?: boolean;
+  testId?: string;
+}) {
+  const { x, y, width, height } = useGraph();
+  const path = stems
+    .filter(({ at, value }) => at <= x.max && value > y.min)
+    .map(({ at, value }) => {
+      const top = (1 - y.toPosition(value)) * height;
+      // One at the left end would be cut in half.
+      const left = Math.max(STEM_WIDTH_PX / 2, x.toPosition(at) * width);
+      return `M${left.toFixed(2)} ${String(height)}V${top.toFixed(2)}`;
+    });
+  return (
+    <svg className="graph-curve" width={width} height={height} aria-hidden="true">
+      <path className="graph-stem" data-muted={muted} d={path.join("")} data-testid={testId} />
     </svg>
   );
 }
