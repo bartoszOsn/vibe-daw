@@ -16,7 +16,8 @@
     "format:check": "prettier --check .",
     "test": "pnpm run codegen && vitest run",
     "check:mcp-parity": "pnpm run codegen && node --experimental-strip-types scripts/mcpParity.ts",
-    "test:e2e": "pnpm run build && playwright test --trace off"
+    "test:e2e": "pnpm run build && playwright test --trace off",
+    "manual:screenshots": "pnpm run build && playwright test --config playwright.manual.config.ts"
   },
   "dependencies": {
     "@vibe-daw/schema": "workspace:*",
