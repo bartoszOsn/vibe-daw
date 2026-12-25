@@ -56,6 +56,7 @@ interface Project {
   tempoBpm: number;
   tracks: Track[];
   path?: string;
+  audioFolder?: string;
 }
 interface Note {
   id: string;
@@ -153,8 +154,10 @@ function normalizeSnapshot(snapshot: { project: Project; notes: Record<string, N
   const project = structuredClone(snapshot.project) as Project & Record<string, unknown>;
   if (project.path !== undefined) {
     if (!project.path.startsWith(projectDir)) throw new Error(`project path ${project.path} not in ${projectDir}`);
+    expect(project.audioFolder).toBe(join(project.path, "audio")); // T-210
     project.path = `<projectDir>${project.path.slice(projectDir.length).replaceAll("\\", "/")}`;
   }
+  delete project.audioFolder; // the folder in `path` (checked above) or a temporary one
   for (const track of project.tracks) {
     track.id = idOf(track.id);
     for (const device of track.devices) device.id = idOf(device.id);

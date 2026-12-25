@@ -1,9 +1,9 @@
 #pragma once
 
 // Measures what a built-in device does to a signal, by rendering the engine with and without it, and keeps the result
-// as a table in tests/fixtures (T-163, T-164). The UI draws device curves with formulas of its own, and its unit tests
-// compare them with the same tables: so a change of the engine's sound fails in C++, and one of the drawn curve there.
-// VIBE_UPDATE_GOLDENS=1 writes the tables again.
+// as a table in tests/fixtures (T-163 to T-165). The UI draws device curves with formulas of its own, and its unit
+// tests compare them with the same tables: so a change of the engine's sound fails in C++, and one of the drawn curve
+// there. VIBE_UPDATE_GOLDENS=1 writes the tables again.
 
 #include "support/GoldenCompare.h"
 #include "support/TestEngine.h"
@@ -13,12 +13,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vibe::test
@@ -42,12 +44,15 @@ public:
     }
 
     /** Left channel of the master without a device. */
-    [[nodiscard]] std::vector<float> renderDry() { return render(); }
+    [[nodiscard]] std::vector<float> renderDry() { return render().front(); }
+
+    void setTempo (double bpm) { call ("transport.setTempo", {{"tempoBpm", bpm}}); }
 
     struct Wet
     {
         nlohmann::json parameters; ///< the values of all parameters, by id
-        std::vector<float> signal;
+        std::vector<float> signal; ///< left channel
+        std::vector<float> right;
     };
 
     /** The same through a new device with `settings` (parameter id to value; the others keep their defaults). */
@@ -64,7 +69,9 @@ public:
             call ("device.setParameter", {{"deviceId", device}, {"parameterId", id}, {"value", value}});
             wet.parameters[id] = value;
         }
-        wet.signal = render();
+        auto channels = render();
+        wet.signal = std::move (channels.front());
+        wet.right = std::move (channels.back());
         call ("device.remove", {{"deviceId", device}});
         return wet;
     }
@@ -78,7 +85,8 @@ private:
         return result.value();
     }
 
-    std::vector<float> render()
+    /** Both channels of the master. */
+    std::array<std::vector<float>, 2> render()
     {
         RenderOptions options;
         options.sampleRate = rate;
@@ -94,8 +102,12 @@ private:
         REQUIRE (reader != nullptr);
         juce::AudioBuffer<float> buffer (2, static_cast<int> (reader->lengthInSamples));
         REQUIRE (reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true));
-        const auto* const left = buffer.getReadPointer (0);
-        return {left, left + buffer.getNumSamples()};
+        const auto channel = [&buffer] (int index)
+        {
+            const auto* const data = buffer.getReadPointer (index);
+            return std::vector<float> (data, data + buffer.getNumSamples());
+        };
+        return {channel (0), channel (1)};
     }
 
     TestEngine testEngine;
@@ -105,7 +117,7 @@ private:
     std::string track;
 };
 
-/** To 0.001 dB, as the tables keep it. */
+/** To 0.001 (dB, ms), as the tables keep it. */
 inline double roundedDb (double db)
 {
     return std::round (db * 1000.0) / 1000.0 + 0.0; // + 0.0: no "-0.0"
@@ -162,10 +174,10 @@ inline nlohmann::json measureResponses (const std::string& pluginId, const std::
 
 /**
     Compares `measured` with tests/fixtures/<name>, or writes that file. Both have the array `cases`, whose entries hold
-    one array of dB values under `valuesKey`; everything else must be equal.
+    one array of numbers (dB, ms) under `valuesKey`; everything else must be equal.
 */
 inline void checkMeasurementTable (const juce::String& name, const nlohmann::json& measured,
-                                   const std::string& valuesKey, double toleranceDb)
+                                   const std::string& valuesKey, double tolerance)
 {
     using nlohmann::json;
     const juce::File file (juce::String::fromUTF8 (VIBE_GOLDENS_DIR) + "/../fixtures/" + name);
@@ -190,7 +202,7 @@ inline void checkMeasurementTable (const juce::String& name, const nlohmann::jso
         double worst = 0.0;
         for (std::size_t j = 0; j < actual.size(); ++j)
             worst = std::max (worst, std::abs (expected[j] - actual[j]));
-        CHECK (worst < toleranceDb);
+        CHECK (worst < tolerance);
     }
 }
 } // namespace vibe::test

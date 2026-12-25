@@ -3,7 +3,9 @@
 // The tool list has no output schemas (they were 80 % of it) and no `details` of the commands. An agent that needs
 // them asks for one tool or one type here. Shared types are described once, as "#/types/<Name>" references.
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import { commandRegistry, resultDocs, typeDocs, type CommandName, type JsonSchema } from "@vibe-daw/schema";
+import { commandRegistry, typeDocs, type CommandName, type JsonSchema } from "@vibe-daw/schema";
+import { BATCH_COMMAND, batchEntrySchema, batchResultSchema } from "./batchEdit.js";
+import { toolResultDoc, trackWithoutClipsSchema } from "./shortResults.js";
 import { schemaWithToolNames, withToolNames, type ToolDefinition } from "./tools.js";
 
 export const DESCRIBE_TOOL: Tool = {
@@ -30,6 +32,13 @@ export const DESCRIBE_TOOL: Tool = {
 
 const REFERENCE_PREFIX = "#/types/";
 
+/** The named types as the tools of this server use them (T-208). */
+const toolTypeDocs: Readonly<Record<string, JsonSchema>> = {
+  ...typeDocs,
+  TrackWithoutClips: trackWithoutClipsSchema(typeDocs["Track"] ?? {}),
+  BatchCommand: batchEntrySchema(typeDocs["BatchCommand"] ?? {}),
+};
+
 /**
  * Adds the types that `node` refers to. Types those refer to in turn stay references for {type}: all of them would
  * be 25 KB for every tool that returns a project.
@@ -39,7 +48,7 @@ function collectTypes(node: unknown, types: Record<string, JsonSchema>): void {
   for (const [key, value] of Object.entries(node)) {
     if (key === "$ref" && typeof value === "string") {
       const name = value.slice(REFERENCE_PREFIX.length);
-      const type = typeDocs[name];
+      const type = toolTypeDocs[name];
       if (type !== undefined) types[name] = type;
     } else {
       collectTypes(value, types);
@@ -64,7 +73,8 @@ export function describe(tools: readonly ToolDefinition[], args: Record<string, 
     if (!tool) return failure("not_found", `no tool or command "${toolName}" in this server's tool list`);
     const command = tool.command as CommandName;
     const { details } = commandRegistry[command];
-    const outputSchema = resultDocs[command];
+    const resultDoc = toolResultDoc(command);
+    const outputSchema = command === BATCH_COMMAND ? batchResultSchema(resultDoc) : resultDoc;
     const types: Record<string, JsonSchema> = {};
     collectTypes(outputSchema, types);
     return result({
@@ -78,10 +88,10 @@ export function describe(tools: readonly ToolDefinition[], args: Record<string, 
     });
   }
   if (typeof typeName === "string" && typeof toolName !== "string") {
-    if (!Object.hasOwn(typeDocs, typeName)) {
-      return failure("not_found", `no type "${typeName}"; the types are: ${Object.keys(typeDocs).join(", ")}`);
+    if (!Object.hasOwn(toolTypeDocs, typeName)) {
+      return failure("not_found", `no type "${typeName}"; the types are: ${Object.keys(toolTypeDocs).join(", ")}`);
     }
-    return result({ [typeName]: schemaWithToolNames(typeDocs[typeName]) });
+    return result({ [typeName]: schemaWithToolNames(toolTypeDocs[typeName]) });
   }
   return failure("invalid_params", 'give exactly one of "tool" and "type" as a string');
 }

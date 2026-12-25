@@ -64,6 +64,22 @@ class ClosedReader(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertTrue(re.search(r"^- Owner: team-a$", self.task.read_text(encoding="utf-8"), re.M))
 
+    @unittest.skipIf(os.name == "nt", "needs a POSIX shell")
+    def test_t210_closed_stdout_keeps_the_exit_code(self):
+        """`backlog.py ... >&-`: Python then has no sys.stdout at all."""
+        env = {**os.environ, "VIBE_REPO_ROOT": str(self.root)}
+        for args, code, message in (
+            (["validate"], 0, ""),
+            (["show", "T-001"], 0, ""),
+            (["show", "T-009"], 1, "unknown task T-009\n"),
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["sh", "-c", 'exec "$@" >&-', "sh", sys.executable, str(SCRIPT), *args],
+                    stderr=subprocess.PIPE, text=True, env=env, timeout=60,
+                )
+                self.assertEqual((result.returncode, result.stderr), (code, message))
+
     @unittest.skipUnless(os.path.exists("/dev/full"), "needs /dev/full (Linux)")
     def test_t191_ac2_other_write_errors_stay_visible(self):
         with open("/dev/full", "w", encoding="utf-8") as full:

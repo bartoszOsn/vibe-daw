@@ -267,7 +267,7 @@ test("T-161 AC2 Shift makes a drag finer, also mid-drag without a jump, live and
   agent,
 }) => {
   const { panel, parameter } = await effectPanel(page, agent, "reverb");
-  const slider = panel.getByRole("slider", { name: "Reverb Size" });
+  const slider = panel.getByRole("slider", { name: "Reverb Size", exact: true });
   const size = async () => (await parameter("Size")).normalized;
   const start = await size();
   const undoBefore = await undoStep(agent);

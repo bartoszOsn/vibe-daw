@@ -151,13 +151,14 @@ TEST_CASE ("T-008 AC1 save then open yields identical project.get output", "[pro
         CHECK (call (dispatcher, "project.open", {{"path", pathOf (folder)}}).at ("project").dump() == withKeys);
     }
 
-    SECTION ("save as another folder changes path and name only")
+    SECTION ("save as another folder changes path, name and audio folder only")
     {
         const auto copy = dir.file ("nested/dir/Copy.vibe"); // parents are created
         call (dispatcher, "project.save", {{"path", pathOf (copy)}});
         auto expected = before;
         expected["path"] = pathOf (copy);
         expected["name"] = "Copy";
+        expected["audioFolder"] = pathOf (copy.getChildFile ("audio")); // T-210
         CHECK (call (dispatcher, "project.get") == expected);
 
         call (dispatcher, "project.new");
@@ -209,6 +210,7 @@ TEST_CASE ("T-008 project.save keeps the undo history and is a mutating, non-und
     auto expected = initial;
     expected["path"] = pathOf (dir.file ("undo.vibe"));
     expected["name"] = "undo";
+    expected["audioFolder"] = pathOf (dir.file ("undo.vibe").getChildFile ("audio")); // T-210
     expected["dirty"] = true; // T-034: undone past the saved state
     CHECK (call (dispatcher, "project.get") == expected);
 }
