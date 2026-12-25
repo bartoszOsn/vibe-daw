@@ -553,7 +553,7 @@ void RpcServer::serveDuringCommand()
     using commands::DuringCommand;
     auto& context = dispatcher.context();
     auto* const project = context.project();
-    const bool recording = project != nullptr && project->recorder().isActive();
+    const bool recording = project != nullptr && project->recorder().isTakePending();
     std::set<std::uint64_t> changing;            // clients with a waiting change: their reads stay behind it
     std::set<std::uint64_t> changingTransport;   // T-213: the same for transport.get
     std::set<std::uint64_t> behindRender;        // T-132: clients whose render waits for stretched audio

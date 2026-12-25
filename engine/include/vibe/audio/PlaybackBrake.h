@@ -21,9 +21,10 @@ namespace vibe::audio
 
     One per engine, for all its playback contexts (a version switch replaces the Edit while a stop waits).
 
-    It stops a recording too (T-213): the take ends where the play head stopped, and the clients see it as over. It
-    becomes clips, as one undo step of its own, when the stop itself runs. Until then Tracktion must not end the take on
-    its own, which would be inside whatever command runs: a patch in cmake/Dependencies.cmake asks isPlayHeadBraked().
+    It stops a recording too (T-213): the take ends where the play head stopped. It becomes clips, as one undo
+    step of its own, when the stop itself runs; clients see the recording as active until then. Until then Tracktion
+   must not end the take on its own, which would be inside whatever command runs: a patch in cmake/Dependencies.cmake
+   asks isPlayHeadBraked().
 */
 class PlaybackBrake final
 {

@@ -812,6 +812,13 @@ bool CommandDispatcher::finishRecording()
         return false;
 
     snapshot.reset(); // T-207
+    // T-213: what others read while the rest of the command runs has the take.
+    const juce::ScopeGuard showTake{[this, keptBefore = committed.has_value()]
+                                    {
+                                        snapshot.reset();
+                                        if (!keptBefore)
+                                            committed.reset();
+                                    }};
     auto& undoManager = project->undoManager();
     undoManager.beginNewTransaction (juce::String (std::string (schema::commands::TransportRecord::name)));
     try

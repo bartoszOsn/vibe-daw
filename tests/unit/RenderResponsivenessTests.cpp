@@ -673,6 +673,26 @@ TEST_CASE ("T-213 AC4 a client that asks during its own batch gets the state aft
     CHECK (rig.user->response (21)->time < batch->time);
 }
 
+namespace
+{
+std::string armedTrack (Rig& rig)
+{
+    const auto track = rig.track ("audio");
+    rig.run ("track.setInput", {{"trackId", track}, {"audioChannels", json::array ({"Test In 1"})}});
+    rig.run ("track.setMonitor", {{"trackId", track}, {"monitor", "off"}});
+    rig.run ("track.setArmed", {{"trackId", track}, {"armed", true}});
+    return track;
+}
+
+json clipsOf (const json& project, const std::string& trackId)
+{
+    for (const auto& track : project.at ("tracks"))
+        if (track.at ("id") == trackId)
+            return track.at ("clips");
+    return {};
+}
+} // namespace
+
 TEST_CASE ("T-213 AC5 a stop ends a recording within 100 ms while another command runs, and the take is kept",
            "[commands][batch][rpc][recording][testdevices]")
 {
@@ -681,10 +701,7 @@ TEST_CASE ("T-213 AC5 a stop ends a recording within 100 ms while another comman
     Rig rig;
     rig.addSine(); // heard during the recording
     const auto clip = rig.midiClip (rig.track ("midi"));
-    const auto recorded = rig.track ("audio");
-    rig.run ("track.setInput", {{"trackId", recorded}, {"audioChannels", json::array ({"Test In 1"})}});
-    rig.run ("track.setMonitor", {{"trackId", recorded}, {"monitor", "off"}});
-    rig.run ("track.setArmed", {{"trackId", recorded}, {"armed", true}});
+    const auto recorded = armedTrack (rig);
 
     double sound = 1.0e9;
     for (int attempt = 1; attempt <= 3 && sound > 100.0; ++attempt)
@@ -709,6 +726,7 @@ TEST_CASE ("T-213 AC5 a stop ends a recording within 100 ms while another comman
             {
                 heardUntil = rig.listener.loudMilliseconds();
                 rig.user->send (attempt * 10 + 1, "transport.get");
+                rig.user->send (attempt * 10 + 2, "project.get");
             }
         };
         rig.sendBatch (
@@ -726,23 +744,23 @@ TEST_CASE ("T-213 AC5 a stop ends a recording within 100 ms while another comman
         CHECK (rig.user->response (attempt * 10)->content.contains ("result"));
         CHECK_FALSE (rig.playing());
 
-        // Clients see it as over before it is a clip.
+        // Clients see that it stopped, but not that the recording is over: its clip is not there yet.
         const auto state = rig.user->response (attempt * 10 + 1);
         REQUIRE (state.has_value());
         CHECK (state->time < rig.agent->response (attempt)->time);
         if (sound <= 100.0)
         {
             CHECK_FALSE (state->content.at ("result").at ("playing").get<bool>());
-            CHECK_FALSE (state->content.at ("result").at ("recording").at ("active").get<bool>());
+            CHECK (state->content.at ("result").at ("recording").at ("active").get<bool>());
+            const auto meanwhile = rig.user->response (attempt * 10 + 2);
+            REQUIRE (meanwhile.has_value());
+            CHECK (clipsOf (meanwhile->content.at ("result"), recorded).empty());
         }
+        CHECK_FALSE (rig.run ("transport.get").at ("recording").at ("active").get<bool>());
 
         // The take: a step of its own on top of the batch, as long as was recorded until the stop.
         CHECK (rig.undoSteps() == undoBefore + 2);
-        const auto project = rig.run ("project.get");
-        json take;
-        for (const auto& candidate : project.at ("tracks"))
-            if (candidate.at ("id") == recorded)
-                take = candidate.at ("clips");
+        const auto take = clipsOf (rig.run ("project.get"), recorded);
         INFO (take.dump());
         REQUIRE (take.size() == 1U);
         const double seconds = take.front().at ("length").get<double>() * 0.5; // 120 BPM
@@ -755,6 +773,54 @@ TEST_CASE ("T-213 AC5 a stop ends a recording within 100 ms while another comman
         rig.run ("edit.undo");
     }
     CHECK (sound <= 100.0);
+}
+
+TEST_CASE ("T-213 AC5 a recording is over for clients only when its take is in the project",
+           "[commands][batch][rpc][recording][testdevices]")
+{
+    Rig rig;
+    const auto recorded = armedTrack (rig);
+    rig.run ("transport.record");
+    REQUIRE (rig.pumpUntil ([&] { return rig.position() > 0.5; }));
+
+    SECTION ("while the file of the take is hashed")
+    {
+        auto& project = *rig.dispatcher.context().project();
+        int calls = 0;
+        project.recorder().finishTake (
+            [&] (const std::function<void()>& work)
+            {
+                ++calls;
+                CHECK (project.recorder().state().active);
+                CHECK (clipsOf (project.snapshot(), recorded).empty());
+                CHECK_FALSE (vibe::model::isActuallyPlaying (project.edit()));
+                work();
+            });
+        CHECK (calls == 1);
+        CHECK_FALSE (project.recorder().state().active);
+        CHECK (clipsOf (project.snapshot(), recorded).size() == 1U);
+    }
+
+    SECTION ("for those who read during the rest of the command that ended it")
+    {
+        rig.onStep = [&] (int index)
+        {
+            if (index != 1)
+                return;
+            rig.user->send (1, "transport.get");
+            rig.user->send (2, "project.get");
+        };
+        rig.sendBatch (
+            json::array ({step (200), step (200), step (200), entry ("track.delete", {{"trackId", recorded}})}));
+        CHECK (rig.batchResponse().contains ("result"));
+        const auto state = rig.user->response (1);
+        const auto project = rig.user->response (2);
+        REQUIRE (state.has_value());
+        REQUIRE (project.has_value());
+        CHECK (project->time < rig.agent->response (1)->time);
+        CHECK_FALSE (state->content.at ("result").at ("recording").at ("active").get<bool>());
+        CHECK (clipsOf (project->content.at ("result"), recorded).size() == 1U);
+    }
 }
 
 TEST_CASE ("T-213 AC5 a recorded file is read by the thread that the caller gives", "[recording][audio]")

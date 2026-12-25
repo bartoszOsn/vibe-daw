@@ -461,6 +461,8 @@ void Recorder::finishTake (const WorkRunner& runFileWork)
     }
 
     stopTimer();
+    // T-213: others are served while a file is hashed; they must not see the recording as over without its clips.
+    const juce::ScopedValueSetter<bool> storing (storingTake, true);
     {
         const juce::ScopedValueSetter<bool> stopping (finishing, true);
         // Tracktion stops the recording synchronously: recordingFinished() per track, then recordingStopped().
@@ -805,7 +807,7 @@ bool Recorder::isRecordingTrack (const std::string& trackId) const
 schema::RecordingState Recorder::state() const
 {
     schema::RecordingState state;
-    state.active = isActive() && !isPlayHeadBraked (project.edit().engine); // T-213: stopped, not yet a clip
+    state.active = isTakePending();
     if (!state.active)
         return state;
     state.startBeat = startBeat();
@@ -817,7 +819,8 @@ schema::RecordingState Recorder::state() const
 
 std::optional<schema::TransportRecordingProgressParams> Recorder::progress()
 {
-    if (!isActive() || isPlayHeadBraked (project.edit().engine)) // as state()
+    // T-213: a stopped take does not grow any more; clients keep the last progress until state() says it is over.
+    if (!isActive() || isPlayHeadBraked (project.edit().engine))
         return std::nullopt;
     drainMidiNotes();
     schema::TransportRecordingProgressParams params;
