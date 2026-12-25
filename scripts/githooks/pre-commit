@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Git pre-commit: no commits on main; backlog must validate (no `done` without a PASS report).
+# Git pre-commit: no commits on main; the task archive must validate.
 set -euo pipefail
 branch="$(git rev-parse --abbrev-ref HEAD)"
 if [[ "$branch" == "main" || "$branch" == "master" ]]; then
@@ -9,7 +9,7 @@ fi
 root="$(git rev-parse --show-toplevel)"
 if [[ -f "$root/scripts/backlog.py" ]]; then
   VIBE_REPO_ROOT="$root" python3 "$root/scripts/backlog.py" validate >/dev/null || {
-    echo "pre-commit: the backlog (docs/backlog/) is invalid (see errors above)." >&2
+    echo "pre-commit: the task archive (docs/backlog/) is invalid (see errors above)." >&2
     exit 1
   }
 fi
