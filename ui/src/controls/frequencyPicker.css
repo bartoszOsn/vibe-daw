@@ -1,0 +1,189 @@
+/* Frequency picker (T-162): the piano button of a control and its popup. The controls are in controls.css. */
+.value-slider-frame:has(> .frequency-picker-button) {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.value-slider-frame:has(> .frequency-picker-button) .value-slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.frequency-picker-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: var(--size-mixer-control);
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.frequency-picker-icon-white {
+  fill: none;
+  stroke: var(--color-text-dim);
+}
+
+.frequency-picker-icon-black {
+  fill: var(--color-text-dim);
+}
+
+.frequency-picker-icon-line {
+  stroke: var(--color-text-dim);
+}
+
+.frequency-picker-button:hover:enabled .frequency-picker-icon-white,
+.frequency-picker-button:hover:enabled .frequency-picker-icon-line,
+.frequency-picker-button[aria-expanded="true"] .frequency-picker-icon-white,
+.frequency-picker-button[aria-expanded="true"] .frequency-picker-icon-line {
+  stroke: var(--color-accent);
+}
+
+.frequency-picker-button:hover:enabled .frequency-picker-icon-black,
+.frequency-picker-button[aria-expanded="true"] .frequency-picker-icon-black {
+  fill: var(--color-accent);
+}
+
+.frequency-picker-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.frequency-picker {
+  --key-width: 20px;
+  position: fixed;
+  z-index: 100;
+  box-sizing: border-box;
+  /* 14 white keys, the padding and the border. */
+  width: calc(14 * var(--key-width) + 2 * var(--space-4) + 2px);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-menu);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  user-select: none;
+}
+
+.frequency-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.frequency-picker-octave {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
+}
+
+.frequency-picker-octave[aria-disabled="true"] {
+  opacity: 0.35;
+}
+
+.frequency-picker-readout {
+  color: var(--color-text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.frequency-picker-keys {
+  display: flex;
+  height: 72px;
+  margin: var(--space-3) 0;
+}
+
+.frequency-picker-key {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--key-width);
+  height: 100%;
+  padding: 0 0 var(--space-1);
+  border: 1px solid var(--color-pr-key-line);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: var(--color-pr-key-white);
+  color: var(--color-pr-key-label);
+  font-size: var(--font-size-xs);
+  line-height: 1;
+}
+
+.frequency-picker-key[data-black="true"] {
+  z-index: 1;
+  width: 12px;
+  height: 62%;
+  margin: 0 -6px;
+  border-color: var(--color-border);
+  background: var(--color-pr-key-black);
+}
+
+.frequency-picker-key:hover {
+  background: color-mix(in srgb, var(--color-accent) 45%, var(--color-pr-key-white));
+}
+
+.frequency-picker-key[data-black="true"]:hover {
+  background: color-mix(in srgb, var(--color-accent) 55%, var(--color-pr-key-black));
+}
+
+/* Stronger than the general rule for buttons. */
+.frequency-picker-keys .frequency-picker-key:hover {
+  border-color: var(--color-pr-key-line);
+  color: var(--color-pr-key-label);
+}
+
+/* The key nearest to the value has a dot; it is filled when the value is exactly that note. */
+.frequency-picker-key[data-nearest="true"]::after {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent-2);
+  content: "";
+  transform: translateX(-50%);
+}
+
+.frequency-picker-key[data-black="true"][data-nearest="true"]::after {
+  bottom: 5px;
+}
+
+.frequency-picker-key[aria-pressed="true"],
+.frequency-picker-key[aria-pressed="true"]:hover {
+  background: var(--color-accent);
+}
+
+.frequency-picker-key:focus {
+  outline: 2px solid var(--color-accent-2);
+  outline-offset: -2px;
+}
+
+.frequency-picker-key[aria-disabled="true"],
+.frequency-picker-key[aria-disabled="true"]:hover {
+  border-color: var(--color-border-control);
+  background: repeating-linear-gradient(135deg, var(--color-text-faint) 0 2px, var(--color-text-dim) 2px 4px);
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.frequency-picker-key[data-black="true"][aria-disabled="true"],
+.frequency-picker-key[data-black="true"][aria-disabled="true"]:hover {
+  background: var(--color-surface-sunken);
+}
+
+.frequency-picker-hint {
+  color: var(--color-text-dim);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+.frequency-picker-hint[role="alert"] {
+  color: var(--color-bad);
+}
