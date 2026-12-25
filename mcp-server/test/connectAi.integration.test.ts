@@ -10,6 +10,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mcpJsonConfig, mcpLaunch } from "../../ui/src/connect/mcpConfig.js";
 import { EngineClient } from "../src/engineClient.js";
+import { listedTools } from "../src/server.js";
 import { buildTools } from "../src/tools.js";
 import { isolatedEnv, serverEntry, startEngine, type RunningEngine } from "./helpers.js";
 
@@ -57,7 +58,7 @@ describe("T-099 Connect AI JSON config", () => {
       const { tools } = await client.listTools();
       const names = tools.map((tool) => tool.name).sort();
       expect(names).toEqual(
-        buildTools()
+        listedTools(buildTools())
           .map((tool) => tool.name)
           .sort(),
       );

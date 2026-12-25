@@ -29,7 +29,7 @@ COMMAND_NAME_RE = re.compile(r"^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$")
 PROPERTY_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 TYPE_NAME_RE = re.compile(r"^[A-Z][a-zA-Z0-9]*$")
 
-COMMAND_KEYS = {"$schema", "name", "description", "undoable", "mutates", "mcp", "params", "result"}
+COMMAND_KEYS = {"$schema", "name", "description", "details", "undoable", "mutates", "mcp", "params", "result"}
 NOTIFICATION_KEYS = {"$schema", "name", "description", "params"}
 SCHEMA_KEYS = {
     "$schema", "$id", "$comment", "$ref", "title", "description", "type", "properties", "required",
@@ -137,6 +137,8 @@ class Command:
     result: TopLevel
     params_schema: dict
     result_schema: dict
+    details: str | None = None  # rare cases, not part of the MCP tool list (T-192)
+    result_doc: dict = field(default_factory=dict)  # the result schema with shared types as references
 
     @property
     def pascal(self) -> str:
@@ -163,6 +165,8 @@ class Model:
     notifications: list[Notification] = field(default_factory=list)
     # Named types (objects and enums) in dependency order: every type after the types it uses.
     named: list[EnumType | ObjectType] = field(default_factory=list)
+    # Named types of the commands by name, with nested shared types as references (T-192).
+    type_docs: dict[str, object] = field(default_factory=dict)
 
 
 def pascal_case(text: str) -> str:
@@ -255,6 +259,25 @@ class Parser:
             return target
         return {k: self.resolved_schema(v, base) for k, v in node.items() if k not in ("$schema", "$id")}
 
+    def referenced_schema(self, node: object, base: Path) -> object:
+        """Return a deep copy of ``node`` with every ``$ref`` as "#/types/<Name>". All named types, shared
+        or inline (``title``), go to ``model.type_docs``."""
+        if isinstance(node, list):
+            return [self.referenced_schema(n, base) for n in node]
+        if not isinstance(node, dict):
+            return node
+        out = {k: self.referenced_schema(v, base) for k, v in node.items() if k not in ("$schema", "$id")}
+        if "$ref" in node:
+            path = self._ref_path(node["$ref"], base, str(base))
+            target = load_json(path)
+            name = target.get("title", path.stem)
+            if name not in self.model.type_docs:
+                self.model.type_docs[name] = self.referenced_schema(target, path)
+            out["$ref"] = f"#/types/{name}"
+        elif isinstance(node.get("title"), str):  # not a property that is called "title"
+            self.model.type_docs[node["title"]] = out
+        return out
+
     # -- schema nodes ----------------------------------------------------------------------------
 
     def _parse(self, node: object, name_hint: str, base: Path, where: str, named_only: bool = False) -> TypeRef:
@@ -268,10 +291,17 @@ class Parser:
             raise SchemaError(f"{where}: description must be a string")
 
         if "$ref" in node:
-            extra = set(node) - {"$ref", "description", "$comment"}
+            extra = set(node) - {"$ref", "description", "$comment", "enum"}
             if extra:
-                raise SchemaError(f"{where}: only 'description' may appear next to $ref, found {sorted(extra)}")
-            return self._resolve_ref(node["$ref"], base, where)
+                raise SchemaError(f"{where}: only 'description' and 'enum' may appear next to $ref, found {sorted(extra)}")
+            target = self._resolve_ref(node["$ref"], base, where)
+            if "enum" in node:  # documents the values accepted here; the generated types stay the shared one
+                values = node["enum"]
+                if not isinstance(target, EnumType) or not isinstance(values, list) or not values or any(
+                    v not in target.values for v in values
+                ):
+                    raise SchemaError(f"{where}: enum next to $ref must list values of the referenced enum")
+            return target
 
         name = node.get("title", name_hint)
         if not isinstance(name, str):
@@ -389,6 +419,9 @@ class Parser:
                 raise SchemaError(f"{where}: '{key}' is required and must be a {kind.__name__}")
         if data["undoable"] and not data["mutates"]:
             raise SchemaError(f"{where}: an undoable command must have 'mutates': true")
+        details = data.get("details")
+        if details is not None and (not isinstance(details, str) or not details.strip()):
+            raise SchemaError(f"{where}: 'details' must be a non-empty str")
         for key in ("params", "result"):
             if key not in data:
                 raise SchemaError(f"{where}: '{key}' is required")
@@ -409,6 +442,7 @@ class Parser:
                 if top.name in self._names:
                     raise SchemaError(f"{where}: type name '{top.name}' is defined more than once")
                 self._names[top.name] = top
+        self.referenced_schema(data["params"], path)  # collects its shared types
         self.model.commands.append(
             Command(
                 name=name,
@@ -420,6 +454,8 @@ class Parser:
                 result=result,
                 params_schema=self.resolved_schema(data["params"], path),
                 result_schema=self.resolved_schema(data["result"], path),
+                details=details,
+                result_doc=self.referenced_schema(data["result"], path),
             )
         )
 
@@ -1025,6 +1061,8 @@ def generate_ts(model: Model) -> str:
         "export interface CommandInfo<N extends CommandName = CommandName> {",
         "  readonly name: N;",
         "  readonly description: string;",
+        "  /** Rare cases and background, left out of the MCP tool list; agents read it with describe_tool. */",
+        "  readonly details?: string;",
         "  readonly undoable: boolean;",
         "  readonly mutates: boolean;",
         "  readonly mcp: boolean;",
@@ -1042,6 +1080,8 @@ def generate_ts(model: Model) -> str:
         out.append(f"  {json.dumps(c.name)}: {{")
         out.append(f"    name: {json.dumps(c.name)},")
         out.append(f"    description: {json.dumps(c.description)},")
+        if c.details is not None:
+            out.append(f"    details: {json.dumps(c.details)},")
         out.append(f"    undoable: {str(c.undoable).lower()},")
         out.append(f"    mutates: {str(c.mutates).lower()},")
         out.append(f"    mcp: {str(c.mcp).lower()},")
@@ -1050,6 +1090,18 @@ def generate_ts(model: Model) -> str:
             out.append(f"    {key}: {text},")
         out.append("  },")
     out += ["};", ""]
+
+    results = {c.name: c.result_doc for c in model.commands}
+    out += [
+        "/** Result schema of every command with shared types as `{$ref: \"#/types/<Name>\"}` (see typeDocs). */",
+        "export const resultDocs: { readonly [N in CommandName]: JsonSchema } = "
+        f"{json.dumps(results, indent=2, ensure_ascii=False)};",
+        "",
+        "/** Every named type of the command schemas, described once: nested shared types are references. */",
+        "export const typeDocs: { readonly [typeName: string]: JsonSchema | undefined } = "
+        f"{json.dumps(dict(sorted(model.type_docs.items())), indent=2, ensure_ascii=False)};",
+        "",
+    ]
 
     out += [
         "/** Maps each engine -> client notification (JSON-RPC notification method) to its params type. */",
