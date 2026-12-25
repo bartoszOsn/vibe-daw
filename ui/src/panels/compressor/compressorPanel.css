@@ -1,0 +1,25 @@
+/* Panel of the built-in compressor (T-164): the curve, the gain reduction over time, and the numbers. */
+.compressor-panel {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: 218px minmax(0, 1fr) 176px;
+  gap: var(--space-4);
+  min-height: 128px;
+}
+
+/* What the sound does is blue-green in every panel (graph-spectrum), what the user sets has the accent colour. */
+/* The dot passes in front of the points: near the threshold is where one looks for it. */
+.compressor-dot {
+  z-index: 4;
+
+  --live-dot: #4fc3d9;
+  --live-dot-edge: var(--color-text-strong);
+}
+
+.compressor-reduction {
+  --reduction-area: #4fc3d955;
+  --reduction-line: #4fc3d9;
+  --reduction-number: var(--color-text-strong);
+
+  font-size: var(--font-size-md);
+}

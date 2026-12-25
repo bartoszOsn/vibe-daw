@@ -1,13 +1,25 @@
 // T-163: the graphical panel framework with the EQ panel. AC1 the drawn curve against a render of the engine; AC2
 // dragging, wheel, keys and defaults of the band points; AC3 the live spectrum and its subscription. Also the panel on
 // every kind of channel, and changes by an agent. Every result is checked in the engine.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
 import { controllableConnection, expect, openUi, test } from "./fixtures";
+import {
+  drawnValues,
+  expectOneStep,
+  levelIn,
+  mark,
+  newestStep,
+  picture,
+  RATE,
+  set,
+  toneFile,
+  watchTraffic,
+} from "./panelHelpers";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const reportDir = resolve(repoRoot, "docs/reports/T-163");
@@ -17,48 +29,7 @@ async function screenshot(target: Page | Locator, name: string): Promise<void> {
   await target.screenshot({ path: resolve(reportDir, name) });
 }
 
-const RATE = 48000;
 const TONES = [20, 40, 80, 150, 400, 1000, 2500, 5000, 9000, 14000, 19000, 20000];
-
-/** Mono 32-bit float WAV of sine waves with whole periods per second. */
-function toneFile(folder: string, seconds: number, tones: readonly number[], amplitude: number): string {
-  const frames = seconds * RATE;
-  const file = Buffer.alloc(44 + frames * 4);
-  file.write("RIFF", 0);
-  file.writeUInt32LE(36 + frames * 4, 4);
-  file.write("WAVEfmt ", 8);
-  file.writeUInt32LE(16, 16);
-  file.writeUInt16LE(3, 20); // IEEE float
-  file.writeUInt16LE(1, 22);
-  file.writeUInt32LE(RATE, 24);
-  file.writeUInt32LE(RATE * 4, 28);
-  file.writeUInt16LE(4, 32);
-  file.writeUInt16LE(32, 34);
-  file.write("data", 36);
-  file.writeUInt32LE(frames * 4, 40);
-  for (let i = 0; i < frames; i += 1) {
-    const sum = tones.reduce((total, hz) => total + Math.sin((2 * Math.PI * hz * i) / RATE), 0);
-    file.writeFloatLE(sum * amplitude, 44 + i * 4);
-  }
-  const path = join(folder, `tones-${String(tones.length)}.wav`);
-  writeFileSync(path, file);
-  return path;
-}
-
-/** Level in dB of `hz` in the last second of the left channel of a stereo float WAV. */
-function levelIn(path: string, hz: number): number {
-  const file = readFileSync(path);
-  const data = file.indexOf("data", 12, "latin1");
-  const frames = file.readUInt32LE(data + 4) / 8;
-  let [re, im] = [0, 0];
-  for (let i = frames - RATE; i < frames; i += 1) {
-    const sample = file.readFloatLE(data + 8 + i * 8);
-    const phase = (2 * Math.PI * hz * i) / RATE;
-    re += sample * Math.cos(phase);
-    im += sample * Math.sin(phase);
-  }
-  return 20 * Math.log10(Math.hypot(re, im));
-}
 
 let folder = "";
 test.beforeAll(() => {
@@ -95,32 +66,6 @@ async function eqPanel(page: Page, agent: EngineClient) {
   return { trackId: track.id, ...(await eqOf(page, agent, device.id)) };
 }
 
-async function set(agent: EngineClient, deviceId: string, values: Record<string, number>): Promise<void> {
-  for (const [parameterId, value] of Object.entries(values)) {
-    await agent.call("device.setParameter", { deviceId, parameterId, value });
-  }
-}
-
-const newestStep = async (agent: EngineClient) => (await agent.call("edit.getHistory", {})).undoDescription;
-
-let marks = 0;
-/** Records an undo step with a name of its own, to tell what comes after it. */
-async function mark(agent: EngineClient, trackId: string): Promise<string> {
-  marks += 1;
-  const label = `mark ${String(marks)}`;
-  const commands = [{ method: "track.rename", params: { trackId, name: label } }];
-  await agent.call("edit.batch", { label, commands });
-  return label;
-}
-
-/** Exactly one undo step was recorded after `label`. The step stays undone if `undo`, else it is redone. */
-async function expectOneStep(agent: EngineClient, label: string, undo = false): Promise<void> {
-  await expect.poll(() => newestStep(agent)).toBe("device.setParameter");
-  await agent.call("edit.undo", {});
-  expect(await newestStep(agent)).toBe(label);
-  if (!undo) await agent.call("edit.redo", {});
-}
-
 const textOf = async (agent: EngineClient, deviceId: string, parameterId: string): Promise<string> =>
   (await agent.call("device.getParameter", { deviceId, parameterId })).parameter.text;
 
@@ -153,25 +98,11 @@ test("T-163 AC1 the drawn curve is the response of a render within 0.5 dB at 12 
 
   // The curve as it stands on the screen.
   const curve = device.getByTestId(`eq-curve-${deviceId}`);
-  const drawn = await curve.evaluate((path, tones) => {
-    const svg = path.closest("svg");
-    if (svg === null) throw new Error("no svg");
-    const { width, height } = svg.getBoundingClientRect();
-    const points = [...(path.getAttribute("d") ?? "").matchAll(/[ML]([\d.]+) (-?[\d.]+)/g)].map((match) => ({
-      x: Number(match[1]) / width,
-      y: 1 - Number(match[2]) / height,
-    }));
-    return tones.map((hz) => {
-      const x = Math.log(hz / 20) / Math.log(1000);
-      const right = Math.max(
-        1,
-        points.findIndex((point) => point.x >= x - 1e-6),
-      );
-      const [a, b] = [points[right - 1], points[right]];
-      if (a === undefined || b === undefined) throw new Error(`nothing drawn at ${String(hz)} Hz`);
-      return -23 + 46 * (a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x));
-    });
-  }, TONES);
+  const drawn = await drawnValues(
+    curve,
+    TONES.map((hz) => Math.log(hz / 20) / Math.log(1000)),
+    [-23, 23],
+  );
   TONES.forEach((hz, index) => {
     const engine = levelIn(wet, hz) - levelIn(dry, hz);
     expect(
@@ -538,43 +469,6 @@ test("T-163 value keys and the wheel do nothing while the mouse button is held",
   await expect.poll(() => value("mid2Q")).toBeGreaterThan(q);
 });
 
-/** What the page has sent and received about live data. */
-function watchTraffic(page: Page) {
-  const watched = new Set<string>();
-  const traffic = { watched, sent: [] as string[], messages: 0 };
-  page.on("websocket", (socket) => {
-    watched.clear(); // the engine ends the watches of a closed connection
-    socket.on("framesent", ({ payload }) => {
-      const { method, params } = JSON.parse(String(payload)) as {
-        method: string;
-        params: { deviceId?: string };
-      };
-      if (method !== "live.watch" && method !== "live.unwatch") return;
-      traffic.sent.push(method);
-      if (method === "live.watch") watched.add(params.deviceId ?? "");
-      else watched.delete(params.deviceId ?? "");
-    });
-    socket.on("framereceived", ({ payload }) => {
-      if (String(payload).includes('"method":"live.data"')) traffic.messages += 1;
-    });
-  });
-  return traffic;
-}
-
-/** Number of painted pixels of the spectrum, and a number that changes with the picture. */
-const picture = (canvas: Locator) =>
-  canvas.evaluate((element: HTMLCanvasElement) => {
-    const { width, height } = element;
-    const data = element.getContext("2d")?.getImageData(0, 0, width, height).data ?? [];
-    let [painted, sum] = [0, 0];
-    for (let i = 3; i < data.length; i += 4) {
-      const alpha = data[i] ?? 0;
-      if (alpha > 0) painted += 1;
-      sum = (sum * 31 + alpha) % 1_000_000_007;
-    }
-    return { painted, sum };
-  });
-
 /** Loops 2 s of changing sound on the track. */
 async function loopSound(agent: EngineClient, trackId: string): Promise<void> {
   const seconds = 2;
@@ -691,6 +585,10 @@ test("T-163 AC3 no live data for a panel nobody sees; it returns after a reconne
   };
   await expectMoving();
 
+  // Other devices of the chain may have live panels, too: only this one counts.
+  const watched = () => traffic.watched.has(deviceId);
+  const messages = () => traffic.messagesOf.get(deviceId) ?? 0;
+
   // A hidden page (minimized window, other tab).
   const hide = (hidden: boolean) =>
     page.evaluate((value) => {
@@ -698,9 +596,9 @@ test("T-163 AC3 no live data for a panel nobody sees; it returns after a reconne
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
   await hide(true);
-  await expect.poll(() => traffic.watched.size).toBe(0);
+  await expect.poll(watched).toBe(false);
   await hide(false);
-  await expect.poll(() => traffic.watched.size).toBe(1);
+  await expect.poll(watched).toBe(true);
   await expectMoving();
 
   // Scrolled out of the chain.
@@ -710,9 +608,9 @@ test("T-163 AC3 no live data for a panel nobody sees; it returns after a reconne
   await expect(device.locator("..").getByRole("listitem")).toHaveCount(6);
   const list = device.locator("..");
   await list.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
-  await expect.poll(() => traffic.watched.size).toBe(0);
+  await expect.poll(watched).toBe(false);
   await list.evaluate((element) => element.scrollTo({ left: 0 }));
-  await expect.poll(() => traffic.watched.size).toBe(1);
+  await expect.poll(watched).toBe(true);
   await expectMoving();
 
   // Without a connection the spectrum falls; after the reconnect it moves again.
@@ -720,8 +618,8 @@ test("T-163 AC3 no live data for a panel nobody sees; it returns after a reconne
   await expect.poll(async () => (await picture(canvas)).painted, { timeout: 10_000 }).toBe(0);
   connection.setOffline(false);
   await expectMoving();
-  const { messages } = traffic;
-  await expect.poll(() => traffic.messages).toBeGreaterThan(messages + 5);
+  const received = messages();
+  await expect.poll(messages).toBeGreaterThan(received + 5);
 
   // Another state of the project has the same device: the engine ended the watch, the panel starts it again.
   await agent.call("project.save", { path: join(folder, "ab.vibe") });
@@ -731,8 +629,8 @@ test("T-163 AC3 no live data for a panel nobody sees; it returns after a reconne
   await agent.call("version.setAB", { a: a.id, b: b.id });
   await agent.call("version.toggleAB", {});
   await agent.call("transport.play", {});
-  const after = traffic.messages;
-  await expect.poll(() => traffic.messages, { timeout: 10_000 }).toBeGreaterThan(after + 10);
+  const after = messages();
+  await expect.poll(messages, { timeout: 10_000 }).toBeGreaterThan(after + 10);
   await expectMoving();
   await agent.call("transport.stop", {});
 });

@@ -9,6 +9,7 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
 ## Log
+- 2026-12-25 — T-164 done: filter and compressor panels with exact curves, level dot and scrolling gain reduction.
 - 2026-12-25 — T-162 done: every frequency control has a small piano keyboard to pick a note; only Hz is stored.
 - 2026-12-25 — T-191 done: the MCP server waits for a clean engine shutdown, which lost recovery copies before; no races in the test tooling.
 - 2026-12-24 — T-172 done: notes are added and deleted by double click, drawn to length, resized at both edges; Alt switches snapping off.
