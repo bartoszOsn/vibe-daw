@@ -27,6 +27,10 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 127
+    },
+    "muted": {
+      "description": "true adds the note muted: it is in the clip but not played, until notes.update unmutes it. Default: false.",
+      "type": "boolean"
     }
   },
   "required": ["pitch", "start", "length"],

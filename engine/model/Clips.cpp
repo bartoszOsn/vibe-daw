@@ -316,6 +316,8 @@ std::vector<std::string> addNotes (tracktion::MidiClip& clip, const std::vector<
         state.setProperty (tracktion::IDs::l, input.length, nullptr);
         state.setProperty (tracktion::IDs::v, velocity, nullptr);
         state.setProperty (tracktion::IDs::c, 0, nullptr);
+        if (input.muted.value_or (false))
+            state.setProperty (tracktion::IDs::m, true, nullptr);
         state.setProperty (noteIdProperty(), id, nullptr);
 
         sequence.addNote (tracktion::MidiNote (state), undoManager);
