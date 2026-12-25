@@ -255,6 +255,71 @@ void setLoop (tracktion::Edit& edit, const schema::Loop& loop)
     state.setProperty (loopLengthProperty(), loop.length, undoManager);
     state.setProperty (tracktion::IDs::looping, loop.enabled, undoManager);
     syncLoopTimes (edit);
+    applyLoopToPlayHead (edit);
+}
+
+namespace
+{
+/** The loop range as Tracktion's transport timer gives it to the play head (TransportControl::timerCallback()). */
+juce::Range<std::int64_t> playHeadLoopRange (tracktion::Edit& edit, double sampleRate)
+{
+    auto& transport = edit.getTransport();
+    if (!transport.looping.get())
+        return {};
+    const auto range = transport.getLoopRange();
+    const auto shortestEnd = range.getStart() + tracktion::TimeDuration::fromSeconds (0.001);
+    return tracktion::toSamples (range.withEnd (std::max (range.getEnd(), shortestEnd)), sampleRate);
+}
+
+/** False if the play head of `edit` still has an earlier loop. */
+bool playHeadHasLoop (tracktion::Edit& edit)
+{
+    auto* context = edit.getTransport().getCurrentPlaybackContext();
+    const auto* playHead = context != nullptr ? context->getNodePlayHead() : nullptr;
+    if (playHead == nullptr)
+        return true;
+    const bool looping = edit.getTransport().looping.get();
+    return playHead->isLooping() == looping &&
+           (!looping || playHead->getLoopRange() == playHeadLoopRange (edit, context->getSampleRate()));
+}
+} // namespace
+
+void applyLoopToPlayHead (tracktion::Edit& edit)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (playHeadHasLoop (edit))
+        return;
+
+    auto& transport = edit.getTransport();
+    auto& context = *transport.getCurrentPlaybackContext();
+    auto& playHead = *context.getNodePlayHead();
+    const auto sampleRate = context.getSampleRate();
+    const bool looping = transport.looping.get();
+    const auto range = playHeadLoopRange (edit, sampleRate);
+
+    // The audio thread is between two blocks while this is held.
+    const juce::ScopedLock audioCallback (edit.engine.getDeviceManager().deviceManager.getAudioCallbackLock());
+    if (!playHead.isPlaying())
+    {
+        // The old loop may have kept the play head from the stored position, and Tracktion's timer copies the position
+        // of the play head into the stored one.
+        playHead.setLoopRange (looping, range, false);
+        playHead.setPosition (tracktion::toSamples (transport.getPosition(), sampleRate));
+        // The timer reads the audible position, which has the old place until the next audio block. Setting the stored
+        // position changes nothing, but the timer then leaves it alone for 200 ms.
+        transport.setPosition (transport.getPosition());
+        return;
+    }
+
+    const auto nextBlock = playHead.getReferenceSampleRange().getEnd();
+    auto next = playHead.referenceSamplePositionToTimelinePosition (nextBlock);
+    playHead.setLoopRange (looping, range);
+    if (looping && !range.contains (next))
+        next = range.getStart();
+    // Tracktion clips the position of the last block into the new loop, so the next one would skip a block at the loop
+    // start. A seek that has not been applied yet comes first.
+    if (playHead.referenceSamplePositionToTimelinePosition (nextBlock) != next && !context.getPendingPositionChange())
+        context.postPosition (tracktion::TimePosition::fromSamples (next, sampleRate), std::nullopt);
 }
 
 void syncLoopTimes (tracktion::Edit& edit)
@@ -323,7 +388,23 @@ void setTimeSignature (tracktion::Edit& edit, int numerator, int denominator)
 
 void setPlayheadBeats (tracktion::Edit& edit, double beats)
 {
-    edit.getTransport().setPosition (toTime (edit, std::max (0.0, beats)));
+    auto& transport = edit.getTransport();
+    const auto position = toTime (edit, std::max (0.0, beats));
+
+    // T-198: with an earlier loop the play head would clip the position into it. No audio block may run between the
+    // two steps: it would play from the old position in the new loop.
+    std::optional<juce::ScopedLock> audioCallback;
+    if (!playHeadHasLoop (edit))
+    {
+        audioCallback.emplace (edit.engine.getDeviceManager().deviceManager.getAudioCallbackLock());
+        applyLoopToPlayHead (edit);
+    }
+
+    // Tracktion ignores a position that equals the stored one, which trails the play head while playing.
+    const bool ignored = transport.getPosition() == position;
+    transport.setPosition (position);
+    if (auto* context = transport.getCurrentPlaybackContext(); ignored && context != nullptr && transport.isPlaying())
+        context->postPosition (position, std::nullopt);
 }
 
 void initialiseDefaultLoop (tracktion::Edit& edit)

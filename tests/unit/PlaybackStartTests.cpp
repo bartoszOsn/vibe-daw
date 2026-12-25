@@ -1262,3 +1262,384 @@ TEST_CASE ("T-193 a drum rings on when playback starts in the middle of an audio
     playback.stop();
     CHECK (counter.notes.load() > 0);
 }
+
+// T-198: a change of the loop reaches the play head at once and between two audio blocks.
+namespace
+{
+double positionOf (const json& state)
+{
+    return state.at ("position").get<double>();
+}
+
+const tracktion::graph::PlayHead& playHeadOf (Rig& rig)
+{
+    auto* context = rig.edit().getTransport().getCurrentPlaybackContext();
+    REQUIRE (context != nullptr);
+    REQUIRE (context->getNodePlayHead() != nullptr);
+    return *context->getNodePlayHead();
+}
+
+/** Waits for a few audio blocks without the message loop, so Tracktion's transport timer cannot run in between. */
+void waitForBlocks (Rig& rig, int count = 4)
+{
+    const auto target = rig.device().getCallbackCount() + static_cast<std::uint64_t> (count);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (rig.device().getCallbackCount() < target && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    REQUIRE (rig.device().getCallbackCount() >= target);
+}
+
+void playUntil (Rig& rig, double beat)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+    while (positionOf (rig.run ("transport.get")) < beat && std::chrono::steady_clock::now() < deadline)
+        pumpMessageLoop (2);
+    REQUIRE (positionOf (rig.run ("transport.get")) >= beat);
+}
+
+/** After a seek to `beat`: the reported position starts there and only grows, also when Tracktion's timer has passed
+    on the loop (every 200 ms). */
+void checkPlaysOnFrom (Rig& rig, double beat)
+{
+    waitForBlocks (rig);
+    auto last = positionOf (rig.run ("transport.get"));
+    CHECK (last >= beat);
+    CHECK (last < beat + 1.5); // 0.75 s, for a busy machine
+    int jumps = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds (500);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        pumpMessageLoop (2);
+        const auto position = positionOf (rig.run ("transport.get"));
+        jumps += position < last ? 1 : 0;
+        last = position;
+    }
+    CHECK (jumps == 0);
+    CHECK (last > beat + 0.2);
+}
+
+json loopParams (bool enabled, double start, double length)
+{
+    return {{"enabled", enabled}, {"start", start}, {"length", length}};
+}
+} // namespace
+
+TEST_CASE ("T-198 AC1 a seek right after the loop is switched off during playback is not lost",
+           "[transport][loop][realtime]")
+{
+    Rig rig;
+    rig.import (rig.audioTrack(), rig.write (noise (1, 3.0, 1), "wav"), 20.0);
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 4.0));
+    rig.run ("transport.play");
+    playUntil (rig, 0.5);
+    REQUIRE (playHeadOf (rig).isLooping());
+
+    SECTION ("the position")
+    {
+        rig.run ("transport.setLoop", {{"enabled", false}});
+        rig.run ("transport.setPosition", {{"position", 20.0}});
+        checkPlaysOnFrom (rig, 20.0);
+    }
+    SECTION ("the sound")
+    {
+        const auto start = std::chrono::steady_clock::now();
+        const auto played = rig.captureStart (9600,
+                                              [&]
+                                              {
+                                                  rig.run ("transport.setLoop", {{"enabled", false}});
+                                                  rig.run ("transport.setPosition", {{"position", 20.0}});
+                                              });
+        CHECK (millisecondsSince (start) < 5000.0); // a lost seek gets there after 8 s of playback
+        // The first block after a jump: see the test of T-193 AC3.
+        checkSame (played, rig.render (20 * samplesPerBeat, 9600), 256);
+    }
+}
+
+TEST_CASE ("T-198 AC2 a seek right after a change of the loop range during playback is not lost",
+           "[transport][loop][realtime]")
+{
+    struct Change
+    {
+        json loop;
+        double seek;
+    };
+    const auto change = GENERATE (Change{loopParams (true, 16.0, 16.0), 20.0}, // behind the old loop
+                                  Change{loopParams (true, 12.0, 20.0), 24.0}, // overlaps it
+                                  Change{loopParams (true, 0.0, 8.0), 2.0},    // before it
+                                  Change{loopParams (true, 0.0, 40.0), 30.0}); // around it
+    CAPTURE (change.loop.dump(), change.seek);
+    Rig rig;
+    rig.run ("transport.setLoop", loopParams (true, 10.0, 4.0));
+    rig.run ("transport.play");
+    playUntil (rig, 10.5);
+
+    rig.run ("transport.setLoop", change.loop);
+    rig.run ("transport.setPosition", {{"position", change.seek}});
+    checkPlaysOnFrom (rig, change.seek);
+}
+
+TEST_CASE ("T-198 AC2 a second seek to the same beat works after the loop has moved the playhead away",
+           "[transport][loop][realtime]")
+{
+    Rig rig;
+    rig.run ("transport.play");
+    rig.run ("transport.setPosition", {{"position", 20.0}});
+    waitForBlocks (rig);
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 4.0)); // playback goes to its start
+    waitForBlocks (rig);
+    CHECK (positionOf (rig.run ("transport.get")) < 4.0);
+    rig.run ("transport.setLoop", {{"enabled", false}});
+    rig.run ("transport.setPosition", {{"position", 20.0}});
+    checkPlaysOnFrom (rig, 20.0);
+}
+
+TEST_CASE ("T-198 AC2 undo, redo and a failed batch give the play head the loop at once", "[transport][loop][realtime]")
+{
+    Rig rig;
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 4.0));
+    rig.run ("transport.play");
+    playUntil (rig, 0.5);
+    const auto rangeInBeats = [&]
+    {
+        const auto range = playHeadOf (rig).getLoopRange();
+        return std::pair{range.getStart() / samplesPerBeat, range.getEnd() / samplesPerBeat};
+    };
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 8.0));
+    CHECK (rangeInBeats() == std::pair<std::int64_t, std::int64_t>{0, 8});
+    rig.run ("edit.undo");
+    CHECK (rangeInBeats() == std::pair<std::int64_t, std::int64_t>{0, 4});
+    rig.run ("edit.redo");
+    CHECK (rangeInBeats() == std::pair<std::int64_t, std::int64_t>{0, 8});
+    const auto failed = rig.dispatcher.dispatch (
+        "edit.batch",
+        {{"commands", json::array ({{{"method", "transport.setLoop"}, {"params", loopParams (true, 0.0, 16.0)}},
+                                    {{"method", "track.delete"}, {"params", {{"trackId", "no such track"}}}}})}});
+    REQUIRE_FALSE (failed.ok());
+    CHECK (rangeInBeats() == std::pair<std::int64_t, std::int64_t>{0, 8});
+}
+
+TEST_CASE ("T-198 AC2 a tempo change, its undo and redo keep the playhead at its beat in the loop",
+           "[transport][loop][realtime]")
+{
+    Rig rig;
+    rig.run ("transport.setLoop", loopParams (true, 8.0, 8.0));
+    rig.run ("transport.setPosition", {{"position", 12.0}});
+    rig.run ("transport.play");
+    playUntil (rig, 12.2);
+    // At 60 BPM the loop is 8 to 16 s, behind the old one of 4 to 8 s.
+    double last = 12.2;
+    for (const auto& [method, params] :
+         std::vector<std::pair<std::string, json>>{{"transport.setTempo", {{"tempoBpm", 60.0}}},
+                                                   {"edit.undo", json::object()},
+                                                   {"edit.redo", json::object()}})
+    {
+        CAPTURE (method);
+        rig.run (method, params);
+        waitForBlocks (rig);
+        const auto position = positionOf (rig.run ("transport.get"));
+        CHECK (position >= last);
+        CHECK (position < last + 1.0);
+        last = position;
+    }
+}
+
+TEST_CASE ("T-198 AC2 playback outside a new loop goes on with the loop's first sample", "[transport][loop][realtime]")
+{
+    const auto from = GENERATE (2.0, 30.0); // before and behind the loop
+    CAPTURE (from);
+    Rig rig;
+    rig.import (rig.audioTrack(), rig.write (noise (1, 1.0, 1), "wav"), 8.0);
+    rig.run ("transport.setPosition", {{"position", from}});
+    rig.run ("transport.play");
+    playUntil (rig, from + 0.2);
+    const auto played = rig.captureStart (9600, [&] { rig.run ("transport.setLoop", loopParams (true, 8.0, 4.0)); });
+    const auto expected = rig.render (8 * samplesPerBeat, 9600);
+    CHECK (samplesLost (played, expected) == 0);
+    checkSame (played, expected, 256);
+}
+
+TEST_CASE ("T-198 AC2 switching the loop off while stopped leaves the playhead where it is",
+           "[transport][loop][realtime]")
+{
+    Rig rig;
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 4.0));
+    rig.run ("transport.play");
+    playUntil (rig, 0.2);
+    rig.run ("transport.pause");
+    rig.run ("transport.setPosition", {{"position", 20.0}}); // the play head stays in the loop
+    pumpMessageLoop (400);
+    rig.run ("transport.setLoop", {{"enabled", false}});
+    pumpMessageLoop (400);
+    CHECK (std::abs (positionOf (rig.run ("transport.get")) - 20.0) < 1.0e-6);
+}
+
+TEST_CASE ("T-198 AC2 the stopped playhead does not move for a moment when the loop is switched off",
+           "[transport][loop][realtime]")
+{
+    // Tracktion's timer reads a position that only an audio block updates: long blocks leave it the time to do so.
+    Rig rig (2048);
+    const bool playAtOnce = GENERATE (false, true);
+    CAPTURE (playAtOnce);
+    for (int i = 0; i < 6; ++i)
+    {
+        CAPTURE (i);
+        rig.run ("transport.setLoop", loopParams (true, 0.0, 4.0));
+        rig.run ("transport.setPosition", {{"position", 0.0}});
+        rig.run ("transport.play");
+        playUntil (rig, 0.2);
+        rig.run ("transport.pause");
+        rig.run ("transport.setPosition", {{"position", 20.0}});
+        pumpMessageLoop (300); // the timer leaves the position alone for 200 ms after a seek
+        rig.run ("transport.setLoop", {{"enabled", false}});
+
+        double furthest = 0.0;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds (playAtOnce ? 30 : 300);
+        while (std::chrono::steady_clock::now() < end)
+        {
+            pumpMessageLoop (1);
+            furthest = std::max (furthest, std::abs (positionOf (rig.run ("transport.get")) - 20.0));
+        }
+        CHECK (furthest < 1.0e-6);
+        if (playAtOnce)
+        {
+            rig.run ("transport.play");
+            waitForBlocks (rig);
+            const auto position = positionOf (rig.run ("transport.get"));
+            CHECK (position >= 20.0);
+            CHECK (position < 21.5);
+            rig.run ("transport.pause");
+        }
+    }
+}
+
+TEST_CASE ("T-198 AC2 no audio block can run between a new loop and the seek that follows it",
+           "[transport][loop][realtime]")
+{
+    // While the seek stores its position, another thread asks for the audio callback lock, as an audio block does.
+    struct BlockDuringSeek final : juce::ValueTree::Listener
+    {
+        BlockDuringSeek (juce::ValueTree stateToWatch, juce::CriticalSection& callbackLock)
+            : state (std::move (stateToWatch))
+            , lock (callbackLock)
+        {
+            state.addListener (this);
+        }
+        ~BlockDuringSeek() override { state.removeListener (this); }
+
+        void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& property) override
+        {
+            if (tree != state || property != tracktion::IDs::position)
+                return;
+            ++seeks;
+            std::thread block (
+                [this]
+                {
+                    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds (100);
+                    while (!entered && std::chrono::steady_clock::now() < end)
+                    {
+                        const juce::ScopedTryLock callback (lock);
+                        entered = callback.isLocked();
+                        if (!entered)
+                            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                    }
+                });
+            block.join();
+        }
+
+        juce::ValueTree state;
+        juce::CriticalSection& lock;
+        std::atomic<bool> entered{false};
+        int seeks = 0;
+    };
+
+    Rig rig;
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 4.0));
+    rig.run ("transport.play");
+    playUntil (rig, 0.5);
+    auto& transport = rig.edit().getTransport();
+    // Not by command, which would give the play head the loop before the seek.
+    transport.setLoopRange ({tracktion::TimePosition::fromSeconds (8.0), tracktion::TimePosition::fromSeconds (16.0)});
+    {
+        BlockDuringSeek block (transport.state,
+                               rig.host.engine().getDeviceManager().deviceManager.getAudioCallbackLock());
+        vibe::model::setPlayheadBeats (rig.edit(), 20.0);
+        CHECK (block.seeks > 0);
+        CHECK_FALSE (block.entered);
+    }
+    checkPlaysOnFrom (rig, 20.0);
+}
+
+TEST_CASE ("T-198 AC2 a new loop range reaches the play head only between two audio blocks",
+           "[transport][loop][realtime]")
+{
+    // Changing the range reads the position of the play head and sets it again: a block in between would play twice.
+    // Another thread is in the audio callback for a while. The play head must not change in that time.
+    Rig rig;
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 16.0));
+    rig.run ("transport.play");
+    playUntil (rig, 0.5);
+    const auto& playHead = playHeadOf (rig);
+    const auto& lock = rig.host.engine().getDeviceManager().deviceManager.getAudioCallbackLock();
+    std::atomic<bool> held{false};
+    std::atomic<bool> changed{false};
+    const auto holdCallback = [&]
+    {
+        const juce::ScopedLock callback (lock);
+        const auto before = playHead.getLoopRange();
+        held = true;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds (500);
+        while (std::chrono::steady_clock::now() < end)
+        {
+            if (playHead.getLoopRange() != before)
+                changed = true;
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        }
+    };
+    const auto whileHeld = [&] (const std::function<void()>& action)
+    {
+        std::thread block (holdCallback);
+        while (!held)
+            std::this_thread::yield();
+        action();
+        block.join();
+    };
+
+    SECTION ("Tracktion's timer has nothing left to change after the command")
+    {
+        rig.run ("transport.setLoop", loopParams (true, 0.0, 32.0));
+        whileHeld ([] { pumpMessageLoop (400); }); // the timer passes on the loop every 200 ms
+    }
+    SECTION ("the change itself waits for the end of the block")
+    {
+        // Not by command: Tracktion's tempo map takes the lock for a moment before the loop is applied.
+        rig.edit().getTransport().setLoopRange (
+            {tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (16.0)});
+        whileHeld ([&] { vibe::model::applyLoopToPlayHead (rig.edit()); });
+    }
+    CHECK_FALSE (changed);
+    CHECK (playHead.getLoopRange().getEnd() == 32 * samplesPerBeat);
+}
+
+TEST_CASE ("T-198 AC2 no audio block sounds twice or is lost while the loop range changes",
+           "[transport][loop][realtime]")
+{
+    // A stress test of the whole. It does not force a block into the middle of a change and also passes without
+    // applyLoopToPlayHead() or its lock; "a new loop range reaches the play head only between two audio blocks" guards
+    // those.
+    Rig rig (32); // the shortest blocks: most chances for a block in the middle of a change
+    rig.import (rig.audioTrack(), rig.write (noise (1, 2.0, 5), "wav"), 0.0);
+    rig.run ("transport.setLoop", loopParams (true, 0.0, 16.0));
+    constexpr int length = 72000;
+    const auto played =
+        rig.captureStart (length,
+                          [&]
+                          {
+                              rig.run ("transport.play");
+                              for (int i = 0; i < 300; ++i)
+                              {
+                                  rig.run ("transport.setLoop", loopParams (i % 3 != 0, 0.0, 8.0 + i % 5));
+                                  pumpMessageLoop (1);
+                              }
+                          });
+    checkSame (played, rig.render (0, length), 256);
+}
