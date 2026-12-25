@@ -1,6 +1,8 @@
 #include "vibe/model/Transport.h"
 
+#include "vibe/EngineHost.h"
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/PlaybackBrake.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/ClipWarp.h"
@@ -482,10 +484,15 @@ PlaybackController::~PlaybackController()
     stopTimer();
     if (edit.getTransport().isPlaying())
         edit.getTransport().stop (false, true);
+    if (const auto brake = playbackBrake (edit.engine)) // T-207
+        brake->playbackEnded();
 }
 
 void PlaybackController::play()
 {
+    if (!isSuspended())
+        if (const auto brake = playbackBrake (edit.engine)) // T-207
+            brake->playbackRequested();
     if (auto& transport = edit.getTransport(); !isSuspended() && !transport.isPlaying())
     {
         allocatePlaybackContext (edit); // its graph starts the decompression
@@ -705,11 +712,21 @@ void PlaybackController::keepLoopPosition (tracktion::TimePosition position)
 
 void PlaybackController::stop()
 {
+    const bool requested = playRequested;
     endPlayRequest();
 
     auto& transport = edit.getTransport();
     if (!transport.isPlaying())
+    {
+        // T-207: the brake stopped the play head, and Tracktion's timer noticed before this command could run. It
+        // leaves the stored position up to one tick behind the play head.
+        const auto brake = playbackBrake (edit.engine);
+        auto* const context = transport.getCurrentPlaybackContext();
+        if (requested && brake != nullptr && brake->isEngaged() && context != nullptr &&
+            context->getNodePlayHead() != nullptr)
+            transport.setPosition (context->getPosition());
         return;
+    }
 
     // Stop first, then read where the play head stopped. TransportControl::stop() freezes the play head at the
     // position of the block the audio thread is in at that moment, which can be a block later than any position
@@ -766,6 +783,8 @@ void PlaybackController::keepPlaying()
 {
     if (!playRequested || isSuspended())
         return;
+    if (const auto brake = playbackBrake (edit.engine); brake != nullptr && brake->isEngaged())
+        return; // T-207: a stop is waiting for its turn
 
     if (isActuallyPlaying (edit))
     {

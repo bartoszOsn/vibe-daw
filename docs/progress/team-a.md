@@ -9,6 +9,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-25 — T-207 done: Stop, reads and meters go on during a large batch; one graph build per batch.
 - 2026-12-25 — T-137 done: design and prototype of instrument layers (racks, drum pads, separate VST3 outputs) as tracks inside the track.
 - 2026-12-25 — T-194 done: after a take the playhead stands at its end; three timing tests no longer depend on machine speed.
 - 2026-12-24 — T-197 done: undo and redo are exact when several gestures overlap.
