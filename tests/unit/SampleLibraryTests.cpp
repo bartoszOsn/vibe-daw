@@ -336,18 +336,20 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
     }
 
     auto reference = std::make_unique<vibe::trace::Reference> (pathOf (samples.file ("reference.bin")));
+    vibe::trace::setHighPriority (vibe::trace::highPriorityWanted());
     double slowest = 0.0;
     std::string slowestCall;
     int calls = 0;
     const auto timed = [&] (std::string_view method, const json& params = json::object())
     {
+        const auto used = vibe::trace::usage();
         const auto start = std::chrono::steady_clock::now();
         auto result = dispatcher.dispatch (method, params);
         const auto finished = std::chrono::steady_clock::now();
         const auto ms = elapsedMs (start);
         ++calls;
         if (ms > 15.0)
-            std::cout << "T-215 slow " << method << " " << ms << " ms" << vibe::trace::dump (start, finished) << std::endl;
+            std::cout << "T-215 slow " << method << " " << ms << " ms" << vibe::trace::since (used) << vibe::trace::dump (start, finished) << std::endl;
         if (ms > slowest)
         {
             slowest = ms;

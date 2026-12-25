@@ -4,13 +4,87 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
+#if JUCE_WINDOWS || defined(_WIN32)
+extern "C" __declspec (dllimport) int __stdcall QueryThreadCycleTime (void*, unsigned long long*);
+extern "C" __declspec (dllimport) void* __stdcall GetCurrentThread();
+extern "C" __declspec (dllimport) int __stdcall SetThreadPriority (void*, int);
+#else
+#include <sys/resource.h>
+#include <time.h>
+#endif
+
 namespace vibe::trace
 {
+/** CPU time (ms) and context switches (Linux) of the calling thread so far. */
+struct Usage
+{
+    double cpuMs = 0;
+    long waits = 0, preempted = 0;
+};
+inline double rawCycles()
+{
+#if defined(_WIN32)
+    unsigned long long cycles = 0;
+    QueryThreadCycleTime (GetCurrentThread(), &cycles);
+    return static_cast<double> (cycles);
+#else
+    return 0;
+#endif
+}
+inline Usage usage()
+{
+    Usage result;
+#if defined(_WIN32)
+    static const double cyclesPerMs = []
+    {
+        double best = 0; // the highest rate of a few busy spins: one of them is not interrupted
+        for (int i = 0; i < 20; ++i)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            const auto cycles = rawCycles();
+            while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds (2)) {}
+            const auto ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
+            best = std::max (best, (rawCycles() - cycles) / ms);
+        }
+        return best;
+    }();
+    result.cpuMs = rawCycles() / cyclesPerMs;
+#else
+    timespec cpu{};
+    clock_gettime (CLOCK_THREAD_CPUTIME_ID, &cpu);
+    result.cpuMs = static_cast<double> (cpu.tv_sec) * 1e3 + static_cast<double> (cpu.tv_nsec) / 1e6;
+    rusage switches{};
+    getrusage (RUSAGE_THREAD, &switches);
+    result.waits = switches.ru_nvcsw;
+    result.preempted = switches.ru_nivcsw;
+#endif
+    return result;
+}
+inline std::string since (const Usage& before)
+{
+    const auto now = usage();
+    char text[120];
+    std::snprintf (text, sizeof text, " cpu %.1f ms waits %ld preempted %ld", now.cpuMs - before.cpuMs,
+                   now.waits - before.waits, now.preempted - before.preempted);
+    return text;
+}
+inline bool highPriorityWanted()
+{
+    return std::getenv ("VIBE_T215_HIGH") != nullptr;
+}
+inline void setHighPriority ([[maybe_unused]] bool high)
+{
+#if defined(_WIN32)
+    SetThreadPriority (GetCurrentThread(), high ? 2 : 0);
+#endif
+}
+
 struct Event
 {
     const char* name;

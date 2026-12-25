@@ -422,7 +422,9 @@ jobs:
           while [ $SECONDS -lt 840 ]; do
             i=$((i+1))
             echo "=== round $i at $SECONDS s"
+            if [ $((i % 2)) = 0 ]; then export VIBE_T215_HIGH=1; echo high; else unset VIBE_T215_HIGH; echo normal; fi
             ctest --preset "$PRESET" -V -R "T-148 AC1 100 folders|T-080 AC2|T-127 AC3 only|T-215" > round.log 2>&1
+            if [ $((i % 3)) = 1 ]; then "build/$PRESET/bin/vibe-tests" "[.probe]" >> round.log 2>&1; fi
             grep -aE "T-215|T-106 phases|slowest of|< 50|< 500|streamed|>= [0-9]|per second|Passed|Failed" round.log
           done
           kill $load
