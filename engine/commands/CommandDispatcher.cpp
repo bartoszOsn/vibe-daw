@@ -27,6 +27,7 @@
 #include "VersionCommands.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Recording.h"
+#include "vibe/model/Transport.h"
 
 #include <algorithm>
 #include <chrono>
@@ -726,10 +727,12 @@ CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlo
     // Reverts whatever the command recorded in its transaction (only valid while the project is unchanged).
     // The save point is not told: the undo history is as before. JUCE may bring back redo steps that an
     // earlier command dropped (its stash, see model::SavePoint); edit.redo and edit.getHistory ignore them.
-    const auto rollBack = [undoManager]
+    const auto rollBack = [undoManager, project]
     {
-        if (undoManager != nullptr)
-            undoManager->undoCurrentTransactionOnly();
+        if (undoManager == nullptr)
+            return;
+        undoManager->undoCurrentTransactionOnly();
+        model::applyLoopToPlayHead (project->edit()); // T-198
     };
 
     auto result = runHandler (entry, params, spec.undoable ? rollBack : std::function<void()>{});
