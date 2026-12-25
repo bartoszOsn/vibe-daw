@@ -650,7 +650,8 @@ void RpcServer::sendLiveData()
 
 std::optional<std::string_view> RpcServer::commandFor (audio::TransportButton button, bool stops)
 {
-    if (stops && button == audio::TransportButton::playPause && dispatcher.context().project() != nullptr)
+    if (stops && button == audio::TransportButton::playPause && dispatcher.context().project() != nullptr &&
+        brake->isEngaged())
         return schema::commands::TransportPause::name;
     return commands::commandForTransportButton (dispatcher, button);
 }

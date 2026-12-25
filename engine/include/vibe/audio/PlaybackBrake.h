@@ -27,6 +27,8 @@ class PlaybackBrake final
 public:
     /** Below the 100 ms a stop may take, with room for an audio block; above what a stop normally waits. */
     static constexpr std::uint32_t delayMilliseconds = 40;
+    /** Longer than the largest audio block. */
+    static constexpr std::uint32_t playingExpiresMilliseconds = 500;
 
     /** A stop that has not run yet. Give it up (destroy it) when it has. */
     class Token final
@@ -64,8 +66,12 @@ public:
     /** True while the brake holds the play head. Any thread. */
     [[nodiscard]] bool isEngaged() const noexcept;
 
-    /** Whether the play head ran in the last audio block. Any thread. */
-    [[nodiscard]] bool isPlaying() const noexcept { return playing.load (std::memory_order_relaxed); }
+    /** Whether the play head ran in the last audio block. Any thread. False if that was a while ago: blocks end without
+        a last word when their project is closed. */
+    [[nodiscard]] bool isPlaying() const noexcept;
+
+    /** The playback context with the running play head is gone. Message thread. */
+    void playbackEnded() noexcept { playing.store (false); }
 
     /** Playback that the user starts now is not meant by the stops that wait already. Message thread. */
     void playbackRequested() noexcept { answered.store (latest.load()); }
@@ -79,6 +85,7 @@ private:
     std::atomic<std::uint32_t> answered{0}; ///< tokens up to this one no longer count
     std::atomic<std::uint32_t> since{0};    ///< juce::Time::getMillisecondCounter() of the oldest waiting token
     std::atomic<bool> playing{false};
+    std::atomic<std::uint32_t> lastBlock{0}; ///< time of the last shouldStop()
     std::atomic<bool> recording{false};
 
     static_assert (std::atomic<int>::is_always_lock_free);

@@ -484,6 +484,8 @@ PlaybackController::~PlaybackController()
     stopTimer();
     if (edit.getTransport().isPlaying())
         edit.getTransport().stop (false, true);
+    if (const auto brake = playbackBrake (edit.engine)) // T-207
+        brake->playbackEnded();
 }
 
 void PlaybackController::play()

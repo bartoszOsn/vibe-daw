@@ -221,8 +221,8 @@ private:
     void sendMeters();
     /** T-127: live data tick. */
     void sendLiveData();
-    /** The command of a transport button. `stops`: it stopped or paused playback when it was pressed (T-207); a
-        play/pause button does not start playback again because the brake was quicker than the command. */
+    /** The command of a transport button. `stops`: playback ran when it was pressed (T-207). If the brake was
+        quicker than the command, a play/pause button does not start playback again. */
     std::optional<std::string_view> commandFor (audio::TransportButton button, bool stops);
     /** T-190: runs the command of a transport button and broadcasts the result. */
     void runTransportButton (audio::TransportButton button, bool stops);

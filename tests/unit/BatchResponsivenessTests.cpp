@@ -566,6 +566,20 @@ TEST_CASE ("T-207 AC2 the brake waits for a slow stop, not for a quick one, and 
     CHECK_FALSE (brake->isEngaged());
 }
 
+TEST_CASE ("T-207 AC2 the play button of a keyboard starts a project that replaced a playing one",
+           "[rpc][transport][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    rig.play();
+    rig.run ("project.new");
+    CHECK_FALSE (rig.playing());
+    rig.press (94);
+    CHECK (rig.pumpUntil ([&] { return rig.playing(); }, std::chrono::seconds (10)));
+    rig.press (94);
+    CHECK (rig.pumpUntil ([&] { return !rig.playing(); }, std::chrono::seconds (10)));
+}
+
 TEST_CASE ("T-207 AC3 other clients read and see meters during a batch", "[commands][batch][rpc][testdevices]")
 {
     Rig rig;

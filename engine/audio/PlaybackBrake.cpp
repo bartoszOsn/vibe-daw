@@ -32,7 +32,13 @@ bool PlaybackBrake::isEngaged() const noexcept
 bool PlaybackBrake::shouldStop (bool playHeadRuns) noexcept
 {
     const bool stop = playHeadRuns && isEngaged();
-    playing.store (playHeadRuns && !stop, std::memory_order_relaxed);
+    lastBlock.store (juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    playing.store (playHeadRuns && !stop);
     return stop;
+}
+
+bool PlaybackBrake::isPlaying() const noexcept
+{
+    return playing.load() && juce::Time::getMillisecondCounter() - lastBlock.load() < playingExpiresMilliseconds;
 }
 } // namespace vibe::audio
