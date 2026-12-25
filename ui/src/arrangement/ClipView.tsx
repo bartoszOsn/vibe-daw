@@ -1,6 +1,8 @@
-import type { Clip, Note } from "@vibe-daw/schema";
-import { type CSSProperties, memo, useContext } from "react";
+import type { Clip, ClipLoop, Note } from "@vibe-daw/schema";
+import { type CSSProperties, memo, useContext, useMemo } from "react";
 import { AudioClipBody } from "./AudioClipBody";
+import { LoopMarks, LoopRepeats, LoopSign } from "./LoopRepeats";
+import { notesInLoop } from "./clipRepeats";
 import type { ClipPeaks } from "./useClipPeaks";
 import { ClipEditingContext } from "./useClipEditing";
 
@@ -20,8 +22,8 @@ function notesPath(notes: readonly PreviewNote[], topPitch: number): string {
     .join("");
 }
 
-export function NotePreview({ notes, length }: { notes: readonly PreviewNote[]; length: number }) {
-  if (notes.length === 0) return null;
+/** The pitch rows a preview of `notes` shows. */
+function pitchRows(notes: readonly PreviewNote[]): { topPitch: number; span: number } {
   let low = 127;
   let high = 0;
   for (const note of notes) {
@@ -33,9 +35,23 @@ export function NotePreview({ notes, length }: { notes: readonly PreviewNote[]; 
     low -= Math.floor((MIN_PREVIEW_PITCHES - span) / 2);
     span = MIN_PREVIEW_PITCHES;
   }
-  const topPitch = low + span - 1;
+  return { topPitch: low + span - 1, span };
+}
+
+function NotePaths({ notes, topPitch }: { notes: readonly PreviewNote[]; topPitch: number }) {
   const playing = notes.filter((note) => !note.muted);
   const muted = notes.filter((note) => note.muted);
+  return (
+    <>
+      <path className="clip-notes-playing" d={notesPath(playing, topPitch)} />
+      {muted.length > 0 ? <path className="clip-notes-muted" d={notesPath(muted, topPitch)} /> : null}
+    </>
+  );
+}
+
+export function NotePreview({ notes, length }: { notes: readonly PreviewNote[]; length: number }) {
+  if (notes.length === 0) return null;
+  const { topPitch, span } = pitchRows(notes);
   return (
     <svg
       className="clip-notes"
@@ -45,9 +61,45 @@ export function NotePreview({ notes, length }: { notes: readonly PreviewNote[]; 
       data-testid="clip-notes"
       data-note-count={notes.length}
     >
-      <path className="clip-notes-playing" d={notesPath(playing, topPitch)} />
-      {muted.length > 0 ? <path className="clip-notes-muted" d={notesPath(muted, topPitch)} /> : null}
+      <NotePaths notes={notes} topPitch={topPitch} />
     </svg>
+  );
+}
+
+const NO_NOTES: readonly Note[] = [];
+
+/** The notes of a looped clip in every repeat (T-219). */
+function LoopedNotePreview({
+  clip,
+  loop,
+  notes,
+  pixelsPerBeat,
+}: {
+  clip: Clip;
+  loop: ClipLoop;
+  notes: readonly Note[];
+  pixelsPerBeat: number;
+}) {
+  const played = useMemo(() => notesInLoop(notes, loop), [notes, loop]);
+  if (played.length === 0) return null;
+  const { topPitch, span } = pitchRows(played);
+  return (
+    <LoopRepeats
+      clip={clip}
+      loop={loop}
+      pixelsPerBeat={pixelsPerBeat}
+      rows={span}
+      className="clip-notes clip-repeats"
+      data-testid="clip-notes"
+      data-note-count={played.length}
+      pass={(dense) => (
+        <NotePaths
+          // Too narrow to show when a note plays: only its pitch.
+          notes={dense ? played.map((note) => ({ ...note, start: 0, length: loop.length })) : played}
+          topPitch={topPitch}
+        />
+      )}
+    />
   );
 }
 
@@ -56,6 +108,7 @@ export function NotePreview({ notes, length }: { notes: readonly PreviewNote[]; 
  * coloured with Clip.color. MIDI clips show a note preview; audio clips their waveform, fades and gain
  * (AudioClipBody, T-033).
  * Position and size are also exposed as data attributes (beats) for tests and tools.
+ * A looped clip shows every repeat, marks where they begin and a loop sign (LoopRepeats, T-219).
  * With a ClipEditingContext (T-028) the clip can be selected, dragged and resized by
  * either edge.
  */
@@ -83,8 +136,12 @@ export const ClipView = memo(function ClipView({
     <div
       className="clip"
       role="img"
-      aria-label={`${clip.name} (${clip.kind} clip)${selected ? ", selected" : ""}`}
-      title={clip.name}
+      aria-label={`${clip.name} (${clip.kind} clip)${clip.loop === undefined ? "" : ", looped"}${selected ? ", selected" : ""}`}
+      title={
+        clip.loop === undefined
+          ? clip.name
+          : `${clip.name} (looped, repeats every ${String(Number(clip.loop.length.toFixed(3)))} beats)`
+      }
       // Focusable so Enter can open a MIDI clip in the piano roll (handled in App, T-031).
       tabIndex={0}
       style={style}
@@ -98,14 +155,29 @@ export const ClipView = memo(function ClipView({
       data-drag-source={editing?.dragged.has(clip.id) === true || undefined}
       onPointerDown={editing === null ? undefined : (event) => editing.onClipPointerDown(event, clip)}
     >
-      <div className="clip-title">{clip.name}</div>
+      <div className="clip-title">
+        {clip.loop === undefined ? null : <LoopSign />}
+        {clip.name}
+      </div>
       <div className="clip-body">
         {clip.kind === "midi" ? (
-          <NotePreview notes={notes ?? []} length={clip.length} />
+          clip.loop === undefined ? (
+            <NotePreview notes={notes ?? NO_NOTES} length={clip.length} />
+          ) : (
+            <LoopedNotePreview
+              clip={clip}
+              loop={clip.loop}
+              notes={notes ?? NO_NOTES}
+              pixelsPerBeat={pixelsPerBeat}
+            />
+          )
         ) : (
           <AudioClipBody clip={clip} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
         )}
       </div>
+      {clip.loop === undefined ? null : (
+        <LoopMarks clip={clip} loop={clip.loop} pixelsPerBeat={pixelsPerBeat} />
+      )}
       {editing === null ? null : (
         <>
           <div

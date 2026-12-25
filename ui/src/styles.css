@@ -895,6 +895,54 @@ button:disabled {
   fill: var(--color-clip-note-muted);
 }
 
+/* Looped clips (T-219). `left` and `width` are set in px from the edge of the clip, which has a border of 1px. */
+.clip-notes.clip-repeats,
+.clip-waveform.clip-repeats {
+  right: auto;
+  margin-left: -1px;
+}
+
+.clip-loop-sign {
+  width: 10px;
+  height: 10px;
+  margin-right: var(--space-1);
+  vertical-align: -1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+
+.clip-loop-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  margin-left: -1px;
+  pointer-events: none;
+}
+
+.clip-loop-mark::before,
+.clip-loop-mark::after {
+  position: absolute;
+  left: calc(var(--size-clip-loop-notch) / -2);
+  width: var(--size-clip-loop-notch);
+  /* Flat, so the top notch hardly reaches the clip name. */
+  height: calc(var(--size-clip-loop-notch) / 2);
+  content: "";
+}
+
+.clip-loop-mark::before {
+  top: 0;
+  background: var(--color-clip-border);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.clip-loop-mark::after {
+  bottom: 0;
+  background: var(--clip-color);
+  clip-path: polygon(0 100%, 100% 100%, 50% 0);
+}
+
 .clip-audio-placeholder {
   position: absolute;
   inset: 0;

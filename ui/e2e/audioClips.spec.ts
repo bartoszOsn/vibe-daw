@@ -454,18 +454,18 @@ test("T-119 a project with looped clips is shown without errors", async ({ page,
     await agent.call("clip.setLoop", { clipId: clip.id, enabled: true });
     await agent.call("clip.resize", { clipId: clip.id, length: 16 });
   }
-  // Both clips have their new length; no waveform yet for a looped clip (T-120, T-158).
+  // Both clips have their new length.
   for (const clip of [audio, midi]) {
     const box = page.locator(`[data-clip-id="${clip.id}"]`);
     await expect(box).toBeVisible();
     await expect.poll(async () => (await box.boundingBox())?.width ?? 0).toBeGreaterThan(3 * 4 * 8);
   }
-  await expect(page.getByTestId("clip-waveform")).toHaveCount(0);
+  await expect(page.getByTestId("clip-waveform")).toHaveCount(1); // in every repeat: T-219, loopedClips.spec.ts
   await expect(page.getByRole("alert")).toHaveCount(0);
   mkdirSync(screenshotDir, { recursive: true });
   await page.screenshot({ path: join(screenshotDir, "t119-looped-clips.png") });
 
-  // Switched off, the waveform is back.
+  // Switched off, there still is a waveform.
   await agent.call("clip.setLoop", { clipId: audio.id, enabled: false });
   await expect(page.getByTestId("clip-waveform")).toHaveCount(1);
   expect(problems).toEqual([]);

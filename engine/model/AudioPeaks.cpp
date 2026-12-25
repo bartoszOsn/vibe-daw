@@ -1,6 +1,7 @@
 #include "vibe/model/AudioPeaks.h"
 
 #include "vibe/model/AudioClipEdits.h"
+#include "vibe/model/ClipLoops.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
 
@@ -123,13 +124,13 @@ std::int64_t peakPointCount (double lengthBeats, double pointsPerBeat)
     return static_cast<std::int64_t> (std::ceil (exact - 1.0e-9 * std::max (1.0, exact)));
 }
 
-ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
-                     std::int64_t points)
+namespace
+{
+/** Peaks of the content [startSeconds, startSeconds + lengthBeats) at the clip's speed and gain. */
+ClipPeaks contentPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double startSeconds,
+                        double lengthBeats, double pointsPerBeat, std::int64_t points)
 {
     const auto beatsPerSecond = beatsPerSecondAt (clip);
-    const auto offsetSeconds = clip.getPosition().getOffset().inSeconds();
-    const auto span = clipSpan (clip);
-    const auto lengthBeats = span.end - span.start;
     const auto gain = static_cast<double> (juce::Decibels::decibelsToGain (clipGainDb (clip), -1000.0));
     const auto length = summary.lengthInSamples;
     const auto channels = static_cast<std::size_t> (summary.numChannels());
@@ -139,10 +140,10 @@ ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary,
     result.minima.assign (channels, std::vector<double> (static_cast<std::size_t> (points), 0.0));
     result.maxima.assign (channels, std::vector<double> (static_cast<std::size_t> (points), 0.0));
 
-    // Sample position in the file of a beat position in the clip (single tempo, ADR-040). Song time is `stretch` times
-    // file time in a warped clip (T-132).
+    // Sample position in the file of a beat position in the content (single tempo, ADR-040). Song time is `stretch`
+    // times file time in a warped clip (T-132).
     const auto samplesPerSecond = summary.sampleRate / contentStretch (clip);
-    const auto sampleAt = [&] (double beat) { return (offsetSeconds + beat / beatsPerSecond) * samplesPerSecond; };
+    const auto sampleAt = [&] (double beat) { return (startSeconds + beat / beatsPerSecond) * samplesPerSecond; };
 
     for (std::int64_t i = 0; i < points; ++i)
     {
@@ -180,5 +181,21 @@ ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary,
         }
     }
     return result;
+}
+} // namespace
+
+ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
+                     std::int64_t points)
+{
+    const auto span = clipSpan (clip);
+    return contentPeaks (clip, summary, clip.getPosition().getOffset().inSeconds(), span.end - span.start,
+                         pointsPerBeat, points);
+}
+
+ClipPeaks clipLoopPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
+                         std::int64_t points)
+{
+    const auto loop = clipLoop (clip).value_or (ClipLoop{});
+    return contentPeaks (clip, summary, loop.start / beatsPerSecondAt (clip), loop.length, pointsPerBeat, points);
 }
 } // namespace vibe::model
