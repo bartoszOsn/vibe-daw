@@ -123,6 +123,15 @@ bool isStoreFileName (const juce::String& name)
            (extension == "wav" || extension == "aiff" || extension == "flac");
 }
 
+std::string audioFileIdentity (const juce::File& file)
+{
+    if (isStoreFileName (file.getFileName())) // named after its content (ADR-037)
+        return file.getFileName().toStdString();
+    return (file.getFullPathName() + "|" + juce::String (file.getSize()) + "|" +
+            juce::String (file.getLastModificationTime().toMilliseconds()))
+        .toStdString();
+}
+
 std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project, const juce::File& source)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
@@ -306,6 +315,7 @@ schema::Clip toSchemaClip (tracktion::WaveAudioClip& clip)
     result.offset = roundBeats (contentAtClipStart (clip));
     result.loop = toSchemaLoop (clip);
     result.warp = toSchemaWarp (clip);
+    result.pitch = toSchemaPitch (clip);
     return result;
 }
 } // namespace vibe::model
