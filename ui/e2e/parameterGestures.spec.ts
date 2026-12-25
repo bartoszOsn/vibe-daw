@@ -35,7 +35,7 @@ async function openControls(page: Page, agent: EngineClient) {
     typed: "-12",
   };
   const size: Control = {
-    slider: page.getByRole("slider", { name: "Reverb Size" }),
+    slider: page.getByRole("slider", { name: "Reverb Size", exact: true }),
     label: "Reverb Size",
     read: async () =>
       (await agent.call("device.getParameter", { deviceId: device.id, parameterId })).parameter.normalized,

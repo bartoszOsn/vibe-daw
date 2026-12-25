@@ -30,6 +30,8 @@ export interface SteppedParameter {
   /** What a screen reader says for its text, if the text alone is unclear, e.g. "4.00 to 1". */
   spoken?: (text: string) => string;
   step: StepFunction;
+  /** The least and the most for Home and End, if not the parameter's own limits. */
+  ends?: readonly [least: number, most: number];
 }
 
 /** A parameter that follows the point along one axis of the graph. */
@@ -40,6 +42,9 @@ export interface PointParameter extends SteppedParameter {
   /** Where the point stands, as a value of the graph's axis, if that is not the position of `scale`. The point then
       does not stay under the pointer: for a parameter that hardly moves the point in a part of its range. */
   at?: number;
+  /** How many times the graph's length the way through all positions of `scale` is; 1 if absent. For an axis that
+      shows only the first part of the parameter's range: the drag goes on outside the graph. */
+  reach?: number;
 }
 
 const pointId = (deviceId: string, name: string): string => `graph-point-${deviceId}-${name}`;
@@ -62,7 +67,7 @@ const PAGE_STEPS = 8;
 function sliderKeyTarget(
   { key, shiftKey }: ReactKeyboardEvent,
   from: number,
-  { control, step }: SteppedParameter,
+  { control, step, ends }: SteppedParameter,
 ): number | null {
   switch (key) {
     case "ArrowUp":
@@ -76,9 +81,9 @@ function sliderKeyTarget(
     case "PageDown":
       return step(from, -PAGE_STEPS, false);
     case "Home":
-      return control.parameter.minValue ?? from;
+      return ends?.[0] ?? control.parameter.minValue ?? from;
     case "End":
-      return control.parameter.maxValue ?? from;
+      return ends?.[1] ?? control.parameter.maxValue ?? from;
     default:
       return null;
   }
@@ -119,6 +124,7 @@ export function GraphPoint({
   y,
   wheel,
   color,
+  onDrag,
 }: {
   /** Name of the point within the device, e.g. "Mid 1". */
   name: string;
@@ -133,6 +139,8 @@ export function GraphPoint({
   wheel?: SteppedParameter;
   /** CSS colour. */
   color: string;
+  /** Called with true when the button goes down on the point, with false when it is released. */
+  onDrag?: (dragging: boolean) => void;
 }) {
   const { device, canEdit } = usePanel();
   const graph = useGraph();
@@ -147,12 +155,12 @@ export function GraphPoint({
   const controls = all.map(({ control }) => control);
   const restoreDefaults = useRestoreDefaults(controls);
 
-  const axisOf = ({ control, scale }: PointParameter, axis: "x" | "y"): DragAxis => ({
+  const axisOf = ({ control, scale, reach = 1 }: PointParameter, axis: "x" | "y"): DragAxis => ({
     ...control.plain,
     value: valueOf(control),
     scale,
     axis,
-    travelPx: axis === "x" ? graph.width : graph.height,
+    travelPx: (axis === "x" ? graph.width : graph.height) * reach,
   });
   const axes = [
     ...(px === undefined ? [] : [axisOf(px, "x")]),
@@ -201,10 +209,11 @@ export function GraphPoint({
   const positionOn = (axis: ValueScale, on: PointParameter | number): number => {
     const fixed = typeof on === "number" ? on : on.at;
     if (fixed !== undefined) return axis.toPosition(fixed);
-    return typeof on === "number" ? 0 : on.scale.toPosition(valueOf(on.control));
+    return typeof on === "number" ? 0 : on.scale.toPosition(valueOf(on.control)) * (on.reach ?? 1);
   };
-  const left = positionOn(graph.x, x);
-  const top = 1 - positionOn(graph.y, y);
+  // At the edge while its place lies outside.
+  const left = clampPosition(positionOn(graph.x, x));
+  const top = 1 - clampPosition(positionOn(graph.y, y));
   const main = moved[0]?.control;
   const text = all.map(({ label, control }) =>
     label === undefined ? control.shown.text : `${label} ${control.shown.text}`,
@@ -235,10 +244,12 @@ export function GraphPoint({
           finishWheel();
           drag.onPointerDown(event);
           setDragged(drag.dragging());
+          onDrag?.(drag.dragging());
         }}
         onLostPointerCapture={(event) => {
           drag.handlers.onLostPointerCapture(event);
           setDragged(false);
+          onDrag?.(false);
         }}
         onDoubleClick={(event) => {
           event.stopPropagation();
@@ -265,6 +276,8 @@ export function GraphPoint({
 }
 
 const noPreview = (): void => undefined;
+
+const clampPosition = (position: number): number => Math.min(1, Math.max(0, position));
 
 const percentOf = (position: number): string => `${String(position * 100)}%`;
 

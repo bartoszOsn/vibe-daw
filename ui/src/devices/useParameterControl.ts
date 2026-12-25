@@ -188,7 +188,7 @@ export function useParameterControl({
               commit(answer, Promise.resolve(answer));
               return { value: answer.normalized };
             } catch (reason: unknown) {
-              return { refusal: refusedText(parameter, text, reason) };
+              return { refusal: refusedText(parameter, text, reason, false) };
             }
           },
           restorePoint: () => {
