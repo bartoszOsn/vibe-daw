@@ -1,5 +1,6 @@
 import type { Project } from "@vibe-daw/schema";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import appIcon from "../../app/icon/icon.svg";
 import { ArrangementView } from "./arrangement/ArrangementView";
 import { useAudioImport } from "./arrangement/useAudioImport";
 import { useNativeFileDrop } from "./arrangement/useNativeFileDrop";
@@ -278,7 +279,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
     <div className="app" style={layoutCssVariables as CSSProperties}>
       <header className="topbar" aria-label="Transport bar" data-testid="transport-bar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true" />
+          <img className="brand-mark" src={appIcon} alt="" draggable={false} data-testid="app-icon" />
           Vibe DAW
         </div>
         <MenuBar
