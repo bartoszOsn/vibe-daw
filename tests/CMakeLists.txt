@@ -334,6 +334,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 # T-077: automation commands (volume/pan/send/device parameter curves, renders, golden, undo, save/open).
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
+# T-216: automation points edited while the audio thread plays them.
+target_sources(vibe-tests PRIVATE unit/AutomationRaceTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
 # T-197: undo and redo of random overlapping gestures of several clients (fixed seeds).

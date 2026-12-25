@@ -9,6 +9,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-25 — T-216 done: removing automation points during playback no longer crashes the audio thread.
 - 2026-12-25 — T-219 done: looped clips show every repeat, marks and a loop sign on the tracks (PM's report).
 - 2026-12-25 — T-211 done: automated values of hosted plugins never overwrite the values that were set (red Windows test T-124).
 - 2026-12-25 — T-198 done: a seek right after the loop is switched off is not lost; the stopped play head stays.
