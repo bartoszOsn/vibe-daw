@@ -200,13 +200,15 @@ describe("buildTools", () => {
   });
 
   it("uses the command description and params schema; queries are read-only", () => {
-    const [getProject] = buildTools([commandRegistry["project.get"]]);
-    expect(getProject?.description).toBe(
-      `${withToolNames(commandRegistry["project.get"].description)}\n\n${resultSummary(commandRegistry["project.get"].resultSchema)}`,
+    // Tools that differ from their command (T-066, T-208) have their own tests.
+    const command = commandRegistry["transport.get"];
+    const [getTransport] = buildTools([command]);
+    expect(getTransport?.description).toBe(
+      `${withToolNames(command.description)}\n\n${resultSummary(command.resultSchema)}`,
     );
-    expect(getProject?.inputSchema).toEqual(commandRegistry["project.get"].paramsSchema);
-    expect(getProject?.outputSchema).toEqual(commandRegistry["project.get"].resultSchema);
-    expect(getProject?.annotations.readOnlyHint).toBe(true);
+    expect(getTransport?.inputSchema).toEqual(command.paramsSchema);
+    expect(getTransport?.outputSchema).toEqual(command.resultSchema);
+    expect(getTransport?.annotations.readOnlyHint).toBe(true);
     const [createTrack] = buildTools([commandRegistry["track.create"]]);
     expect(createTrack?.annotations.readOnlyHint).toBe(false);
   });

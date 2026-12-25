@@ -5,7 +5,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { commandRegistry, typeDocs } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMcpServer, type CommandTransport } from "../src/server.js";
-import { buildTools, toolNameForCommand, withToolNames } from "../src/tools.js";
+import { buildTools, withToolNames } from "../src/tools.js";
 
 /**
  * The recorded budget (docs/decisions/T-192.md), in UTF-8 bytes of JSON. Every byte is in the context of every agent
@@ -81,10 +81,14 @@ describe("T-192 tool list", () => {
     expect(description("add_notes")).toContain("Returns {noteIds: string[]}.");
   });
 
-  it("T-192 AC2 every type named in a Returns line can be looked up", () => {
+  it("T-192 AC2 every type named in a Returns line can be looked up", async () => {
     for (const tool of tools) {
       const line = /\n\nReturns (.*)/.exec(tool.description ?? "")?.[1] ?? "";
-      for (const [, type = ""] of line.matchAll(/: ([A-Z]\w*)/g)) expect(typeDocs, tool.name).toHaveProperty(type);
+      for (const [, type = ""] of line.matchAll(/: ([A-Z]\w*)/g)) {
+        const { isError, value } = await describeTool({ type });
+        expect(isError, `${tool.name}: ${type}`).toBe(false);
+        expect(value).toHaveProperty(type);
+      }
     }
   });
 
@@ -97,7 +101,8 @@ describe("T-192 tool list", () => {
     };
     const answers: unknown[] = [tools.filter((tool) => tool.name !== "describe_tool")];
     for (const { name } of buildTools()) answers.push((await describeTool({ tool: name })).value);
-    for (const type of Object.keys(typeDocs)) answers.push((await describeTool({ type })).value);
+    for (const type of [...Object.keys(typeDocs), "TrackWithoutClips"])
+      answers.push((await describeTool({ type })).value);
     const commands = Object.values(commandRegistry).filter((info) => info.mcp);
     const nouns = [...new Set(commands.map((info) => info.name.split(".")[0]))].join("|");
     const names = new RegExp(
@@ -106,16 +111,13 @@ describe("T-192 tool list", () => {
     const shorthand = new RegExp(`(?<![\\w."])(${nouns})\\.(\\*|\\w+/\\w)`);
     for (const text of texts(answers)) {
       expect(text).not.toMatch(names);
-      if (!text.startsWith("Run several undoable commands")) expect(text).not.toMatch(shorthand);
+      expect(text).not.toMatch(shorthand);
     }
     expect(tools.find((tool) => tool.name === "get_project")?.description).toContain("list_notes");
   });
 
-  it("T-192 AC2 batch_edit says which commands it takes and how to find their names", () => {
+  it("T-192 AC2 edit.batch says which commands it takes", () => {
     const { description } = commandRegistry["edit.batch"];
-    expect(tools.find((tool) => tool.name === "batch_edit")?.description).toContain(
-      `describe_tool {tool} returns it as command (${toolNameForCommand("mixer.setVolume")}: "mixer.setVolume")`,
-    );
     const allowed = /Allowed are the undoable commands: (.*?)\. Everything else/.exec(description)?.[1] ?? "";
     const groups = new Map(
       [...allowed.matchAll(/(\w+)\.\*(?: \(not ([^)]*)\))?/g)].map(([, noun = "", not = ""]) => [
@@ -156,7 +158,7 @@ describe("T-192 tool list", () => {
   it("T-192 AC2 every type reference in an answer of describe_tool can be looked up", async () => {
     const references = (value: unknown): string[] =>
       [...JSON.stringify(value).matchAll(/"\$ref":"#\/types\/(\w+)"/g)].map(([, name = ""]) => name);
-    const names = new Set(Object.keys(typeDocs));
+    const names = new Set([...Object.keys(typeDocs), "TrackWithoutClips"]);
     for (const { name } of buildTools()) {
       for (const type of references((await describeTool({ tool: name })).value)) expect(names).toContain(type);
     }
