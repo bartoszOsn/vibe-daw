@@ -1,3 +1,4 @@
+#include "vibe/TimingTrace.h" // T-215 TEMP
 #include "vibe/rpc/RpcServer.h"
 
 #include "WebSocketTransport.h"
@@ -181,7 +182,9 @@ void RpcServer::submitTransportButton (audio::TransportButton button, audio::Pla
 
 void RpcServer::handleAsyncUpdate()
 {
+    vibe::trace::mark ("rpc-async-start");
     processQueue();
+    vibe::trace::mark ("rpc-async-end");
 }
 
 void RpcServer::timerCallback()
@@ -641,6 +644,7 @@ void RpcServer::sendLiveData()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
+    vibe::trace::mark ("live-timer");
     // As in timerCallback(): not while a command's nested dispatch loop runs, except live.getData's.
     if (transport == nullptr || (processing && !interrupted && !isListening()))
         return;

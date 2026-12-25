@@ -1,3 +1,4 @@
+#include "vibe/TimingTrace.h"
 // T-080: A/B comparison of project versions (version.setAB, version.toggleAB) and switches that keep the transport.
 // T-104: the playhead keeps running through a toggle, however long the version load takes.
 
@@ -429,7 +430,9 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
         {
             const auto started = Clock::now();
             const auto toggled = call (dispatcher, "version.toggleAB");
-            millis.push_back (secondsSince (started) * 1000.0);
+            const auto ended = Clock::now();
+            millis.push_back (std::chrono::duration<double> (ended - started).count() * 1000.0);
+            std::cout << "T-215 toggle" << vibe::trace::dump (started, ended) << std::endl;
             phases.print ("T-080 AC2 toggle " + std::to_string (i + 1) + ", " + std::to_string (millis.back()) + " ms");
             CHECK (toggled.at ("transport").at ("playing") == true);
             CHECK (toggled.at ("project").at ("tempoBpm") == (i % 2 == 0 ? 120.0 : 124.0));

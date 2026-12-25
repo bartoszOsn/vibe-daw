@@ -1,3 +1,4 @@
+#include "vibe/TimingTrace.h" // T-215 TEMP
 #include "vibe/model/Project.h"
 
 #include "vibe/EngineHost.h"
@@ -179,8 +180,10 @@ Project::StagingFolder::StagingFolder()
 Project::StagingFolder::~StagingFolder()
 {
     // Only ever our own private folder (a fresh UUID name), never a project folder.
+    vibe::trace::mark ("edit-gone");
     if (path.isDirectory())
         path.deleteRecursively();
+    vibe::trace::mark ("staging-deleted");
 }
 
 Project::Project (std::unique_ptr<tracktion::Edit> edit)
@@ -249,6 +252,9 @@ void Project::pointEditAt (const juce::File& root)
 Project::~Project()
 {
     JUCE_ASSERT_MESSAGE_THREAD;
+    vibe::trace::mark ("~Project");
+    trackEdit->getTransport().freePlaybackContext();
+    vibe::trace::mark ("context-freed");
 }
 
 schema::Project Project::snapshot() const

@@ -1,3 +1,4 @@
+#include "vibe/TimingTrace.h" // T-215 TEMP
 #include "vibe/samples/SampleLibrary.h"
 
 #if JUCE_WINDOWS
@@ -874,7 +875,9 @@ private:
         {
             if (beforeThreadStart)
                 beforeThreadStart();
+            vibe::trace::mark ("c-thread-start");
             scan->thread = std::thread ([owner = sharedOwner, scan] { runScan (*owner, *scan); });
+            vibe::trace::mark ("c-thread-started");
         }
         catch (const std::system_error&)
         {
@@ -1095,7 +1098,9 @@ bool SampleLibrary::store (const std::vector<juce::File>& folders)
             xml.createNewChildElement ("FOLDER")->setAttribute ("path", folder.getFullPathName());
         settings.setValue (sampleFoldersKey, &xml);
     };
+    vibe::trace::mark ("store-start");
     write (folders);
+    vibe::trace::mark ("settings-set");
     if (storeSettings (engine)) // now: a kill right after the command must not lose the change
         return true;
     write (folderList()); // the state before
@@ -1109,6 +1114,7 @@ bool SampleLibrary::add (const juce::File& folder)
     list.push_back (folder);
     if (!store (list))
         return false;
+    vibe::trace::mark ("stored");
     scans.push_back (std::make_shared<ScanState> (folder));
     rescan (folder);
     return true;
@@ -1137,6 +1143,7 @@ void SampleLibrary::rescan (const std::optional<juce::File>& folder)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     std::unique_lock lock (shared->mutex);
+    vibe::trace::mark ("rescan-locked");
     shared->maxFiles = maxFiles;
     shared->namesIgnoreCase = namesIgnoreCase;
     for (const auto& scan : scans)
@@ -1175,7 +1182,9 @@ schema::SampleFolders SampleLibrary::folders()
 {
     schema::SampleFolders result;
     result.scanning = false;
+    vibe::trace::mark ("folders-start");
     const std::scoped_lock lock (shared->mutex); // no reference to an index leaves it: see Coordinator
+    vibe::trace::mark ("folders-locked");
     for (const auto& scan : scans)
     {
         const auto& index = scan->index;

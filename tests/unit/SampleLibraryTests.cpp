@@ -1,3 +1,5 @@
+#include "vibe/TimingTrace.h"
+#include <iostream>
 // T-148: the user's sample folders (samples.*): background index, folder tree, search with paging, rescan.
 // AC1: 5,000 files are indexed without blocking commands for more than 50 ms; a search answers in under 100 ms.
 // AC2: added and removed files appear after a rescan; the folders survive an engine restart.
@@ -333,6 +335,7 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
         folders.push_back (pathOf (folder));
     }
 
+    auto reference = std::make_unique<vibe::trace::Reference> (pathOf (samples.file ("reference.bin")));
     double slowest = 0.0;
     std::string slowestCall;
     int calls = 0;
@@ -340,8 +343,11 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
     {
         const auto start = std::chrono::steady_clock::now();
         auto result = dispatcher.dispatch (method, params);
+        const auto finished = std::chrono::steady_clock::now();
         const auto ms = elapsedMs (start);
         ++calls;
+        if (ms > 15.0)
+            std::cout << "T-215 slow " << method << " " << ms << " ms" << vibe::trace::dump (start, finished) << std::endl;
         if (ms > slowest)
         {
             slowest = ms;
@@ -377,6 +383,9 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
     for (const auto& folder : folders)
         timed ("samples.addFolder", {{"path", folder}});
     useUntilScanned ("first scan", start);
+    std::cout << "T-215 reference: longest cpu gap " << reference->longestCpuGap << " ms, longest disk gap "
+              << reference->longestDiskGap << " ms" << std::endl;
+    reference.reset();
 
     start = std::chrono::steady_clock::now();
     timed ("samples.rescan");

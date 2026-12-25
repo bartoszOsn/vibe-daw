@@ -1,3 +1,4 @@
+#include "vibe/TimingTrace.h" // T-215 TEMP
 #include "vibe/commands/CommandDispatcher.h"
 
 #include "AnalysisCommands.h"
@@ -188,7 +189,9 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
                                  std::make_move_iterator (ended.end()));
     }
     // Destroy the old Edit before the new one takes its place.
+    vibe::trace::mark ("old-reset");
     openProject.reset();
+    vibe::trace::mark ("old-gone");
     openProject = std::move (newProject);
     ++generation;                   // T-086
     parameterGestureStarts.clear(); // device ids belong to the old project

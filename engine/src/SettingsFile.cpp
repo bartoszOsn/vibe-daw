@@ -1,3 +1,4 @@
+#include "vibe/TimingTrace.h" // T-215 TEMP
 #include "vibe/SettingsFile.h"
 
 #include <algorithm>
@@ -85,12 +86,16 @@ bool writeFile (const juce::File& file, const juce::StringPairArray& values, juc
         juce::FileOutputStream output (temporary.getFile());
         if (!output.openedOk() || !output.write (text.data(), text.size()))
             return false;
+        vibe::trace::mark ("w-flush-start");
         output.flush(); // to the disk
+        vibe::trace::mark ("w-flush-end");
         if (output.getStatus().failed())
             return false;
     }
-    return temporary.getFile().getSize() == static_cast<juce::int64> (text.size()) &&
+    const bool replaced = temporary.getFile().getSize() == static_cast<juce::int64> (text.size()) &&
            temporary.overwriteTargetFileWithTemporary();
+    vibe::trace::mark ("w-replaced");
+    return replaced;
 }
 
 struct FileContent
@@ -268,7 +273,10 @@ public:
         record.write (content.getData(), content.getDataSize());
 
         // After a failed write, the next record replaces what it left.
-        if (!output->setPosition (end) || !output->write (record.getData(), record.getDataSize()))
+        vibe::trace::mark ("j-encoded");
+        const bool seekOk = output->setPosition (end);
+        vibe::trace::mark ("j-seeked");
+        if (!seekOk || !output->write (record.getData(), record.getDataSize()))
             return false;
         end += static_cast<juce::int64> (record.getDataSize());
         return true;
@@ -540,8 +548,12 @@ bool SettingsFile::store (Wait wait)
         values = getAllProperties();
         setNeedsToBeSaved (false);
     }
+    vibe::trace::mark ("append-start");
     const auto isInJournal = journal->append (values);
+    vibe::trace::mark ("append-end");
     writer->submit (std::move (values), journal->lastNumber());
+    vibe::trace::mark ("submitted");
+    if (!isInJournal) vibe::trace::mark ("NOT-IN-JOURNAL");
     if (isInJournal && wait == Wait::no)
         return true;
 
