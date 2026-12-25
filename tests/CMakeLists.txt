@@ -70,6 +70,8 @@ target_sources(vibe-tests PRIVATE unit/VersionDiffTests.cpp)
 target_sources(vibe-tests PRIVATE unit/InstrumentPlaybackTests.cpp)
 # T-163: measured response of the EQ (table shared with the UI's curve).
 target_sources(vibe-tests PRIVATE unit/EqResponseTests.cpp)
+# T-164: measured curves of the filter and the compressor, likewise.
+target_sources(vibe-tests PRIVATE unit/PanelCurveTests.cpp)
 target_include_directories(vibe-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # ixwebsocket: RpcServerTests uses its client to talk to an in-process RpcServer.
 target_link_libraries(vibe-tests PRIVATE vibe::app_core vibe::engine Catch2::Catch2WithMain ixwebsocket::ixwebsocket
@@ -147,6 +149,8 @@ target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 # T-028: edit.batch
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
+# T-137: layers of an instrument (prototype)
+target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
 # T-119: clip looping
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp

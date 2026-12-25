@@ -4,7 +4,16 @@ import type { ParameterControl } from "../../devices/useParameterControl";
 import { ParameterInput } from "../../devices/ParameterInput";
 import { Graph, GraphCurve } from "../Graph";
 import { GraphPoint, PointName } from "../GraphPoint";
-import { decibelAxis, frequencyAxis, parameterScale, roundFrequency, roundToStep } from "../graphAxis";
+import {
+  decibelAxis,
+  decibelStep,
+  factorStep,
+  frequencyAxis,
+  parameterScale,
+  roundFrequency,
+  roundToStep,
+  semitoneStep,
+} from "../graphAxis";
 import { responseDb } from "../biquad";
 import { usePanel, usePanelParameter, useSampleRate } from "../panelContext";
 import type { PanelDefinition } from "../panelRegistry";
@@ -22,14 +31,8 @@ const BANDS: readonly { id: EqBandId; name: string; mark: string; color: string 
 /** The bands reach +-20 dB; the rest is room for the points at the limits. */
 const gainAxis = decibelAxis(-23, 23, 10, true);
 
-const semitone = (from: number, direction: 1 | -1, fine: boolean): number =>
-  roundFrequency(from * 2 ** (direction / (fine ? 120 : 12)));
-const gainStep = (from: number, direction: 1 | -1, fine: boolean): number =>
-  roundToStep(from + direction * (fine ? 0.1 : 0.5), 0.1);
+const qStep = factorStep(0.001);
 const roundGain = (value: number): number => roundToStep(value, 0.1);
-/** A wheel notch is an eighth of a doubling: about 9 %. */
-const qStep = (from: number, direction: 1 | -1, fine: boolean): number =>
-  roundToStep(from * 2 ** (direction / (fine ? 40 : 8)), 0.001);
 
 interface BandControls {
   frequency: ParameterControl;
@@ -70,7 +73,7 @@ function EqPanel() {
     sampleRate,
   );
   return (
-    <div className="eq-panel" data-bypassed={device.bypassed}>
+    <div className="eq-panel">
       <Graph label={`${device.name} curve`} x={frequencyAxis} y={gainAxis}>
         <SpectrumLayer target={{ deviceId: device.id }} testId={`spectrum-${device.id}`} />
         <GraphCurve
@@ -89,12 +92,12 @@ function EqPanel() {
               x={{
                 control: frequency,
                 scale: parameterScale(frequencyAxis, frequency.parameter, roundFrequency),
-                step: semitone,
+                step: semitoneStep,
               }}
               y={{
                 control: gain,
                 scale: parameterScale(gainAxis, gain.parameter, roundGain),
-                step: gainStep,
+                step: decibelStep,
               }}
               wheel={{ control: q, step: qStep, label: "Q" }}
             />

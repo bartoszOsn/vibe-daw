@@ -1,5 +1,6 @@
 #include "vibe/model/Tracks.h"
 
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Automation.h"
 #include "vibe/model/Clips.h"
@@ -62,7 +63,8 @@ juce::Array<tracktion::Track*> displayTracks (tracktion::Edit& edit)
     edit.visitAllTracksRecursive (
         [&tracks] (tracktion::Track& track)
         {
-            if (track.isAudioTrack() || track.isFolderTrack()) // not the global tracks (master, tempo, marker, ...)
+            // Not the global tracks (master, tempo, marker, ...), nor the layers of an instrument (T-137).
+            if ((track.isAudioTrack() && !audio::isInstrumentLayer (track)) || track.isFolderTrack())
                 tracks.add (&track);
             return true;
         });

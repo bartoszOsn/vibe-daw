@@ -1,6 +1,6 @@
 {
   "title": "RecordingState",
-  "description": "The recording in progress (transport.record), as reported by transport.get and every transport.* command. While no recording runs: active false, trackIds empty, no startBeat or currentBeat.",
+  "description": "The recording in progress (transport.record), as reported by transport.get and every transport command. While no recording runs: active false, trackIds empty, no startBeat or currentBeat.",
   "type": "object",
   "properties": {
     "active": {

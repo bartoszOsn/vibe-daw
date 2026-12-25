@@ -16,7 +16,7 @@ import type { EngineClient } from "../engine/rpcClient";
 import { GraphicalPanel } from "../panels/GraphicalPanel";
 import { panelDefinitionOf } from "../panels/panelRegistry";
 import type { TransportStore } from "../transport/transportStore";
-import { ParameterInput } from "./ParameterInput";
+import { NamedParameter } from "./ParameterInput";
 import type { EditorAvailability } from "./useEditorAvailability";
 import { useDeviceParameters, useDevicePresets } from "./useDeviceParameters";
 import { type ParameterControlOptions, useParameterControl } from "./useParameterControl";
@@ -128,22 +128,7 @@ export function DevicePanel({
   );
 }
 
-/** One parameter: its name and the control that fits its type (T-126 `type`, T-161). */
+/** One parameter of the generic list. */
 function ParameterRow(props: ParameterControlOptions) {
-  const { parameter } = props;
-  const control = useParameterControl(props);
-  const { defaultValue, restoreDefault } = control;
-  const unit = parameter.unit === "" ? "" : ` (${parameter.unit})`;
-  return (
-    <div className="device-parameter" data-parameter-type={parameter.type}>
-      <span
-        className="device-parameter-name"
-        title={`${parameter.name}${unit}${defaultValue === null ? "" : ". Double-click for the default"}`}
-        onDoubleClick={restoreDefault}
-      >
-        {parameter.name}
-      </span>
-      <ParameterInput control={control} />
-    </div>
-  );
+  return <NamedParameter control={useParameterControl(props)} />;
 }

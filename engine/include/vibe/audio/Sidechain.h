@@ -47,7 +47,8 @@ namespace vibe
 makeSidechainInputNode (tracktion::Plugin& plugin, std::unique_ptr<tracktion::graph::Node> source);
 
 /** The plugin's main output as stereo, if hasSidechainInput(): its buffer still holds the sidechain signal in further
-    channels. Otherwise returns `output`. */
+    channels. Otherwise, and for an instrument whose outputs are layers (T-137), which need all of them, returns
+    `output`. */
 [[nodiscard]] std::unique_ptr<tracktion::graph::Node>
 makeSidechainOutputNode (tracktion::Plugin& plugin, std::unique_ptr<tracktion::graph::Node> output);
 

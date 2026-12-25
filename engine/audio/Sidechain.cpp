@@ -1,6 +1,7 @@
 #include "vibe/audio/Sidechain.h"
 
 #include "vibe/audio/BuiltinEffects.h"
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/TrackFader.h"
 
 #include <algorithm>
@@ -178,7 +179,7 @@ std::unique_ptr<Node> makeSidechainInputNode (tracktion::Plugin& plugin, std::un
 
 std::unique_ptr<Node> makeSidechainOutputNode (tracktion::Plugin& plugin, std::unique_ptr<Node> output)
 {
-    if (!hasSidechainInput (plugin))
+    if (!hasSidechainInput (plugin) || feedsInstrumentLayers (plugin)) // layers read all output buses (T-137)
         return output;
     const auto mono = layoutOf (plugin)->mainOutputs == 1;
     return std::make_unique<ChannelMapNode> (std::move (output), ChannelMapNode::Map{{0}, {mono ? 0 : 1}}, true);

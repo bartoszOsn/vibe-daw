@@ -31,3 +31,21 @@ export function ParameterInput({ control }: { control: ParameterControl }) {
     />
   );
 }
+
+/** A parameter in a row: its name and the control that fits its type (T-126 `type`, T-161). */
+export function NamedParameter({ control }: { control: ParameterControl }) {
+  const { parameter, defaultValue, restoreDefault } = control;
+  const unit = parameter.unit === "" ? "" : ` (${parameter.unit})`;
+  return (
+    <div className="device-parameter" data-parameter-type={parameter.type}>
+      <span
+        className="device-parameter-name"
+        title={`${parameter.name}${unit}${defaultValue === null ? "" : ". Double-click for the default"}`}
+        onDoubleClick={restoreDefault}
+      >
+        {parameter.name}
+      </span>
+      <ParameterInput control={control} />
+    </div>
+  );
+}

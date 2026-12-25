@@ -77,6 +77,8 @@ target_sources(vibe_engine_lib PRIVATE audio/LevelMeter.cpp model/Meters.cpp)
 target_sources(vibe_engine_lib PRIVATE audio/LiveNoteInput.cpp model/LiveNotes.cpp commands/LiveNoteCommands.cpp)
 # T-136: sidechains (device.setSidechain).
 target_sources(vibe_engine_lib PRIVATE audio/Sidechain.cpp model/Sidechain.cpp)
+# T-137: layers of an instrument (racks, plugin outputs): signal path.
+target_sources(vibe_engine_lib PRIVATE audio/InstrumentLayers.cpp)
 # T-127: live device and track data for the graphical panels (live.watch, live.data).
 target_sources(vibe_engine_lib PRIVATE audio/SignalTap.cpp analysis/LiveSpectrum.cpp model/LiveWatches.cpp
                                        commands/LiveWatchCommands.cpp)
