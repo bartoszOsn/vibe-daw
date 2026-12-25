@@ -66,6 +66,11 @@ double OwnTime::Span::milliseconds() const
     if (const auto cpu = threadCpuMilliseconds() - cpuMilliseconds; threadWaits() == waits)
         return cpu;
 #endif
+    return wallMilliseconds();
+}
+
+double OwnTime::Span::wallMilliseconds() const
+{
     return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
 }
 } // namespace vibe::test

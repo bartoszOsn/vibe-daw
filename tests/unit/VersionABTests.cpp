@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -428,11 +429,13 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
 
         const vibe::test::OwnTime ownTime; // T-215: not the time in which other programs have the CPU
         std::vector<double> millis;
+        std::vector<double> wallMillis;
         for (int i = 0; i < 6; ++i)
         {
             const auto span = ownTime.start();
             const auto toggled = call (dispatcher, "version.toggleAB");
             millis.push_back (span.milliseconds());
+            wallMillis.push_back (span.wallMilliseconds());
             phases.print ("T-080 AC2 toggle " + std::to_string (i + 1) + ", " + std::to_string (millis.back()) + " ms");
             CHECK (toggled.at ("transport").at ("playing") == true);
             CHECK (toggled.at ("project").at ("tempoBpm") == (i % 2 == 0 ? 120.0 : 124.0));
@@ -443,6 +446,9 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
 
         std::cout << "T-080 AC2 measurement: toggle times (ms):";
         for (const auto ms : millis)
+            std::cout << " " << ms;
+        std::cout << "; wall times (ms):";
+        for (const auto ms : wallMillis)
             std::cout << " " << ms;
         std::cout << std::endl;
         for (const auto ms : millis)
@@ -455,6 +461,7 @@ TEST_CASE ("T-215 AC1 a toggle does not wait until the disk has deleted the temp
 {
     vibe::test::TempDir dir;
     juce::File staging;
+    std::promise<void> diskAnswers; // outlives the engine, whose thread waits for it
     {
         vibe::test::TestEngine testEngine;
         CommandDispatcher dispatcher (testEngine.engine());
@@ -472,12 +479,15 @@ TEST_CASE ("T-215 AC1 a toggle does not wait until the disk has deleted the temp
 
         auto* deleter = vibe::folderDeleter (testEngine.engine());
         REQUIRE (deleter != nullptr);
-        deleter->setHookForTests ([] { juce::Thread::sleep (1000); }); // a stuck disk
+        // A stuck disk, until this test releases it; a toggle that waited for it would take 10 s.
+        deleter->setHookForTests ([released = diskAnswers.get_future().share()]
+                                  { (void)released.wait_for (std::chrono::seconds (10)); });
         const vibe::test::OwnTime ownTime;
         const auto span = ownTime.start();
         call (dispatcher, "version.toggleAB");
         CHECK (span.milliseconds() < 500.0);
         CHECK (staging.isDirectory());
+        diskAnswers.set_value();
     }
     CHECK_FALSE (staging.exists()); // quitting waits for it
 }

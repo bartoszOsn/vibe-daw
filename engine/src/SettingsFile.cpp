@@ -707,13 +707,13 @@ void SettingsFile::timerCallback()
     // The base class starts the timer at a change and never stops it, because it does not save itself.
     const auto state = writer->state();
     if (needsToBeSaved())
-        store (Wait::no);
+        store (Wait::briefly); // nobody waits for an answer, so a stuck disk must not stop the message thread (T-215)
     else if (state == Writer::State::written)
     {
         if (const auto number = journal->lastNumber())
             journal->clear (*number);
     }
-    else if (state == Writer::State::failed) // try again; the settings are in the journal already
+    else if (state == Writer::State::failed) // try again; the journal has the settings or gets them
     {
         const juce::ScopedLock lock (getLock());
         writer->submit (getAllProperties(), journal->lastNumber());

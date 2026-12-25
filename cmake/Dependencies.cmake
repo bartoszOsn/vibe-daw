@@ -145,8 +145,9 @@ endfunction()
 #   unity_file  the unity file in module_dir that includes the files
 #   ARGN        every patched file of that unity file, relative to module_dir. The caller has already written each patched
 #               copy to ${CMAKE_BINARY_DIR}/_vibe_patched/<module>/<file name>.
-# Call it once per unity file, with all its patched files: a second call no longer finds the original source. The
-# configure step fails if the unity file does not include a patched file exactly once or is not a source of the module.
+# Call it once per unity file (the .cpp, also where macOS compiles a .mm), with all its patched files: a second call no
+# longer finds the original source. The configure step fails if the unity file does not include a patched file exactly
+# once or is not a source of the module.
 function(vibe_use_patched_files module module_dir unity_file)
   file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/${module}" _patched_dir)
   file(READ "${module_dir}/${unity_file}" _unity)
@@ -171,20 +172,35 @@ function(vibe_use_patched_files module module_dir unity_file)
   endforeach()
   vibe_write_if_different("${_patched_dir}/${unity_file}" "${_unity}")
 
+  # On macOS JUCE compiles <unity>.mm instead, if the module has one (the .cpp is then listed only as a header). It only
+  # includes the unity file, so a copy next to the patched unity file includes that one.
+  set(_compiled "${unity_file}")
+  string(REGEX REPLACE "\\.cpp$" ".mm" _unity_mm "${unity_file}")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND EXISTS "${module_dir}/${_unity_mm}")
+    set(_compiled "${_unity_mm}")
+    file(READ "${module_dir}/${_unity_mm}" _wrapper)
+    string(FIND "${_wrapper}" "#include \"${unity_file}\"" _position)
+    if(_position EQUAL -1)
+      message(FATAL_ERROR "${module}: ${_unity_mm} does not include ${unity_file}; "
+                          "update the local patch in cmake/Dependencies.cmake")
+    endif()
+    vibe_write_if_different("${_patched_dir}/${_unity_mm}" "${_wrapper}")
+  endif()
+
   # The source is looked up by its normalised path, whatever slash form JUCE stored it with.
   get_target_property(_sources ${module} INTERFACE_SOURCES)
   set(_new_sources)
   set(_found FALSE)
   foreach(_source IN LISTS _sources)
     file(TO_CMAKE_PATH "${_source}" _normalised)
-    if(_normalised STREQUAL "${module_dir}/${unity_file}")
-      set(_source "${_patched_dir}/${unity_file}")
+    if(_normalised STREQUAL "${module_dir}/${_compiled}")
+      set(_source "${_patched_dir}/${_compiled}")
       set(_found TRUE)
     endif()
     list(APPEND _new_sources "${_source}")
   endforeach()
   if(NOT _found)
-    message(FATAL_ERROR "${module}: ${unity_file} not found in the module's sources; "
+    message(FATAL_ERROR "${module}: ${_compiled} not found in the module's sources; "
                         "update the local patch in cmake/Dependencies.cmake")
   endif()
   set_property(TARGET ${module} PROPERTY INTERFACE_SOURCES ${_new_sources})
@@ -273,6 +289,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   vibe_write_if_different("${_vibe_je_patched_dir}/juce_Messaging_windows.cpp" "${_vibe_je_messaging}")
 
   vibe_use_patched_files(juce_events "${_vibe_je_module_dir}" juce_events.cpp native/juce_Messaging_windows.cpp)
+  unset(_vibe_je_module_dir)
+  unset(_vibe_je_patched_dir)
+  unset(_vibe_je_messaging)
+endif()
+
+# Local patch (T-215), macOS, same technique and same defect: MessageQueue (juce_events/native/juce_MessageQueue_mac.h)
+# signals its run loop source when a message is posted and after every fourth message it delivers. The signal is used up
+# when the source runs, so a message loop inside a message does not see the ones already waiting, until something new is
+# posted. Patched: before a message is delivered, the source is signalled again if others wait behind it. Nothing else
+# changes: messages leave the queue one at a time and in order, and after four of them other run loop sources get their
+# turn. At most one more pass runs than before, which finds the queue empty.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_events" _vibe_je_module_dir)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_events" _vibe_je_patched_dir)
+
+  file(READ "${_vibe_je_module_dir}/native/juce_MessageQueue_mac.h" _vibe_je_messaging)
+  # A message posted between the check and the callback signals the source itself.
+  vibe_replace_exactly_once(
+    juce_MessageQueue_mac.h _vibe_je_messaging "nextMessage->messageCallback();"
+    "if (messages.getFirst() != nullptr) wakeUp(); // Vibe DAW patch (T-215), see cmake/Dependencies.cmake
+                nextMessage->messageCallback();"
+  )
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_MessageQueue_mac.h" "${_vibe_je_messaging}")
+
+  vibe_use_patched_files(juce_events "${_vibe_je_module_dir}" juce_events.cpp native/juce_MessageQueue_mac.h)
   unset(_vibe_je_module_dir)
   unset(_vibe_je_patched_dir)
   unset(_vibe_je_messaging)

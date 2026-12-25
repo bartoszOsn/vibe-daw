@@ -1096,7 +1096,7 @@ bool SampleLibrary::store (const std::vector<juce::File>& folders)
         settings.setValue (sampleFoldersKey, &xml);
     };
     write (folders);
-    if (storeSettings (engine)) // now: a kill right after the command must not lose the change
+    if (storeSettings (engine)) // now: a kill after the command loses the change only if storing it takes over 20 ms
         return true;
     write (folderList()); // the state before
     return false;

@@ -20,7 +20,8 @@ namespace vibe::test
       and its CPU time is the result.
     - Other systems: a wall clock.
 
-    Does not show if so many threads of the engine compute that they leave no core for the message thread.
+    Does not show if so many threads of the engine compute that they leave no core for the message thread. So tests
+    print the wall time next to it: much more wall time than own time on an idle machine is a sign of that.
 */
 class OwnTime final
 {
@@ -36,6 +37,8 @@ public:
     public:
         explicit Span (const OwnTime&);
         [[nodiscard]] double milliseconds() const;
+        /** The same with a wall clock, to print it; it also contains the time in which other programs had the CPU. */
+        [[nodiscard]] double wallMilliseconds() const;
 
     private:
         std::chrono::steady_clock::time_point start;

@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <numeric>
 #include <vector>
 
 TEST_CASE ("T-215 AC1 a message loop inside a message delivers the messages posted before it started",
@@ -48,9 +49,30 @@ TEST_CASE ("T-215 AC1 a message loop inside a message delivers the messages post
         vibe::test::pumpMessageLoop (5);
     REQUIRE (firstEnded);
     CHECK (deliveredInside);
-    // Unpatched, JUCE's Windows message loop keeps the timer message back until its timer thread gives up on it (300
-    // ms).
+    // Unpatched, JUCE's message loops on Windows and macOS keep the timer message back until the timer thread gives up
+    // on it (300 ms).
     CHECK (ticksInside >= 3);
+}
+
+TEST_CASE ("T-215 AC1 messages keep their order when some of them run a message loop", "[engine][messages]")
+{
+    const vibe::test::TestEngine testEngine;
+    vibe::test::pumpMessageLoop (50);
+
+    std::vector<int> begun;
+    for (int i = 0; i < 20; ++i)
+        juce::MessageManager::callAsync (
+            [&, i]
+            {
+                begun.push_back (i);
+                if (i % 6 == 0)
+                    vibe::test::pumpMessageLoop (20);
+            });
+    for (int i = 0; i < 1000 && begun.size() < 20; ++i)
+        vibe::test::pumpMessageLoop (5);
+    std::vector<int> expected (20);
+    std::iota (expected.begin(), expected.end(), 0);
+    CHECK (begun == expected);
 }
 
 #if JUCE_WINDOWS
