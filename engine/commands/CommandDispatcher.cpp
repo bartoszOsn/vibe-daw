@@ -538,6 +538,11 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     std::erase_if (gestures, [] (const OpenGesture& gesture)
                    { return !gesture.recordUndoStep || gesture.restartPending; }); // nothing to record
 
+    // T-197: oldest start first, each value recorded once (GestureRecording), also if several gestures close together.
+    std::stable_sort (gestures.begin(), gestures.end(),
+                      [] (const OpenGesture& a, const OpenGesture& b) { return a.startSerial < b.startSerial; });
+    model::GestureRecording recording;
+
     // T-102 / T-107: gestures that stay open are split now, in one step with the closed ones
     // (CommandDispatcher::splitGestures).
     auto split = commandContext.gestures().splittable();
@@ -548,7 +553,7 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
             all.push_back (&gesture);
         std::stable_sort (all.begin(), all.end(),
                           [] (const OpenGesture* a, const OpenGesture* b) { return a->startSerial < b->startSerial; });
-        const auto done = gesture_support::recordGestureSteps (commandContext, all);
+        const auto done = gesture_support::recordGestureSteps (commandContext, all, recording);
         for (const auto* gesture : done)
             if (std::find (split.begin(), split.end(), gesture) == split.end())
                 recorded.push_back (gesture->method);
@@ -560,7 +565,7 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     }
 
     for (auto& gesture : gestures)
-        for (const auto* done : gesture_support::recordGestureSteps (commandContext, {&gesture}))
+        for (const auto* done : gesture_support::recordGestureSteps (commandContext, {&gesture}, recording))
             recorded.push_back (done->method);
     // Like a command: the next command must not take these steps for asynchronous changes.
     fingerprintAfterLastCommand = undoFingerprint();
@@ -656,8 +661,10 @@ void CommandDispatcher::splitGestures (const std::optional<std::pair<GestureOwne
     const bool othersOpen =
         std::any_of (split.begin(), split.end(), [&ends] (const OpenGesture* gesture)
                      { return !ends || gesture->owner != ends->first || gesture->id != ends->second; });
-    if (othersOpen)
-        gesture_support::recordGestureSteps (commandContext, split);
+    if (!othersOpen)
+        return;
+    model::GestureRecording recording;
+    gesture_support::recordGestureSteps (commandContext, split, recording);
 }
 
 namespace

@@ -13,6 +13,7 @@
 #include "vibe/commands/TestDeviceCommands.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -586,6 +587,14 @@ TEST_CASE ("T-069 injected MIDI events reach the test MIDI input stamped with th
 
     SECTION ("timestamps")
     {
+        // T-194: also when the delivery thread is interrupted for more than a block (256 samples = 5.3 ms) just before
+        // it hands a message over, as happens on a busy machine.
+        const auto interruptionMs = GENERATE (0, 8);
+        CAPTURE (interruptionMs);
+        if (interruptionMs > 0)
+            test->midiInput().setBeforeHandOverForTesting (
+                [interruptionMs] { std::this_thread::sleep_for (std::chrono::milliseconds (interruptionMs)); });
+
         auto& deviceManager = host.engine().getDeviceManager();
         DeviceListUpdates updates (deviceManager);
         auto edit = tracktion::Edit::createSingleTrackEdit (host.engine());

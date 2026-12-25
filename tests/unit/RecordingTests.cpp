@@ -1014,6 +1014,88 @@ TEST_CASE ("T-073 with a count-in the take starts at the record position after t
     CHECK (clips[0].at ("length").get<double>() >= 1.9);
 }
 
+namespace
+{
+/** T-194: where Tracktion ended the recording (the block in which the stop took effect), as Tracktion reports it to its
+    listeners. `finishDelayMs` makes finishing the take slow (as a slow disk or many tracks do), after that moment. */
+class TakeEndProbe final : private tracktion::TransportControl::Listener
+{
+public:
+    explicit TakeEndProbe (RecordingRig& rig, int finishDelayMs = 0)
+        : edit (rig.dispatcher.context().project()->edit())
+        , delayMs (finishDelayMs)
+        , blockBeats (rig.device().getCurrentBufferSizeSamples() / sampleRate / secondsPerBeat)
+    {
+        edit.getTransport().addListener (this);
+    }
+    ~TakeEndProbe() override { edit.getTransport().removeListener (this); }
+    TakeEndProbe (const TakeEndProbe&) = delete;
+    TakeEndProbe& operator= (const TakeEndProbe&) = delete;
+
+    /** The playhead and the clip end after transport.pause, against that block. */
+    void check (double endedAt, const json& clip, bool audio) const
+    {
+        REQUIRE (endBeat.has_value());
+        const auto clipEnd = clip.at ("start").get<double>() + clip.at ("length").get<double>();
+        INFO ("recording ended at " << *endBeat << ", playhead " << endedAt << ", clip " << clip.dump());
+        CHECK (endedAt == Catch::Approx (*endBeat).margin (1.0e-6));
+        CHECK (clipEnd <= endedAt + 1.0e-6);
+        // Tracktion records a block before it plays it, one block earlier on the timeline: the last block may be
+        // missing from the file (ADR-105). A MIDI clip has no file and ends exactly there.
+        CHECK (clipEnd >= endedAt - (audio ? blockBeats : 0.0) - 1.0e-6);
+    }
+
+    [[nodiscard]] int finishedTakes() const { return finished; }
+
+private:
+    void recordingStopped (tracktion::SyncPoint syncPoint, bool) override
+    {
+        if (!endBeat) // Tracktion calls this again when it has finished the take
+            endBeat = edit.tempoSequence.toBeats (syncPoint.unloopedTime).inBeats();
+    }
+    void recordingFinished (tracktion::InputDeviceInstance&, tracktion::EditItemID,
+                            const juce::ReferenceCountedArray<tracktion::Clip>&) override
+    {
+        ++finished;
+        if (delayMs > 0)
+            std::this_thread::sleep_for (std::chrono::milliseconds (delayMs));
+    }
+
+    tracktion::Edit& edit;
+    const int delayMs;
+    const double blockBeats;
+    int finished = 0;
+    std::optional<double> endBeat;
+};
+} // namespace
+
+TEST_CASE ("T-194 AC1 after a take the playhead is where recording ended, however long finishing the take took",
+           "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto audio = rig.armedTrack (json::array ({"Test In 1"}));
+    const auto midi = call (rig.dispatcher, "track.create", {{"kind", "midi"}}).at ("track").at ("id");
+    call (rig.dispatcher, "track.setInput",
+          {{"trackId", midi}, {"midiInput", vibe::audio::testMidiInputDeviceId().toStdString()}});
+    call (rig.dispatcher, "track.setArmed", {{"trackId", midi}, {"armed", true}});
+
+    call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+    call (rig.dispatcher, "transport.record");
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 6.0; }));
+    const TakeEndProbe probe (rig, 150);
+    const auto endedAt = call (rig.dispatcher, "transport.pause").at ("position").get<double>();
+    REQUIRE (probe.finishedTakes() >= 1);
+
+    const auto audioClips = rig.clipsOf (audio);
+    const auto midiClips = rig.clipsOf (midi); // no notes: an empty clip as long as the take
+    REQUIRE (audioClips.size() == 1);
+    REQUIRE (midiClips.size() == 1);
+    probe.check (endedAt, audioClips[0], true);
+    probe.check (endedAt, midiClips[0], false);
+    vibe::test::pumpMessageLoop (400); // Tracktion's transport timer copies the play head's position
+    CHECK (rig.transport().at ("position") == endedAt);
+}
+
 TEST_CASE (
     "T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start",
     "[recording][realtime][testdevices]")
@@ -1044,6 +1126,7 @@ TEST_CASE (
                 reached = rig.transport().at ("recording").at ("currentBeat").get<double>();
                 return reached >= 6.0;
             }));
+        const TakeEndProbe probe (rig);
         const auto ended = call (rig.dispatcher, command);
         CHECK (ended.at ("playing") == false);
         CHECK (ended.at ("recording").at ("active") == false);
@@ -1061,7 +1144,7 @@ TEST_CASE (
         if (stop)
             CHECK (endedAt == Catch::Approx (4.0).margin (1.0e-6));
         else
-            CHECK (std::abs (endedAt - clipEnd) * secondsPerBeat <= 0.02);
+            probe.check (endedAt, clips[0], true); // T-194: exactly where recording ended
         vibe::test::pumpMessageLoop (400);
         CHECK (position() == Catch::Approx (endedAt).margin (1.0e-6));
         CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");

@@ -15,6 +15,8 @@ Exit codes: 0 ok, 1 validation/usage error.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import sys
@@ -303,5 +305,22 @@ def main(argv: list[str]) -> int:
     return 1
 
 
+def run(argv: list[str]) -> int:
+    """`main` with its output written in one piece at the end. A reader that has seen enough (`| grep -q`, `| head`)
+    closes the pipe early; that is not a failure of the command, which would otherwise fail a `pipefail` pipeline."""
+    output = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output):
+            code = main(argv)
+    finally:
+        try:
+            sys.stdout.write(output.getvalue())
+            sys.stdout.flush()
+        except BrokenPipeError:
+            # The interpreter flushes stdout once more at exit.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return code
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run(sys.argv[1:]))

@@ -79,6 +79,26 @@ export function refusedText(
   return `${parameter.name} cannot be set to \u201c${typed.trim()}\u201d. ${hint}`;
 }
 
+/** Hz per unit of the shown value: from its text (a plugin may mix "440 Hz" and "1.20 kHz"), else from the label. */
+function hzPerUnit({ text }: Pick<ParameterDisplay, "text">, unit: string): number {
+  const shown = /(k?hz)\s*$/i.exec(text)?.[1] ?? unit;
+  return shown.trim().toLowerCase() === "khz" ? 1000 : 1;
+}
+
+/** The shown value and the range of a frequency parameter in Hz, as far as they are known (T-162). */
+export function frequencyInHz(
+  shown: Pick<ParameterDisplay, "text" | "value">,
+  { unit, minValue, maxValue }: Pick<DeviceParameter, "unit" | "minValue" | "maxValue">,
+): { hz: number | null; min: number | undefined; max: number | undefined } {
+  const factor = hzPerUnit(shown, unit);
+  const number = shown.value ?? /^\s*(\d+(?:\.\d+)?|\.\d+)\s*(?:k?hz)?\s*$/i.exec(shown.text)?.[1];
+  return {
+    hz: number === undefined ? null : Number(number) * factor,
+    min: minValue === undefined ? undefined : minValue * factor,
+    max: maxValue === undefined ? undefined : maxValue * factor,
+  };
+}
+
 /** The value a double-click or Delete resets to: the device's default, or null if it reports none. */
 export function defaultOf(parameter: Pick<DeviceParameter, "defaultNormalized" | "steps">): number | null {
   const fallback = parameter.defaultNormalized;
