@@ -274,9 +274,14 @@ std::vector<schema::Note> noteList (tracktion::MidiClip& clip)
     std::sort (result.begin(), result.end(),
                [] (const schema::Note& a, const schema::Note& b)
                {
+                   // The id only decides between notes at the same place: reading its number is slow (T-207).
+                   const auto aPlace = std::tie (a.start, a.pitch);
+                   const auto bPlace = std::tie (b.start, b.pitch);
+                   if (aPlace < bPlace || bPlace < aPlace)
+                       return aPlace < bPlace;
                    const auto aNumber = noteIdNumber (toJuceString (a.id));
                    const auto bNumber = noteIdNumber (toJuceString (b.id));
-                   return std::tie (a.start, a.pitch, aNumber, a.id) < std::tie (b.start, b.pitch, bNumber, b.id);
+                   return std::tie (aNumber, a.id) < std::tie (bNumber, b.id);
                });
     return result;
 }

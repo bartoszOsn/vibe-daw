@@ -377,6 +377,7 @@ bool RpcServer::runInterlude()
         return true;
 
     const juce::ScopedValueSetter<bool> scope (interrupted, true, false);
+    const auto noAutosave = dispatcher.holdAutosave();
     // The running command's caller; the requests served here have their own.
     auto& context = dispatcher.context();
     const auto caller = context.caller();
@@ -554,10 +555,11 @@ void RpcServer::processQueue()
         {
             if (request->button && !request->repeat)
                 runTransportButton (*request->button, static_cast<bool> (request->stop));
-            else if (auto* project = dispatcher.context().project(); project != nullptr &&
-                                                                     model::isActuallyPlaying (project->edit()) &&
-                                                                     !project->recorder().isActive())
-                runStop (*request->repeat, false);
+            else if (auto* project = dispatcher.context().project();
+                     project != nullptr &&
+                     (project->playback().isPlayRequested() || model::isActuallyPlaying (project->edit()) ||
+                      project->recorder().isActive()))
+                runStop (*request->repeat, false); // also a start that is pending, and a take: a stop during one waits
             if (transport == nullptr)
                 break;
             updateLiveWatches();
@@ -589,8 +591,21 @@ void RpcServer::processQueue()
             transport->send (request->client, std::move (*outcome.response));
 
         // T-207: a batch that failed changed nothing in the end, but clients may have read details in between.
-        if (outcome.projectChanged || (detailsRead && outcome.method == schema::commands::EditBatch::name))
+        const bool isBatch = outcome.method == schema::commands::EditBatch::name;
+        if (outcome.projectChanged || (detailsRead && isBatch))
         {
+            // In a large project the graph (built before the response), the snapshot and its text take long together:
+            // others are served in between.
+            if (isBatch)
+            {
+                if (runInterlude())
+                {
+                    (void)dispatcher.projectSnapshot(); // kept for the notification
+                    (void)runInterlude();
+                }
+                if (transport == nullptr)
+                    break;
+            }
             ++version;
             if (auto notification = makeProjectChangedNotification (dispatcher, outcome.method, version);
                 !notification.empty())

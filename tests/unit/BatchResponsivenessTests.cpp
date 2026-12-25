@@ -29,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -530,6 +531,52 @@ TEST_CASE ("T-207 AC2 a stop sent after a waiting play still wins", "[commands][
                           [] (const auto& message) { return message.content.value ("id", 0) == 11; }) == 1);
 }
 
+TEST_CASE ("T-207 AC2 a stop sent after a waiting record still wins", "[commands][batch][rpc][transport][testdevices]")
+{
+    const bool keyboard = GENERATE (false, true);
+    INFO ((keyboard ? "buttons of a keyboard" : "commands of a client"));
+    Rig rig;
+    rig.addSine();
+    const auto recorded = rig.track ("audio");
+    rig.run ("track.setInput", {{"trackId", recorded}, {"audioChannels", json::array ({"Test In 1"})}});
+    rig.run ("track.setMonitor", {{"trackId", recorded}, {"monitor", "off"}});
+    rig.run ("track.setArmed", {{"trackId", recorded}, {"armed", true}});
+    rig.play();
+    rig.onStep = [&] (int index)
+    {
+        if (index == 3)
+        {
+            if (keyboard)
+                rig.press (95);
+            else
+                rig.user->send (10, "transport.record");
+        }
+        if (index == 5)
+        {
+            if (keyboard)
+                rig.press (93);
+            else
+                rig.user->send (11, "transport.stop");
+        }
+    };
+    auto commands = json::array();
+    for (int i = 0; i < 20; ++i)
+        commands.push_back (step (25));
+    rig.sendBatch (commands);
+    CHECK (rig.batchResponse().contains ("result"));
+    // The recording began (after the batch) and was ended again.
+    REQUIRE (rig.pumpUntil ([&] { return !rig.user->changes ("transport.record").empty(); }));
+    vibe::test::pumpMessageLoop (500);
+    CHECK_FALSE (rig.dispatcher.context().project()->recorder().isActive());
+    CHECK_FALSE (rig.playing());
+    CHECK_FALSE (rig.listener.audible);
+    if (!keyboard)
+    {
+        CHECK (rig.user->response (10)->content.contains ("result"));
+        CHECK (rig.user->response (11)->step < 20);
+    }
+}
+
 TEST_CASE ("T-207 AC2 the brake waits for a slow stop, not for a quick one, and never ends a recording",
            "[transport][brake]")
 {
@@ -666,6 +713,125 @@ TEST_CASE ("T-207 AC3 other clients read and see meters during a batch", "[comma
     // One change for everybody, with everything in it.
     REQUIRE (rig.pumpUntil ([&] { return rig.user->changes ("edit.batch").size() == 1; }));
     CHECK (rig.user->changes ("edit.batch")[0].content["params"]["project"] == rig.run ("project.get"));
+}
+
+TEST_CASE ("T-207 AC3 others are served between the parts of the end of a batch in a large project",
+           "[commands][batch][rpc][testdevices]")
+{
+    // The graph, the project snapshot and its text each take a time that grows with the project; no request may have to
+    // wait for more than one of them. The order of events shows it, however fast the machine is. A request is given
+    // 200 ms to reach the server; the one that has to come in during the snapshot is sent after a third of the time
+    // that a snapshot takes on this machine. Three attempts, as above.
+    Rig rig;
+    auto create = json::array();
+    for (int i = 0; i < 100; ++i)
+        create.push_back (entry ("track.create", {{"kind", "midi"}}));
+    auto fill = json::array();
+    const auto tracks = rig.run ("edit.batch", {{"commands", create}});
+    for (const auto& created : tracks.at ("results"))
+    {
+        const auto& track = created.at ("track").at ("id");
+        fill.push_back (entry ("device.addEffect", {{"trackId", track}, {"pluginId", "eq"}}));
+        fill.push_back (entry ("clip.createMidi", {{"trackId", track}, {"start", 0.0}, {"length", 64.0}}));
+    }
+    // The notes make the snapshot long (notesHash).
+    auto notes = json::array();
+    for (int i = 0; i < 256; ++i)
+        notes.push_back ({{"pitch", 30 + i % 60}, {"start", i * 0.25}, {"length", 0.25}, {"velocity", 90}});
+    auto play = json::array();
+    const auto filled = rig.run ("edit.batch", {{"commands", fill}});
+    for (const auto& created : filled.at ("results"))
+        if (created.contains ("clip"))
+            play.push_back (entry ("notes.add", {{"clipId", created.at ("clip").at ("id")}, {"notes", notes}}));
+    REQUIRE (play.size() == 100);
+    rig.run ("edit.batch", {{"commands", play}});
+    rig.dispatcher.enableAutosave (rig.settings.file ("state"), rig.settings.file ("recovery"));
+    rig.run ("transport.play");
+    vibe::test::pumpMessageLoop (300);
+
+    auto& lastStage = tracktion::EditNodeBuilder::insertOptionalLastStageNode;
+    const auto original = lastStage;
+    const juce::ScopeGuard restore{[&] { lastStage = original; }};
+
+    const auto snapshotStart = Clock::now();
+    rig.run ("project.get");
+    const auto snapshotTime = Clock::now() - snapshotStart;
+
+    constexpr int count = 3;
+    constexpr int travelTime = 200;
+    constexpr milliseconds loopTime{3};
+    bool beforeGraph = false;
+    bool beforeSnapshot = false;
+    bool beforeText = false;
+    for (int attempt = 0; attempt < 3 && !(beforeGraph && beforeSnapshot && beforeText); ++attempt)
+    {
+        const int id = 10 * (attempt + 1);
+        const auto changesBefore = rig.user->changes ("edit.batch").size();
+        bool graphBuilt = false;
+        std::optional<vibe::recovery::AutosaveOutcome> autosave;
+        std::future<void> askLater;
+        lastStage = [&] (std::unique_ptr<tracktion::graph::Node> node)
+        {
+            if (rig.steps == count && !std::exchange (graphBuilt, true))
+            {
+                const auto deadline = Clock::now() + std::chrono::seconds (2);
+                while (!rig.user->response (id) && Clock::now() < deadline)
+                    juce::Thread::sleep (2);
+                beforeGraph = rig.user->response (id).has_value();
+                rig.user->send (id + 1, "transport.get");
+                // Runs in the message loop between the graph and the snapshot, after requests were served there.
+                juce::MessageManager::callAsync (
+                    [&]
+                    {
+                        autosave = rig.dispatcher.runAutosave (Clock::now() + std::chrono::hours (1));
+                        askLater = std::async (std::launch::async,
+                                               [&]
+                                               {
+                                                   std::this_thread::sleep_for (loopTime + snapshotTime / 3);
+                                                   rig.user->send (id + 2, "project.get");
+                                               });
+                        std::this_thread::sleep_for (loopTime); // longer than the message loop runs there
+                    });
+                juce::Thread::sleep (travelTime);
+            }
+            return original (std::move (node));
+        };
+        rig.onStep = [&] (int index)
+        {
+            if (index != count)
+                return;
+            // As if others had been served a moment ago: the end of a batch does not wait for the next interval.
+            rig.user->send (id, "transport.get");
+            juce::Thread::sleep (travelTime);
+            rig.dispatcher.context().restartInterludes();
+        };
+        rig.sendBatch (json::array ({step (1), step (1), step (0)}), id);
+        CHECK (rig.batchResponse (id).contains ("result"));
+        REQUIRE (rig.pumpUntil (
+            [&]
+            {
+                return rig.user->changes ("edit.batch").size() == changesBefore + 1 &&
+                       rig.user->response (id + 1).has_value() && rig.user->response (id + 2).has_value();
+            }));
+        lastStage = original;
+        rig.onStep = {};
+        REQUIRE (graphBuilt);
+
+        // The server sends to one client in order.
+        const auto changed = rig.user->changes ("edit.batch").back();
+        beforeSnapshot = rig.user->response (id + 1)->time < changed.time;
+        beforeText = rig.user->response (id + 2)->time < changed.time;
+        // Who asks after the batch reads its result, although project.changed is still to come.
+        CHECK (rig.user->response (id + 2)->content.at ("result") == changed.content.at ("params").at ("project"));
+        // Not another long part in between: a copy that is due waits for the timer's next tick.
+        CHECK (autosave == vibe::recovery::AutosaveOutcome::idle);
+    }
+    CHECK (beforeGraph);
+    CHECK (beforeSnapshot);
+    CHECK (beforeText);
+    CHECK (rig.dispatcher.runAutosave (Clock::now() + std::chrono::hours (1)) ==
+           vibe::recovery::AutosaveOutcome::written);
+    rig.run ("transport.stop");
 }
 
 TEST_CASE ("T-207 AC3 a client's reads stay behind its own waiting edits", "[commands][batch][rpc][testdevices]")

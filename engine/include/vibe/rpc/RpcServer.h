@@ -110,7 +110,8 @@ struct RpcServerOptions
     (CommandDispatcher::duringCommand). Everything else waits in the queue, in order; a client's reads wait behind its
     own waiting changes. A stop that the message thread cannot serve in time, because a single step takes long, is
     carried out by the audio thread first (audio::PlaybackBrake). While recording, a stop waits for the end of the
-    command.
+    command. After an edit.batch the same requests are served once more between its response, the project snapshot and
+    project.changed, which take long in a large project.
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer

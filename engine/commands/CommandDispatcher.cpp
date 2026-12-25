@@ -221,10 +221,10 @@ std::optional<float> CommandContext::takeParameterGestureStart (const std::strin
     return start;
 }
 
-bool CommandContext::letOthersRun()
+bool CommandContext::letOthersRun (bool now)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    if (interlude == nullptr || std::chrono::steady_clock::now() - lastInterlude < interludeInterval)
+    if (interlude == nullptr || (!now && std::chrono::steady_clock::now() - lastInterlude < interludeInterval))
         return true;
 
     const bool goOn = [this]
@@ -449,7 +449,7 @@ CommandResult CommandDispatcher::dispatchDuringCommand (std::string_view method,
                                                         AccessLevel access) noexcept
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    jassert (commandRunning);
+    jassert (commandRunning || autosaveHeld); // in an interlude
 
     try
     {
@@ -469,13 +469,13 @@ CommandResult CommandDispatcher::dispatchDuringCommand (std::string_view method,
             return CommandResult::failure (ErrorCode::noProject, "No project is open; call project.new first");
 
         const bool takesNoParams = params.is_null() || params.empty();
-        if (committed && committed->project != nullptr && takesNoParams)
+        if (takesNoParams && project != nullptr)
         {
             if (method == sc::ProjectGet::name)
-                return CommandResult::success (*committed->project);
+                return CommandResult::success (*projectSnapshot());
             if (method == sc::TrackList::name)
-                return CommandResult::success (nlohmann::json{{"tracks", committed->project->at ("tracks")}});
-            if (method == sc::EditGetHistory::name)
+                return CommandResult::success (nlohmann::json{{"tracks", projectSnapshot()->at ("tracks")}});
+            if (method == sc::EditGetHistory::name && committed)
                 return CommandResult::success (committed->history);
         }
 
@@ -636,7 +636,7 @@ void CommandDispatcher::enableAutosave (const juce::File& stateFolder, const juc
 recovery::AutosaveOutcome CommandDispatcher::runAutosave (std::chrono::steady_clock::time_point now)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    if (commandRunning)
+    if (commandRunning || autosaveHeld)
         return recovery::AutosaveOutcome::idle;
     if (takesChangedPending)
         applyTakesChanged(); // T-108: noted during a command (e.g. a take started inside a nested message loop)
@@ -1045,7 +1045,8 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
         // is settled once, by runInTransaction() (T-207).
         project.settleBetweenBatchCommands();
         result.results.push_back (subResult.value());
-        if (!context.letOthersRun()) // T-207
+        // T-207. At the end of the batch in any case: the graph follows, in one piece.
+        if (!context.letOthersRun (index + 1 == entries.size()))
             throw CommandFailure (ErrorCode::internalError, "edit.batch was given up: the engine is shutting down");
     }
 
