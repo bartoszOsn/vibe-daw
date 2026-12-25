@@ -9,11 +9,13 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vibe::audio
@@ -70,10 +72,11 @@ struct TestMidiEvent
     timestamp = (sampleTime - DeviceStreamClock::tracktionOffset()) / sampleRate - adjustSecs, so the message gets
     exactly Tracktion's stream time of device sample sampleTime. (Deriving the timestamp from the device's wall clock
     instead would add the difference between two wall-clock readings in the audio callback, and the pacing jitter of
-    a block that starts in between: up to milliseconds under load.) adjustSecs and tracktionOffset() change only at
-    block boundaries, so the delivery thread delivers only while the clock shows that Tracktion has finished the
-    latest block (DeviceStreamClock::processedBlockStart()) and the next block is more than quietGuardMs away;
-    otherwise it waits for the boundary to pass, which only delays delivery, not the timestamp.
+    a block that starts in between: up to milliseconds under load.) adjustSecs and tracktionOffset() change only
+    inside the audio callback, so the delivery thread stamps and hands over a message under JUCE's audio callback lock
+    (T-194: checking that no block is due soon was not enough, the thread could be interrupted between the two on a
+    busy machine). The audio thread of the test device then waits; its stream loses no sample. An event is only
+    delivered once Tracktion has handled a block of the stream (DeviceStreamClock::processedBlockStart()).
 
     Events whose time has already passed are delivered at once with their (past) timestamp. Events are dropped (and
     counted) while the Tracktion device does not exist (e.g. before the MIDI device list has settled at start-up).
@@ -93,10 +96,6 @@ class TestMidiInput final : public MidiPortBackend
 public:
     /** Capacity of the injection FIFO (events not yet taken by the delivery thread). */
     static constexpr int fifoCapacity = 4096;
-    /** No delivery this close before the next block is due (at most a quarter block), see the class comment. */
-    static constexpr double quietGuardMs = 1.0;
-    /** Poll interval while waiting for a block boundary to pass. */
-    static constexpr int quietPollMicroseconds = 100;
 
     TestMidiInput (tracktion::Engine& engine, std::shared_ptr<const DeviceStreamClock> clock,
                    const juce::StringArray& furtherPorts = {});
@@ -148,6 +147,13 @@ public:
     void setPortBusy (const juce::String& name, bool busy);
     /** Test hook (T-190): the light messages MidiControllers has sent to the port. */
     [[nodiscard]] std::vector<ShortMidiMessage> sentLights (const juce::String& name) const;
+    /** Test hook (T-194): `hook` runs on the delivery thread between stamping a message and handing it to Tracktion,
+        where a busy machine may interrupt the thread. Set it before injecting the events. */
+    void setBeforeHandOverForTesting (std::function<void()> hook)
+    {
+        const std::scoped_lock lock (producerMutex);
+        beforeHandOver = std::move (hook);
+    }
 
 private:
     class PortConnection;
@@ -169,8 +175,6 @@ private:
     bool deliverToConnection (TestPort& port, const juce::MidiMessage& message);
     class DeliveryThread;
     void runDelivery (juce::Thread& thread);
-    /** True while Tracktion's per-block MIDI timing state cannot change (see the class comment). */
-    [[nodiscard]] bool isQuiet (const DeviceStreamClock::Snapshot& latest) const noexcept;
 
     /** An injected event and the device stream (DeviceStreamClock epoch) it belongs to. */
     struct QueuedEvent
@@ -187,6 +191,7 @@ private:
     juce::AbstractFifo fifo{fifoCapacity};
     std::vector<QueuedEvent> fifoStorage = std::vector<QueuedEvent> (static_cast<size_t> (fifoCapacity));
     std::mutex producerMutex;
+    std::function<void()> beforeHandOver; // set before the events it applies to are queued
     std::atomic<std::uint64_t> delivered{0};
     std::atomic<std::uint64_t> dropped{0};
     std::atomic<std::uint64_t> discarded{0};
