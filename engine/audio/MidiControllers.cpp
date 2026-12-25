@@ -1,5 +1,7 @@
 #include "vibe/audio/MidiControllers.h"
 
+#include "vibe/EngineHost.h"
+
 #include <algorithm>
 #include <span>
 #include <utility>
@@ -154,26 +156,33 @@ void TransportButtonInput::handleIncomingMidiMessage (juce::MidiInput*, const ju
         return;
 
     const auto scope = fifo.write (1); // empty if the queue is full
-    scope.forEach ([&] (int index)
-                   { presses[static_cast<std::size_t> (index)] = Press{*press, juce::Time::getMillisecondCounter()}; });
+    scope.forEach (
+        [&] (int index)
+        {
+            const bool stops =
+                brake != nullptr && (press->button == TransportButton::stop ||
+                                     (press->button == TransportButton::playPause && brake->isPlaying()));
+            presses[static_cast<std::size_t> (index)] =
+                Press{*press, juce::Time::getMillisecondCounter(), PlaybackBrake::Token (stops ? brake : nullptr)};
+        });
 }
 
 std::optional<TransportButtonInput::Press> TransportButtonInput::take()
 {
     std::optional<Press> press;
     const auto scope = fifo.read (1);
-    scope.forEach ([&] (int index) { press = presses[static_cast<std::size_t> (index)]; });
+    scope.forEach ([&] (int index) { press = std::move (presses[static_cast<std::size_t> (index)]); });
     return press;
 }
 
 //==============================================================================
 struct MidiControllers::Port
 {
-    Port (juce::String portId, juce::String portName, bool isController)
+    Port (juce::String portId, juce::String portName, bool isController, std::shared_ptr<PlaybackBrake> brake)
         : id (std::move (portId))
         , name (std::move (portName))
         , controller (isController)
-        , input (isController)
+        , input (isController, std::move (brake))
     {
     }
 
@@ -340,7 +349,8 @@ void MidiControllers::sync()
         const auto id = device->getDeviceID();
         auto existing = std::find_if (ports.begin(), ports.end(), [&] (const auto& p) { return p->id == id; });
         if (existing == ports.end())
-            existing = ports.insert (existing, std::make_unique<Port> (id, device->getName(), controller));
+            existing = ports.insert (
+                existing, std::make_unique<Port> (id, device->getName(), controller, playbackBrake (engine)));
 
         auto& port = **existing;
         if (port.connection != nullptr)
@@ -367,9 +377,9 @@ void MidiControllers::sync()
 
 bool MidiControllers::isDuplicate (const TransportButtonInput::Press& press, const Port& port) const
 {
-    if (!lastPress || millisecondsBetween (press.milliseconds, lastPress->press.milliseconds) >= duplicateMilliseconds)
+    if (!lastPress || millisecondsBetween (press.milliseconds, lastPress->milliseconds) >= duplicateMilliseconds)
         return false;
-    const auto& last = lastPress->press.press;
+    const auto& last = lastPress->press;
     if (lastPress->port == &port && last.protocol == press.press.protocol)
         return false;
 
@@ -384,10 +394,10 @@ bool MidiControllers::isDuplicate (const TransportButtonInput::Press& press, con
 
 void MidiControllers::timerCallback()
 {
-    std::vector<TransportButton> buttons;
+    std::vector<std::pair<TransportButton, PlaybackBrake::Token>> buttons;
     for (const auto& port : ports)
     {
-        while (const auto next = port->input.take())
+        while (auto next = port->input.take())
         {
             const auto protocol = next->press.protocol;
             if (protocol == ControlProtocol::mackie || protocol == ControlProtocol::hui)
@@ -398,14 +408,14 @@ void MidiControllers::timerCallback()
 
             if (isDuplicate (*next, *port))
                 continue;
-            lastPress = LastPress{*next, port.get(), playing};
-            buttons.push_back (next->press.button);
+            lastPress = LastPress{next->press, next->milliseconds, port.get(), playing};
+            buttons.emplace_back (next->press.button, std::move (next->stop));
         }
     }
 
     if (buttonHandler)
-        for (const auto button : buttons)
-            buttonHandler (button);
+        for (auto& [button, stop] : buttons)
+            buttonHandler (button, std::move (stop));
 }
 
 void MidiControllers::updateLights (TransportLights lights)

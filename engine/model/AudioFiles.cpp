@@ -123,11 +123,11 @@ bool isStoreFileName (const juce::String& name)
            (extension == "wav" || extension == "aiff" || extension == "flac");
 }
 
-std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project, const juce::File& source)
+namespace
 {
-    JUCE_ASSERT_MESSAGE_THREAD;
-
-    const auto folder = project.audioRoot().getChildFile (projectFiles::audioFolderName);
+/** storeAudioFile() with the store's folder. Files only: runs on any thread. */
+std::variant<StoredAudioFile, AudioFileFailure> storeInFolder (const juce::File& folder, const juce::File& source)
+{
     if (const auto created = folder.createDirectory(); created.failed())
         return audioFailure (AudioFileError::ioError,
                              "Cannot create the audio folder: " + created.getErrorMessage().toStdString(), folder);
@@ -159,6 +159,20 @@ std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project
         return audioFailure (AudioFileError::ioError, "Cannot store the audio file in the project", target);
 
     return StoredAudioFile{std::string (projectFiles::audioFolderName) + "/" + name.toStdString(), target, info};
+}
+} // namespace
+
+std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project, const juce::File& source,
+                                                                const WorkRunner& runFileWork)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+
+    const auto folder = project.audioRoot().getChildFile (projectFiles::audioFolderName);
+    if (!runFileWork)
+        return storeInFolder (folder, source);
+    std::optional<std::variant<StoredAudioFile, AudioFileFailure>> stored;
+    runFileWork ([&] { stored = storeInFolder (folder, source); });
+    return std::move (*stored);
 }
 
 std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project, const juce::File& recorded)

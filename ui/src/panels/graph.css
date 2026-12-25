@@ -95,6 +95,21 @@
   stroke-dasharray: 2 4;
 }
 
+.graph-curve[data-second="true"] .graph-curve-line {
+  stroke: var(--color-text-strong);
+  stroke-width: 1.5;
+}
+
+.graph-stem {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 3;
+}
+
+.graph-stem[data-muted="true"] {
+  stroke: var(--color-text);
+}
+
 .graph-marker {
   position: absolute;
   top: 0;

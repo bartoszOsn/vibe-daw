@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/audio/PlaybackBrake.h"
 #include "vibe/audio/TransportButtons.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vibe::audio
@@ -61,12 +63,15 @@ public:
     {
         TransportButtonPress press;
         std::uint32_t milliseconds = 0; ///< juce::Time::getMillisecondCounter() at arrival
+        PlaybackBrake::Token stop;      ///< T-207: set if the press stopped or paused playback when it arrived
     };
 
     static constexpr int queueCapacity = 64;
 
-    explicit TransportButtonInput (bool isControlPort)
+    /** `brakeToUse`: T-207, stops playback if the message thread is too busy to; may be nullptr. */
+    explicit TransportButtonInput (bool isControlPort, std::shared_ptr<PlaybackBrake> brakeToUse = nullptr)
         : parser (isControlPort)
+        , brake (std::move (brakeToUse))
     {
     }
 
@@ -78,6 +83,7 @@ public:
 
 private:
     TransportButtonParser parser;
+    const std::shared_ptr<PlaybackBrake> brake;
     juce::AbstractFifo fifo{queueCapacity};
     std::array<Press, static_cast<std::size_t> (queueCapacity)> presses{};
 };
@@ -122,8 +128,10 @@ public:
         tries again to open it if that failed. */
     void setController (tracktion::MidiInputDevice& input, bool controller);
 
-    /** Called on the message thread for every press, never from inside another call of this class. */
-    void setButtonHandler (std::function<void (TransportButton)> handler) { buttonHandler = std::move (handler); }
+    /** Called on the message thread for every press, never from inside another call of this class. A token comes with a
+        press that stopped or paused playback when it arrived (T-207): hold it until that is done. */
+    using ButtonHandler = std::function<void (TransportButton, PlaybackBrake::Token)>;
+    void setButtonHandler (ButtonHandler handler) { buttonHandler = std::move (handler); }
 
     /** Shows the transport state on the controllers that have sent an MCU or HUI button; call it regularly. */
     void updateLights (TransportLights lights);
@@ -146,11 +154,12 @@ private:
     MidiPortBackend* const testBackend;
     const std::unique_ptr<MidiPortBackend> systemBackend;
     std::vector<std::unique_ptr<Port>> ports;
-    std::function<void (TransportButton)> buttonHandler;
+    ButtonHandler buttonHandler;
 
     struct LastPress
     {
-        TransportButtonInput::Press press;
+        TransportButtonPress press;
+        std::uint32_t milliseconds = 0;
         const Port* port = nullptr; // only compared, may be gone
         bool whilePlaying = false;
     };

@@ -1,5 +1,7 @@
 #include "vibe/model/Recording.h"
 
+#include "vibe/EngineHost.h"
+#include "vibe/audio/PlaybackBrake.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Metronome.h"
@@ -247,6 +249,7 @@ Recorder::~Recorder()
 {
     stopTimer();
     cancelPendingUpdate();
+    setActive (false);
     resumeMidiDeviceScan();
     auto& transport = project.edit().getTransport();
     transport.removeListener (this);
@@ -305,10 +308,21 @@ std::optional<RecordStartFailure> Recorder::start()
             if (auto* device = findInputDevice (*track))
                 takes.push_back ({track->itemID, startTime, device->isMidi(), nullptr, {}});
     project.playback().rememberStart(); // T-189: transport.stop returns to the take start, not the count-in
-    active = true;
+    setActive (true);
     startPending = true;
     triggerAsyncUpdate(); // record() behind Tracktion's pending input updates (see the header)
     return std::nullopt;
+}
+
+void Recorder::setActive (bool isRecording)
+{
+    active = isRecording;
+    if (const auto brake = playbackBrake (project.edit().engine)) // T-207
+    {
+        if (isRecording)
+            brake->playbackRequested();
+        brake->setRecording (isRecording);
+    }
 }
 
 void Recorder::handleAsyncUpdate()
@@ -337,7 +351,7 @@ void Recorder::handleAsyncUpdate()
     if (!transport.isRecording() || context == nullptr)
     {
         juce::Logger::writeToLog ("Vibe DAW: the engine could not start recording");
-        active = false;
+        setActive (false);
         takes.clear();
         project.playback().stop();
         resumeMidiDeviceScan();
@@ -445,7 +459,7 @@ void Recorder::finishTake()
         // Stopped before Tracktion started: nothing was recorded.
         cancelPendingUpdate();
         startPending = false;
-        active = false;
+        setActive (false);
         project.playback().stop();
         return;
     }
@@ -456,7 +470,7 @@ void Recorder::finishTake()
         // Tracktion stops the recording synchronously: recordingFinished() per track, then recordingStopped().
         project.playback().stop();
     }
-    active = false;
+    setActive (false);
     resumeMidiDeviceScan();
     // A device-list rebuild discarded the take just before this stop (between Tracktion's clearNodes and its
     // transport timer, T-110 review): nothing of it is kept, not even an empty MIDI take, and clients learn why.
@@ -506,7 +520,7 @@ void Recorder::takeEndedByEngine()
 {
     // Tracktion ended the recording on its own (see the class comment).
     stopTimer();
-    active = false;
+    setActive (false);
     resumeMidiDeviceScan();
     const bool discarded = std::exchange (discardedByEngine, false);
     if (discarded)

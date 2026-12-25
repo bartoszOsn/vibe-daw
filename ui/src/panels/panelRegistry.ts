@@ -2,9 +2,12 @@
 // `definitions`. Devices without an entry, and every plugin, keep the generic parameter list.
 import type { Device } from "@vibe-daw/schema";
 import type { ComponentType } from "react";
+import { chorusPanel } from "./chorus/ChorusPanel";
 import { compressorPanel } from "./compressor/CompressorPanel";
+import { delayPanel } from "./delay/DelayPanel";
 import { eqPanel } from "./eq/EqPanel";
 import { filterPanel } from "./filter/FilterPanel";
+import { reverbPanel } from "./reverb/ReverbPanel";
 
 export interface PanelDefinition {
   /** `Device.pluginId` of the built-in device. */
@@ -17,7 +20,14 @@ export interface PanelDefinition {
   Panel: ComponentType;
 }
 
-const definitions: readonly PanelDefinition[] = [eqPanel, filterPanel, compressorPanel];
+const definitions: readonly PanelDefinition[] = [
+  eqPanel,
+  filterPanel,
+  compressorPanel,
+  delayPanel,
+  reverbPanel,
+  chorusPanel,
+];
 
 export function panelDefinitionOf(device: Pick<Device, "kind" | "pluginId">): PanelDefinition | null {
   if (device.kind !== "builtin") return null;

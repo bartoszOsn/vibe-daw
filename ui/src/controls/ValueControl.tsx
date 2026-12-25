@@ -21,6 +21,7 @@ import "./controls.css";
 import { type FrequencyChoice, FrequencyPicker } from "./FrequencyPicker";
 import { NumberField, type TextHandler } from "./NumberField";
 import { isResetKey, type KeyRange, sliderKeyValue } from "./sliderKeys";
+import { useKeysInTurn } from "./useKeysInTurn";
 import { useValueDrag, type ValueDragOptions } from "./useValueDrag";
 import { useWheelGesture, type WheelOptions } from "./useWheelGesture";
 
@@ -29,6 +30,8 @@ export interface ValueControlProps extends Omit<ValueDragOptions, "axis"> {
   label: string;
   /** The shown number with its unit; also what the text field starts with. */
   text: string;
+  /** True while `value` is known to be old, because the engine has not converted the newest change yet: keys wait. */
+  outdated?: boolean;
   /** Spoken value if it differs from `text`. */
   spokenText?: string;
   title: string;
@@ -71,6 +74,20 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     dragging: drag.dragging,
   });
 
+  const onValueKey = useKeysInTurn(props.outdated === true, (event) => {
+    if (!enabled || drag.dragging()) return; // the release would overwrite it (T-163)
+    const from = finishWheel() ?? value;
+    if (event.key === "Enter") {
+      if (!event.repeat) setEditing(true);
+    } else if (isResetKey(event)) {
+      onReset();
+    } else {
+      const target = sliderKeyValue(event, from, keys) ?? from;
+      const next = keyValue === undefined ? target : keyValue(target, from);
+      if (next !== from) commit(next); // nothing is sent for no change
+    }
+  });
+
   const pointerProps = {
     ...drag.handlers,
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
@@ -100,22 +117,11 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
       if (!enabled) return;
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       const opens = plain && event.key === "Enter";
-      const resets = isResetKey(event);
       // Other keys (Shift for a finer wheel, shortcuts) leave a wheel gesture alone.
-      if (!opens && !resets && sliderKeyValue(event, value, keys) === null) return;
+      if (!opens && !isResetKey(event) && sliderKeyValue(event, value, keys) === null) return;
       event.preventDefault();
       event.stopPropagation();
-      if (drag.dragging()) return; // the release would overwrite it (T-163)
-      const from = finishWheel() ?? value;
-      if (opens) {
-        if (!event.repeat) setEditing(true);
-      } else if (resets) {
-        onReset();
-      } else {
-        const target = sliderKeyValue(event, from, keys) ?? from;
-        const next = keyValue === undefined ? target : keyValue(target, from);
-        if (next !== from) commit(next); // nothing is sent for no change
-      }
+      onValueKey(event);
     },
   };
   const field = editing ? (
