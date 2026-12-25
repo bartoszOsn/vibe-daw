@@ -825,6 +825,23 @@ TEST_CASE ("T-132 clip.getPeaks of a warped clip shows the hits on the grid", "[
     }
 }
 
+TEST_CASE ("T-219 AC2 the loop peaks of a warped clip show the hits on the grid", "[clip-warp][peaks][clip-loop]")
+{
+    Fixture f (90);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 1.5}, {"loopLength", 2}});
+    const auto peaks = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 16}, {"loopOnly", true}});
+    CHECK (peaks.at ("points") == 32);
+    const auto& maxima = peaks.at ("channels")[0].at ("max");
+    for (const std::size_t hit : {8u, 24u}) // the hits on file beats 2 and 3
+    {
+        CAPTURE (hit);
+        CHECK (maxima[hit].get<double>() > 0.2);
+        CHECK (maxima[hit - 2].get<double>() < 0.05);
+    }
+}
+
 TEST_CASE ("T-132 version.diff lists a changed warp", "[clip-warp][versions][diff]")
 {
     Fixture f;

@@ -101,4 +101,9 @@ struct ClipPeaks
     1/pointsPerBeat beats, the last one cut at the clip end. Values are rounded to 1e-6. */
 [[nodiscard]] ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
                                    std::int64_t points);
+
+/** The same for one whole pass of the loop of a looped `clip`: `points` buckets from the loop start, the last one cut
+   at the loop end (T-219). */
+[[nodiscard]] ClipPeaks clipLoopPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
+                                       std::int64_t points);
 } // namespace vibe::model
