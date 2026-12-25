@@ -231,6 +231,49 @@ TEST_CASE ("T-023 AC2 number of points is ceil(clip length in beats x pointsPerB
     expectError (f.dispatcher, "clip.getPeaks", {{"clipId", "nope"}, {"pointsPerBeat", 4}}, ErrorCode::clipNotFound);
 }
 
+TEST_CASE ("T-219 AC2 clip.getPeaks with loopOnly gives one whole pass of the loop",
+           "[commands][audio][peaks][clip-loop]")
+{
+    Fixture f;
+    const auto clip = f.import (f.writeSource ("steps.wav", steps())); // levels 0.1, 0.2, 0.3, 0.4, a beat each
+    const auto id = clip.at ("id");
+    const auto loopPeaks = [&] (double pointsPerBeat)
+    { return f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", pointsPerBeat}, {"loopOnly", true}}); };
+    const auto checkLevels = [] (const json& result, const std::vector<double>& expected)
+    {
+        CHECK (result.at ("points").get<std::size_t>() == expected.size());
+        const auto maxima = numbers (result.at ("channels").at (0).at ("max"));
+        REQUIRE (maxima.size() == expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i)
+        {
+            INFO ("bucket " << i);
+            CHECK (std::abs (maxima[i] - expected[i]) < 1.0e-3);
+        }
+    };
+
+    expectError (f.dispatcher, "clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 1}, {"loopOnly", true}},
+                 ErrorCode::invalidParams, "params.loopOnly");
+
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 1}, {"loopLength", 2}});
+    checkLevels (loopPeaks (1), {0.2, 0.3});
+    checkLevels (loopPeaks (2), {0.2, 0.2, 0.3, 0.3});
+
+    // Neither the length of the clip (far more than 65536 points) nor where it starts in the loop matters.
+    f.run ("clip.resize", {{"clipId", id}, {"length", 20000}});
+    f.run ("clip.setStart", {{"clipId", id}, {"start", 0.5}});
+    REQUIRE (f.run ("project.get", json::object()).at ("tracks")[0].at ("clips")[0].at ("loop").at ("offset") == 1.5);
+    checkLevels (loopPeaks (4), {0.2, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3, 0.3});
+
+    // Clip gain is applied, and the part of the loop after the end of the file is silent.
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 3}, {"loopLength", 2.5}});
+    f.run ("clip.setGain", {{"clipId", id}, {"gainDb", -20}});
+    checkLevels (loopPeaks (1), {0.04, 0.0, 0.0});
+
+    // The whole clip is still refused (T-120).
+    expectError (f.dispatcher, "clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 1}}, ErrorCode::invalidParams,
+                 "params.clipId");
+}
+
 TEST_CASE ("T-023 AC2 peaks respect clip offset", "[commands][audio][peaks]")
 {
     Fixture f;
