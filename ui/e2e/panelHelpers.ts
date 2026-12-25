@@ -7,12 +7,13 @@ import type { EngineClient } from "../src/engine/rpcClient";
 import { expect } from "./fixtures";
 
 export const RATE = 48000;
-/** Mono 32-bit float WAV of sine waves with whole periods per second. */
+/** Mono 32-bit float WAV of sine waves with whole periods per second; `envelope` is a factor over the time in s. */
 export function toneFile(
   folder: string,
   seconds: number,
   tones: readonly number[],
   amplitude: number,
+  envelope: (time: number) => number = () => 1,
 ): string {
   const frames = seconds * RATE;
   const file = Buffer.alloc(44 + frames * 4);
@@ -30,7 +31,7 @@ export function toneFile(
   file.writeUInt32LE(frames * 4, 40);
   for (let i = 0; i < frames; i += 1) {
     const sum = tones.reduce((total, hz) => total + Math.sin((2 * Math.PI * hz * i) / RATE), 0);
-    file.writeFloatLE(sum * amplitude, 44 + i * 4);
+    file.writeFloatLE(sum * amplitude * envelope(i / RATE), 44 + i * 4);
   }
   const path = join(folder, `tones-${String(tones.length)}.wav`);
   writeFileSync(path, file);

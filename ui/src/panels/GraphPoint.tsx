@@ -4,6 +4,8 @@
 // - wheel: live, one undo step, for the point under the pointer, or for the selected point
 // - double-click, Delete or Backspace: the defaults of all its parameters, one undo step
 // - arrow keys (Shift = fine) along the axes, Page Up / Page Down for the wheel's parameter: one undo step per press
+// - a point with a single parameter is a plain slider for the keyboard, as its number field is: every arrow key changes
+//   that parameter, up and right to more; Page Up / Page Down take larger steps, Home / End go to the limits
 // - keys and the wheel do nothing while the mouse button is held
 // The selected (focused) point lies on top. Points that hide each other are reached with Tab, or with a click on
 // their names next to the graph (PointName).
@@ -17,21 +19,27 @@ import { useGraph } from "./Graph";
 import { clampToRange } from "./graphAxis";
 import { usePanel } from "./panelContext";
 
-/** The value one key press or wheel notch up (1) or down (-1) from `from`. */
-export type StepFunction = (from: number, direction: 1 | -1, fine: boolean) => number;
+/** The value `steps` key presses or wheel notches up (above 0) or down (below 0) from `from`. */
+export type StepFunction = (from: number, steps: number, fine: boolean) => number;
 
 /** A parameter with a plain value that a point changes with keys or the wheel. */
 export interface SteppedParameter {
   control: ParameterControl;
   /** Written before its number, for a parameter without a unit, e.g. "Q". */
   label?: string;
+  /** What a screen reader says for its text, if the text alone is unclear, e.g. "4.00 to 1". */
+  spoken?: (text: string) => string;
   step: StepFunction;
 }
 
 /** A parameter that follows the point along one axis of the graph. */
 export interface PointParameter extends SteppedParameter {
-  /** Between its values and positions on the graph's axis; see parameterScale. */
+  /** Between its values and positions on the graph's axis; see parameterScale. A drag over the whole graph goes
+      through all positions. */
   scale: ValueScale;
+  /** Where the point stands, as a value of the graph's axis, if that is not the position of `scale`. The point then
+      does not stay under the pointer: for a parameter that hardly moves the point in a part of its range. */
+  at?: number;
 }
 
 const pointId = (deviceId: string, name: string): string => `graph-point-${deviceId}-${name}`;
@@ -46,6 +54,35 @@ const KEY_STEPS: Partial<Record<string, readonly ["x" | "y" | "wheel", 1 | -1]>>
   PageUp: ["wheel", 1],
   PageDown: ["wheel", -1],
 };
+
+/** Page Up / Page Down on a point with a single parameter, in steps of an arrow key. */
+const PAGE_STEPS = 8;
+
+/** The value a key of a slider gives for a single parameter, or null for other keys. */
+function sliderKeyTarget(
+  { key, shiftKey }: ReactKeyboardEvent,
+  from: number,
+  { control, step }: SteppedParameter,
+): number | null {
+  switch (key) {
+    case "ArrowUp":
+    case "ArrowRight":
+      return step(from, 1, shiftKey);
+    case "ArrowDown":
+    case "ArrowLeft":
+      return step(from, -1, shiftKey);
+    case "PageUp":
+      return step(from, PAGE_STEPS, false);
+    case "PageDown":
+      return step(from, -PAGE_STEPS, false);
+    case "Home":
+      return control.parameter.minValue ?? from;
+    case "End":
+      return control.parameter.maxValue ?? from;
+    default:
+      return null;
+  }
+}
 
 /** Restores the defaults of several parameters as one undo step. */
 export function useRestoreDefaults(controls: readonly ParameterControl[]): () => void {
@@ -106,6 +143,7 @@ export function GraphPoint({
   const moved = [px, py].filter((parameter) => parameter !== undefined);
   const wheelIsThird = wheel !== undefined && moved.every(({ control }) => control !== wheel.control);
   const all: readonly SteppedParameter[] = [...moved, ...(wheelIsThird ? [wheel] : [])];
+  const single = all.length === 1 ? all[0] : undefined;
   const controls = all.map(({ control }) => control);
   const restoreDefaults = useRestoreDefaults(controls);
 
@@ -137,29 +175,41 @@ export function GraphPoint({
   const onKeyDown = (event: ReactKeyboardEvent): void => {
     if (!canEdit || event.ctrlKey || event.metaKey || event.altKey) return;
     const resets = isResetKey(event);
-    const [which, direction] = KEY_STEPS[event.key] ?? [];
-    const target = which === "x" ? px : which === "y" ? py : which === "wheel" ? wheel : undefined;
-    if (!resets && target === undefined) return;
+    const [which, direction = 1] = KEY_STEPS[event.key] ?? [];
+    const target =
+      single ?? (which === "x" ? px : which === "y" ? py : which === "wheel" ? wheel : undefined);
+    const nextFrom = (from: number): number | null => {
+      if (target === undefined) return null;
+      return single === undefined
+        ? target.step(from, direction, event.shiftKey)
+        : sliderKeyTarget(event, from, single);
+    };
+    if (!resets && (target === undefined || nextFrom(valueOf(target.control)) === null)) return;
     event.preventDefault();
     event.stopPropagation();
     if (drag.dragging()) return;
     const turned = finishWheel();
     if (resets) restoreDefaults();
-    else if (target !== undefined && direction !== undefined) {
-      const { control, step } = target;
-      const from = target === wheel ? (turned ?? valueOf(control)) : valueOf(control);
-      const next = clampToRange(step(from, direction, event.shiftKey), control.parameter);
+    else if (target !== undefined) {
+      const { control } = target;
+      const from = control === wheel?.control ? (turned ?? valueOf(control)) : valueOf(control);
+      const next = clampToRange(nextFrom(from) ?? from, control.parameter);
       if (next !== from) control.plain.commit(next);
     }
   };
 
-  const left = px === undefined ? graph.x.toPosition(x as number) : px.scale.toPosition(valueOf(px.control));
-  const top =
-    1 - (py === undefined ? graph.y.toPosition(y as number) : py.scale.toPosition(valueOf(py.control)));
+  const positionOn = (axis: ValueScale, on: PointParameter | number): number => {
+    const fixed = typeof on === "number" ? on : on.at;
+    if (fixed !== undefined) return axis.toPosition(fixed);
+    return typeof on === "number" ? 0 : on.scale.toPosition(valueOf(on.control));
+  };
+  const left = positionOn(graph.x, x);
+  const top = 1 - positionOn(graph.y, y);
   const main = moved[0]?.control;
   const text = all.map(({ label, control }) =>
     label === undefined ? control.shown.text : `${label} ${control.shown.text}`,
   );
+  const spoken = all.map(({ spoken, control }, index) => spoken?.(control.shown.text) ?? text[index]);
   return (
     <>
       <div
@@ -172,7 +222,8 @@ export function GraphPoint({
         aria-valuemin={main?.parameter.minValue}
         aria-valuemax={main?.parameter.maxValue}
         aria-valuenow={main === undefined ? undefined : valueOf(main)}
-        aria-valuetext={text.join(", ")}
+        aria-valuetext={spoken.join(", ")}
+        aria-orientation={single === undefined ? undefined : px === undefined ? "vertical" : "horizontal"}
         aria-disabled={!canEdit}
         aria-keyshortcuts="Delete"
         data-dragging={dragged}

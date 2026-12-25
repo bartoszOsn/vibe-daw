@@ -1,5 +1,5 @@
 // Panel of the built-in compressor (T-164, PRD 9.10): the curve from input to output level with a point at the
-// threshold (sideways) and one at the right end for the ratio (up and down), the input level as a dot on the curve,
+// threshold (sideways) and one at the right end for the ratio (down for more), the input level as a dot on the curve,
 // and next to it the gain reduction of the last seconds.
 import { useLayoutEffect, useState } from "react";
 import { Graph, GraphCurve, GraphMarker } from "../Graph";
@@ -12,12 +12,12 @@ import {
   parameterScale,
   roundToStep,
 } from "../graphAxis";
-import { GraphPoint, type StepFunction } from "../GraphPoint";
+import { GraphPoint } from "../GraphPoint";
 import { LiveCanvas } from "../LiveCanvas";
 import { usePanel, usePanelParameter } from "../panelContext";
 import { PanelNumbers } from "../PanelNumbers";
 import type { PanelDefinition } from "../panelRegistry";
-import { type CompressorSettings, compressorOutputDb, ratioThrough } from "./compressorCurve";
+import { type CompressorSettings, compressorOutputDb, ratioDragScale } from "./compressorCurve";
 import { InputDotDrawing, REDUCTION_SECONDS, ReductionDrawing } from "./liveLevels";
 import "./compressorPanel.css";
 
@@ -46,10 +46,9 @@ export function reductionAxisFor(settings: CompressorSettings): GraphAxis {
 }
 
 const roundToTenth = (value: number): number => roundToStep(value, 0.1);
+/** Two decimals, as the number shows. */
+const roundRatio = (value: number): number => roundToStep(value, 0.01);
 const ratioStep = factorStep(0.01);
-/** Up is less compression, as for the point. */
-const ratioPointStep: StepFunction = (from, direction, fine) =>
-  ratioStep(from, direction === 1 ? -1 : 1, fine);
 
 function CompressorPanel() {
   const { device } = usePanel();
@@ -65,15 +64,9 @@ function CompressorPanel() {
   };
   const [dot] = useState(() => new InputDotDrawing());
   const [reduction] = useState(() => new ReductionDrawing());
-  useLayoutEffect(() => dot.follow(settings));
+  useLayoutEffect(() => dot.follow(device.bypassed ? null : settings));
 
   const outputAxis = outputAxisFor(settings.makeup);
-  const ratioScale = {
-    toPosition: (value: number): number =>
-      outputAxis.toPosition(compressorOutputDb({ ...settings, ratio: value }, inputAxis.max)),
-    toValue: (position: number): number =>
-      ratioThrough(settings, inputAxis.max, outputAxis.toValue(position)),
-  };
   const thresholdParameter = {
     control: threshold,
     scale: parameterScale(inputAxis, threshold.parameter, roundToTenth),
@@ -81,8 +74,10 @@ function CompressorPanel() {
   };
   const ratioParameter = {
     control: ratio,
-    scale: parameterScale(ratioScale, ratio.parameter, roundToTenth),
-    step: ratioPointStep,
+    scale: parameterScale(ratioDragScale(ratio.parameter.maxValue ?? 20), ratio.parameter, roundRatio),
+    at: compressorOutputDb(settings, inputAxis.max),
+    step: ratioStep,
+    spoken: (text: string): string => `${text} to 1`,
   };
   return (
     <div className="compressor-panel">

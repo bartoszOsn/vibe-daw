@@ -61,7 +61,8 @@ drawings of its own) are the examples. A new panel is one module that exports a
 - `Graph` with two axes (`graphAxis.ts`) holds the layers: `SpectrumLayer` or another `LiveCanvas`, `GraphCurve`,
   `GraphMarker`, `GraphPoint`. `PanelNumbers` lists the numbers next to it.
 - `GraphPoint` moves one or two parameters, and a third (or one of them) with the wheel. Drag, undo,
-  keys, defaults and numbers are built in.
+  keys, defaults and numbers are built in. With one parameter it is a slider for the keyboard and the wheel (up is more).
+  `at` places a point whose drag does not follow the pointer (the compressor's ratio).
 - `LiveCanvas` subscribes to live data only while the graph is on screen and draws without React. A drawing is an object with
   `receive` and `draw` (`SpectrumDrawing`).
 - The number of a frequency parameter comes with the piano keyboard (`controls/FrequencyPicker`, T-162): `ParameterInput`, or a

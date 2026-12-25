@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
+import { compressorOutputDb } from "../src/panels/compressor/compressorCurve";
 import { controllableConnection, expect, openUi, test } from "./fixtures";
 import {
   drawnValues,
@@ -210,14 +211,19 @@ test("T-164 AC1 dragging the threshold and the ratio changes them live, one undo
   expect(await value("threshold")).toBe(start[0]);
   await expect.poll(async () => (await centre("Threshold point")).x).toBeCloseTo(at.x, 0);
 
-  // The right end of the curve follows it up (less compression) and down.
+  // The ratio: down for more. The whole height of the graph is the whole range; the point stays on the curve.
+  const plot = await device.locator(".graph-plot").first().boundingBox();
+  if (plot === null) throw new Error("no graph");
+  const ratioAfter = (from: number, down: number): number => from * 20 ** (down / plot.height);
   before = await mark(agent, trackId);
   first = await curve.getAttribute("d");
   at = await centre("Ratio point");
-  await dragBy(page, at, 3, -20);
-  await expect.poll(() => value("ratio")).toBeLessThan(2);
+  await dragBy(page, at, 3, -30);
+  await expect.poll(() => value("ratio")).toBeCloseTo(ratioAfter(start[1] ?? NaN, -30), 1);
   expect(await curve.getAttribute("d")).not.toBe(first);
-  await expect.poll(async () => Math.abs((await centre("Ratio point")).y - (at.y - 20))).toBeLessThan(1);
+  const end = compressorOutputDb({ threshold: start[0] ?? NaN, ratio: await value("ratio"), makeup: 0 }, 6);
+  const endY = plot.y + ((6 - end) / 66) * plot.height;
+  await expect.poll(async () => Math.abs((await centre("Ratio point")).y - endY)).toBeLessThan(1);
   expect(await newestStep(agent)).toBe(before);
   await page.mouse.up();
   await expectOneStep(agent, before);
@@ -229,6 +235,16 @@ test("T-164 AC1 dragging the threshold and the ratio changes them live, one undo
   await page.mouse.up();
   await expect.poll(() => value("ratio")).toBe(1);
 
+  // The same travel at every threshold (review: 3 px went from 4 to 20 at 0 dB).
+  for (const threshold of [0, -20, -60]) {
+    await set(agent, deviceId, { threshold, ratio: 4 });
+    await expect(point("Threshold point")).toHaveAttribute("aria-valuenow", String(threshold));
+    await expect(point("Ratio point")).toHaveAttribute("aria-valuenow", "4");
+    await dragBy(page, await centre("Ratio point"), 0, 10);
+    await page.mouse.up();
+    await expect.poll(() => value("ratio")).toBeCloseTo(ratioAfter(4, 10), 1);
+  }
+
   // Both work with the make-up gain, which lifts the points with the curve, and at a threshold of 0 dB.
   await set(agent, deviceId, { threshold: 0, ratio: 4, makeup: 24 });
   await expect(point("Ratio point")).toHaveAttribute("aria-valuenow", "4");
@@ -238,21 +254,55 @@ test("T-164 AC1 dragging the threshold and the ratio changes them live, one undo
   await dragBy(page, await centre("Threshold point"), -40, 0);
   await page.mouse.up();
   await expect.poll(() => value("threshold")).toBeLessThan(-8);
-  await dragBy(page, await centre("Ratio point"), 0, 8);
+  await dragBy(page, await centre("Ratio point"), 0, 20);
   await expect.poll(() => value("ratio")).toBeGreaterThan(5);
   await screenshot(device, "compressor-ratio-drag-makeup.png");
   await page.mouse.up();
 
-  // Keys go where the point goes; the wheel and Delete act on the one value of each point.
+  // Each point has one value, so the keyboard and the wheel treat it as a slider: up and right are more.
   await set(agent, deviceId, { threshold: -30, ratio: 4, makeup: 0 });
   await expect(point("Threshold point")).toHaveAttribute("aria-valuenow", "-30");
   await expect(point("Ratio point")).toHaveAttribute("aria-valuenow", "4");
   await point("Threshold point").focus();
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => value("threshold")).toBe(-29.5);
-  await point("Ratio point").focus();
   await page.keyboard.press("ArrowUp");
-  await expect.poll(() => value("ratio")).toBeLessThan(4);
+  await expect.poll(() => value("threshold")).toBe(-29);
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => value("threshold")).toBe(-33);
+  await set(agent, deviceId, { threshold: -29.5 });
+  await expect(point("Threshold point")).toHaveAttribute("aria-valuenow", "-29.5");
+  await expect(point("Threshold point")).toHaveAttribute("aria-orientation", "horizontal");
+  await expect(point("Ratio point")).toHaveAttribute("aria-orientation", "vertical");
+  await expect(point("Ratio point")).toHaveAttribute("aria-valuetext", "4.00 to 1");
+  const number = device.getByRole("slider", { name: "Compressor Ratio", exact: true });
+  for (const [more, less] of [
+    ["ArrowUp", "ArrowDown"],
+    ["ArrowRight", "ArrowLeft"],
+    ["PageUp", "PageDown"],
+  ] as const) {
+    for (const control of [point("Ratio point"), number]) {
+      await set(agent, deviceId, { ratio: 4 });
+      await expect(point("Ratio point")).toHaveAttribute("aria-valuenow", "4");
+      await control.focus();
+      await page.keyboard.press(more);
+      await expect.poll(() => value("ratio")).toBeGreaterThan(4);
+      const raised = await value("ratio");
+      await expect(point("Ratio point")).toHaveAttribute("aria-valuenow", String(raised));
+      await page.keyboard.press(less);
+      await expect.poll(() => value("ratio")).toBeCloseTo(4, 1);
+    }
+  }
+  await point("Ratio point").focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => value("ratio")).toBe(20);
+  await page.keyboard.press("Home");
+  await expect.poll(() => value("ratio")).toBe(1);
+  before = await mark(agent, trackId);
+  await point("Ratio point").hover();
+  await page.mouse.wheel(0, -100);
+  await expectOneStep(agent, before);
+  expect(await value("ratio")).toBeGreaterThan(1);
   before = await mark(agent, trackId);
   await point("Threshold point").hover();
   await page.mouse.wheel(0, -100);
@@ -368,6 +418,15 @@ test("T-164 AC3 gain reduction returns to zero on stop, on bypass, in a hidden p
   await expectReduction();
   await agent.call("device.setBypass", { deviceId, bypassed: true });
   await expectNone();
+  // The sound passes unchanged now: the dot stands on the line output = input, not on the grey curve.
+  const dot = device.getByTestId(`input-dot-${deviceId}`);
+  await expect
+    .poll(async () => {
+      const at = await dotAt(dot);
+      return Math.max(Math.abs((at?.x ?? NaN) * 66 - 54), Math.abs((at?.y ?? NaN) * 66 - 54));
+    })
+    .toBeLessThan(1);
+  await page.waitForTimeout(300); // the number follows every quarter second
   await screenshot(device, "compressor-bypassed.png");
   await agent.call("device.setBypass", { deviceId, bypassed: false });
   await expectReduction();
@@ -415,15 +474,16 @@ test("T-164 several open panels draw live without React", async ({ page, agent }
   ];
   for (const pluginId of ["filter", "compressor", "eq"]) {
     const { device: added } = await agent.call("device.addEffect", { trackId, pluginId });
-    if (pluginId === "compressor") canvases.push(page.getByTestId(`gain-reduction-${added.id}`));
-    else canvases.push(page.getByTestId(`spectrum-${added.id}`));
+    if (pluginId === "compressor") {
+      await set(agent, added.id, { threshold: -50 }); // below what the first one leaves
+      canvases.push(page.getByTestId(`gain-reduction-${added.id}`));
+    } else canvases.push(page.getByTestId(`spectrum-${added.id}`));
   }
-  // A short note on every beat, so that every graph moves.
-  const filePath = toneFile(folder, 0.25, [110, 440, 1760], 0.2);
-  for (let start = 0; start < 8; start += 1) {
-    await agent.call("clip.importAudio", { trackId, filePath, start });
-  }
-  await agent.call("transport.setLoop", { enabled: true, start: 0, length: 8 });
+  // The level goes up and down by 24 dB all the time, so that every graph moves whenever one looks: 8 s at 120 bpm.
+  const swell = (time: number): number => 10 ** ((-24 * Math.abs(((time / 2) % 2) - 1)) / 20);
+  const filePath = toneFile(folder, 8, [110, 440, 1760], 0.2, swell);
+  await agent.call("clip.importAudio", { trackId, filePath, start: 0 });
+  await agent.call("transport.setLoop", { enabled: true, start: 0, length: 16 });
   await agent.call("transport.play", {});
   for (const canvas of canvases) {
     await expect.poll(async () => (await picture(canvas)).painted).toBeGreaterThan(20);

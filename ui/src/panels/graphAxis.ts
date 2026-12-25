@@ -83,18 +83,18 @@ export function roundFrequency(value: number): number {
 }
 
 /** One key press for a frequency: a semitone, or a tenth of it. */
-export const semitoneStep = (from: number, direction: 1 | -1, fine: boolean): number =>
-  roundFrequency(from * 2 ** (direction / (fine ? 120 : 12)));
+export const semitoneStep = (from: number, steps: number, fine: boolean): number =>
+  roundFrequency(from * 2 ** (steps / (fine ? 120 : 12)));
 
 /** One key press or wheel notch for a level or gain: 0.5 dB, or 0.1 dB. */
-export const decibelStep = (from: number, direction: 1 | -1, fine: boolean): number =>
-  roundToStep(from + direction * (fine ? 0.1 : 0.5), 0.1);
+export const decibelStep = (from: number, steps: number, fine: boolean): number =>
+  roundToStep(from + steps * (fine ? 0.1 : 0.5), 0.1);
 
 /** One key press or wheel notch for a factor (Q, ratio): an eighth of a doubling, about 9 %, or a fifth of that. */
 export const factorStep =
   (round: number) =>
-  (from: number, direction: 1 | -1, fine: boolean): number =>
-    roundToStep(from * 2 ** (direction / (fine ? 40 : 8)), round);
+  (from: number, steps: number, fine: boolean): number =>
+    roundToStep(from * 2 ** (steps / (fine ? 40 : 8)), round);
 
 /** The values a parameter can be dragged to on `axis`: rounded, and within the parameter's own range. */
 export function parameterScale(

@@ -10,15 +10,17 @@ import { type CompressorSettings, compressorOutputDb } from "./compressorCurve";
 const DOT_FALL_DB_PER_S = 40;
 const DOT_RADIUS_PX = 4;
 
+const UNCHANGED: CompressorSettings = { threshold: 0, ratio: 1, makeup: 0 };
+
 export class InputDotDrawing implements LiveDrawing {
-  private settings: CompressorSettings = { threshold: 0, ratio: 1, makeup: 0 };
+  private settings = UNCHANGED;
   private target = -Infinity;
   private level = -Infinity;
   private drawnAt: number | null = null;
 
-  /** The curve on which the dot moves. */
-  follow(settings: CompressorSettings): void {
-    this.settings = settings;
+  /** The curve on which the dot moves; null: the sound passes unchanged (bypass), so output = input. */
+  follow(settings: CompressorSettings | null): void {
+    this.settings = settings ?? UNCHANGED;
   }
 
   receive(data: LiveDataParams | null): void {
@@ -80,7 +82,8 @@ export class ReductionDrawing implements LiveDrawing {
     if (now - (last?.at ?? -Infinity) > PAUSE_MS)
       this.history.push({ at: now - MESSAGE_MS, db: last?.db ?? 0 });
     this.history.push({ at: now, db });
-    this.strongest = Math.max(this.strongest, db);
+    // After the end of the data (off screen, connection lost) an old value must not come back as the number.
+    this.strongest = data === null ? 0 : Math.max(this.strongest, db);
     // Also bounded while nobody draws.
     this.forget(now);
   }
