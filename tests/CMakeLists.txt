@@ -148,6 +148,8 @@ set_tests_properties("T-089 AC1 project.render over RPC matches renderToWav" PRO
 target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 # T-028: edit.batch
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
+# T-207: everybody else during a long batch
+target_sources(vibe-tests PRIVATE unit/BatchResponsivenessTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-137: layers of an instrument (prototype)
 target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
@@ -164,6 +166,8 @@ set_tests_properties("T-132 quitting during renders and stale stretched audio (R
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TrackDuplicateTests.cpp)
 target_sources(vibe-tests PRIVATE unit/SidechainTests.cpp) # T-136
+# T-211: values played by automation in copies, saved projects, versions and presets.
+target_sources(vibe-tests PRIVATE unit/PlayedValueTests.cpp)
 target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # T-123: reads from audio files that are not open yet.
@@ -323,6 +327,8 @@ target_sources(vibe-tests PRIVATE unit/SamplerEditTests.cpp)
 target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
 # T-059: analysis render targets (a track, a set of tracks, the master) on a copy of the Edit.
 target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
+# T-206: renders, exports and analyses with a latent plugin.
+target_sources(vibe-tests PRIVATE unit/LatentRenderTests.cpp)
 # T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
 # T-064: text description of analysis results (rules, determinism, length, schema sync).
@@ -331,6 +337,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 target_sources(vibe-tests PRIVATE unit/AuditionCommandTests.cpp)
 # T-077: automation commands (volume/pan/send/device parameter curves, renders, golden, undo, save/open).
 target_sources(vibe-tests PRIVATE unit/AutomationTests.cpp)
+# T-216: automation points edited while the audio thread plays them.
+target_sources(vibe-tests PRIVATE unit/AutomationRaceTests.cpp)
 # T-101: live control gestures (one undo step per gesture, abandoned gestures closed).
 target_sources(vibe-tests PRIVATE unit/GestureTests.cpp)
 # T-197: undo and redo of random overlapping gestures of several clients (fixed seeds).

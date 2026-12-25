@@ -20,6 +20,7 @@ class LevelMeter;
 class LiveNoteInputs;
 class MidiControllers;
 class NullRealtimeAudioIODevice;
+class PlaybackBrake;
 class SignalTap;
 class TestDevices;
 } // namespace audio
@@ -90,6 +91,13 @@ tapUnprocessedDevice (tracktion::Plugin& plugin, std::unique_ptr<tracktion::grap
 /** T-190: the transport buttons of MIDI keyboards of an engine created by an EngineHost that opened a device manager
     (every mode except AudioDeviceMode::none); nullptr otherwise. Message thread. */
 [[nodiscard]] audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept;
+
+/** T-207: what stops the play head of an engine created by an EngineHost while the message thread is busy
+    (vibe/audio/PlaybackBrake.h); nullptr otherwise. Any thread. */
+[[nodiscard]] std::shared_ptr<audio::PlaybackBrake> playbackBrake (tracktion::Engine& engine) noexcept;
+/** T-207: called by the patched EditPlaybackContext (cmake/Dependencies.cmake) on the audio thread, at the start of
+    each block: whether to stop the play head now. */
+[[nodiscard]] bool shouldBrakePlayHead (tracktion::Engine& engine, bool playHeadRuns) noexcept;
 
 /** T-132: the stretched copies of audio files that warped clips play (vibe/model/StretchedAudio.h), of an engine
    created by an EngineHost; nullptr otherwise. Message thread. */

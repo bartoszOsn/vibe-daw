@@ -35,20 +35,7 @@ void visitBoth (const juce::ValueTree& original, juce::ValueTree copy,
 void writeCurrentState (tracktion::Plugin& plugin, juce::ValueTree& target)
 {
     writeCurrentPluginState (plugin, target);
-
-    // AutomatableEditItem::saveChangedParametersToState(): the values set by commands, where automation plays others.
-    juce::MemoryOutputStream stream;
-    for (const auto* parameter : plugin.getAutomatableParameters())
-        if (!juce::exactlyEqual (parameter->getCurrentValue(), parameter->getCurrentExplicitValue()))
-        {
-            stream.writeString (parameter->paramID);
-            stream.writeFloat (parameter->getCurrentExplicitValue());
-        }
-    stream.flush();
-    if (stream.getDataSize() > 0)
-        target.setProperty (IDs::parameters, stream.getMemoryBlock(), nullptr);
-    else
-        target.removeProperty (IDs::parameters, nullptr);
+    writeCommandValues (plugin, target, nullptr);
 }
 
 /** The state for a copy of `track` (see duplicateTracks()), not part of the Edit yet. Adds old and new ids to `newIds`.

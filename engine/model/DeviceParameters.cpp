@@ -7,7 +7,8 @@
 
 // Tracktion declares ExternalAutomatableParameter (a hosted plugin's parameter) only in its plugins translation
 // unit; this header-only class is needed to map a parameter to the hosted plugin's own parameter (its index).
-#include <tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h>
+// The copy with Vibe's patch, the one Tracktion is compiled with (cmake/Dependencies.cmake).
+#include <tracktion_engine/tracktion_ExternalAutomatableParameter.h>
 
 #include <algorithm>
 #include <cmath>
@@ -392,6 +393,61 @@ std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugi
     if (const auto ref = findParameter (plugin, parameterId))
         return toSchema (*ref);
     return std::nullopt;
+}
+
+std::optional<float> commandValueUnderAutomation (tracktion::Plugin& plugin, std::string_view parameterId)
+{
+    const auto ref = findParameter (plugin, parameterId);
+    if (!ref || !audio::followsAutomation (*ref->parameter))
+        return std::nullopt;
+    return normalizedOf (*ref);
+}
+
+PlayedValuesHold::PlayedValuesHold (tracktion::Plugin& plugin)
+{
+    for (auto* parameter : plugin.getAutomatableParameters())
+        if (auto* hosted = dynamic_cast<tracktion::ExternalAutomatableParameter*> (parameter);
+            hosted != nullptr && hosted->hasAutomationPoints())
+        {
+            hosted->vibeHoldsPlayedValues.store (true, std::memory_order_release);
+            held.emplace_back (hosted);
+        }
+}
+
+PlayedValuesHold::~PlayedValuesHold()
+{
+    for (const auto& parameter : held)
+    {
+        auto& hosted = static_cast<tracktion::ExternalAutomatableParameter&> (*parameter);
+        hosted.vibeHoldsPlayedValues.store (false, std::memory_order_release);
+        // Tracktion passes only changed values on, so it has to know the plugin's value to play the next one.
+        hosted.valueChangedByPlugin();
+    }
+}
+
+std::vector<ParameterValue> automatedCommandValues (tracktion::Plugin& plugin)
+{
+    std::vector<ParameterValue> values;
+    for (const auto& ref : reportedParameters (plugin))
+        if (ref.hosted != nullptr && isAutomated (ref))
+            values.push_back (ParameterValue{idOf (ref), ref.parameter->getCurrentExplicitValue()});
+    return values;
+}
+
+std::vector<ParameterValue> automatedPluginValues (tracktion::Plugin& plugin)
+{
+    std::vector<ParameterValue> values;
+    for (const auto& ref : reportedParameters (plugin))
+        if (ref.hosted != nullptr && isAutomated (ref))
+            values.push_back (ParameterValue{idOf (ref), ref.hosted->getValue()});
+    return values;
+}
+
+void applyHostedParameterValues (tracktion::Plugin& plugin, const std::vector<ParameterValue>& values)
+{
+    for (const auto& value : values)
+        if (const auto ref = findParameter (plugin, value.parameterId); ref && ref->hosted != nullptr)
+            applyHostedValue (*ref, value.normalized);
 }
 
 std::string deviceParameterIds (tracktion::Plugin& plugin)
