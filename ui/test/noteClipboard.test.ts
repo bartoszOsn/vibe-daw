@@ -10,6 +10,7 @@ import {
   notesEnd,
   placeNote,
   snapFloor,
+  snapMove,
 } from "../src/pianoroll/noteEditing";
 import { gridOptions, noteGrid } from "../src/pianoroll/noteGrid";
 import { defaultPianoRollSettings, parsePianoRollSettings } from "../src/pianoroll/pianoRollSettings";
@@ -214,5 +215,82 @@ describe("T-173 AC2 copies", () => {
     expect(
       dragCopies({ kind: "copy", ids, delta: up, step: 0.25 }, both, looped).map(({ start }) => start),
     ).toEqual([0]);
+  });
+});
+
+describe("T-173 moves of notes after the clip or loop end", () => {
+  const inside = note("a", 2.5, 0.5);
+  const after = note("z", 5, 0.5);
+  const ids = new Set(["a", "z"]);
+  const spans: [string, Clip][] = [
+    ["a looped clip", clip(8, 16, { loop: { start: 0, length: 3, offset: 0 } })],
+    ["a shortened clip without a loop", clip(8, 3)],
+  ];
+  const beatsOf = (notes: readonly Note[], beats: number, step: number | null): number =>
+    clampMove(notes, { beats, semitones: 0 }, 3, step).beats;
+
+  it.each([
+    ["alone", [after]],
+    ["together with one inside", [inside, after]],
+  ])("never go against the requested direction, %s", (_, notes) => {
+    for (const step of [0.25, TRIPLET, null]) {
+      for (const beats of [0.01, 0.25, TRIPLET, 2, 50]) expect(beatsOf(notes, beats, step)).toBe(0);
+      expect(beatsOf(notes, 0, step)).toBe(0);
+    }
+  });
+
+  it("go back inside when moved to the left", () => {
+    expect(beatsOf([after], -0.25, 0.25)).toBe(-2.25);
+    expect(beatsOf([inside, after], -0.25, 0.25)).toBe(-2.25);
+    expect(beatsOf([after], -0.1, null)).toBe(-2.03125);
+    expect(beatsOf([after], -4, 0.25)).toBe(-4);
+    // No room for both: the first note is already at the clip start.
+    expect(beatsOf([note("a", 0, 1), after], -0.25, 0.25)).toBe(0);
+  });
+
+  it.each(spans)("change only the pitch when dragged to the right and up, %s", (_, span) => {
+    const notes = [inside, after];
+    const delta = { beats: 1, semitones: 1 };
+    for (const step of [0.25, null]) {
+      expect(dragUpdates({ kind: "move", ids, delta, step }, notes, span)).toEqual([
+        { id: "a", pitch: 61 },
+        { id: "z", pitch: 61 },
+      ]);
+      const copy = (semitones: number) =>
+        dragCopies({ kind: "copy", ids, delta: { beats: 1, semitones }, step }, notes, span);
+      expect(copy(0)).toEqual([]);
+      expect(copy(1).map(({ pitch, start }) => [pitch, start])).toEqual([[61, 2.5]]);
+    }
+  });
+
+  it("inside the clip do not turn round either when a note off the grid has no room", () => {
+    // By whole grid steps the only place would be on the other side.
+    expect(beatsOf([note("a", 1.1, 1), note("b", 2.9, 1)], 0.15, 0.25)).toBe(0);
+    expect(beatsOf([note("a", 1.1, 1), note("b", 0.05, 1)], -0.1, 0.25)).toBe(0);
+  });
+
+  it("of a note off the grid snap only in the direction of the drag", () => {
+    expect(snapMove(5.1, 0.02, 0.25)).toBe(0);
+    expect(snapMove(5.1, 0, 0.25)).toBe(0);
+    expect(snapMove(5.1, 0.1, 0.25)).toBe(0.15);
+    expect(snapMove(5.2, -0.02, 0.25)).toBe(0);
+    expect(snapMove(5.2, -0.1, 0.25)).toBe(-0.2);
+    expect(snapMove(5.1, 0.02, null)).toBe(0.02);
+  });
+
+  it("limit the pitch without turning round or changing a zero", () => {
+    const pitches = (...all: number[]): Note[] =>
+      all.map((pitch, index) => note(String(index), index, 1, { pitch }));
+    const semitones = (notes: readonly Note[], wanted: number): number =>
+      clampMove(notes, { beats: 0, semitones: wanted }, 8, 0.25).semitones;
+    for (const notes of [pitches(0, 127), pitches(0), pitches(127), pitches(5, 120)]) {
+      for (const wanted of [-128, -12, -1, 0, 1, 12, 128]) {
+        const result = semitones(notes, wanted);
+        expect(result * wanted).toBeGreaterThanOrEqual(0);
+        expect(Math.abs(result)).toBeLessThanOrEqual(Math.abs(wanted));
+      }
+    }
+    expect(semitones(pitches(5, 120), 12)).toBe(7);
+    expect(semitones(pitches(5, 120), -12)).toBe(-5);
   });
 });

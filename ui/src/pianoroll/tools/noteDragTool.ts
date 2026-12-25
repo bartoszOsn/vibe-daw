@@ -18,6 +18,7 @@ import {
   notesEnd,
   sameDragEdit,
   snapDrag,
+  snapMove,
 } from "../noteEditing";
 import { rememberNoteLength } from "../lastNoteLength";
 import {
@@ -78,7 +79,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
       let next: DragEdit;
       if (kind === "move") {
         // The dragged note's start snaps to the grid; the others keep their distance to it.
-        const beats = snapDrag(now.clip.start + anchor.start, rawBeats, step);
+        const beats = snapMove(now.clip.start + anchor.start, rawBeats, step);
         const semitones = -Math.round((point.y - press.y) / now.rowHeight);
         next = { kind: point.copy ? "copy" : "move", ids, delta: { beats, semitones }, step };
       } else {

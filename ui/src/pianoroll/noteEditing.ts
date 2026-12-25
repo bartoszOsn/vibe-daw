@@ -79,6 +79,19 @@ export function snapDrag(beat: number, rawBeats: number, step: GridStep): number
   return roundBeats(step === null ? rawBeats : snapNearest(beat + rawBeats, step) - beat);
 }
 
+/**
+ * snapDrag for the start of a moved note, which never goes against the pointer: a note off the grid stays where it is
+ * until the pointer is nearer to the next line in its direction, and does not move in time when dragged up or down.
+ */
+export function snapMove(beat: number, rawBeats: number, step: GridStep): number {
+  return inDirection(snapDrag(beat, rawBeats, step), rawBeats);
+}
+
+/** `beats`, or 0 if that goes against `wanted` or `wanted` is 0. */
+function inDirection(beats: number, wanted: number): number {
+  return Math.sign(beats) === Math.sign(wanted) ? beats : 0;
+}
+
 /** Changes to apply to every selected note during a move or resize. */
 export interface NoteDelta {
   beats: number;
@@ -89,7 +102,8 @@ export interface NoteDelta {
  * Limits a move of `notes` so every note keeps a valid start (0 <= start < `end`, see notesEnd) and pitch (0..127).
  * A time delta that would leave this range is reduced by whole grid steps (keeping the notes on their grid
  * offset), or without a grid (`step` null) to exactly the clip start or just before `end`; if that is
- * not possible the notes do not move in time. Without a time delta they keep their starts, also after `end`.
+ * not possible the notes do not move in time. They never move against the delta: with a note after `end` a move to the
+ * left takes all of them back inside, and any other move leaves their starts as they are.
  */
 export function clampMove(notes: readonly Note[], delta: NoteDelta, end: number, step: GridStep): NoteDelta {
   if (notes.length === 0) return { beats: 0, semitones: 0 };
@@ -118,7 +132,7 @@ export function clampMove(notes: readonly Note[], delta: NoteDelta, end: number,
       beats -= Math.ceil((maxStart + beats - end + BEAT_TOLERANCE) / step) * step;
     }
   }
-  if (!fits(beats)) beats = 0;
+  beats = fits(beats) ? inDirection(beats, delta.beats) : 0;
   const semitones = Math.min(TOP_PITCH - maxPitch, Math.max(-minPitch, delta.semitones));
   return { beats: roundBeats(beats), semitones };
 }

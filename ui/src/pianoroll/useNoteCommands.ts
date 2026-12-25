@@ -14,8 +14,8 @@ export type ArrivingNotes = readonly NoteInput[] | null;
 
 export interface NoteCommands {
   /**
-   * Adds notes and selects them; they are shown at once. `what` completes "Could not ..." in the error message.
-   * Resolves to the new ids, none if it failed.
+   * Adds notes and selects them, unless the user selects something else before the engine answers; they are shown at
+   * once. `what` completes "Could not ..." in the error message. Resolves to the new ids, none if it failed.
    */
   addNotes: (notes: NoteInput[], what: string) => Promise<readonly string[]>;
   /** Changes notes; the change is shown at once. Sends nothing for an empty list. */
@@ -92,7 +92,8 @@ export function useNoteCommands({
         arrivingRef.current = notes;
         return sent.then(
           ({ noteIds }) => {
-            setSelected(new Set(noteIds));
+            // What the user has selected, or added, since then counts.
+            if (arrivingRef.current === notes) setSelected(new Set(noteIds));
             return noteIds;
           },
           (reason: unknown) => {

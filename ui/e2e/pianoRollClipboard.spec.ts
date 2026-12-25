@@ -8,6 +8,7 @@ import {
   type Geometry,
   type Setup,
   arrangementClip,
+  drag,
   editor,
   expectSpans,
   geometry,
@@ -663,6 +664,97 @@ test("T-173 in a looped clip copies and moves stop before the loop end, so the e
     [65, 5, 0.5],
   ]);
   await expect(page.locator(".statusbar-error")).toHaveCount(0);
+});
+
+for (const kind of ["looped", "shortened"] as const) {
+  test(`T-173 notes after the end of a ${kind} clip never move against the arrow key or the drag`, async ({
+    page,
+    agent,
+  }) => {
+    const { clipId } = await openClipWithNotes(page, agent, [
+      { pitch: 60, start: 2.5, length: 0.5 },
+      { pitch: 64, start: 5, length: 0.5 },
+    ]);
+    if (kind === "looped") {
+      await agent.call("clip.setLoop", { clipId, enabled: true, loopStart: 0, loopLength: 3 });
+    }
+    // The new length shows that the page knows the loop too.
+    const length = kind === "looped" ? 9 : 3;
+    await agent.call("clip.resize", { clipId, length });
+    await expect(arrangementClip(page, clipId)).toHaveAttribute("data-length", String(length));
+    const g = await geometry(page);
+    const before = await undoSteps(agent);
+    const from = pointAt(g, 2.75, 60);
+    const right = pointAt(g, 3.75, 60);
+    const unchanged = async (): Promise<void> => {
+      await page.waitForTimeout(150);
+      await expectSpans(agent, clipId, [
+        [60, 2.5, 0.5],
+        [64, 5, 0.5],
+      ]);
+    };
+    await selectAll(page, 2);
+    await page.keyboard.press("ArrowRight");
+    await unchanged();
+    for (const modifier of [null, "Alt", "Control"]) {
+      if (modifier !== null) await page.keyboard.down(modifier);
+      await drag(page, from, right);
+      if (modifier !== null) await page.keyboard.up(modifier);
+      await unchanged();
+    }
+    expect(await undoSteps(agent)).toBe(before);
+    // To the left they come back inside.
+    await selectAll(page, 2);
+    await page.keyboard.press("ArrowLeft");
+    await expectSpans(agent, clipId, [
+      [60, 0.25, 0.5],
+      [64, 2.75, 0.5],
+    ]);
+    await expect(page.locator(".statusbar-error")).toHaveCount(0);
+  });
+}
+
+test("T-173 a note off the grid after the loop end keeps its place when it is dragged up", async ({
+  page,
+  agent,
+}) => {
+  const { clipId } = await openClipWithNotes(page, agent, [{ pitch: 60, start: 5.1, length: 0.5 }]);
+  await agent.call("clip.setLoop", { clipId, enabled: true, loopStart: 0, loopLength: 3 });
+  await agent.call("clip.resize", { clipId, length: 9 });
+  await expect(arrangementClip(page, clipId)).toHaveAttribute("data-length", "9");
+  const g = await geometry(page);
+  // The nearest grid line is to the left of the note.
+  await drag(page, pointAt(g, 5.35, 60), pointAt(g, 5.35, 62));
+  await expectSpans(agent, clipId, [[62, 5.1, 0.5]]);
+});
+
+test("T-173 the engine's answer selects the new notes only if nothing else was selected meanwhile", async ({
+  page,
+  agent,
+}) => {
+  const messages = await holdableMessages(page);
+  const { clipId, noteIds } = await openClipWithNotes(page, agent, [
+    { pitch: 60, start: 0, length: 1 },
+    { pitch: 64, start: 0, length: 1 },
+  ]);
+  const g = await geometry(page);
+  const other = noteIds[1] ?? "";
+  await click(page, g, 0.5, 60);
+  await expect.poll(async () => (await selectedIds(page)).length).toBe(1);
+  await messages.hold();
+  await page.keyboard.press("Control+d");
+  await click(page, g, 0.5, 64);
+  await expect.poll(() => selectedIds(page)).toEqual([other]);
+  await expect.poll(() => messages.held()).toContain("answer to notes.add");
+  await messages.release();
+  await expect(page.getByTestId("pianoroll-note")).toHaveCount(3);
+  await expect(page.getByTestId("pianoroll-draft")).toHaveCount(0);
+  expect(await selectedIds(page)).toEqual([other]);
+  await page.keyboard.press("Delete");
+  await expectSpans(agent, clipId, [
+    [60, 0, 1],
+    [60, 1, 1],
+  ]);
 });
 
 test("T-173 Ctrl+C, X, V and D in a text field and in the arrangement are not the piano roll's", async ({
