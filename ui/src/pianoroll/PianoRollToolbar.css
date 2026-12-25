@@ -1,0 +1,14 @@
+.pianoroll-grid-list {
+  flex: none;
+  width: 92px;
+}
+
+/* Takes the free space of the toolbar. */
+.pianoroll-notice {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-warn);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+}

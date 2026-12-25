@@ -217,8 +217,8 @@
     var(--pr-grid-fine) 100%;
   background-position:
     var(--pr-grid-major-offset) 0,
-    0 0,
-    0 0;
+    var(--pr-grid-minor-offset) 0,
+    var(--pr-grid-fine-offset) 0;
   background-repeat: repeat-x;
 }
 
@@ -303,6 +303,10 @@
 
 .pianoroll-grid[data-gesture="move"] {
   cursor: move;
+}
+
+.pianoroll-grid[data-gesture="copy"] {
+  cursor: copy;
 }
 
 .pianoroll-grid[data-gesture="resize"] {

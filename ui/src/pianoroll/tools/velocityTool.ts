@@ -42,7 +42,7 @@ export function startVelocityDrag(
     end(now, commit) {
       now.setDrag(null);
       if (!commit) return;
-      now.commands.updateNotes(dragUpdates(edit, now.currentNotes(), now.clip.length), "change the velocity");
+      now.commands.updateNotes(dragUpdates(edit, now.currentNotes(), now.clip), "change the velocity");
     },
   };
 }
