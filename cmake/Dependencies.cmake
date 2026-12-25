@@ -438,6 +438,58 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 string(PREPEND _vibe_te_builder "${_vibe_te_warp_code}\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
+# Local patch (T-216), same technique: automation points can be removed while the audio thread plays them. Unpatched,
+# AutomationCurveSource checks isActive() before it takes the lock of its stream. If the message thread removes the last
+# point in between (undo, automation.removePoints), the audio thread uses a null stream and the engine crashes. Patched:
+# - Without a stream the parameter keeps its value; the message thread then sets the one that counts.
+# - Position and value are read under one lock. Between two locks a new stream could take over, whose value is 0 until it
+#   gets a position.
+# - The message thread sets the value after the removal only when the audio thread has let go of the parameter
+#   (updateActiveParameters() waits for that). Before, a block in progress could put the automation's value back for good.
+#   It also no longer calls the plugin while it holds the stream's lock.
+# - The parameter's list of modifiers is created here, on the message thread. For a project that was opened with
+#   automation, the audio thread did that: it allocated, and the message thread could create the list at the same time.
+file(READ "${_vibe_te_module_dir}/model/automation/tracktion_AutomatableParameter.cpp" _vibe_te_automation)
+string(REPLACE "\r\n" "\n" _vibe_te_automation "${_vibe_te_automation}")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "std::unique_ptr<AutomationIterator> newStream;"
+                          "std::unique_ptr<AutomationIterator> newStream;
+        std::optional<TimePosition> vibeFollowTime; // Vibe DAW patch (T-216)
+        parameter.hasActiveModifierAssignments(); // Vibe DAW patch (T-216): creates the list")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "parameter.updateToFollowCurve (lastTime);"
+                          "vibeFollowTime = lastTime.load(); // Vibe DAW patch (T-216)")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "parameter.automatableEditElement.updateActiveParameters();"
+                          "parameter.automatableEditElement.updateActiveParameters();
+
+        if (vibeFollowTime) // Vibe DAW patch (T-216)
+            parameter.updateToFollowCurve (*vibeFollowTime);")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "if (lastTime.exchange (time) != time)"
+                          "if (parameterStream != nullptr && lastTime.exchange (time) != time) // Vibe DAW patch (T-216)")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "return parameterStream->getCurrentValue();"
+                          "return parameterStream != nullptr ? parameterStream->getCurrentValue() : parameter.getCurrentBaseValue(); // Vibe DAW patch (T-216)")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "AutomatableParameter& parameter;
+    AutomationCurve curve;"
+                          "float vibeGetValueAtPosition (TimePosition time) // Vibe DAW patch (T-216)
+    {
+        const juce::ScopedLock sl (parameterStreamLock);
+        setPosition (time);
+        return getCurrentValue();
+    }
+
+    AutomatableParameter& parameter;
+    AutomationCurve curve;")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation "curveSource->setPosition (time);"
+                          "// Vibe DAW patch (T-216): position and value under one lock")
+vibe_replace_exactly_once(tracktion_AutomatableParameter.cpp _vibe_te_automation
+                          "return curveSource->getCurrentValue();"
+                          "return curveSource->vibeGetValueAtPosition (time);")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AutomatableParameter.cpp" "${_vibe_te_automation}")
+
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
 # here; another patch of a file that is already listed only adds its replacements above, before that file is written.
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_utils.cpp
@@ -445,6 +497,8 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp)
+vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_1.cpp
+                       model/automation/tracktion_AutomatableParameter.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_audio_files.cpp
                        audio_files/tracktion_AudioFileCache.cpp
                        audio_files/tracktion_BufferedAudioReader.cpp)
@@ -465,7 +519,8 @@ vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.c
                        tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp)
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder
-                     builder_call node_h node_cpp graph_dir player warp_code)
+                     builder_call node_h node_cpp graph_dir player warp_code
+                     automation)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)
