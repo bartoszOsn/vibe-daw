@@ -467,7 +467,13 @@ void Recorder::finishTake()
         unannouncedChange = changeReason (schema::ProjectChangeReasonCode::devicesChanged);
     }
     else
+    {
+        // T-194: the play head stays at the end of the take. Tracktion stops it only after it has finished the files
+        // and clips, so it ran past the end by however long that took.
+        if (stopTime.has_value())
+            project.edit().getTransport().setPosition (*stopTime);
         adoptRecordedClips();
+    }
     project.inputs().apply(); // input changes Tracktion refused while recording
     notifyTakesChanged();     // T-108: the files are clips (or gone) now
 }
@@ -486,7 +492,10 @@ void Recorder::recordingStopped (tracktion::SyncPoint syncPoint, bool discardRec
     // performStop()); the second call, and any call without a take of ours, changes nothing.
     if (!active)
         return;
-    // Where Tracktion ended the recorded ranges (TransportControl::performStop/performStopRecording).
+    // Where Tracktion ended the recorded ranges (performStopRecording(), the first of the two calls). The sync point of
+    // the second call is later by the time Tracktion took to finish the files and clips (T-194).
+    if (finishing && stopTime.has_value())
+        return;
     stopTime = discardRecordings ? std::nullopt : std::optional (syncPoint.unloopedTime);
     if (finishing)
         return; // finishTake() continues

@@ -1,7 +1,10 @@
 // --spawn-engine: the MCP server starts its own headless engine and owns its lifetime.
 //
 // Lifetime: the engine runs with --exit-on-stdin-eof and a stdin pipe held by this process, so it stops
-// even when this process is killed with SIGKILL (the OS closes the pipe). Normal exits kill it explicitly.
+// even when this process is killed with SIGKILL (the OS closes the pipe). close() ends that pipe itself and waits
+// until the engine has exited: a clean shutdown writes a last recovery copy of unsaved work (T-086) and the settings,
+// and nobody may find it still writing after this server is gone. Never send a signal on top: the engine takes a
+// second request as "quit at once", and on Windows a signal ends it without any shutdown (T-191).
 //
 // Crashes: if the engine exits while the server runs, the next tool call reports `engine_exited` (exit
 // code / signal) and starts a new engine in the same call, so the call after that works again. A request
@@ -22,6 +25,11 @@ import type { CommandTransport } from "./server.js";
 const ENGINE_STARTUP_TIMEOUT_MS = 60_000;
 /** After a lost connection, how long to wait for the engine's exit event before reporting a plain loss. */
 const EXIT_GRACE_MS = 1_000;
+/**
+ * How long close() waits for the engine's clean shutdown (normally below 0.2 s) before it kills a stuck engine. Longer
+ * than MCP clients wait for this server (the SDK kills it after 4 s), so a slow last recovery copy is not cut off.
+ */
+const ENGINE_STOP_TIMEOUT_MS = 10_000;
 
 interface ExitInfo {
   code: number | null;
@@ -119,7 +127,8 @@ export class SpawnedEngine implements CommandTransport {
     const started = await startEngine(this.path, this.log);
     if (this.isClosed()) {
       // close() ran while the engine was starting: do not leave it running.
-      started.child.kill();
+      started.child.stdin?.end();
+      await started.exited;
       throw new EngineConnectionError("engine client is closed");
     }
     const current = { ...started, client: new EngineClient({ url: started.url, access: this.access }) };
@@ -185,14 +194,23 @@ export class SpawnedEngine implements CommandTransport {
     return this.closed;
   }
 
-  /** Synchronous, safe in process "exit" handlers. */
+  /**
+   * Last resort for process "exit" handlers (synchronous). Does nothing after close(), which has stopped the engine.
+   */
   kill(): void {
-    this.current?.child.kill();
+    if (!this.closed) this.current?.child.kill();
   }
 
-  close(): void {
+  /** Shuts the engine down cleanly; resolves when it has exited. */
+  async close(): Promise<void> {
     this.closed = true;
-    this.current?.client.close();
-    this.kill();
+    const current = this.current;
+    current?.client.close();
+    current?.child.stdin?.end();
+    // A restart in progress stops its new engine itself (see start()).
+    const stopped = Promise.allSettled([current?.exited, this.restarting]).then(() => true);
+    if (await Promise.race([stopped, timeout(ENGINE_STOP_TIMEOUT_MS)])) return;
+    this.log(`the engine did not stop within ${ENGINE_STOP_TIMEOUT_MS / 1000} s; killing it`);
+    current?.child.kill("SIGKILL");
   }
 }

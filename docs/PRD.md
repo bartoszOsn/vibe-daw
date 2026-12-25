@@ -3,7 +3,7 @@
 Właściciel: Bartek (Product Manager). Agenci nie edytują tego pliku; propozycje zmian trafiają do
 sekcji „Questions for PM” w `docs/PROGRESS.md`.
 
-Wersja: 1.7 (2026-12-24): wystukiwanie tempa w fazie 2,5 (12.9)
+Wersja: 1.8 (2026-12-25): wibrato i płynne przejścia w syntezatorze oraz limiter i nasycenie w fazie 2,5 (12.10, 12.11)
 
 ## 1. Wizja
 
@@ -397,3 +397,19 @@ zmieniły. Każda funkcja działa w UI i przez MCP, a zmiany w projekcie można 
 - Tempo jest liczone jako średnia z ostatnich kliknięć i zmienia się na bieżąco, zaokrąglone do pełnych BPM. Działa to także podczas odtwarzania.
 - Po dwóch sekundach przerwy wystukiwanie zaczyna się od nowa. Cała seria kliknięć to jeden krok cofania.
 - Przycisk tap tempo na klawiaturze MIDI działa jak przycisk w UI, na tej samej zasadzie co play, stop i record (9.18). Dotyczy to KeyLab Essential 88 i innych modeli, które wysyłają naciśnięcie tego przycisku do programu.
+
+### 12.10. Wibrato i płynne przejścia w syntezatorze
+
+- Wbudowany syntezator dostaje LFO, czyli powolną falę, która sama porusza dźwiękiem. Użytkownik wybiera, co ma się zmieniać: wysokość (wibrato), głośność (tremolo) lub filtr.
+- LFO ma kształt fali, szybkość, głębokość i opóźnienie, po którym efekt narasta. Szybkość można ustawić swobodnie albo w wartościach nutowych, zgodnie z tempem projektu.
+- Glide sprawia, że wysokość płynnie przechodzi z jednej nuty do następnej. Użytkownik ustawia czas przejścia i wybiera, czy działa ono zawsze, czy tylko między nutami, które na siebie zachodzą.
+- Do glide syntezator ma tryb jednogłosowy, w którym gra naraz tylko jedna nuta.
+- Domyślnie wszystko jest wyłączone, więc istniejące projekty i brzmienia grają tak samo jak wcześniej.
+- Panel syntezatora (9.10) pokazuje falę LFO i pozwala ustawić ją myszą.
+
+### 12.11. Limiter i nasycenie
+
+- Dwa nowe wbudowane efekty, które można dodać na każdą ścieżkę, grupę i master. Oba mają panel z wykresem na żywo, jak pozostałe urządzenia (9.10).
+- Limiter nie pozwala, żeby dźwięk przekroczył ustawiony poziom, i pozwala bezpiecznie podgłośnić cały utwór przed eksportem. Ma wzmocnienie, maksymalny poziom i czas powrotu, a panel pokazuje, o ile dźwięk jest ściszany.
+- Nasycenie (Saturator) dodaje ciepła, brudu lub mocnego przesteru. Ma siłę, kilka charakterów do wyboru, barwę, proporcję dźwięku czystego i zmienionego oraz głośność na wyjściu. Panel pokazuje krzywą zniekształcenia.
+- Oba efekty mają po kilka gotowych ustawień na start.
