@@ -1,7 +1,7 @@
 {
   "name": "analysis.detectTempo",
-  "description": "Find the tempo and the beats of a recording, e.g. before clip.setWarp: pass either filePath (any WAV, AIFF or FLAC file, no project needed) or the clipId of an audio clip. Always listens to the whole file, at its own speed: warp, pitch, trims and loops of the clip do not matter, and all times are seconds from the start of the file. For a loop with a steady beat, bpm is what clip.setWarp needs as sourceBpm. A live recording drifts: see drift, and use the beat times instead of the one bpm. Trust a result with a confidence of 0.5 or more; pads, noise and speech have a low one, and beat times then mean nothing. bpm can be half or double of what a musician would say (87 for 174). Follows slow changes of tempo, not jumps. Takes about a second per 5 minutes of audio (the first time; other clients are not held up). Read-only query, not undoable. Fails with invalid_params unless exactly one of filePath and clipId is given, for a MIDI clip and for a file that is not readable audio, with not_found if the file does not exist, clip_not_found for an unknown clipId, and still_detecting if a very long file takes more than 30 s: the work goes on, so ask again.",
-  "details": "Detected are 50 to 210 BPM. The beats are found from sudden rises of the sound (hits), so music without any has a low confidence. So do rhythms that fit two tempos equally well, e.g. some syncopated sixteenths, and recordings with fewer than 4 beats. bpm is a whole number if that moves no beat of the file by more than 10 ms. Beats before the first and after the last hit are left out. drift compares the tempo over every 16 beats; up to about 1 percent is normal for a steady recording by hand. It is 0 for shorter recordings.",
+  "description": "Find the tempo and the beats of a recording, e.g. before clip.setWarp: pass either filePath (any WAV, AIFF or FLAC file, no project needed) or the clipId of an audio clip. Always listens to the whole file, at its own speed: warp, pitch, trims and loops of the clip do not matter, and all times are seconds from the start of the file. For a loop with a steady beat, bpm is what clip.setWarp needs as sourceBpm. A live recording drifts: see drift, and use the beat times instead of the one bpm. With a confidence of 0.5 or more the beat is reliable, but not its octave: the tempo is then bpm or its half or its double (e.g. 170 for a song at 85, or 87 for 174), and the confidence does not say which. alternatives lists them; choose by the style of the music, the file name or the project tempo. Below 0.5 (pads, noise, speech, uneven rhythms) bpm, alternatives and beat times may mean nothing. Follows slow changes of tempo, not jumps. Takes about a second per 5 minutes of audio (the first time; other clients are not held up). Read-only query, not undoable. Fails with invalid_params unless exactly one of filePath and clipId is given, for a MIDI clip and for a file that is not readable audio, with not_found if the file does not exist, clip_not_found for an unknown clipId, and still_detecting if a very long file takes more than 30 s: the work goes on, so ask again.",
+  "details": "Detected are 50 to 210 BPM. The beats are found from sudden rises of the sound (hits), so music without any has a low confidence. So do rhythms that fit two tempos equally well, e.g. some syncopated sixteenths, those whose beats are uneven, and recordings with fewer than 4 beats. A single bar can be too short to tell a syncopated rhythm from another tempo; two bars or more are safer. bpm is a whole number if that moves no beat of the file by more than 10 ms. Beats before the first and after the last hit are left out. drift compares the tempo over every 16 beats; up to about 1 percent is normal for a steady recording by hand. It is 0 for shorter recordings.",
   "undoable": false,
   "mutates": false,
   "mcp": true,
@@ -27,12 +27,32 @@
     "type": "object",
     "properties": {
       "confidence": {
-        "description": "0 to 1: how clearly the recording has a beat of this tempo. 0.5 or more is reliable.",
+        "description": "0 to 1: how clearly the recording has an even beat. From 0.5 on, the tempo is bpm, its half or its double; which of them is not covered by this number.",
         "type": "number"
       },
       "bpm": {
-        "description": "Average tempo. Absent if there are not even two hits.",
+        "description": "Average tempo, from all beats. May be half or double of the real one, see alternatives. Absent if there are not even two hits.",
         "type": "number"
+      },
+      "alternatives": {
+        "description": "Other tempos the recording may have, the best fit first: half and double of bpm (as far as they are between 50 and 210) and, if one fits almost as well, a tempo in another ratio, e.g. 4/3. The beats of half the tempo are every other one of beats. Absent without bpm.",
+        "type": "array",
+        "items": {
+          "title": "TempoAlternative",
+          "type": "object",
+          "properties": {
+            "bpm": {
+              "description": "The other tempo.",
+              "type": "number"
+            },
+            "confidence": {
+              "description": "How well it fits the rhythm, at most the confidence of the result. Not how likely it is: half and double often fit about as well as the real tempo.",
+              "type": "number"
+            }
+          },
+          "required": ["bpm", "confidence"],
+          "additionalProperties": false
+        }
       },
       "drift": {
         "title": "TempoDrift",

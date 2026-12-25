@@ -16,6 +16,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace vibe::model
 {
@@ -24,7 +25,7 @@ namespace vibe::model
     for the same content is immediate.
 
     A command that needs a tempo calls get(), which waits for it. The RPC server does the waiting in its queue instead
-    (isFinished(), as for stretched audio, T-132), so that other clients' commands run meanwhile.
+    (hold(), as for stretched audio, T-132), so that other clients' commands run meanwhile.
 
     Message thread only.
 */
@@ -41,11 +42,28 @@ public:
     TempoDetections (const TempoDetections&) = delete;
     TempoDetections& operator= (const TempoDetections&) = delete;
 
-    /** True if get() would return an outcome at once. Otherwise the detection is running or was started now. */
-    [[nodiscard]] bool isFinished (const juce::File& file);
+private:
+    struct Job;
+
+public:
+    /** The outcomes a request needs. While it exists none of them is forgotten, not even a failure. */
+    class Hold
+    {
+    public:
+        /** True if get() would return an outcome for each file at once. */
+        [[nodiscard]] bool isFinished() const;
+
+    private:
+        friend class TempoDetections;
+        std::vector<std::shared_ptr<const Job>> jobs;
+        std::vector<std::shared_ptr<const int>> holding; ///< Job::holders of each
+    };
+
+    /** Starts the detection for each of `files` that has no outcome yet. A failure that nobody holds is tried again. */
+    [[nodiscard]] Hold hold (const std::vector<juce::File>& files);
 
     /** The outcome for `file`. Waits for it, except during a ScopedNoWaiting: then nullptr if it is not finished. A
-        failure is forgotten, so the next call tries again. */
+        failure is forgotten, unless somebody holds it, so the next call tries again. */
     [[nodiscard]] std::shared_ptr<const Outcome> get (const juce::File& file);
 
     /** While it exists, get() never waits. For callers that did the waiting before (the RPC server). */
@@ -75,14 +93,19 @@ private:
     {
         juce::File file;
         DetectFunction detect;
-        std::shared_ptr<const Outcome> outcome; ///< guarded by lock; set once
+        std::atomic<bool> finished{false};
+        std::shared_ptr<const Outcome> outcome; ///< set before `finished`, then constant
         std::uint64_t lastUse = 0;              ///< message thread only
+        /** Shared with every Hold; message thread only. */
+        const std::shared_ptr<const int> holders = std::make_shared<const int> (0);
+
+        [[nodiscard]] bool isHeld() const noexcept { return holders.use_count() > 1; }
     };
 
     class Worker;
 
-    /** The job for `file`, started if there is none. */
-    Job& jobFor (const juce::File& file);
+    /** The job for `file`, started if there is none, or only a failure that nobody holds. */
+    std::shared_ptr<Job> jobFor (const juce::File& file);
     void run(); ///< the worker thread
 
     DetectFunction detect;

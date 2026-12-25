@@ -380,9 +380,10 @@ public:
         itself would wait too, but block everything. `firstCheck`: also tries failed stretches again. */
     [[nodiscard]] bool shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck);
 
-    /** T-133: true if `method` (with `params`, an object) needs the tempo of an audio file that is not known yet:
-       starts the detection. The RPC server then keeps the request as above. */
-    [[nodiscard]] bool shouldWaitForTempo (std::string_view method, const nlohmann::json& params);
+    /** T-133: starts to detect the tempos of the audio files that `method` (with `params`, an object) needs. The RPC
+        server keeps the request as above until they are finished, and holds them until it has run, so that none is
+        forgotten in between. */
+    [[nodiscard]] model::TempoDetections::Hold holdTemposFor (std::string_view method, const nlohmann::json& params);
 
 private:
     struct Entry

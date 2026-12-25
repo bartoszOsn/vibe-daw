@@ -80,6 +80,46 @@ Pattern shuffle()
     return pattern;
 }
 
+/** `pattern` with hi-hats every `step` beats. */
+Pattern withHats (Pattern pattern, double step)
+{
+    for (double beat = 0.0; beat < 3.999; beat += step)
+        pattern.push_back ({beat, Drum::hat});
+    return pattern;
+}
+
+struct NamedPattern
+{
+    const char* name;
+    Pattern pattern;
+};
+
+/** Patterns with which the constants of the detection were chosen. */
+std::vector<NamedPattern> knownPatterns()
+{
+    const auto k = Drum::kick, s = Drum::snare;
+    return {{"rock", rock()},
+            {"house", house()},
+            {"shuffle", shuffle()},
+            {"sixteenths", withHats ({{0, k}, {0.75, k}, {2.5, k}, {1, s}, {3, s}}, 0.25)},
+            {"half time", withHats ({{0, k}, {2, s}}, 0.5)},
+            {"breakbeat", // its beats are off the grid: the kicks and snares around them are louder
+             withHats ({{0, k}, {0.5, k}, {2.5, k}, {1, s}, {1.75, s}, {2.25, s}, {3, s}, {3.75, s}}, 0.5)}};
+}
+
+/** Patterns that no constant was chosen with. Do not tune the detection to them: write others if it must be tuned. */
+std::vector<NamedPattern> otherPatterns()
+{
+    const auto k = Drum::kick, s = Drum::snare;
+    return {{"amen",
+             withHats ({{0, k}, {0.5, k}, {2.5, k}, {2.75, k}, {1, s}, {1.75, s}, {2.25, s}, {3, s}, {3.75, s}}, 0.5)},
+            {"dembow", withHats ({{0, k}, {1, k}, {2, k}, {3, k}, {0.75, s}, {1.5, s}, {2.75, s}, {3.5, s}}, 0.5)},
+            {"motown", withHats ({{0, s}, {1, s}, {2, s}, {3, s}, {0, k}, {1.5, k}, {2, k}}, 0.5)},
+            {"disco", withHats ({{0, k}, {1, k}, {2, k}, {3, k}, {1, s}, {3, s}, {0.5, Drum::openHat}}, 0.25)},
+            {"trap", withHats ({{0, k}, {1.75, k}, {2.5, k}, {2, s}}, 0.25)},
+            {"clicks", withHats ({}, 1.0)}};
+}
+
 class Drummer
 {
 public:
@@ -194,6 +234,49 @@ double worstBeatErrorMs (const std::vector<double>& found, const std::vector<dou
     return worst;
 }
 
+bool isTempo (double found, double expected)
+{
+    return std::abs (found / expected - 1.0) < 0.01;
+}
+
+bool isTempoOrOctave (double found, double expected)
+{
+    return isTempo (found, expected) || isTempo (found, 0.5 * expected) || isTempo (found, 2.0 * expected);
+}
+
+/** How the detection does with loops of `patterns`. */
+struct Score
+{
+    int loops = 0;
+    int right = 0;      ///< bpm is the tempo
+    int listed = 0;     ///< bpm or an alternative is the tempo
+    int reliable = 0;   ///< with a confidence from reliableConfidence on
+    std::string broken; ///< reliable ones whose tempo is neither bpm nor an alternative
+};
+Score scoreOf (const std::vector<NamedPattern>& patterns, const std::vector<double>& tempos)
+{
+    Score score;
+    for (const auto& [name, pattern] : patterns)
+        for (const auto bpm : tempos)
+            for (const auto bars : {2, 4})
+            {
+                const auto found = detect (drumLoop (pattern, bpm, bars));
+                const bool right = isTempo (found.bpm, bpm);
+                const bool listed =
+                    right || std::any_of (found.alternatives.begin(), found.alternatives.end(),
+                                          [bpm = bpm] (const auto& other) { return isTempo (other.bpm, bpm); });
+                const bool reliable = found.confidence >= vibe::analysis::reliableConfidence;
+                ++score.loops;
+                score.right += right ? 1 : 0;
+                score.listed += listed ? 1 : 0;
+                score.reliable += reliable ? 1 : 0;
+                if (reliable && !(listed && isTempoOrOctave (found.bpm, bpm)))
+                    score.broken += std::string (name) + " " + std::to_string (bpm) + " BPM, " + std::to_string (bars) +
+                                    " bars: " + std::to_string (found.bpm) + "; ";
+            }
+    return score;
+}
+
 struct Fixture
 {
     vibe::test::TestEngine testEngine;
@@ -254,13 +337,80 @@ TEST_CASE ("T-133 AC2 the tempo of drum loops is found within 1 %", "[tempo]")
     const auto found = detect (drumLoop (pattern, bpm, 4, rate, channels), rate);
     CAPTURE (bpm, pattern.size(), pattern[1].beat, rate, found.bpm, found.confidence);
     CHECK (std::abs (found.bpm / bpm - 1.0) < 0.01);
-    CHECK (found.confidence > 0.4); // noise and pads: below 0.2
+    CHECK (found.confidence >= vibe::analysis::reliableConfidence); // noise and pads: below 0.2
     CHECK (found.driftPercent() < 1.0);
     std::vector<double> beats;
     for (int i = 0; i < 16; ++i)
         beats.push_back (i * 60.0 / bpm);
     CHECK (found.beats.size() == beats.size());
     CHECK (worstBeatErrorMs (found.beats, beats) < 10.0);
+}
+
+TEST_CASE ("T-133 AC2 a reliable tempo from 60 to 180 BPM is right, or its half or double is, and is listed", "[tempo]")
+{
+    const std::vector<double> tempos{60, 75, 85, 88, 90, 105, 120, 135, 150, 160, 174, 180};
+    const auto known = scoreOf (knownPatterns(), tempos);
+    CAPTURE (known.loops, known.right, known.listed, known.reliable);
+    CHECK (known.broken == "");
+    CHECK (known.right >= known.loops / 2);
+    CHECK (known.listed >= known.loops * 3 / 4);
+    CHECK (known.reliable >= known.loops / 2);
+
+    const auto other = scoreOf (otherPatterns(), {63.7, 77.3, 91.1, 103.7, 126.4, 143.9, 162.6, 178.2});
+    CAPTURE (other.loops, other.right, other.listed, other.reliable);
+    CHECK (other.broken == "");
+    CHECK (other.right >= other.loops / 2);
+    CHECK (other.listed >= other.loops * 3 / 4);
+    CHECK (other.reliable >= other.loops / 2);
+}
+
+TEST_CASE ("T-133 AC2 simple loops at the ends of the range have their tempo among the results", "[tempo]")
+{
+    const auto bpm = GENERATE (60.0, 75.0, 85.0, 88.0, 90.0, 160.0, 174.0, 180.0);
+    const auto bars = GENERATE (2, 4);
+    const auto pattern = GENERATE (rock(), house(), shuffle());
+    const auto found = detect (drumLoop (pattern, bpm, bars));
+    CAPTURE (bpm, bars, pattern.size(), found.bpm, found.confidence);
+    CHECK ((found.confidence < vibe::analysis::reliableConfidence || isTempoOrOctave (found.bpm, bpm)));
+    CHECK ((isTempo (found.bpm, bpm) ||
+            std::any_of (found.alternatives.begin(), found.alternatives.end(),
+                         [bpm = bpm] (const auto& other) { return isTempo (other.bpm, bpm); })));
+    for (const auto& other : found.alternatives)
+    {
+        CHECK (other.confidence <= found.confidence);
+        CHECK (other.confidence >= 0.0);
+    }
+}
+
+TEST_CASE ("T-133 AC2 one misplaced beat hardly changes the tempo, uneven beats are not reliable", "[tempo]")
+{
+    // Kicks on every beat, but the first one early.
+    const auto kicks = [] (const std::vector<double>& beats)
+    {
+        Drummer drummer (9.0, 48000.0, 1);
+        for (const auto beat : beats)
+            drummer.play (beat * 0.5, Drum::kick, 1.0);
+        return detect (drummer.buffer);
+    };
+    std::vector<double> beats{0.0};
+    for (int i = 1; i < 16; ++i)
+        beats.push_back (i + 0.15);
+    CHECK (kicks (beats).bpm == Approx (120.0).epsilon (0.005));
+
+    juce::Random random (7);
+    std::vector<double> uneven;
+    for (int i = 0; i < 16; ++i)
+        uneven.push_back (i + 0.35 * random.nextDouble());
+    CHECK (kicks (uneven).confidence < vibe::analysis::reliableConfidence);
+}
+
+TEST_CASE ("T-133 a cancelled detection ends without a result", "[tempo]")
+{
+    vibe::analysis::OnsetAnalyser analyser (48000.0, 1);
+    const auto loop = drumLoop (rock(), 120.0, 2);
+    analyser.process (loop.getArrayOfReadPointers(), loop.getNumSamples());
+    const std::atomic<bool> cancel{true};
+    CHECK (vibe::analysis::detectTempo (analyser.finish(), &cancel).beats.empty());
 }
 
 TEST_CASE ("T-133 AC2 noise, pads and single sounds have a low confidence", "[tempo]")
@@ -359,6 +509,40 @@ TEST_CASE ("T-133 AC2 clip.setWarp takes the detected tempo if it can be relied 
            60.0);
 }
 
+TEST_CASE ("T-133 AC2 clip.setWarp takes the octave of the detected tempo that is closest to the project's",
+           "[tempo][clip-warp]")
+{
+    Fixture f;
+    const auto [bpm, bars] = GENERATE (std::pair{85.0, 2}, std::pair{85.0, 4}, std::pair{75.0, 4}, std::pair{174.0, 4});
+    const auto loop = f.write ("loop.wav", drumLoop (rock(), bpm, bars));
+    const auto found = f.run ("analysis.detectTempo", {{"filePath", loop}});
+    CAPTURE (bpm, bars, found.at ("bpm").get<double>(), found.at ("alternatives").dump());
+    REQUIRE (found.at ("confidence").get<double>() >= vibe::analysis::reliableConfidence);
+    // Whichever octave was detected.
+    CHECK (f.defaultSourceBpm (loop, bpm * 1.1) == Approx (bpm).epsilon (0.01));
+    CHECK (f.defaultSourceBpm (loop, bpm * 0.9) == Approx (bpm).epsilon (0.01));
+}
+
+TEST_CASE ("T-133 clip.setWarp names the detected tempo if the clip gets too long for its place", "[tempo][clip-warp]")
+{
+    Fixture f;
+    const auto loop = f.write ("loop.wav", drumLoop (rock(), 150.0, 2)); // 3.2 s, 6.4 beats at 120 BPM
+    const auto id = f.clipOf (loop, 120.0);
+    const auto track = f.run ("project.get").at ("tracks").at (0).at ("id");
+    const auto next = f.run ("clip.importAudio", {{"trackId", track}, {"filePath", loop}, {"start", 6.4}});
+    const auto result = f.dispatcher.dispatch ("clip.setWarp", {{"clipId", id}, {"enabled", true}});
+    REQUIRE_FALSE (result.ok());
+    CHECK (result.error().code == ErrorCode::clipOverlap);
+    CHECK (result.error().data.at ("clipId") == next.at ("clip").at ("id"));
+    CHECK (result.error().data.at ("detectedBpm") == 150.0);
+    CHECK (result.error().data.at ("newLength").get<double>() == Approx (8.0));
+    CHECK (result.error().message.find ("150") != std::string::npos);
+
+    const auto given = f.dispatcher.dispatch ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 150}});
+    REQUIRE_FALSE (given.ok());
+    CHECK_FALSE (given.error().data.contains ("detectedBpm"));
+}
+
 TEST_CASE ("T-133 analysis.detectTempo reads a file or the file of a clip", "[tempo][commands]")
 {
     Fixture f;
@@ -415,4 +599,44 @@ TEST_CASE ("T-133 a tempo is detected once per content, a failure is tried again
     f.write ("a.wav", vibe::test::sineBuffer (0.2, 440.0, 48000.0, 1));
     CHECK (f.run ("analysis.detectTempo", {{"filePath", path}}) != first);
     CHECK (calls == 3);
+}
+
+TEST_CASE ("T-133 what a request holds is not forgotten, however many files, not even a failure", "[tempo]")
+{
+    Fixture f;
+    auto& detections = f.dispatcher.context().tempoDetections();
+    std::atomic<int> calls{0};
+    detections.setDetectFunctionForTests (
+        [&] (const juce::File& file, const std::atomic<bool>&) -> vibe::model::TempoDetections::Outcome
+        {
+            ++calls;
+            if (file.getFileName() == "0")
+                return vibe::model::AudioFileFailure{vibe::model::AudioFileError::ioError, "no luck", ""};
+            return TempoDetection{};
+        });
+    std::vector<juce::File> files; // none of them exists, which is enough here
+    for (int i = 0; i < 150; ++i)
+        files.push_back (f.testEngine.tempDir().file (std::to_string (i).c_str()));
+    {
+        const auto hold = detections.hold (files);
+        const auto deadline = juce::Time::getMillisecondCounter() + 20000;
+        while (!hold.isFinished() && juce::Time::getMillisecondCounter() < deadline)
+            juce::Thread::sleep (2);
+        REQUIRE (hold.isFinished());
+        const vibe::model::TempoDetections::ScopedNoWaiting noWaiting (detections);
+        for (int round = 0; round < 2; ++round)
+        {
+            CHECK (detections.hold (files).isFinished()); // another request, or the next look at the same one
+            for (const auto& file : files)
+                CHECK (detections.get (file) != nullptr);
+        }
+        CHECK (calls == 150);
+    }
+    // Nobody needs them any more: the failure is tried again, and only some of the others are kept.
+    CHECK (std::holds_alternative<vibe::model::AudioFileFailure> (*detections.get (files.front())));
+    CHECK (calls == 151);
+    (void)detections.get (files[1]);
+    CHECK (calls == 152);
+    (void)detections.get (files.back());
+    CHECK (calls == 152);
 }

@@ -25,10 +25,19 @@ constexpr double weakOnset = 0.1;        ///< relative to the usual beat: less a
 constexpr double clearOnsetDb = 1.0;     ///< onsets on the beat below this make the detection less certain
 constexpr double noiseDb = 0.3;          ///< onsets of this size may be anything
 constexpr std::size_t clearBeats = 4;    ///< fewer beats make the detection less certain
+constexpr double clearPeriodicity = 0.8; ///< an autocorrelation at the beat below this makes it less certain
 constexpr double clearMargin = 0.16;     ///< a rival tempo closer than this makes the detection less certain
+constexpr double nearMargin = 0.3;       ///< a rival tempo closer than this is an alternative
+constexpr double unevenShare = 0.06;     ///< a beat distance this far from its neighbours' is uneven
+constexpr double steadySeconds = 0.02;   ///< all beats this close to a grid: a steady recording
 constexpr double roundingSeconds = 0.01; ///< nobody hears a beat move this far
 
 using Curve = std::vector<double>;
+
+bool isCancelled (const std::atomic<bool>* cancel) noexcept
+{
+    return cancel != nullptr && cancel->load();
+}
 
 double at (const Curve& curve, double index)
 {
@@ -110,6 +119,9 @@ struct TempoPath
     std::vector<double> framesPerBeat;
     double periodicity = 0.0; ///< mean autocorrelation at the beat, 0..1
     double margin = 0.0;      ///< how much worse the best other tempo fits, half and double aside: 0..1
+    double rivalRatio = 0.0;  ///< that tempo relative to this one
+    double halfFit = 0.0;     ///< how well half of the tempo fits, relative to the tempo itself
+    double doubleFit = 0.0;
     double windowStep = 1.0;  ///< frames
     double firstMiddle = 0.0; ///< frame
 
@@ -121,7 +133,8 @@ struct TempoPath
     }
 };
 
-TempoPath findTempoPath (const std::array<Curve, 3>& ranges, double framesPerSecond)
+/** An empty path if it is cancelled. */
+TempoPath findTempoPath (const std::array<Curve, 3>& ranges, double framesPerSecond, const std::atomic<bool>* cancel)
 {
     const auto grid = tempoGrid();
     const auto length = std::min (ranges[0].size(), static_cast<std::size_t> (windowSeconds * framesPerSecond));
@@ -135,6 +148,8 @@ TempoPath findTempoPath (const std::array<Curve, 3>& ranges, double framesPerSec
     std::vector<Curve> correlations;
     for (std::size_t from = 0; from + length <= ranges[0].size(); from += step)
     {
+        if (isCancelled (cancel))
+            return {};
         Curve correlation (maxLag + 1, 0.0); // the mean of the ranges: each has its own rhythm
         for (const auto& onsets : ranges)
         {
@@ -217,19 +232,29 @@ TempoPath findTempoPath (const std::array<Curve, 3>& ranges, double framesPerSec
         return sum;
     };
     double rival = 0.0;
+    int rivalSteps = 0;
     for (int steps = -tempos; steps < tempos; ++steps)
     {
         const auto inOctave = ((steps % stepsPerOctave) + stepsPerOctave) % stepsPerOctave;
         if (std::min (inOctave, stepsPerOctave - inOctave) >= stepsPerOctave / 12) // neither the tempo itself
-            rival = std::max (rival, fitOfPath (steps));
+            if (const auto fit = fitOfPath (steps); fit > rival)
+            {
+                rival = fit;
+                rivalSteps = steps;
+            }
     }
     if (const auto fit = fitOfPath (0); fit > 0.0)
+    {
         path.margin = std::max (0.0, 1.0 - rival / fit);
+        path.rivalRatio = std::exp2 (static_cast<double> (rivalSteps) / stepsPerOctave);
+        path.halfFit = fitOfPath (-stepsPerOctave) / fit;
+        path.doubleFit = fitOfPath (stepsPerOctave) / fit;
+    }
     return path;
 }
 
-/** The frames of the beats. */
-std::vector<double> findBeats (const Curve& onsets, const TempoPath& tempo)
+/** The frames of the beats. None if it is cancelled. */
+std::vector<double> findBeats (const Curve& onsets, const TempoPath& tempo, const std::atomic<bool>* cancel)
 {
     // Strength relative to the onsets around, so quiet parts count as well.
     double meanSquare = 0.0;
@@ -242,6 +267,8 @@ std::vector<double> findBeats (const Curve& onsets, const TempoPath& tempo)
     std::vector<int> before (onsets.size(), -1);
     for (int frame = 0; frame < count; ++frame)
     {
+        if (frame % 1000 == 0 && isCancelled (cancel))
+            return {};
         const auto period = tempo.at (frame);
         auto best = 0.0; // the first beat
         for (int other = std::max (0, frame - static_cast<int> (period * 1.5));
@@ -290,9 +317,91 @@ double snapToOnset (const Curve& onsets, double& frame, double reachFrames)
     frame = std::max (0.0, frame);
     return top;
 }
+/** The tempo of a series of beats. */
+struct BeatTempo
+{
+    double bpm = 0.0;
+    double evenShare = 0.0; ///< share of the distances that are like those around them, 0..1
+};
+
+BeatTempo tempoOf (const std::vector<double>& beats)
+{
+    const auto count = beats.size();
+    std::vector<double> distances;
+    for (std::size_t i = 1; i < count; ++i)
+        distances.push_back (beats[i] - beats[i - 1]);
+
+    // The mean of the even distances: of a recording that drifts this is its average tempo.
+    double sum = 0.0;
+    std::size_t even = 0;
+    for (std::size_t i = 0; i < distances.size(); ++i)
+    {
+        constexpr std::size_t reach = 4;
+        const auto from = distances.begin() + static_cast<std::ptrdiff_t> (i > reach ? i - reach : 0);
+        const auto to = distances.begin() + static_cast<std::ptrdiff_t> (std::min (distances.size(), i + reach + 1));
+        std::vector<double> around (from, to);
+        const auto middle = around.begin() + static_cast<std::ptrdiff_t> (around.size() / 2);
+        std::nth_element (around.begin(), middle, around.end());
+        if (std::abs (distances[i] / *middle - 1.0) > unevenShare)
+            continue;
+        sum += distances[i];
+        ++even;
+    }
+    BeatTempo result;
+    result.evenShare = static_cast<double> (even) / static_cast<double> (distances.size());
+    result.bpm = even > 0 ? 60.0 * static_cast<double> (even) / sum
+                          : 60.0 * static_cast<double> (count - 1) / (beats.back() - beats.front());
+
+    // A steady recording: the grid that fits all its beats best (least squares) is more exact.
+    const auto middleIndex = 0.5 * static_cast<double> (count - 1);
+    const auto mean = std::accumulate (beats.begin(), beats.end(), 0.0) / static_cast<double> (count);
+    double products = 0.0, squares = 0.0;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const auto index = static_cast<double> (i) - middleIndex;
+        products += index * (beats[i] - mean);
+        squares += index * index;
+    }
+    const auto secondsPerBeat = products / squares;
+    bool steady = true;
+    for (std::size_t i = 0; i < count; ++i)
+        steady = steady &&
+                 std::abs (mean + (static_cast<double> (i) - middleIndex) * secondsPerBeat - beats[i]) <= steadySeconds;
+    if (steady)
+        result.bpm = 60.0 / secondsPerBeat;
+    return result;
+}
+
+/** `ratio` of two tempos, or the simple fraction it stands for: the tempo grid is too coarse for an exact one. */
+double simpleRatio (double ratio)
+{
+    for (const auto simple :
+         {1.0 / 3.0, 3.0 / 8.0, 2.0 / 3.0, 3.0 / 4.0, 4.0 / 5.0, 5.0 / 4.0, 4.0 / 3.0, 3.0 / 2.0, 8.0 / 3.0, 3.0})
+        if (std::abs (ratio / simple - 1.0) < 0.02)
+            return simple;
+    return ratio;
+}
+
+std::vector<TempoAlternative> alternativesTo (const TempoDetection& found, const TempoPath& path)
+{
+    std::vector<TempoAlternative> result;
+    const auto add = [&] (double ratio, double fit)
+    {
+        // Just outside the range counts: found is not exactly the tempo of the path.
+        if (const auto bpm = found.bpm * ratio; bpm >= 0.99 * minDetectedBpm && bpm <= 1.01 * maxDetectedBpm)
+            result.push_back ({bpm, found.confidence * std::clamp (fit, 0.0, 1.0)});
+    };
+    add (0.5, path.halfFit);
+    add (2.0, path.doubleFit);
+    if (path.margin < nearMargin)
+        add (simpleRatio (path.rivalRatio), 1.0 - path.margin);
+    std::stable_sort (result.begin(), result.end(),
+                      [] (const auto& a, const auto& b) { return a.confidence > b.confidence; });
+    return result;
+}
 } // namespace
 
-TempoDetection detectTempo (const OnsetEnvelope& envelope)
+TempoDetection detectTempo (const OnsetEnvelope& envelope, const std::atomic<bool>* cancel)
 {
     TempoDetection result;
     if (!(envelope.framesPerSecond > 0.0) || envelope.strength.size() < 2)
@@ -301,8 +410,10 @@ TempoDetection detectTempo (const OnsetEnvelope& envelope)
     std::array<Curve, 3> ranges;
     for (std::size_t i = 0; i < ranges.size(); ++i)
         ranges[i] = salientOnsets (envelope.ranges[i], envelope.framesPerSecond);
-    const auto path = findTempoPath (ranges, envelope.framesPerSecond);
-    auto beats = findBeats (onsets, path);
+    const auto path = findTempoPath (ranges, envelope.framesPerSecond, cancel);
+    if (isCancelled (cancel) || path.framesPerBeat.empty())
+        return result;
+    auto beats = findBeats (onsets, path, cancel);
 
     // Each beat goes to its onset, and the recording's first and last beats are ones that sound.
     std::vector<double> strengths;
@@ -322,7 +433,8 @@ TempoDetection detectTempo (const OnsetEnvelope& envelope)
     for (auto i = first; i < end; ++i)
         result.beats.push_back (beats[i] / envelope.framesPerSecond);
     const auto count = result.beats.size();
-    result.bpm = 60.0 * static_cast<double> (count - 1) / (result.beats.back() - result.beats.front());
+    const auto tempo = tempoOf (result.beats);
+    result.bpm = tempo.bpm;
     // Most music has a whole number of beats per minute. It is taken if that moves no beat audibly.
     if (const auto whole = std::round (result.bpm); result.fits (whole, roundingSeconds))
         result.bpm = whole;
@@ -336,9 +448,11 @@ TempoDetection detectTempo (const OnsetEnvelope& envelope)
         result.fastestBpm = std::max (result.fastestBpm, bpm);
     }
 
-    result.confidence = std::clamp (path.periodicity, 0.0, 1.0) * std::min (1.0, path.margin / clearMargin) *
-                        std::min (1.0, usual / clearOnsetDb) *
-                        std::min (1.0, static_cast<double> (count - 1) / static_cast<double> (clearBeats - 1));
+    result.confidence = std::clamp (path.periodicity / clearPeriodicity, 0.0, 1.0) *
+                        std::min (1.0, path.margin / clearMargin) * std::min (1.0, usual / clearOnsetDb) *
+                        std::min (1.0, static_cast<double> (count - 1) / static_cast<double> (clearBeats - 1)) *
+                        tempo.evenShare * tempo.evenShare;
+    result.alternatives = alternativesTo (result, path);
     return result;
 }
 } // namespace vibe::analysis

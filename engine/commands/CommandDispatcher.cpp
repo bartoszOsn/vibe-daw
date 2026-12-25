@@ -856,15 +856,12 @@ void addFilesToDetect (CommandContext& context, std::string_view method, const n
 }
 } // namespace
 
-bool CommandDispatcher::shouldWaitForTempo (std::string_view method, const nlohmann::json& params)
+model::TempoDetections::Hold CommandDispatcher::holdTemposFor (std::string_view method, const nlohmann::json& params)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     std::vector<juce::File> files;
     addFilesToDetect (commandContext, method, params, false, files);
-    bool wait = false;
-    for (const auto& file : files) // starts all of them
-        wait = !commandContext.tempoDetections().isFinished (file) || wait;
-    return wait;
+    return commandContext.tempoDetections().hold (files);
 }
 
 std::vector<EngineChange> CommandDispatcher::takeEngineChanges()

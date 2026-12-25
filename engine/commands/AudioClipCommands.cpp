@@ -89,6 +89,10 @@ schema::AnalysisDetectTempoResult toSchema (const analysis::TempoDetection& dete
     if (detection.bpm > 0.0)
     {
         result.bpm = roundTo (detection.bpm, 1000.0);
+        result.alternatives.emplace();
+        for (const auto& other : detection.alternatives)
+            result.alternatives->push_back (
+                schema::TempoAlternative{roundTo (other.bpm, 1000.0), roundTo (other.confidence, 100.0)});
         result.drift =
             schema::TempoDrift{roundTo (detection.driftPercent(), 100.0), roundTo (detection.slowestBpm, 1000.0),
                                roundTo (detection.fastestBpm, 1000.0)};
@@ -102,20 +106,35 @@ schema::AnalysisDetectTempoResult toSchema (const analysis::TempoDetection& dete
     return result;
 }
 
-/** The source tempo of a clip that is warped for the first time without one: the one detected in its file, or the
-    project's if there is none to rely on. */
-double defaultSourceBpm (CommandContext& context, tracktion::WaveAudioClip& clip)
+/** The source tempo of a clip that is warped for the first time without one. */
+struct DefaultSourceBpm
+{
+    double bpm = 0.0;
+    bool detected = false; ///< in its file; otherwise it is the project's tempo
+};
+
+/** The tempo detected in the clip's file, or the project's if there is none to rely on. Which of the detected tempo,
+   its half and its double is right cannot be told, so the one closest to the project's tempo is taken: the beats stay
+   on the grid with each of them, and the audio is stretched least (ADR T-133-4). */
+DefaultSourceBpm defaultSourceBpm (CommandContext& context, tracktion::WaveAudioClip& clip)
 {
     const auto projectBpm = clip.edit.tempoSequence.getTempo (0)->getBpm();
     const auto outcome = requireTempo (context, clip.getOriginalFile());
     const auto* detection = std::get_if<analysis::TempoDetection> (outcome.get());
     if (detection == nullptr || detection->confidence < analysis::reliableConfidence)
-        return projectBpm;
-    // A detected tempo may be half or double of the real one. If the project's fits, the clip was made for it.
-    for (const auto factor : {1.0, 0.5, 2.0})
-        if (detection->fits (projectBpm * factor))
-            return projectBpm;
-    return detection->bpm;
+        return {projectBpm, false};
+    auto best = detection->bpm;
+    for (const auto factor : {0.5, 2.0})
+    {
+        const auto octaves = [projectBpm] (double bpm) { return std::abs (std::log2 (bpm / projectBpm)); };
+        constexpr double tie = 1.0e-6; // then the detected one
+        if (octaves (detection->bpm * factor) < octaves (best) - tie)
+            best = detection->bpm * factor;
+    }
+    // If the project's tempo fits the beats as well, the clip was made for it.
+    if (detection->fits (projectBpm * detection->bpm / best))
+        return {projectBpm, false};
+    return {best, true};
 }
 } // namespace
 
@@ -256,11 +275,17 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             const auto current = model::warpSourceBpm (clip);
 
             std::optional<double> sourceBpm;
+            bool detected = false;
             if (params.enabled)
             {
-                sourceBpm = params.sourceBpm ? *params.sourceBpm
-                            : current        ? *current
-                                             : defaultSourceBpm (context, clip);
+                if (params.sourceBpm || current)
+                    sourceBpm = params.sourceBpm ? params.sourceBpm : current;
+                else
+                {
+                    const auto found = defaultSourceBpm (context, clip);
+                    sourceBpm = found.bpm;
+                    detected = found.detected;
+                }
                 // Enforced by the schema; checked again so the model never sees another value (also rejects NaN).
                 if (!(*sourceBpm >= model::minSourceBpm && *sourceBpm <= model::maxSourceBpm))
                     throw invalidParam ("params.sourceBpm", "must be between 20 and 999 BPM");
@@ -288,7 +313,24 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
                 const auto length = (span.end - span.start) * factor;
                 if (!(length > model::minClipLengthBeats))
                     throw invalidParam (path, "the clip would become too short");
-                requireFreeSpan (requireTrackOf (clip), {span.start, span.start + length}, &clip, path);
+                try
+                {
+                    requireFreeSpan (requireTrackOf (clip), {span.start, span.start + length}, &clip, path);
+                }
+                catch (CommandFailure& failure)
+                {
+                    if (!detected)
+                        throw;
+                    // The caller did not ask for this tempo and could not know why the clip gets longer.
+                    failure.data["detectedBpm"] = roundTo (*sourceBpm, 1000.0);
+                    failure.data["newLength"] = length;
+                    throw CommandFailure (failure.code,
+                                          std::string (failure.what()) + ". The tempo detected in the file is " +
+                                              std::to_string (roundTo (*sourceBpm, 1000.0)) +
+                                              " BPM, which makes the clip " + std::to_string (length) +
+                                              " beats long: make room for it, or pass another sourceBpm",
+                                          failure.data);
+                }
             }
 
             model::setClipWarp (clip, sourceBpm);

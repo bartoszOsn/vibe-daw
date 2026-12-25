@@ -104,7 +104,7 @@ struct RpcServerOptions
     also for the waiting one; its live.watch and live.unwatch requests wait like any other. Its watches and live notes
     end as soon as it disconnects.
     A command that needs the tempo of an audio file waits in the same way until it is detected (T-133,
-    CommandDispatcher::shouldWaitForTempo()); after the limit it fails with still_detecting.
+    CommandDispatcher::holdTemposFor()); after the limit it fails with still_detecting.
 
     Long commands (T-207, docs/decisions/T-207.md): edit.batch between its commands, and the import of a file while it
     is copied, let other work in every CommandContext::interludeInterval. Meters, live data and the window go on, and
@@ -178,9 +178,10 @@ private:
         bool disconnected = false;
         /** T-190: not a message: a transport button of a MIDI keyboard. */
         std::optional<audio::TransportButton> button = {};
-        audio::PlaybackBrake::Token stop = {};   ///< T-207: of a transport.stop, transport.pause or button that stops
-        std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
-        bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
+        audio::PlaybackBrake::Token stop = {};    ///< T-207: of a transport.stop, transport.pause or button that stops
+        std::optional<Wait> wait = std::nullopt;  ///< T-132; message thread only
+        model::TempoDetections::Hold tempos = {}; ///< T-133: what it needs of them; message thread only
+        bool stretchesRetried = false;            ///< T-132: failed stretches were tried again; message thread only
         /** T-132: set when first needed (then nullopt inside: no live note); message thread only. */
         std::optional<std::optional<LiveNoteRequest>> liveNote = std::nullopt;
         std::optional<std::string> method = std::nullopt; ///< T-207: methodOf(); message thread only

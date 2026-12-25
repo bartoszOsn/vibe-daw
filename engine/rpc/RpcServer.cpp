@@ -266,7 +266,7 @@ bool RpcServer::shouldHold (PendingRequest& request)
     // Without reading the JSON of every request twice.
     const auto mentions = [&request] (std::string_view method)
     { return request.message.find (method) != std::string::npos; };
-    const bool mayNeedTempo =
+    const bool mayNeedTempo = // of the message or of a command in its batch
         mentions (schema::commands::AnalysisDetectTempo::name) || mentions (schema::commands::ClipSetWarp::name);
     if (!lacksCopies && !mayNeedTempo)
         return false;
@@ -281,13 +281,12 @@ bool RpcServer::shouldHold (PendingRequest& request)
             return false; // it fails now unless its audio is ready (still_stretching) or the tempo known
     }
 
-    const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
-    if (!message.is_object() || !message.contains ("method") || !message["method"].is_string())
+    const auto& method = methodOf (request);
+    if (method.empty())
         return false;
-    const auto params = message.value ("params", nlohmann::json::object());
+    const auto params = nlohmann::json::parse (request.message).value ("params", nlohmann::json::object());
     if (!params.is_object())
         return false;
-    const auto method = message["method"].get<std::string>();
 
     // It fails now (project_changed), unless it is only about a file.
     const bool otherProject = request.wait && request.wait->projectGeneration != context.projectGeneration();
@@ -296,8 +295,12 @@ bool RpcServer::shouldHold (PendingRequest& request)
         return false;
 
     const bool mayRun = request.access != commands::AccessLevel::read || !dispatcher.isMutating (method);
-    if (mayNeedTempo && mayRun && dispatcher.shouldWaitForTempo (method, params))
-        return true;
+    if (mayNeedTempo && mayRun)
+    {
+        request.tempos = dispatcher.holdTemposFor (method, params);
+        if (!request.tempos.isFinished())
+            return true;
+    }
     if (!lacksCopies)
         return false;
     const bool firstCheck = !std::exchange (request.stretchesRetried, true);

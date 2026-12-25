@@ -1222,6 +1222,62 @@ TEST_CASE ("T-133 a waiting detection of a clip fails when the project is replac
     CHECK (s.errorCode (s.responses (*s.agent).front()) == (byClip ? "project_changed" : "none"));
 }
 
+TEST_CASE ("T-133 a batch may warp clips of many files, and of missing ones", "[rpc][server][tempo]")
+{
+    DetectingServer s;
+    s.detected = true;
+    const int count = 80; // more than are kept for later requests
+    auto commands = json::array();
+    std::vector<std::string> clips;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto name = "loop" + std::to_string (i) + ".wav";
+        REQUIRE (vibe::test::writeWav (s.file (name.c_str()), vibe::test::sineBuffer (0.5, 200.0 + i, 48000.0, 1),
+                                       48000.0, 24));
+        clips.push_back (s.run ("clip.importAudio",
+                                {{"trackId", s.track}, {"filePath", s.path (name.c_str())}, {"start", 10 + 10 * i}})
+                             .at ("clip")
+                             .at ("id")
+                             .get<std::string>());
+        commands.push_back ({{"method", "clip.setWarp"}, {"params", {{"clipId", clips.back()}, {"enabled", true}}}});
+    }
+
+    SECTION ("80 files")
+    {
+        s.start();
+        s.succeeds (*s.agent, 1, "edit.batch", {{"commands", commands}});
+        CHECK (s.detections == count);
+        for (const auto& clip : s.run ("project.get")["tracks"][0]["clips"])
+            if (clip["id"] != s.clip)
+                CHECK (clip["warp"]["sourceBpm"] == 77.0);
+    }
+    SECTION ("two clips of one missing file")
+    {
+        s.dispatcher.context().tempoDetections().setDetectFunctionForTests (
+            [shared = s.control] (const juce::File& file, const std::atomic<bool>& cancel)
+            {
+                ++shared->detections;
+                return vibe::model::detectFileTempo (file, cancel);
+            });
+        const auto copy = s.run ("clip.duplicate", {{"clipId", clips[0]}, {"start", 5}}).at ("clip").at ("id");
+        auto* const clip = vibe::model::findAudioClip (s.dispatcher.context().project()->edit(), clips[0]);
+        REQUIRE (clip != nullptr);
+        REQUIRE (clip->getOriginalFile().deleteFile());
+        s.start();
+        const json two{{{"method", "clip.setWarp"}, {"params", {{"clipId", clips[0]}, {"enabled", true}}}},
+                       {{"method", "clip.setWarp"}, {"params", {{"clipId", copy}, {"enabled", true}}}}};
+        s.succeeds (*s.agent, 1, "edit.batch", {{"commands", two}});
+        CHECK (s.detections == 1);
+        for (const auto& found : s.run ("project.get")["tracks"][0]["clips"])
+            if (found["id"] == clips[0] || found["id"] == copy)
+                CHECK (found["warp"]["sourceBpm"] == 90.0); // the project's
+        // A new request tries again.
+        s.succeeds (*s.agent, 2, "edit.undo");
+        s.succeeds (*s.agent, 3, "clip.setWarp", {{"clipId", copy}, {"enabled", true}});
+        CHECK (s.detections == 2);
+    }
+}
+
 TEST_CASE ("T-133 a read-only client can detect a tempo but starts nothing with a refused command",
            "[rpc][server][tempo][access]")
 {

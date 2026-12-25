@@ -11,7 +11,7 @@ namespace vibe::model
 namespace
 {
 constexpr int blockSize = 16384;
-/** Outcomes kept: each has the beats of a file, a few KB for a song. */
+/** Outcomes kept (more only while requests hold them): each has the beats of a file, a few KB for a song. */
 constexpr std::size_t maxKept = 64;
 
 AudioFileFailure failure (AudioFileError error, std::string message, const juce::File& file)
@@ -41,7 +41,10 @@ TempoDetections::Outcome detectFileTempo (const juce::File& file, const std::ato
             return failure (AudioFileError::ioError, "Cannot read the audio file", file);
         analyser.process (block.getArrayOfReadPointers(), count);
     }
-    return analysis::detectTempo (analyser.finish());
+    auto detection = analysis::detectTempo (analyser.finish(), &cancel);
+    if (cancel)
+        return failure (AudioFileError::ioError, "The engine is shutting down", file);
+    return detection;
 }
 
 class TempoDetections::Worker final : public juce::Thread
@@ -104,16 +107,19 @@ void TempoDetections::run()
         {
             const std::lock_guard guard (lock);
             job->outcome = std::move (outcome);
+            job->finished = true;
         }
         changed.notify_all();
     }
 }
 
-TempoDetections::Job& TempoDetections::jobFor (const juce::File& file)
+std::shared_ptr<TempoDetections::Job> TempoDetections::jobFor (const juce::File& file)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     auto& job = jobs[audioFileIdentity (file)];
-    if (job == nullptr)
+    const auto failed = [] (const Job& candidate)
+    { return candidate.finished && std::holds_alternative<AudioFileFailure> (*candidate.outcome); };
+    if (job == nullptr || (failed (*job) && !job->isHeld()))
     {
         job = std::make_shared<Job>();
         job->file = file;
@@ -127,15 +133,14 @@ TempoDetections::Job& TempoDetections::jobFor (const juce::File& file)
         changed.notify_all();
     }
     job->lastUse = ++useCounter;
-    auto& result = *job;
+    const auto result = job;
 
-    // Forget what was not used for the longest time, but nothing that is still being worked on.
+    // Forget what was not used for the longest time, but nothing that is still being worked on or that a request needs.
     while (jobs.size() > maxKept)
     {
-        const std::lock_guard guard (lock);
         auto oldest = jobs.end();
         for (auto it = jobs.begin(); it != jobs.end(); ++it)
-            if (it->second->outcome != nullptr && it->second->lastUse != useCounter &&
+            if (it->second->finished && !it->second->isHeld() && it->second->lastUse != useCounter &&
                 (oldest == jobs.end() || it->second->lastUse < oldest->second->lastUse))
                 oldest = it;
         if (oldest == jobs.end())
@@ -145,25 +150,29 @@ TempoDetections::Job& TempoDetections::jobFor (const juce::File& file)
     return result;
 }
 
-bool TempoDetections::isFinished (const juce::File& file)
+bool TempoDetections::Hold::isFinished() const
 {
-    const auto& job = jobFor (file);
-    const std::lock_guard guard (lock);
-    return job.outcome != nullptr;
+    return std::all_of (jobs.begin(), jobs.end(), [] (const auto& job) { return job->finished.load(); });
+}
+
+TempoDetections::Hold TempoDetections::hold (const std::vector<juce::File>& files)
+{
+    Hold result;
+    for (const auto& file : files)
+    {
+        const auto job = jobFor (file);
+        result.holding.push_back (job->holders);
+        result.jobs.push_back (job);
+    }
+    return result;
 }
 
 std::shared_ptr<const TempoDetections::Outcome> TempoDetections::get (const juce::File& file)
 {
-    const auto& job = jobFor (file);
-    std::shared_ptr<const Outcome> outcome;
-    {
-        std::unique_lock guard (lock);
-        if (mayWait)
-            changed.wait (guard, [&job] { return job.outcome != nullptr; });
-        outcome = job.outcome;
-    }
-    if (outcome != nullptr && std::holds_alternative<AudioFileFailure> (*outcome))
-        std::erase_if (jobs, [&job] (const auto& item) { return item.second.get() == &job; });
-    return outcome;
+    const auto job = jobFor (file);
+    std::unique_lock guard (lock);
+    if (mayWait)
+        changed.wait (guard, [&job] { return job->outcome != nullptr; });
+    return job->outcome; // a failure that nobody holds is replaced by the next jobFor()
 }
 } // namespace vibe::model

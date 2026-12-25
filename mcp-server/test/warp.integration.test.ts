@@ -94,9 +94,15 @@ it("T-133 an agent detects a tempo, warps with it and changes the pitch", async 
   };
   writeFileSync(wav, pcm16Wav(32 * beat, 48000, [click, click]));
 
-  const found = await call<{ bpm: number; confidence: number; beats: number[] }>("detect_tempo", { filePath: wav });
+  const found = await call<{
+    bpm: number;
+    confidence: number;
+    alternatives: { bpm: number; confidence: number }[];
+    beats: number[];
+  }>("detect_tempo", { filePath: wav });
   expect(found.bpm).toBe(96);
   expect(found.confidence).toBeGreaterThanOrEqual(0.5);
+  expect(found.alternatives.map((other) => other.bpm)).toContain(192);
   expect(found.beats).toHaveLength(32);
   found.beats.forEach((time, i) => {
     expect(Math.abs(time - i * 0.625)).toBeLessThan(0.02);
