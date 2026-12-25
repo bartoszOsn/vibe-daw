@@ -175,6 +175,9 @@ public:
     /** True from start() until the take is finished (including the count-in). */
     [[nodiscard]] bool isActive() const;
 
+    /** T-207: true from start() until Tracktion's record() ran, which it does from the message loop. */
+    [[nodiscard]] bool isStartPending() const noexcept { return startPending; }
+
     /** Stops the transport and turns the recorded files into clips (see the class comment). Changes the Edit through
         its UndoManager in the caller's transaction. Nothing if not recording. */
     void finishTake();
@@ -281,6 +284,9 @@ private:
     void takeEndedByEngine();
     [[nodiscard]] double startBeat() const;
     [[nodiscard]] double currentBeat() const;
+
+    /** Also tells the playback brake (T-207), which must not stop the play head of a recording. */
+    void setActive (bool isRecording);
 
     Project& project;
     bool active = false;

@@ -438,13 +438,30 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 string(PREPEND _vibe_te_builder "${_vibe_te_warp_code}\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
+# Local patch (T-207), same technique: the audio thread stops the play head itself when a stop waits for a busy message
+# thread (vibe::shouldBrakePlayHead(), engine/include/vibe/audio/PlaybackBrake.h).
+file(READ "${_vibe_te_module_dir}/playback/tracktion_EditPlaybackContext.cpp" _vibe_te_context)
+string(REPLACE "\r\n" "\n" _vibe_te_context "${_vibe_te_context}")
+vibe_replace_exactly_once(tracktion_EditPlaybackContext.cpp _vibe_te_context
+                          "        if (playPending.exchange (false, std::memory_order_acquire))\n            playHead.play();"
+                          "        if (playPending.exchange (false, std::memory_order_acquire))
+            playHead.play();
+
+        if (vibe::shouldBrakePlayHead (editPlaybackContext.edit.engine, playHead.isPlaying())) // Vibe DAW patch (T-207)
+            playHead.stop();")
+string(PREPEND _vibe_te_context
+       "// Vibe DAW patch (T-207), see cmake/Dependencies.cmake\n"
+       "namespace vibe { bool shouldBrakePlayHead (tracktion::Engine&, bool playHeadRuns) noexcept; }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditPlaybackContext.cpp" "${_vibe_te_context}")
+
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
 # here; another patch of a file that is already listed only adds its replacements above, before that file is written.
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_utils.cpp
                        utilities/tracktion_CrashTracer.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
-                       playback/graph/tracktion_EditNodeBuilder.cpp)
+                       playback/graph/tracktion_EditNodeBuilder.cpp
+                       playback/tracktion_EditPlaybackContext.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_audio_files.cpp
                        audio_files/tracktion_AudioFileCache.cpp
                        audio_files/tracktion_BufferedAudioReader.cpp)
@@ -464,7 +481,7 @@ vibe_write_if_different("${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_graph/track
 vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.cpp
                        tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp)
 
-foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder
+foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder context
                      builder_call node_h node_cpp graph_dir player warp_code)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()

@@ -12,6 +12,7 @@
 #include "vibe/audio/LiveNoteInput.h"
 #include "vibe/audio/MidiControllers.h"
 #include "vibe/audio/NullAudioDevice.h"
+#include "vibe/audio/PlaybackBrake.h"
 #include "vibe/audio/SignalTap.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
@@ -140,6 +141,8 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
         std::make_shared<audio::SignalTap> (audio::SignalTap::Signals::output);
     /** T-190, owned by the EngineHost; see midiControllers(). */
     audio::MidiControllers* controllers = nullptr;
+    /** T-207; see playbackBrake(). */
+    const std::shared_ptr<audio::PlaybackBrake> brake = std::make_shared<audio::PlaybackBrake>();
 
 private:
     const bool systemAudioDevices;
@@ -305,6 +308,18 @@ audio::MidiControllers* midiControllers (tracktion::Engine& engine) noexcept
 {
     auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
     return behaviour != nullptr ? behaviour->controllers : nullptr;
+}
+
+std::shared_ptr<audio::PlaybackBrake> playbackBrake (tracktion::Engine& engine) noexcept
+{
+    const auto* behaviour = dynamic_cast<const VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->brake : nullptr;
+}
+
+bool shouldBrakePlayHead (tracktion::Engine& engine, bool playHeadRuns) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr && behaviour->brake->shouldStop (playHeadRuns);
 }
 
 const char* defaultSystemAudioDeviceType() noexcept

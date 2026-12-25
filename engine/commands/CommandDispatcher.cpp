@@ -29,8 +29,10 @@
 #include "vibe/model/Recording.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -219,10 +221,44 @@ std::optional<float> CommandContext::takeParameterGestureStart (const std::strin
     return start;
 }
 
+bool CommandContext::letOthersRun()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (interlude == nullptr || std::chrono::steady_clock::now() - lastInterlude < interludeInterval)
+        return true;
+
+    const bool goOn = [this]
+    {
+        // Tracktion's timer would start another undo step in the middle of the command.
+        std::optional<tracktion::Edit::UndoTransactionInhibitor> oneUndoStep;
+        if (openProject != nullptr)
+            oneUndoStep.emplace (openProject->edit());
+        const auto run = interlude; // RpcServer::stop() may take it away while it runs
+        return run();
+    }();
+    lastInterlude = std::chrono::steady_clock::now();
+    return goOn;
+}
+
+void CommandContext::runInBackground (const std::function<void()>& work)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (interlude == nullptr)
+        return work();
+    if (beforeInterludes)
+        beforeInterludes();
+
+    auto result = std::async (std::launch::async, work);
+    while (result.wait_for (std::chrono::milliseconds (5)) != std::future_status::ready)
+        (void)letOthersRun(); // when shutting down: files cannot be left half-written
+    result.get();
+}
+
 CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     : commandContext (engine)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
+    commandContext.setBeforeInterludes ([this] { keepCommittedState(); });  // T-207
     commandContext.setTakesChangedHandler ([this] { noteTakesChanged(); }); // T-108
     registerCoreCommands (*this);
     registerProjectFileCommands (*this);
@@ -374,6 +410,116 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
     }
 }
 
+DuringCommand CommandDispatcher::duringCommand (std::string_view method) noexcept
+{
+    namespace sc = schema::commands;
+    static constexpr std::array live{sc::MixerGetMeters::name, sc::TrackNoteOff::name, sc::TransportGet::name,
+                                     sc::TransportPause::name, sc::TransportStop::name};
+    // Not here: what takes long or runs a message loop of its own (analysis.*, live.getData, version.diff), what
+    // changes the running engine (live.watch, track.noteOn, device.openEditor, samples.rescan).
+    static constexpr std::array read{sc::AppGetMcpInfo::name,
+                                     sc::AudioGetDevices::name,
+                                     sc::AutomationGet::name,
+                                     sc::AutomationListTargets::name,
+                                     sc::ClipGetPeaks::name,
+                                     sc::DeviceGetParameter::name,
+                                     sc::DeviceListParameters::name,
+                                     sc::DeviceListPresets::name,
+                                     sc::DrumSynthGetWaveform::name,
+                                     sc::EditGetHistory::name,
+                                     sc::MidiListInputs::name,
+                                     sc::NotesList::name,
+                                     sc::PluginsList::name,
+                                     sc::ProjectGet::name,
+                                     sc::RecoveryList::name,
+                                     sc::SamplerGetPeaks::name,
+                                     sc::SamplerGetSounds::name,
+                                     sc::SamplesGetFolders::name,
+                                     sc::SamplesListSubfolders::name,
+                                     sc::SamplesSearch::name,
+                                     sc::SettingsGet::name,
+                                     sc::TrackList::name,
+                                     sc::VersionList::name};
+    const auto contains = [method] (const auto& names)
+    { return std::find (names.begin(), names.end(), method) != names.end(); };
+    return contains (live) ? DuringCommand::live : contains (read) ? DuringCommand::read : DuringCommand::no;
+}
+
+CommandResult CommandDispatcher::dispatchDuringCommand (std::string_view method, const nlohmann::json& params,
+                                                        AccessLevel access) noexcept
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    jassert (commandRunning);
+
+    try
+    {
+        namespace sc = schema::commands;
+        const auto it = handlers.find (method);
+        if (it == handlers.end() || duringCommand (method) == DuringCommand::no)
+            return CommandResult::failure (ErrorCode::internalError,
+                                           std::string (method) + " cannot run during another command");
+        const auto& entry = it->second;
+        if (access == AccessLevel::read && entry.spec.mutates)
+            return permissionDenied (method);
+        if (!params.is_null() && !params.is_object())
+            return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",
+                                           nlohmann::json{{"path", "params"}});
+        auto* const project = commandContext.project();
+        if (entry.spec.project == ProjectRequirement::required && project == nullptr)
+            return CommandResult::failure (ErrorCode::noProject, "No project is open; call project.new first");
+
+        const bool takesNoParams = params.is_null() || params.empty();
+        if (committed && committed->project != nullptr && takesNoParams)
+        {
+            if (method == sc::ProjectGet::name)
+                return CommandResult::success (*committed->project);
+            if (method == sc::TrackList::name)
+                return CommandResult::success (nlohmann::json{{"tracks", committed->project->at ("tracks")}});
+            if (method == sc::EditGetHistory::name)
+                return CommandResult::success (committed->history);
+        }
+
+        // A take is finished by a command of its own (it adds clips), never here: the RPC server holds a stop back
+        // then.
+        const bool finishedRecording = commandContext.recordingFinishedForCommand();
+        commandContext.setRecordingFinishedForCommand (false);
+        [[maybe_unused]] const auto actionsBefore =
+            project != nullptr ? project->undoManager().getNumActionsInCurrentTransaction() : 0;
+        auto result = runHandler (entry, params.is_null() ? nlohmann::json::object() : params, {});
+        jassert (project == nullptr || project->undoManager().getNumActionsInCurrentTransaction() == actionsBefore);
+        commandContext.setRecordingFinishedForCommand (finishedRecording);
+        return result;
+    }
+    catch (...)
+    {
+        return CommandResult::failure (CommandError{ErrorCode::internalError, "Internal error", nullptr});
+    }
+}
+
+std::shared_ptr<const nlohmann::json> CommandDispatcher::projectSnapshot()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (committed)
+        return committed->project;
+    if (commandContext.project() == nullptr)
+        return nullptr;
+    if (snapshot == nullptr)
+        snapshot = std::make_shared<const nlohmann::json> (commandContext.project()->snapshot());
+    return snapshot;
+}
+
+void CommandDispatcher::keepCommittedState()
+{
+    if (committed || commandContext.project() == nullptr)
+        return;
+    CommittedState state;
+    state.project = projectSnapshot();
+    state.history =
+        runHandler (handlers.find (schema::commands::EditGetHistory::name)->second, nlohmann::json::object(), {})
+            .value();
+    committed = std::move (state);
+}
+
 CommandDispatcher::UndoFingerprint CommandDispatcher::undoFingerprint()
 {
     auto* const project = commandContext.project();
@@ -411,6 +557,9 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
         const bool previous = std::exchange (flag, true);
         ~RunningFlag() { flag = previous; }
     };
+    const bool outermost = !commandRunning;
+    if (outermost)
+        commandContext.restartInterludes();
     auto result = [&]
     {
         const RunningFlag running{commandRunning};
@@ -418,6 +567,10 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
         const RecorderCommandScope recorderScope{commandContext};
         return runInTransaction (entry, params);
     }();
+    if (outermost)
+        committed.reset();
+    if (entry.spec.mutates)
+        snapshot.reset(); // T-207
     fingerprintAfterLastCommand = undoFingerprint();
 
     // T-086: autosave counts changes (and drops its recovery copy at once when the project is saved).
@@ -531,6 +684,7 @@ std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGestu
     JUCE_ASSERT_MESSAGE_THREAD;
 
     std::vector<std::string> recorded;
+    snapshot.reset(); // T-207
     auto* const project = commandContext.project();
     if (project == nullptr || gestures.empty())
         return recorded;
@@ -590,6 +744,7 @@ bool CommandDispatcher::finishRecording()
     if (project == nullptr || !project->recorder().isActive())
         return false;
 
+    snapshot.reset(); // T-207
     auto& undoManager = project->undoManager();
     undoManager.beginNewTransaction (juce::String (std::string (schema::commands::TransportRecord::name)));
     try
@@ -614,6 +769,12 @@ void CommandDispatcher::collectEngineChanges()
     auto* const project = commandContext.project();
     if (project == nullptr)
         return;
+    const auto changesBefore = engineChanges.size();
+    const juce::ScopeGuard forgetSnapshot{[&] // T-207
+                                          {
+                                              if (engineChanges.size() != changesBefore)
+                                                  snapshot.reset();
+                                          }};
     // T-132: a stretched copy was finished or failed. Not a change of the saved project: no undo step, no autosave.
     if (auto* warp = project->warpedAudio(); warp != nullptr && warp->takeStateChange())
         engineChanges.push_back (
@@ -663,6 +824,7 @@ void CommandDispatcher::splitGestures (const std::optional<std::pair<GestureOwne
                      { return !ends || gesture->owner != ends->first || gesture->id != ends->second; });
     if (!othersOpen)
         return;
+    snapshot.reset(); // T-207
     model::GestureRecording recording;
     gesture_support::recordGestureSteps (commandContext, split, recording);
 }
@@ -816,6 +978,30 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
     }
 
     auto& project = context.requireProject();
+    if (context.hasInterlude())
+        keepCommittedState();
+    /** T-207: the graph that plays is built anew once, after the batch. A request for it is lost if Tracktion's timers
+        (in an interlude) or a command get to it before, so it is made again. */
+    struct GraphHold
+    {
+        explicit GraphHold (tracktion::Edit& editToHold)
+            : edit (editToHold)
+            , hold (std::in_place, editToHold.getTransport())
+        {
+        }
+        ~GraphHold()
+        {
+            hold.reset();
+            edit.restartPlayback();
+        }
+        GraphHold (const GraphHold&) = delete;
+        GraphHold& operator= (const GraphHold&) = delete;
+
+        tracktion::Edit& edit;
+        std::optional<tracktion::TransportControl::ReallocationInhibitor> hold;
+    };
+    const GraphHold graphHold (project.edit());
+
     project.undoManager().setCurrentTransactionName (
         juce::String (batch.label.value_or (std::string (schema::commands::EditBatch::name))));
 
@@ -859,6 +1045,8 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
         // is settled once, by runInTransaction() (T-207).
         project.settleBetweenBatchCommands();
         result.results.push_back (subResult.value());
+        if (!context.letOthersRun()) // T-207
+            throw CommandFailure (ErrorCode::internalError, "edit.batch was given up: the engine is shutting down");
     }
 
     return nlohmann::json (result);
