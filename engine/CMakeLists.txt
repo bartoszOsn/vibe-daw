@@ -12,6 +12,7 @@ target_sources(
   PRIVATE src/EngineInfo.cpp
           src/Paths.cpp
           src/SettingsFile.cpp
+          src/FolderDeleter.cpp
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp

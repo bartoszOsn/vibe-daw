@@ -12,6 +12,7 @@
 
 namespace vibe
 {
+class FolderDeleter;
 namespace audio
 {
 class AudioDeviceSettings;
@@ -102,6 +103,10 @@ tapUnprocessedDevice (tracktion::Plugin& plugin, std::unique_ptr<tracktion::grap
 /** T-132: the stretched copies of audio files that warped clips play (vibe/model/StretchedAudio.h), of an engine
    created by an EngineHost; nullptr otherwise. Message thread. */
 [[nodiscard]] model::StretchedAudioCache* stretchedAudioCache (tracktion::Engine& engine) noexcept;
+
+/** T-215: what deletes the folders of closed projects in the background, of an engine created by an EngineHost; nullptr
+    otherwise. Message thread. */
+[[nodiscard]] FolderDeleter* folderDeleter (tracktion::Engine& engine) noexcept;
 
 /** Name of the system device type AudioDeviceMode::system opens on this platform ("Windows Audio",
     "CoreAudio" or "ALSA"). */
@@ -275,6 +280,7 @@ private:
     /** Opens the default output of the given system device type; returns the reason on failure. */
     [[nodiscard]] std::string openDefaultSystemOutput (const juce::String& typeName);
 
+    std::unique_ptr<FolderDeleter> deleter; // T-215; destroyed last: waits until it is done
     std::unique_ptr<tracktion::Engine> trackEngine;
     std::unique_ptr<audio::TestDevices> testDeviceSet;           // T-069, AudioDeviceMode::test only
     std::unique_ptr<audio::AudioDeviceSettings> deviceSelection; // T-070, every mode but none

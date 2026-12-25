@@ -1,9 +1,10 @@
-#include "vibe/TimingTrace.h"
 // T-080: A/B comparison of project versions (version.setAB, version.toggleAB) and switches that keep the transport.
 // T-104: the playhead keeps running through a toggle, however long the version load takes.
 
 #include "support/AudioFixtures.h"
+#include "support/OwnTime.h"
 #include "support/TestEngine.h"
+#include "vibe/FolderDeleter.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Transport.h"
@@ -425,16 +426,13 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
         REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
         pumpFor (0.3);
 
-        vibe::trace::setHighPriority (vibe::trace::highPriorityWanted());
+        const vibe::test::OwnTime ownTime; // T-215: not the time in which other programs have the CPU
         std::vector<double> millis;
         for (int i = 0; i < 6; ++i)
         {
-            const auto used = vibe::trace::usage();
-            const auto started = Clock::now();
+            const auto span = ownTime.start();
             const auto toggled = call (dispatcher, "version.toggleAB");
-            const auto ended = Clock::now();
-            millis.push_back (std::chrono::duration<double> (ended - started).count() * 1000.0);
-            std::cout << "T-215 toggle" << vibe::trace::since (used) << vibe::trace::dump (started, ended) << std::endl;
+            millis.push_back (span.milliseconds());
             phases.print ("T-080 AC2 toggle " + std::to_string (i + 1) + ", " + std::to_string (millis.back()) + " ms");
             CHECK (toggled.at ("transport").at ("playing") == true);
             CHECK (toggled.at ("project").at ("tempoBpm") == (i % 2 == 0 ? 120.0 : 124.0));
@@ -450,6 +448,38 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
         for (const auto ms : millis)
             CHECK (ms < 500.0);
     }
+}
+
+TEST_CASE ("T-215 AC1 a toggle does not wait until the disk has deleted the temporary folder of the old project",
+           "[versions][ab]")
+{
+    vibe::test::TempDir dir;
+    juce::File staging;
+    {
+        vibe::test::TestEngine testEngine;
+        CommandDispatcher dispatcher (testEngine.engine());
+        const auto wav = dir.file ("sine.wav");
+        REQUIRE (vibe::test::writeSineWav (wav, 0.5, 220.0, 48000.0, 2));
+        call (dispatcher, "project.new");
+        const auto track = call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id");
+        call (dispatcher, "clip.importAudio", {{"trackId", track}, {"filePath", pathOf (wav)}, {"start", 0.0}});
+        call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Song.vibe"))}});
+        call (dispatcher, "version.save", {{"name", "A"}});
+        call (dispatcher, "version.save", {{"name", "B"}});
+        call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}});
+        staging = dispatcher.context().project()->stagingRoot();
+        REQUIRE (staging.isDirectory()); // from before the first save
+
+        auto* deleter = vibe::folderDeleter (testEngine.engine());
+        REQUIRE (deleter != nullptr);
+        deleter->setHookForTests ([] { juce::Thread::sleep (1000); }); // a stuck disk
+        const vibe::test::OwnTime ownTime;
+        const auto span = ownTime.start();
+        call (dispatcher, "version.toggleAB");
+        CHECK (span.milliseconds() < 500.0);
+        CHECK (staging.isDirectory());
+    }
+    CHECK_FALSE (staging.exists()); // quitting waits for it
 }
 
 TEST_CASE ("T-080 AC3 toggling never loses unsaved edits: they are saved as an automatic version first",

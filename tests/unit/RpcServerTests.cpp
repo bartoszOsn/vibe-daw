@@ -1,5 +1,3 @@
-#include "vibe/TimingTrace.h"
-#include <iostream>
 // T-007: in-process RpcServer tests with an IXWebSocket client (threading and serialization of commands).
 
 // IXWebSocket first: on Windows it includes winsock2.h, which must precede windows.h.
@@ -1052,10 +1050,7 @@ TEST_CASE ("T-127 AC3 only watching clients get live.data, about 30 per second, 
     Client agent (server.port(), "/?access=read");
     REQUIRE (pumpUntil ([&] { return agent.open.load(); }));
     const auto streamed = notificationsOf (other, "live.data").size();
-    const auto traceFrom = std::chrono::steady_clock::now();
     const auto measured = resultOf (agent, 30, "live.getData", {{"deviceId", eq}});
-    std::cout << "T-215 getData got " << notificationsOf (other, "live.data").size() - streamed << " messages"
-              << vibe::trace::dump (traceFrom, std::chrono::steady_clock::now()) << std::endl;
     CHECK (measured.at ("output").at ("peakDb") > -40.0);
     CHECK (measured.at ("output").at ("spectrum").size() == 30);
     CHECK (notificationsOf (other, "live.data").size() >= streamed + 2);

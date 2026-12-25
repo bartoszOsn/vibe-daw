@@ -147,14 +147,16 @@ public:
     [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder.path; }
 
 private:
-    /** Deletes the staging folder (if it was created) when the Project is destroyed, after the Edit. */
+    /** Deletes the staging folder (if it was created) when the Project is destroyed, after the Edit; in the
+        background if the engine has a folderDeleter() (T-215). */
     struct StagingFolder final
     {
-        StagingFolder();
+        explicit StagingFolder (tracktion::Engine& engineToUse);
         ~StagingFolder();
         StagingFolder (const StagingFolder&) = delete;
         StagingFolder& operator= (const StagingFolder&) = delete;
 
+        tracktion::Engine& engine;
         juce::File path;
     };
 

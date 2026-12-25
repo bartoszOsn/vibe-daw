@@ -1,4 +1,3 @@
-#include "vibe/TimingTrace.h" // T-215 TEMP
 #include "LiveWatchCommands.h"
 
 #include "vibe/analysis/LiveSpectrum.h"
@@ -66,10 +65,8 @@ void registerLiveWatchCommands (CommandDispatcher& dispatcher)
                 throw CommandFailure (ErrorCode::notSupported, "No audio device is open, so nothing sounds live",
                                       nlohmann::json{{"reason", "no_audio_device"}});
 
-            vibe::trace::mark ("capture-start");
             auto data = project.liveWatches().capture (
                 target, [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (5); });
-            vibe::trace::mark ("capture-end");
             if (!data)
                 failNotFound (target);
 

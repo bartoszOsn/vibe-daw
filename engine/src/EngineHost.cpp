@@ -1,6 +1,7 @@
 #include "vibe/EngineHost.h"
 
 #include "vibe/EngineInfo.h"
+#include "vibe/FolderDeleter.h"
 #include "vibe/Paths.h"
 #include "vibe/SettingsFile.h"
 #include "vibe/audio/AudioDeviceSettings.h"
@@ -134,6 +135,8 @@ struct VibeEngineBehaviour final : tracktion::EngineBehaviour
     audio::AudioDeviceSettings* deviceSettings = nullptr;
     /** The stretched audio of this engine (T-132), owned by the EngineHost; see stretchedAudioCache(). */
     model::StretchedAudioCache* stretchedAudio = nullptr;
+    /** T-215, owned by the EngineHost; see folderDeleter(). */
+    FolderDeleter* deleter = nullptr;
     /** The live notes of this engine's open projects (T-125); see liveNoteInputs(). */
     audio::LiveNoteInputs liveNotes;
     /** T-127; see deviceTaps() and masterSignalTap(). */
@@ -261,6 +264,12 @@ model::StretchedAudioCache* stretchedAudioCache (tracktion::Engine& engine) noex
     return behaviour != nullptr ? behaviour->stretchedAudio : nullptr;
 }
 
+FolderDeleter* folderDeleter (tracktion::Engine& engine) noexcept
+{
+    auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr ? behaviour->deleter : nullptr;
+}
+
 audio::LiveNoteInputs* liveNoteInputs (tracktion::Engine& engine) noexcept
 {
     auto* behaviour = dynamic_cast<VibeEngineBehaviour*> (&engine.getEngineBehaviour());
@@ -353,8 +362,12 @@ EngineHost::EngineHost (EngineHostOptions options)
         std::move (uiBehaviour), std::move (behaviour));
 
     stretchedAudio = std::make_unique<model::StretchedAudioCache> (*trackEngine); // T-132
+    deleter = std::make_unique<FolderDeleter>();                                  // T-215
     if (auto* ownBehaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
+    {
         ownBehaviour->stretchedAudio = stretchedAudio.get();
+        ownBehaviour->deleter = deleter.get();
+    }
 
     // T-112: Tracktion skips whole audio blocks while JUCE's measured CPU load of the audio callback is above its
     // mute limit (0.98): no output, no input given to the inputs (recordings lose that block, so a take jumps in its
@@ -752,6 +765,7 @@ EngineHost::~EngineHost()
     {
         behaviour->deviceSettings = nullptr;
         behaviour->stretchedAudio = nullptr;
+        behaviour->deleter = nullptr;
     }
     deviceSelection.reset();
     stretchedAudio.reset(); // T-132; every Edit is gone, so no graph reads its files

@@ -527,7 +527,8 @@ TEST_CASE ("T-021 a never-saved project's staging folder is removed with the pro
     CHECK (storeFiles (staging).size() == 1);
 
     call (f.dispatcher, "project.new");
-    pumpMessageLoop();
+    for (int i = 0; i < 200 && staging.exists(); ++i) // deleted in the background (T-215)
+        pumpMessageLoop();
     CHECK_FALSE (staging.exists());
 }
 

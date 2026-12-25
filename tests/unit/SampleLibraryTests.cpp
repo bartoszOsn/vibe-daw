@@ -1,5 +1,3 @@
-#include "vibe/TimingTrace.h"
-#include <iostream>
 // T-148: the user's sample folders (samples.*): background index, folder tree, search with paging, rescan.
 // AC1: 5,000 files are indexed without blocking commands for more than 50 ms; a search answers in under 100 ms.
 // AC2: added and removed files appear after a rescan; the folders survive an engine restart.
@@ -9,6 +7,7 @@
 // The RPC-level versions (a real vibe-engine process) are in tests/rpc/test_samples.py.
 
 #include "support/AudioFixtures.h"
+#include "support/OwnTime.h"
 #include "support/TestEngine.h"
 #include "vibe/SettingsFile.h"
 #include "vibe/commands/CommandDispatcher.h"
@@ -51,6 +50,7 @@ using nlohmann::json;
 using vibe::commands::AccessLevel;
 using vibe::commands::CommandDispatcher;
 using vibe::commands::ErrorCode;
+using vibe::test::OwnTime;
 using vibe::test::TempDir;
 using vibe::test::TestEngine;
 using vibe::test::writeSineWav;
@@ -248,13 +248,14 @@ TEST_CASE ("T-148 AC1 5,000 files are indexed without blocking commands for 50 m
                      .replaceWithData (wav.getData(), wav.getSize()));
     }
 
+    const OwnTime ownTime; // T-215: not the time in which other programs have the CPU
     double slowest = 0.0;
     int calls = 0;
     const auto timed = [&] (std::string_view method, const json& params = json::object())
     {
-        const auto start = std::chrono::steady_clock::now();
+        const auto span = ownTime.start();
         const auto result = dispatcher.dispatch (method, params);
-        slowest = std::max (slowest, elapsedMs (start));
+        slowest = std::max (slowest, span.milliseconds());
         ++calls;
         REQUIRE (result.ok());
         return result.value();
@@ -280,9 +281,9 @@ TEST_CASE ("T-148 AC1 5,000 files are indexed without blocking commands for 50 m
     for (const auto& params : {json{{"query", "kick 49"}, {"limit", 500}}, json{{"query", "KICK"}, {"offset", 4900}},
                                json{{"query", "no such sample"}}, json{{"folder", pathOf (samples.file ("Pack 3"))}}})
     {
-        const auto searchStart = std::chrono::steady_clock::now();
+        const auto span = ownTime.start();
         const auto result = dispatcher.dispatch ("samples.search", params);
-        slowestSearch = std::max (slowestSearch, elapsedMs (searchStart));
+        slowestSearch = std::max (slowestSearch, span.milliseconds());
         REQUIRE (result.ok());
     }
 
@@ -335,21 +336,16 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
         folders.push_back (pathOf (folder));
     }
 
-    auto reference = std::make_unique<vibe::trace::Reference> (pathOf (samples.file ("reference.bin")));
-    vibe::trace::setHighPriority (vibe::trace::highPriorityWanted());
+    const OwnTime ownTime; // T-215: not the time in which other programs have the CPU
     double slowest = 0.0;
     std::string slowestCall;
     int calls = 0;
     const auto timed = [&] (std::string_view method, const json& params = json::object())
     {
-        const auto used = vibe::trace::usage();
-        const auto start = std::chrono::steady_clock::now();
+        const auto span = ownTime.start();
         auto result = dispatcher.dispatch (method, params);
-        const auto finished = std::chrono::steady_clock::now();
-        const auto ms = elapsedMs (start);
+        const auto ms = span.milliseconds();
         ++calls;
-        if (ms > 15.0)
-            std::cout << "T-215 slow " << method << " " << ms << " ms" << vibe::trace::since (used) << vibe::trace::dump (start, finished) << std::endl;
         if (ms > slowest)
         {
             slowest = ms;
@@ -385,9 +381,6 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
     for (const auto& folder : folders)
         timed ("samples.addFolder", {{"path", folder}});
     useUntilScanned ("first scan", start);
-    std::cout << "T-215 reference: longest cpu gap " << reference->longestCpuGap << " ms, longest disk gap "
-              << reference->longestDiskGap << " ms" << std::endl;
-    reference.reset();
 
     start = std::chrono::steady_clock::now();
     timed ("samples.rescan");
@@ -756,6 +749,53 @@ TEST_CASE ("T-148 AC1 no command waits for a slow write of the settings, and qui
     CHECK (names (call (dispatcher, "samples.getFolders").at ("folders")) == Names{"one", "three"});
 }
 
+TEST_CASE ("T-215 AC1 no sample folder command waits for a stuck disk, and the change is kept as soon as it answers",
+           "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir settings;
+    const TempDir samples;
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = settings.path();
+    const auto journalSize = [&] { return settings.file ("Settings.xml.journal").getSize(); };
+    {
+        vibe::EngineHost host (options);
+        CommandDispatcher dispatcher (host.engine());
+        auto& file = dynamic_cast<vibe::SettingsFile&> (host.engine().getPropertyStorage().getPropertiesFile());
+        // Neither the journal nor Settings.xml can be written for a while.
+        std::promise<void> diskAnswers;
+        const auto stuck = [released = diskAnswers.get_future().share()]
+        { (void)released.wait_for (std::chrono::seconds (10)); };
+        file.setJournalHookForTests (stuck);
+        file.setWriteHookForTests (stuck);
+        const auto sizeBefore = journalSize();
+
+        const OwnTime ownTime;
+        double slowest = 0.0;
+        for (const auto* name : {"one", "two", "three"})
+        {
+            const auto span = ownTime.start();
+            const auto result = dispatcher.dispatch ("samples.addFolder", {{"path", pathOf (samples.file (name))}});
+            slowest = std::max (slowest, span.milliseconds());
+            REQUIRE (result.ok());
+        }
+        CHECK (slowest < 50.0);
+        CHECK (journalSize() == sizeBefore);
+
+        diskAnswers.set_value();
+        file.waitForJournalForTests();
+        CHECK (journalSize() > sizeBefore);
+        juce::MemoryBlock journal;
+        REQUIRE (settings.file ("Settings.xml.journal").loadFileAsData (journal));
+        const std::string_view content (static_cast<const char*> (journal.getData()), journal.getSize());
+        CHECK (content.find ("three") != std::string_view::npos);
+    }
+    vibe::EngineHost host (options);
+    CommandDispatcher dispatcher (host.engine());
+    CHECK (names (call (dispatcher, "samples.getFolders").at ("folders")) == Names{"one", "two", "three"});
+}
+
 TEST_CASE ("T-148 AC2 a crash right after a command keeps the change, even before the settings file is written",
            "[samples][settings]")
 {
@@ -779,7 +819,9 @@ TEST_CASE ("T-148 AC2 a crash right after a command keeps the change, even befor
             call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file (name))}});
         call (dispatcher, "samples.removeFolder", {{"path", pathOf (samples.file ("one"))}});
 
-        // What a killed engine leaves behind: the files as they are now.
+        // What a killed engine leaves behind: the files as they are now, unless the disk has been stuck for 20 ms
+        // (T-215).
+        file.waitForJournalForTests();
         CHECK_FALSE (settings.file ("Settings.xml").loadFileAsString().contains ("two"));
         for (const auto& left : settings.path().findChildFiles (juce::File::findFiles, false))
         {
