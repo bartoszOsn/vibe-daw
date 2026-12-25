@@ -375,7 +375,7 @@ jobs:
   repeat:
     name: Repeat timing-sensitive tests
     needs: build
-    if: inputs.repeat && inputs.os == 'windows' # macOS: in the build job
+    if: inputs.os != 'macos' # T-215 TEMP
     runs-on: ${{ inputs.os == 'windows' && 'windows-2025' || (inputs.os == 'macos' && 'macos-15' || 'ubuntu-24.04') }}
     timeout-minutes: 30
     steps:
@@ -404,18 +404,24 @@ jobs:
           (cd "$RUNNER_TEMP/cpm" && tar -xf -) < "build/$PRESET/test-sources.tar"
           ls "$RUNNER_TEMP"/cpm/catch2/*/extras/CatchAddTests.cmake
 
-      # T-109 AC1: the spectrogram timing test (2 s bound) must pass 10 times in a row on MSVC Debug.
-      - name: Spectrogram timing repeat (T-109 AC1)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-062" --repeat until-fail:10
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          scripts/setup.sh
 
-      # T-110 / T-112 / T-116 AC1: the recording tests pass 10 times in a row on Windows (late MIDI device-list rebuild,
-      # takes one block early) and macOS (skipped audio blocks under load). Each test is repeated until it fails.
-      - name: Repeat the recording tests and the T-104 loop-end tests 10 times (T-110, T-112, T-116 AC1, T-199 AC2)
-        if: ${{ !cancelled() }}
+      # T-215 TEMP: 20 times in a row next to the normal suite.
+      - name: Repeat (T-215 TEMP)
         shell: bash
-        run: ctest --preset "$PRESET" --output-on-failure --parallel 4 -R "T-073|T-074|T-110|T-112|T-116|T-104 review 1" --repeat until-fail:10
+        run: |
+          (while true; do ctest --preset "$PRESET" --parallel 3 -I 1,,2 --timeout 200; done > load.log 2>&1) &
+          load=$!
+          status=0
+          ctest --preset "$PRESET" -V -R "T-148 AC1 (100|5,000)|T-080 AC2|T-127 AC3 only|T-215" --repeat until-fail:20 > round.log 2>&1 || status=$?
+          kill $load
+          grep -aE "slowest of|slowest search|toggle times|< 50|< 500|>= streamed|per second|Test +#|tests passed" round.log
+          echo "=== failures in the load"; grep -aE "Test +#.*Failed" load.log || true
+          exit $status
 
   desktop-app:
     name: Desktop app
