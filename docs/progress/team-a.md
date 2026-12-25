@@ -9,6 +9,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI did not start on 2026-12-24. Check the next night
 
 ## Log
+- 2026-12-25 — T-211 done: automated values of hosted plugins never overwrite the values that were set (red Windows test T-124).
 - 2026-12-25 — T-198 done: a seek right after the loop is switched off is not lost; the stopped play head stays.
 - 2026-12-25 — T-201 done: a track moved by keyboard keeps the focus.
 - 2026-12-25 — T-207 done: Stop, reads and meters go on during a large batch; one graph build per batch.

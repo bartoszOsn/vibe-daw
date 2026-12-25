@@ -40,8 +40,8 @@ struct ParameterGesture
 {
     std::string deviceId;
     std::string parameterId; ///< as in device.listParameters
-    float before = 0.0f;     ///< normalized value when the gesture started
-    float after = 0.0f;      ///< normalized value when it ended
+    float before = 0.0f;     ///< normalized value when the gesture started; under automation the command value (T-211)
+    float after = 0.0f;      ///< normalized value when it ended; under automation the last one the plugin reported
 };
 
 /**
@@ -111,11 +111,15 @@ private:
         std::string id;
         juce::AudioProcessorParameter* parameter = nullptr;
         std::optional<float> gestureStart;
+        std::optional<float> lastReported; ///< during a gesture: the last value from the plugin, not from automation
     };
 
-    void parameterValueChanged (int, float) override {}
+    [[nodiscard]] Watched* findWatched (int parameterIndex);
+
+    void parameterValueChanged (int parameterIndex, float newValue) override;
     void parameterGestureChanged (int parameterIndex, bool gestureIsStarting) override;
 
+    tracktion::Plugin& plugin;
     std::string deviceId;
     Callback callback;
     std::vector<Watched> watched;

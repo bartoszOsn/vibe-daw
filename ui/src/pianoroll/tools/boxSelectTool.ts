@@ -1,6 +1,7 @@
 // Select mode: a drag over empty space selects the notes inside the rectangle; a click clears the selection and
 // is where Ctrl+V pastes (T-173).
 import { notesInBox, sameIds } from "../noteEditing";
+import { contentOrigin } from "../noteRange";
 import { pressedCell } from "./drawTool";
 import { type EditContext, type GridPress, type PointerGesture, beatPitchAt, dragDetector } from "./gesture";
 
@@ -30,9 +31,10 @@ export function startBoxSelect(context: EditContext, press: GridPress): PointerG
       );
       const [startSong, highPitch] = beatPitchAt(now, { x: left, y: top });
       const [endSong, lowPitch] = beatPitchAt(now, { x: right, y: bottom });
+      const origin = contentOrigin(now.clip);
       const inside = notesInBox(now.engineNotes, {
-        startBeat: startSong - now.clip.start,
-        endBeat: endSong - now.clip.start,
+        startBeat: startSong - origin,
+        endBeat: endSong - origin,
         lowPitch,
         highPitch,
       });

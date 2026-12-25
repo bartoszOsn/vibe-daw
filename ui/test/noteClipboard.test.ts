@@ -7,11 +7,11 @@ import {
   dragCopies,
   dragUpdates,
   moveUpdates,
-  notesEnd,
   placeNote,
   snapFloor,
   snapMove,
 } from "../src/pianoroll/noteEditing";
+import { notesRange } from "../src/pianoroll/noteRange";
 import { gridOptions, noteGrid } from "../src/pianoroll/noteGrid";
 import { defaultPianoRollSettings, parsePianoRollSettings } from "../src/pianoroll/pianoRollSettings";
 
@@ -98,7 +98,11 @@ describe("T-173 AC1 exact beats", () => {
     let moved = [note("a", 0, 0.333333333), note("b", 0.333333333, 0.333333334), note("c", 0.05, 0.7)];
     const before = moved;
     const step = (beats: number): void => {
-      const updates = moveUpdates(moved, clampMove(moved, { beats, semitones: 0 }, 1000, TRIPLET), span);
+      const updates = moveUpdates(
+        moved,
+        clampMove(moved, { beats, semitones: 0 }, { start: 0, end: 1000 }, TRIPLET),
+        span,
+      );
       moved = moved.map((one, index) => ({ ...one, ...updates[index] }));
     };
     for (let count = 0; count < 600; count++) step(TRIPLET);
@@ -159,7 +163,7 @@ describe("T-173 AC2 copies", () => {
     expect(result.leftOut).toBe(1);
     expect(result.placed.map(({ start }) => start)).toEqual([2.5, 2]);
     const looped = clip(8, 16, { loop: { start: 1, length: 2, offset: 0 } });
-    expect(notesEnd(looped)).toBe(3);
+    expect(notesRange(looped)).toEqual({ start: 1, end: 3 });
     expect(placeCopies(notes, 1, looped).leftOut).toBe(1);
     expect(placeCopies(notes, 4, clip(8, 4)).placed).toEqual([]);
   });
@@ -227,7 +231,7 @@ describe("T-173 moves of notes after the clip or loop end", () => {
     ["a shortened clip without a loop", clip(8, 3)],
   ];
   const beatsOf = (notes: readonly Note[], beats: number, step: number | null): number =>
-    clampMove(notes, { beats, semitones: 0 }, 3, step).beats;
+    clampMove(notes, { beats, semitones: 0 }, { start: 0, end: 3 }, step).beats;
 
   it.each([
     ["alone", [after]],
@@ -282,7 +286,7 @@ describe("T-173 moves of notes after the clip or loop end", () => {
     const pitches = (...all: number[]): Note[] =>
       all.map((pitch, index) => note(String(index), index, 1, { pitch }));
     const semitones = (notes: readonly Note[], wanted: number): number =>
-      clampMove(notes, { beats: 0, semitones: wanted }, 8, 0.25).semitones;
+      clampMove(notes, { beats: 0, semitones: wanted }, { start: 0, end: 8 }, 0.25).semitones;
     for (const notes of [pitches(0, 127), pitches(0), pitches(127), pitches(5, 120)]) {
       for (const wanted of [-128, -12, -1, 0, 1, 12, 128]) {
         const result = semitones(notes, wanted);
