@@ -133,6 +133,8 @@ tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `
 - Description = command `description` plus a generated line with the result fields ("Returns {clip: Clip}."); input
   schema = the command's params JSON Schema (with `$ref`s resolved). Queries (`mutates: false`) carry
   `readOnlyHint: true`.
+- Descriptions in the schema name other commands (`notes.list`); the server writes the tool names (`list_notes`). Names in
+  double quotes are values, such as the `method` of a `batch_edit` entry, and stay.
 - Output schemas are not listed (T-192): they were 80 % of the list, and Claude Code and Codex do not pass them to the
   model. `structuredContent` is returned all the same.
 - `describe_tool` is the only tool that is not an engine command: the server answers it itself. `{tool}` returns one

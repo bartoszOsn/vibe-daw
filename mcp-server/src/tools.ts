@@ -77,6 +77,35 @@ export function toolNameForCommand(command: string): string {
   return name;
 }
 
+const TOOL_NAMES: ReadonlyMap<string, string> = new Map(
+  Object.values(commandRegistry)
+    .filter((info) => info.mcp)
+    .map((info) => [info.name, toolNameForCommand(info.name)]),
+);
+
+/**
+ * Text of the schema for an agent, which can only call tools: "see notes.list" becomes "see list_notes" (T-192). A name
+ * in double quotes is a value (the method of a batch entry, the label of an undo step) and stays.
+ */
+export function withToolNames(text: string): string {
+  return text.replace(/(?<![\w."])[a-z]\w*\.[a-z]\w*(?!\w|\.\w)/g, (name) => TOOL_NAMES.get(name) ?? name);
+}
+
+/** A copy of a JSON Schema with tool names in all its descriptions. */
+export function schemaWithToolNames<T>(schema: T): T {
+  const copy = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(copy);
+    if (typeof node !== "object" || node === null) return node;
+    return Object.fromEntries(
+      Object.entries(node).map(([key, value]) => [
+        key,
+        key === "description" && typeof value === "string" ? withToolNames(value) : copy(value),
+      ]),
+    );
+  };
+  return copy(schema) as T;
+}
+
 function isObjectSchema(schema: JsonSchema): schema is JsonSchema & { type: "object" } {
   return schema["type"] === "object";
 }
@@ -89,11 +118,11 @@ interface SchemaNode {
   required?: string[];
 }
 
-/** "Clip", "Note[]", "{...}[]"; undefined for plain values, whose field name says enough. */
+/** "Clip", "Note[]", "string[]", "{...}[]"; undefined for plain values, whose field name says enough. */
 function typeLabel(node: SchemaNode): string | undefined {
   if (node.type === "array") {
-    const item = node.items ? typeLabel(node.items) : undefined;
-    return `${item ?? ""}[]`;
+    const { items = {} } = node;
+    return `${typeLabel(items) ?? String(items.type)}[]`;
   }
   if (node.type !== "object") return undefined;
   return node.title ?? "{...}";
@@ -111,7 +140,7 @@ export function resultSummary(resultSchema: JsonSchema): string {
 
 /** The description in the tool list: the command's, its result in one line, and a pointer to `details`. */
 function toolDescription(info: CommandInfo, spectrogramImage: boolean): string {
-  const parts = [info.description + (spectrogramImage ? SPECTROGRAM_IMAGE_NOTE : "")];
+  const parts = [withToolNames(info.description) + (spectrogramImage ? SPECTROGRAM_IMAGE_NOTE : "")];
   if (isObjectSchema(info.resultSchema)) parts.push(resultSummary(info.resultSchema));
   if (info.details !== undefined) parts.push("Rare cases: describe_tool.");
   return parts.join("\n\n");
@@ -146,7 +175,9 @@ export function buildTools(
       name,
       command: info.name,
       description: toolDescription(info, spectrogramImage),
-      inputSchema: spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
+      inputSchema: schemaWithToolNames(
+        spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
+      ),
       annotations: { readOnlyHint: !info.mutates },
     };
     if (spectrogramImage) tool.spectrogramImage = true;

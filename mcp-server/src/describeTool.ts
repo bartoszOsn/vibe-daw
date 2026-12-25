@@ -4,7 +4,7 @@
 // them asks for one tool or one type here. Shared types are described once, as "#/types/<Name>" references.
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { commandRegistry, resultDocs, typeDocs, type CommandName, type JsonSchema } from "@vibe-daw/schema";
-import type { ToolDefinition } from "./tools.js";
+import { schemaWithToolNames, withToolNames, type ToolDefinition } from "./tools.js";
 
 export const DESCRIBE_TOOL: Tool = {
   name: "describe_tool",
@@ -71,18 +71,17 @@ export function describe(tools: readonly ToolDefinition[], args: Record<string, 
       name: tool.name,
       command,
       description: tool.description,
-      ...(details === undefined ? {} : { details }),
+      ...(details === undefined ? {} : { details: withToolNames(details) }),
       inputSchema: tool.inputSchema,
-      outputSchema,
-      types,
+      outputSchema: schemaWithToolNames(outputSchema),
+      types: schemaWithToolNames(types),
     });
   }
   if (typeof typeName === "string" && typeof toolName !== "string") {
-    const type = typeDocs[typeName];
-    if (type === undefined) {
+    if (!Object.hasOwn(typeDocs, typeName)) {
       return failure("not_found", `no type "${typeName}"; the types are: ${Object.keys(typeDocs).join(", ")}`);
     }
-    return result({ [typeName]: type });
+    return result({ [typeName]: schemaWithToolNames(typeDocs[typeName]) });
   }
   return failure("invalid_params", 'give exactly one of "tool" and "type" as a string');
 }

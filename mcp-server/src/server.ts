@@ -28,8 +28,8 @@ export interface CommandTransport {
 
 /** T-192: how to read the descriptions, and where the parts left out of the tool list are. */
 const NAMES_AND_TYPES =
-  'descriptions name commands as "track.create", which is the tool create_track (batch_edit takes the command name). ' +
-  "They end with the fields returned; describe_tool explains the fields of a type such as Clip or Track, or a tool in " +
+  'error messages name it by its command name ("track.create" is create_track). ' +
+  "Descriptions end with the fields returned; describe_tool explains the fields of a type such as Clip or Track, or a tool in " +
   "full. ";
 
 const INSTRUCTIONS =

@@ -19,7 +19,7 @@ import {
   spectrogramImageInputSchema,
 } from "../src/analysisTools.js";
 import { EngineClient } from "../src/engineClient.js";
-import { toolNameForCommand } from "../src/tools.js";
+import { schemaWithToolNames, toolNameForCommand, withToolNames } from "../src/tools.js";
 import { readWav } from "./wav.js";
 import {
   closedPort,
@@ -360,14 +360,18 @@ describe("MCP server against a headless engine", () => {
       expect(command, tool.name).toBeDefined();
       if (command && SPECTROGRAM_IMAGE_COMMANDS.has(command.name)) {
         // T-066: analysis tools add the MCP result shape to the description and take spectrogram: true|false|{size}.
-        expect(tool.description).toContain(`${command.description}${SPECTROGRAM_IMAGE_NOTE}\n\nReturns {`);
+        expect(tool.description).toContain(
+          `${withToolNames(command.description)}${SPECTROGRAM_IMAGE_NOTE}\n\nReturns {`,
+        );
         expect(tool.inputSchema).toEqual(
-          spectrogramImageInputSchema(command.paramsSchema as JsonSchema & { type: "object" }),
+          schemaWithToolNames(spectrogramImageInputSchema(command.paramsSchema as JsonSchema & { type: "object" })),
         );
         continue;
       }
-      expect(tool.description?.startsWith(`${command?.description}\n\nReturns `), tool.name).toBe(true);
-      expect(tool.inputSchema).toEqual(command?.paramsSchema);
+      expect(tool.description?.startsWith(`${withToolNames(command?.description ?? "")}\n\nReturns `), tool.name).toBe(
+        true,
+      );
+      expect(tool.inputSchema).toEqual(schemaWithToolNames(command?.paramsSchema));
       expect(tool.inputSchema.type).toBe("object");
     }
   });
@@ -471,7 +475,7 @@ describe("T-089 render_project", () => {
       const { tools } = await session.client.listTools();
       const tool = tools.find((t) => t.name === "render_project");
       expect(tool, "render_project tool").toBeDefined();
-      expect(tool?.description).toContain(commandRegistry["project.render"].description);
+      expect(tool?.description).toContain(withToolNames(commandRegistry["project.render"].description));
       expect(tool?.annotations?.readOnlyHint).toBe(false);
 
       await call(session, "create_track", { kind: "midi" });
@@ -510,7 +514,7 @@ describe("T-083 export_audio", () => {
       const { tools } = await session.client.listTools();
       const tool = tools.find((t) => t.name === "export_audio");
       expect(tool, "export_audio tool").toBeDefined();
-      expect(tool?.description).toContain(commandRegistry["export.audio"].description);
+      expect(tool?.description).toContain(withToolNames(commandRegistry["export.audio"].description));
       expect(tool?.annotations?.readOnlyHint).toBe(false);
 
       await call(session, "create_track", { kind: "midi" });

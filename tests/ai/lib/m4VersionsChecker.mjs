@@ -6,7 +6,7 @@
 // the file at the baseline's export path), baseline (setup), toolCalls (optional transcript) }, as collected by
 // m4VersionsProject.mjs collectM4Versions. Unit-tested in mcp-server/test/aiM4Checker.test.ts.
 //
-// Rules (documented in tests/ai/README.md, keep both in sync):
+// Rules (documented in tests/ai/CHECKERS.md, keep both in sync):
 //  R1 versions: list_versions has a user-saved (not automatic) version named "before" and one named "after"
 //     (case-insensitive, trimmed; the last saved one if several), and "after" was saved after "before".
 //  R2 rise: "after" has a volume automation that rises over the last 2 bars of the chorus (beats 24-32). The

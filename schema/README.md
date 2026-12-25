@@ -52,6 +52,9 @@ tool** or **240 KB in total**. Some clients cut a longer description without tel
 - `details` (optional): rare cases, exact timing, file formats, background. An agent reads it with the MCP tool
   `describe_tool`; the description then ends with a pointer to it. Nothing that prevents a wrong call or a loss of work
   belongs only here.
+- Name other commands by their command name (`notes.list`): the MCP server writes the tool name (`list_notes`) instead.
+  A name in double quotes (`"notes.list"`) is a value and stays. Write no shorthand such as `edit.undo/redo` or `clip.*`
+  (only `edit.batch` does, because its entries take command names).
 - Do not list the result fields in the description: a line "Returns {clip: Clip}." is generated from `result`. The result
   schema itself is not in the tool list, an agent looks up its types with `describe_tool`. So explain in the
   `description` only what an agent has to know about the result without asking.
@@ -95,7 +98,8 @@ counterpart for agents is the query `live.getData`: the same data of one target,
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array, or `["string", "null"]`), `properties`, `required`,
 `additionalProperties` (boolean only; `false` makes parsing reject unknown properties), `items`,
-`enum` (strings), `$ref` (relative file path, no fragments; `description` may sit next to it),
+`enum` (strings), `$ref` (relative file path, no fragments; `description` may sit next to it, and `enum` with the values of a shared enum that this command
+accepts: only documentation, the generated type stays the shared one and the handler rejects the others),
 `minimum`/`maximum` (number/integer fields, enforced when parsing), `title`, `description`,
 `default`/`examples` (documentation only — handlers apply defaults). Anything else is an error.
 A property `{"type": "object", "additionalProperties": true}` without `properties` (and without `title`) is a

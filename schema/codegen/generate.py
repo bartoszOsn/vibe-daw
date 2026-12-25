@@ -291,10 +291,17 @@ class Parser:
             raise SchemaError(f"{where}: description must be a string")
 
         if "$ref" in node:
-            extra = set(node) - {"$ref", "description", "$comment"}
+            extra = set(node) - {"$ref", "description", "$comment", "enum"}
             if extra:
-                raise SchemaError(f"{where}: only 'description' may appear next to $ref, found {sorted(extra)}")
-            return self._resolve_ref(node["$ref"], base, where)
+                raise SchemaError(f"{where}: only 'description' and 'enum' may appear next to $ref, found {sorted(extra)}")
+            target = self._resolve_ref(node["$ref"], base, where)
+            if "enum" in node:  # documents the values accepted here; the generated types stay the shared one
+                values = node["enum"]
+                if not isinstance(target, EnumType) or not isinstance(values, list) or not values or any(
+                    v not in target.values for v in values
+                ):
+                    raise SchemaError(f"{where}: enum next to $ref must list values of the referenced enum")
+            return target
 
         name = node.get("title", name_hint)
         if not isinstance(name, str):

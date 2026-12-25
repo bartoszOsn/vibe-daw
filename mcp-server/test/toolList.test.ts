@@ -5,11 +5,11 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { commandRegistry, typeDocs } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMcpServer, type CommandTransport } from "../src/server.js";
-import { buildTools } from "../src/tools.js";
+import { buildTools, toolNameForCommand, withToolNames } from "../src/tools.js";
 
 /**
  * The recorded budget (docs/decisions/T-192.md), in UTF-8 bytes of JSON. Every byte is in the context of every agent
- * for the whole session. T-192 left the list at 173 KB with 119 tools; the total leaves room for phase 2.
+ * for the whole session. T-192 left the list at 168 KB with 119 tools; the total leaves room for phase 2.
  */
 const MAX_TOTAL_BYTES = 240_000;
 const MAX_TOOL_BYTES = 6_000;
@@ -78,7 +78,7 @@ describe("T-192 tool list", () => {
     }
     const description = (name: string): string | undefined => tools.find((tool) => tool.name === name)?.description;
     expect(description("add_instrument_device")).toContain("Returns {device: Device, replacedDeviceId?}.");
-    expect(description("add_notes")).toContain("Returns {noteIds: []}.");
+    expect(description("add_notes")).toContain("Returns {noteIds: string[]}.");
   });
 
   it("T-192 AC2 every type named in a Returns line can be looked up", () => {
@@ -86,6 +86,55 @@ describe("T-192 tool list", () => {
       const line = /\n\nReturns (.*)/.exec(tool.description ?? "")?.[1] ?? "";
       for (const [, type = ""] of line.matchAll(/: ([A-Z]\w*)/g)) expect(typeDocs, tool.name).toHaveProperty(type);
     }
+  });
+
+  it("T-192 AC2 the texts name tools, not commands", async () => {
+    const texts = (value: unknown): string[] => {
+      if (typeof value !== "object" || value === null) return [];
+      return Object.entries(value).flatMap(([key, child]) =>
+        typeof child === "string" && ["description", "details"].includes(key) ? [child] : texts(child),
+      );
+    };
+    const answers: unknown[] = [tools.filter((tool) => tool.name !== "describe_tool")];
+    for (const { name } of buildTools()) answers.push((await describeTool({ tool: name })).value);
+    for (const type of Object.keys(typeDocs)) answers.push((await describeTool({ type })).value);
+    const commands = Object.values(commandRegistry).filter((info) => info.mcp);
+    const nouns = [...new Set(commands.map((info) => info.name.split(".")[0]))].join("|");
+    const names = new RegExp(
+      `(?<![\\w."])(${commands.map((info) => info.name.replace(".", "\\.")).join("|")})(?![\\w.]\\w|\\w)`,
+    );
+    const shorthand = new RegExp(`(?<![\\w."])(${nouns})\\.(\\*|\\w+/\\w)`);
+    for (const text of texts(answers)) {
+      expect(text).not.toMatch(names);
+      if (!text.startsWith("Run several undoable commands")) expect(text).not.toMatch(shorthand);
+    }
+    expect(tools.find((tool) => tool.name === "get_project")?.description).toContain("list_notes");
+  });
+
+  it("T-192 AC2 batch_edit says which commands it takes and how to find their names", () => {
+    const { description } = commandRegistry["edit.batch"];
+    expect(tools.find((tool) => tool.name === "batch_edit")?.description).toContain(
+      `describe_tool {tool} returns it as command (${toolNameForCommand("mixer.setVolume")}: "mixer.setVolume")`,
+    );
+    const allowed = /Allowed are the undoable commands: (.*?)\. Everything else/.exec(description)?.[1] ?? "";
+    const groups = new Map(
+      [...allowed.matchAll(/(\w+)\.\*(?: \(not ([^)]*)\))?/g)].map(([, noun = "", not = ""]) => [
+        noun,
+        not.split(", "),
+      ]),
+    );
+    for (const info of Object.values(commandRegistry)) {
+      const [noun = "", verb = ""] = info.name.split(".");
+      const listed = allowed.includes(`"${info.name}"`) || groups.get(noun)?.includes(verb) === false;
+      // Queries are excluded by "undoable"; the text names some of them where that is not obvious (track.playNote).
+      if (info.undoable) expect(listed, info.name).toBe(info.name !== "edit.batch");
+      else if (info.mutates) expect(listed, info.name).toBe(false);
+    }
+  });
+
+  it("T-192 AC2 create_track offers only the kinds it accepts", () => {
+    const schema = tools.find((tool) => tool.name === "create_track")?.inputSchema;
+    expect(schema?.properties?.["kind"]).toMatchObject({ enum: ["audio", "midi", "return"] });
   });
 
   it("T-192 AC2 describe_tool returns every tool in full, by tool or command name, without the engine", async () => {
@@ -97,7 +146,7 @@ describe("T-192 tool list", () => {
         name: definition.name,
         command: definition.command,
         inputSchema: definition.inputSchema,
-        ...(info.details === undefined ? {} : { details: info.details }),
+        ...(info.details === undefined ? {} : { details: withToolNames(info.details) }),
       });
       expect(value).toHaveProperty("outputSchema");
       expect(await describeTool({ tool: definition.command })).toEqual({ isError: false, value });
@@ -124,6 +173,9 @@ describe("T-192 tool list", () => {
       isError: true,
       value: { error: { code: "not_found" } },
     });
+    for (const type of ["constructor", "toString"]) {
+      expect(await describeTool({ type })).toMatchObject({ isError: true, value: { error: { code: "not_found" } } });
+    }
     const unknownType = await describeTool({ type: "clip" });
     expect(unknownType.isError).toBe(true);
     expect(JSON.stringify(unknownType.value)).toContain("Clip, ClipKind");

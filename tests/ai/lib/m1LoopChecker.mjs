@@ -4,7 +4,7 @@
 // result of `get_project` (project.get) and `notes` maps every MIDI clip id to its `list_notes` notes.
 // Unit-tested in mcp-server/test/aiM1Checker.test.ts; used by tests/ai/check.mjs against a live engine.
 //
-// Rules (documented in tests/ai/README.md, keep both in sync):
+// Rules (documented in tests/ai/CHECKERS.md, keep both in sync):
 //  R1 tempo: |tempoBpm - 100| < 0.01.
 //  R2 tracks: at least 2 MIDI tracks have an instrument (a device) and every MIDI track that plays notes in
 //     bars 1-4 has one (notes on a track without an instrument are silent).
