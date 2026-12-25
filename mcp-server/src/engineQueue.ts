@@ -6,8 +6,10 @@
 // engine is still busy, so the queue waits for the late answer.
 //
 // All other calls go to the engine at once, also while calls wait here. A call that waited therefore sees the changes
-// sent in the meantime; its result says so (`note`). See docs/decisions/T-209.md.
-import type { JsonSchema } from "@vibe-daw/schema";
+// sent in the meantime; its result says so (`note`). The exception are the commands that replace the project: they wait
+// for the calls sent before them, and the calls sent after them wait, too. So nothing runs on a project it was not meant
+// for. See docs/decisions/T-209.md.
+import { commandRegistry, type JsonSchema } from "@vibe-daw/schema";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   EngineBusyError,
@@ -26,6 +28,32 @@ export const QUEUED_COMMANDS: ReadonlySet<string> = new Set([
   "project.render",
 ]);
 
+/** The commands that open another project or version: those whose handlers call CommandContext::setProject. */
+export const PROJECT_COMMANDS: ReadonlySet<string> = new Set([
+  "project.new",
+  "project.open",
+  "recovery.restore",
+  "version.switch",
+  "version.toggleAB",
+]);
+
+/** Undoable commands that cannot change what an analysis measures. */
+const SILENT_EDITS: ReadonlySet<string> = new Set([
+  "track.rename",
+  "track.setColor",
+  "track.setInput",
+  "track.setMonitor",
+]);
+
+/** Commands that can change what a waiting call measures; the note names them. */
+const AUDIBLE_COMMANDS: ReadonlySet<string> = new Set([
+  "edit.redo",
+  "edit.undo",
+  ...Object.values(commandRegistry)
+    .filter(({ name, undoable }) => undoable && !SILENT_EDITS.has(name))
+    .map(({ name }) => name),
+]);
+
 /** Those that write a file, also if nobody waits for the answer any more. */
 const WRITES_FILE: ReadonlySet<string> = new Set(["export.audio", "project.render"]);
 
@@ -33,8 +61,8 @@ export interface QueueLimits {
   /** Time limit of a queued call from the moment it is sent (ms). */
   runMs: number;
   /**
-   * How long a call waits while the queue does not move, because the engine does not answer the call before (ms). Far
-   * above runMs, because an engine that is only slow still answers; the limit is for one that hangs.
+   * How long the engine may work on one queued call before the calls that wait for it fail (ms), and every new one that
+   * would have to wait. Far above runMs, because an engine that is only slow still answers; the limit is for one that hangs.
    */
   stuckMs: number;
   /** Time between two progress messages of a call (ms). */
@@ -58,16 +86,17 @@ export interface CallInfo {
   progress?: (message: string) => void;
 }
 
-interface QueuedCall extends CallInfo {
+interface Call extends CallInfo {
   command: string;
   params: unknown;
   queuedAt: number;
+  /** When it was sent to the engine; 0 while it waits. */
   startedAt: number;
-  /** Tools that change something and were sent while this call waited. */
+  /** Tools that change what this call measures and were sent while it waited. */
   changes: Set<string>;
   /** Ends the call for the client. Only the first use counts. */
   finish: (outcome: { result: unknown } | { error: Error }) => void;
-  stuckTimer?: NodeJS.Timeout;
+  progressTimer?: NodeJS.Timeout;
 }
 
 function seconds(ms: number): string {
@@ -84,10 +113,18 @@ export function queuedResultSchema<T extends JsonSchema>(command: string, schema
   return { ...schema, properties: { ...asObject(schema["properties"]), note } };
 }
 
+function changesNote({ changes }: Call): string {
+  return changes.size === 0 ? "" : `Changes sent meanwhile are probably included: ${[...changes].join(", ")}.`;
+}
+
 export class EngineQueue {
-  private readonly waiting: QueuedCall[] = [];
-  /** The call the engine works on. It stays here after a timeout or a cancellation, until the engine answers. */
-  private running: QueuedCall | undefined;
+  /** In the order in which the client sent them. */
+  private readonly waiting: Call[] = [];
+  /** The render the engine works on. It stays here after a timeout or a cancellation, until the engine answers. */
+  private running: Call | undefined;
+  /** The engine has worked on `running` for longer than stuckMs. */
+  private stuck = false;
+  private stuckTimer: NodeJS.Timeout | undefined;
   private readonly limits: QueueLimits;
 
   constructor(
@@ -102,37 +139,17 @@ export class EngineQueue {
    * order in which they came in.
    */
   request(command: string, params: unknown, info: CallInfo): Promise<unknown> {
-    return QUEUED_COMMANDS.has(command) ? this.enqueue(command, params, info) : this.sendAtOnce(command, params, info);
-  }
-
-  private async sendAtOnce(command: string, params: unknown, { tool, mutates }: CallInfo): Promise<unknown> {
-    if (mutates) for (const call of this.waiting) call.changes.add(tool);
-    try {
-      return await this.engine.request(command, params);
-    } catch (error) {
-      if (!(error instanceof EngineTimeoutError)) throw error;
-      let message = error.message;
-      if (this.running) {
-        const busy = seconds(Date.now() - this.running.startedAt);
-        message += `; it probably waited, because the engine has been busy with ${this.running.tool} for ${busy}`;
-      }
-      if (mutates) message += ". The engine may still carry it out: check the project before you repeat it";
-      throw new EngineTimeoutError(message, error.data);
-    }
-  }
-
-  private enqueue(command: string, params: unknown, info: CallInfo): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const { signal } = info;
-      let progressTimer: NodeJS.Timeout | undefined;
       let finished = false;
       const cancel = (): void => {
         const index = this.waiting.indexOf(call);
         if (index >= 0) this.waiting.splice(index, 1);
-        // Nobody gets this error: the client has given up. A call that was sent keeps the engine busy.
+        // Nobody gets this error: the client has given up. A render that was sent keeps the engine busy.
         call.finish({ error: new EngineConnectionError(`${call.tool} was cancelled`) });
+        this.advance(); // it may have held up others
       };
-      const call: QueuedCall = {
+      const call: Call = {
         ...info,
         command,
         params,
@@ -142,8 +159,7 @@ export class EngineQueue {
         finish: (outcome) => {
           if (finished) return;
           finished = true;
-          clearInterval(progressTimer);
-          clearTimeout(call.stuckTimer);
+          clearInterval(call.progressTimer);
           signal?.removeEventListener("abort", cancel);
           if ("error" in outcome) reject(outcome.error);
           else resolve(outcome.result);
@@ -154,27 +170,74 @@ export class EngineQueue {
         return;
       }
       signal?.addEventListener("abort", cancel);
-      if (info.progress) {
-        progressTimer = setInterval(() => {
+      this.waiting.push(call);
+      this.advance();
+      const waits = call.startedAt === 0;
+      if (waits && this.stuck) {
+        this.failStuck();
+        return;
+      }
+      if (info.progress && (waits || QUEUED_COMMANDS.has(command))) {
+        this.report(call);
+        call.progressTimer = setInterval(() => {
           this.report(call);
         }, this.limits.progressMs);
-      }
-      if (this.running) {
-        this.waiting.push(call);
-        this.watchForStandstill(call);
-        this.report(call);
-      } else {
-        this.send(call);
       }
     });
   }
 
-  private send(call: QueuedCall): void {
+  /**
+   * Sends what may go now: the next render if none runs, a command that replaces the project if nothing is before it, and
+   * any other one unless such a command is before it.
+   */
+  private advance(): void {
+    let index = 0; // the calls before it are renders that stay
+    for (let call = this.waiting[index]; call; call = this.waiting[index]) {
+      const isRender = QUEUED_COMMANDS.has(call.command);
+      if (this.running && PROJECT_COMMANDS.has(call.command)) return;
+      if (this.running && isRender) {
+        ++index;
+        continue;
+      }
+      this.waiting.splice(index, 1);
+      if (isRender) {
+        this.startRender(call);
+      } else {
+        if (AUDIBLE_COMMANDS.has(call.command))
+          for (const overtaken of this.waiting.slice(0, index)) overtaken.changes.add(call.tool);
+        void this.sendAtOnce(call);
+      }
+    }
+  }
+
+  private async sendAtOnce(call: Call): Promise<void> {
+    const { command, params, mutates } = call;
+    const before = this.running;
+    this.started(call);
+    try {
+      call.finish({ result: await this.engine.request(command, params) });
+    } catch (thrown) {
+      let error = thrown instanceof Error ? thrown : new Error(String(thrown));
+      if (error instanceof EngineTimeoutError) {
+        let { message } = error;
+        if (before && before === this.running) {
+          const busy = seconds(Date.now() - before.startedAt);
+          message += `; it probably waited, because the engine has been busy with ${before.tool} for ${busy}`;
+        }
+        if (mutates) message += ". The engine may still carry it out: check the project before you repeat it";
+        error = new EngineTimeoutError(message, error.data);
+      }
+      call.finish({ error });
+    }
+  }
+
+  private startRender(call: Call): void {
     this.running = call;
-    call.startedAt = Date.now();
-    clearTimeout(call.stuckTimer);
-    for (const other of this.waiting) this.watchForStandstill(other); // the queue moved
-    this.report(call);
+    this.started(call);
+    this.stuckTimer = setTimeout(() => {
+      this.stuck = true;
+      this.failStuck();
+    }, this.limits.stuckMs).unref();
 
     let limit: NodeJS.Timeout | undefined;
     const onSent = (): void => {
@@ -182,33 +245,37 @@ export class EngineQueue {
         call.finish({ error: this.ranTooLong(call) });
       }, this.limits.runMs);
     };
+    const ended = (): void => {
+      clearTimeout(limit);
+      clearTimeout(this.stuckTimer);
+      this.stuck = false;
+      this.running = undefined;
+      this.advance();
+    };
     this.engine.request(call.command, call.params, { noTimeLimit: true, onSent }).then(
       (result) => {
-        clearTimeout(limit);
         call.finish({ result: this.withNote(call, result) });
-        this.sendNext();
+        ended();
       },
       (error: unknown) => {
-        clearTimeout(limit);
         const failure = error instanceof Error ? error : new Error(String(error));
         call.finish({ error: failure });
         if (failure instanceof EngineConnectionError) this.failWaiting(call, failure);
-        this.sendNext();
+        ended();
       },
     );
   }
 
-  private sendNext(): void {
-    this.running = undefined;
-    const next = this.waiting.shift();
-    if (next) this.send(next);
+  private started(call: Call): void {
+    call.startedAt = Date.now();
+    if (call.progressTimer) this.report(call);
   }
 
   /**
    * The engine is gone. The calls that waited are not sent to the next one: a restarted engine has an empty project, and
    * they would measure silence instead of failing.
    */
-  private failWaiting(running: QueuedCall, cause: EngineConnectionError): void {
+  private failWaiting(running: Call, cause: EngineConnectionError): void {
     for (const call of this.waiting.splice(0)) {
       const message = `${call.tool} waited for ${running.tool} and was not sent: ${cause.message}`;
       const error =
@@ -219,54 +286,46 @@ export class EngineQueue {
     }
   }
 
-  private watchForStandstill(call: QueuedCall): void {
-    clearTimeout(call.stuckTimer);
-    call.stuckTimer = setTimeout(() => {
-      const index = this.waiting.indexOf(call);
-      if (index < 0 || !this.running) return;
-      this.waiting.splice(index, 1);
-      const now = Date.now();
+  private failStuck(): void {
+    const { running } = this;
+    if (!running) return;
+    const now = Date.now();
+    for (const call of this.waiting.splice(0)) {
       const waited = now - call.queuedAt;
-      call.finish({
-        error: new EngineBusyError(
-          `${call.tool} waited ${seconds(waited)} and was not sent, so nothing was done: the engine has been busy with ` +
-            `${this.running.tool} for ${seconds(now - this.running.startedAt)}. Try again later; if that does not help, ` +
-            "the app may hang.",
-          { waitedMs: waited, ranMs: 0 },
-        ),
-      });
-    }, this.limits.stuckMs);
+      const message =
+        `${call.tool} waited ${seconds(waited)} and was not sent, so nothing was done: the engine has been busy with ` +
+        `${running.tool} for ${seconds(now - running.startedAt)}. Try again later; if that does not help, the app may hang.`;
+      call.finish({ error: new EngineBusyError(message, { waitedMs: waited, ranMs: 0 }) });
+    }
   }
 
-  private ranTooLong(call: QueuedCall): EngineTimeoutError {
+  private ranTooLong(call: Call): EngineTimeoutError {
     const waited = call.startedAt - call.queuedAt;
     const file = WRITES_FILE.has(call.command) ? "still writes the file" : "still finishes it, but the result is lost";
+    const changes = changesNote(call);
     return new EngineTimeoutError(
       `${call.tool} ran too long: the engine did not finish it within ${seconds(this.limits.runMs)} after it was sent ` +
         `(it waited ${seconds(waited)} for other calls before, which does not count). The engine ${file}; the next ` +
-        "analysis, render or export waits for that. Ask for less at once, e.g. a shorter range.",
+        `analysis, render or export waits for that. ${changes === "" ? "" : `${changes} `}Ask for less at once, e.g. a ` +
+        "shorter range, unless the engine was busy with something else, such as a plugin scan.",
       { waitedMs: waited, ranMs: Date.now() - call.startedAt },
     );
   }
 
-  private withNote(call: QueuedCall, result: unknown): unknown {
+  private withNote(call: Call, result: unknown): unknown {
     const object = asObject(result);
     if (!object || call.changes.size === 0) return result;
     const waited = seconds(call.startedAt - call.queuedAt);
-    const note =
-      `This call waited ${waited} for others. Changes sent meanwhile are probably included: ` +
-      `${[...call.changes].join(", ")}.`;
-    return { ...object, note };
+    return { ...object, note: `This call waited ${waited} for others. ${changesNote(call)}` };
   }
 
-  private report(call: QueuedCall): void {
-    if (!call.progress) return;
+  private report(call: Call): void {
     const now = Date.now();
-    if (call === this.running) {
-      call.progress(`${call.tool} is running (${seconds(now - call.startedAt)})`);
+    if (call.startedAt > 0) {
+      call.progress?.(`${call.tool} is running (${seconds(now - call.startedAt)})`);
     } else if (this.running) {
       const ahead = this.waiting.indexOf(call) + 1;
-      call.progress(
+      call.progress?.(
         `${call.tool} is waiting (${seconds(now - call.queuedAt)}), ${ahead} ahead; the engine is busy with ` +
           `${this.running.tool} (${seconds(now - this.running.startedAt)})`,
       );

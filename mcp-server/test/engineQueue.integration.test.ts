@@ -1,4 +1,8 @@
 // T-209: parallel analyses with a real engine, which answers nothing else while it renders.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -29,6 +33,7 @@ function errorOf(result: CallToolResult): { code: string; message: string } {
 describe("T-209 parallel analyses with a real engine", () => {
   let engine: RunningEngine | undefined;
   let trackId = "";
+  const folder = mkdtempSync(join(tmpdir(), "vibe-t209-"));
   const closers: (() => Promise<void>)[] = [];
 
   /** The MCP server in this process, so that its time limits can be shorter than a minute. */
@@ -74,6 +79,7 @@ describe("T-209 parallel analyses with a real engine", () => {
   afterAll(async () => {
     for (const close of closers) await close();
     await engine?.stop();
+    rmSync(folder, { recursive: true, force: true }); // not earlier: the engine creates audio/ of the open project again
   });
 
   it("T-209 AC1 four analyses that take longer than one limit together all succeed, in order", async () => {
@@ -114,6 +120,33 @@ describe("T-209 parallel analyses with a real engine", () => {
     expect(after.structuredContent?.["note"]).toContain("set_volume_mixer");
   });
 
+  it("T-209 an export that waits does not get the project that is opened after it", async () => {
+    const call = await session({});
+    const range = { format: "wav", start: 0, end: 16 };
+    const songA = join(folder, "A.vibe");
+    const songB = join(folder, "B.vibe");
+    const ok = (result: CallToolResult): Record<string, unknown> => {
+      expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
+      return result.structuredContent ?? {};
+    };
+    ok(await call("save_project", { path: songA }));
+    ok(await call("new_project"));
+    ok(await call("save_project", { path: songB }));
+    ok(await call("open_project", { path: songA }));
+    const results = await Promise.all([
+      analyze(call, 16),
+      call("export_audio", { ...range, path: join(folder, "song-A.wav") }),
+      call("open_project", { path: songB }),
+      call("get_project"),
+      call("export_audio", { ...range, path: join(folder, "song-B.wav") }),
+    ]);
+    ok(await call("open_project", { path: songA })); // for the tests that follow
+    const [, exportA, , project, exportB] = results.map(ok);
+    expect(exportA?.["peakDb"]).toBeGreaterThan(-60);
+    expect(exportB?.["peakDb"]).toBe(-200); // B is empty
+    expect(project?.["tracks"], "what is read after the change is of the new project").toEqual([]);
+  });
+
   it("T-209 AC2 a call that times out reports it, and the next one works without a restart", async () => {
     const measure = await session({});
     const [long, short] = [await durationOf(measure, 96, 1), await durationOf(measure, 1)];
@@ -137,6 +170,22 @@ describe("T-209 the server process with calls in the queue", () => {
     return { server, enginePid: childPids(server.child.pid ?? -1)[0] ?? -1 };
   }
 
+  /** Sends three analyses and waits until the server has given the first one to the engine. */
+  async function threeAnalyses(server: RawMcpServer): Promise<Promise<Record<string, unknown>>[]> {
+    const { stdout } = server.child;
+    if (!stdout) throw new Error("no server stdout");
+    const running = new Promise<void>((done) => {
+      createInterface({ input: stdout }).on("line", (line) => {
+        if (line.includes('"progressToken":"first"') && line.includes("is running")) done();
+      });
+    });
+    const calls = ["first", "second", "third"].map((progressToken) =>
+      server.request("tools/call", { ...analysis, _meta: { progressToken } }),
+    );
+    await running;
+    return calls;
+  }
+
   it("T-209 AC3 progress goes over stdio only to the call that asked, and the server stops with calls in the queue", async () => {
     const { server, enginePid } = await start();
     try {
@@ -145,18 +194,21 @@ describe("T-209 the server process with calls in the queue", () => {
       await Promise.all([first, second]);
       const lines = server.stdoutLines.map((line) => JSON.parse(line) as { method?: string; params?: unknown });
       const progress = lines.filter(({ method }) => method === "notifications/progress").map(({ params }) => params);
-      const [waiting, running] = progress;
-      expect(waiting).toMatchObject({ progressToken: "two", progress: 1 });
-      expect(JSON.stringify(waiting)).toContain("analyze_audio is waiting");
-      expect(running).toMatchObject({ progressToken: "two", progress: 2 });
-      expect(JSON.stringify(running)).toContain("analyze_audio is running");
-      for (const params of progress) expect(params).toMatchObject({ progressToken: "two" });
+      // On a slow machine each state is reported more than once (every 5 s).
+      const states = progress.map((params) => /analyze_audio is (waiting|running)/.exec(JSON.stringify(params))?.[1]);
+      expect(states.filter((state, index) => state !== states[index - 1])).toEqual(["waiting", "running"]);
+      expect(progress).toEqual(
+        progress.map((_, index) => expect.objectContaining({ progressToken: "two", progress: index + 1 }) as unknown),
+      );
 
       const exited = new Promise((done) => server.child.once("exit", done));
-      for (let i = 0; i < 3; ++i) server.request("tools/call", analysis).catch(() => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 200)); // the first one runs
+      let answered = false;
+      const calls = await threeAnalyses(server);
+      calls[2]?.then(() => (answered = true)).catch(() => undefined);
+      for (const call of calls) call.catch(() => undefined); // request() gives up later
       server.child.stdin?.end();
       expect(await exited).toBe(0);
+      expect(answered, "the server has to stop while calls are in the queue").toBe(false);
       await waitForExit(enginePid, 1_000);
     } finally {
       await server.close();
@@ -166,8 +218,10 @@ describe("T-209 the server process with calls in the queue", () => {
   it("T-209 an engine that crashes fails the waiting calls; they do not run on the new, empty project", async () => {
     const { server, enginePid } = await start();
     try {
-      const calls = [1, 2, 3].map(() => server.request("tools/call", analysis));
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      // The connection is open, and the engine stands still: it cannot answer before it is killed, however fast it is.
+      await server.request("tools/call", { name: "get_transport", arguments: {} });
+      process.kill(enginePid, "SIGSTOP");
+      const calls = await threeAnalyses(server);
       process.kill(enginePid, "SIGKILL");
       const errors = (await Promise.all(calls)).map((response) => errorOf(response["result"] as CallToolResult));
       expect(errors.map(({ code }) => code)).toEqual(["engine_exited", "engine_exited", "engine_exited"]);

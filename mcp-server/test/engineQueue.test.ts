@@ -26,6 +26,8 @@ class SlowEngine {
   readonly received: string[] = [];
   renderMs = 100;
   hangs = false;
+  /** The open project, changed by project.open; results name the one they were made of. */
+  private project = "A";
   private busy: Promise<void> = Promise.resolve();
   private readonly sockets = new Set<WebSocket>();
 
@@ -56,8 +58,9 @@ class SlowEngine {
     const ms = !QUEUED_COMMANDS.has(method) ? 0 : typeof start === "number" ? start : this.renderMs;
     this.busy = this.busy.then(async () => {
       if (this.hangs) await new Promise(() => undefined);
+      if (method === "project.open") this.project = String(params["path"]);
       await delay(ms);
-      socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { method, start } }));
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { method, start, project: this.project } }));
     });
   }
 
@@ -203,6 +206,150 @@ describe("T-209 parallel analyses", () => {
   });
 });
 
+describe("T-209 what the note names", () => {
+  it("T-209 the note leaves out tools that cannot change what is measured", async () => {
+    const { fake, call } = await setup({});
+    const silent = ["play_transport", "stop_transport", "save_project", "scan_plugins", "set_settings"];
+    silent.push("set_color_track", "rename_track", "save_version");
+    const calls = [call("analyze_audio"), call("analyze_audio")];
+    await arrived(fake, 1);
+    for (const name of silent) void call(name).catch(() => undefined);
+    const last = call("analyze_audio");
+    void call("undo_edit").catch(() => undefined);
+    expect((await Promise.all(calls))[1]?.structuredContent?.["note"]).toMatch(/: undo_edit\.$/);
+    expect((await last).structuredContent?.["note"]).toMatch(/: undo_edit\.$/);
+  });
+
+  it("T-209 the four descriptions, describe_tool and the result schema agree on the note", () => {
+    const tools = buildTools();
+    for (const command of QUEUED_COMMANDS) {
+      const tool = tools.find((candidate) => candidate.command === command);
+      expect(tool?.outputSchema?.["properties"]).toHaveProperty("note");
+      expect(tool?.description).toMatch(/\n\nReturns .*, note\?\}\./);
+    }
+  });
+
+  it("T-209 the read-only instructions say that analyses run one at a time", async () => {
+    const client = new Client({ name: "test", version: "1" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const engine = new EngineClient({ url: "ws://127.0.0.1:1" });
+    await createMcpServer(engine, buildTools(undefined, { readOnly: true }), { readOnly: true }).connect(serverSide);
+    await client.connect(clientSide);
+    cleanups.push(() => client.close());
+    expect(client.getInstructions()).toContain("Analyses and auditions run one at a time");
+  });
+});
+
+describe("T-209 commands that replace the project", () => {
+  const projectOf = (result: CallToolResult): unknown => {
+    expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
+    return result.structuredContent?.["project"];
+  };
+
+  it("T-209 an export that waits is made of the project that was open when it was sent", async () => {
+    const { fake, call } = await setup({});
+    fake.renderMs = 50;
+    const [, exportA, opened, volume, exportB] = await Promise.all([
+      call("analyze_audio"),
+      call("export_audio", { path: "/song-A.wav" }),
+      call("open_project", { path: "B" }),
+      call("set_volume_mixer", { trackId: "t", volumeDb: -6 }),
+      call("export_audio", { path: "/song-B.wav" }),
+    ]);
+    expect(projectOf(exportA)).toBe("A");
+    for (const result of [opened, volume, exportB]) expect(projectOf(result)).toBe("B");
+    // What was sent after the change belongs to the new project, so it does not overtake either and needs no note.
+    expect(fake.received).toEqual([
+      "analysis.analyze",
+      "export.audio",
+      "project.open",
+      "mixer.setVolume",
+      "export.audio",
+    ]);
+    for (const result of [exportA, exportB]) expect(result.structuredContent).not.toHaveProperty("note");
+  });
+
+  it.each(["new_project", "open_project", "switch_version", "toggle_ab_version", "restore_recovery"])(
+    "T-209 %s keeps its place behind the calls that wait",
+    async (name) => {
+      const { fake, call } = await setup({});
+      fake.renderMs = 30;
+      const calls = [
+        call("analyze_audio"),
+        call("render_project", { path: "/a.wav" }),
+        call(name),
+        call("get_project"),
+      ];
+      await Promise.all(calls);
+      const tool = buildTools().find((candidate) => candidate.name === name);
+      expect(fake.received).toEqual(["analysis.analyze", "project.render", tool?.command, "project.get"]);
+    },
+  );
+
+  it("T-209 after a timeout the project is replaced only when the engine has answered the late call", async () => {
+    // The limit of the quick command would be over long before the engine is free, if it started at once.
+    const { fake, call } = await setup({ runMs: 100 }, 300);
+    const slow = call("export_audio", { path: "/song-A.wav", start: 800 });
+    const opened = call("open_project", { path: "B" });
+    expect(errorOf(await slow).code).toBe("engine_timeout");
+    expect(fake.received).toEqual(["export.audio 800"]);
+    expect(projectOf(await opened)).toBe("B");
+  });
+
+  it("T-209 a project change that waits for an engine that hangs is never sent, and what follows it neither", async () => {
+    const { fake, call } = await setup({ runMs: 50, stuckMs: 200 });
+    fake.hangs = true;
+    const [, ...others] = await Promise.all([
+      call("analyze_audio"),
+      call("open_project", { path: "B" }),
+      call("set_volume_mixer", { trackId: "t", volumeDb: -6 }),
+    ]);
+    for (const result of others) {
+      expect(errorOf(result).code).toBe("engine_busy");
+      expect(errorOf(result).message).toContain("was not sent");
+    }
+    expect(fake.received).toEqual(["analysis.analyze"]);
+  });
+
+  it("T-209 a cancelled project change no longer holds up what was sent after it", async () => {
+    const { fake, call } = await setup({});
+    const cancel = new AbortController();
+    const first = call("analyze_audio", { start: 300 });
+    const second = call("analyze_audio", { start: 1 });
+    const opened = call("open_project", { path: "B" }, { signal: cancel.signal });
+    const volume = call("set_volume_mixer", { trackId: "t", volumeDb: -6 });
+    await arrived(fake, 1);
+    await delay(50);
+    expect(fake.received).toEqual(["analysis.analyze 300"]);
+    cancel.abort();
+    await expect(opened).rejects.toThrow();
+    await Promise.all([first, volume]);
+    expect(fake.received.slice(0, 2)).toEqual(["analysis.analyze 300", "mixer.setVolume"]);
+    // Now the change overtook the second analysis after all.
+    expect((await second).structuredContent?.["note"]).toContain("set_volume_mixer");
+  });
+
+  it("T-209 a lost connection fails the project change and what waits behind it", async () => {
+    const { fake, call } = await setup({});
+    const calls = [call("analyze_audio", { start: 1_000 }), call("open_project", { path: "B" }), call("undo_edit")];
+    await arrived(fake, 1);
+    fake.dropConnections();
+    for (const result of await Promise.all(calls)) expect(errorOf(result).code).toBe("engine_unavailable");
+    expect(fake.received).toEqual(["analysis.analyze 1000"]);
+  });
+
+  it("T-209 a project change that waits reports progress, and the instructions explain the order", async () => {
+    const { client, call } = await setup({});
+    const messages: string[] = [];
+    const first = call("analyze_audio", { start: 100 });
+    const onprogress = ({ message = "" }: { message?: string | undefined }): unknown => messages.push(message);
+    await call("open_project", { path: "B" }, { onprogress });
+    await first;
+    expect(messages[0]).toMatch(/^open_project is waiting \(.* s\), 1 ahead; the engine is busy with analyze_audio/);
+    expect(client.getInstructions()).toContain("opens another project or version waits for those sent before it");
+  });
+});
+
 describe("T-209 time limits", () => {
   it("T-209 AC2 a call that runs too long says so, and the next one waits for the engine and works", async () => {
     const { fake, call } = await setup({ runMs: 300 });
@@ -247,6 +394,28 @@ describe("T-209 time limits", () => {
     // The last one waits 900 ms, but never more than 300 ms for the same call.
     const results = await Promise.all([1, 2, 3, 4].map(() => call("analyze_audio", { start: 300 })));
     for (const result of results) expect(result.isError ?? false).toBe(false);
+  });
+
+  it("T-209 AC2 a call that joins a queue which has not moved for too long fails at once", async () => {
+    const { fake, call } = await setup({ runMs: 50, stuckMs: 1_000 });
+    fake.hangs = true;
+    expect(errorOf(await call("analyze_audio")).code).toBe("engine_timeout");
+    await delay(1_000);
+    const began = Date.now();
+    expect(errorOf(await call("analyze_audio")).code).toBe("engine_busy");
+    expect(Date.now() - began).toBeLessThan(700);
+  });
+
+  it("T-209 an export that waited and then ran too long says that its file has the changes sent meanwhile", async () => {
+    const { fake, call } = await setup({ runMs: 300 });
+    const first = call("analyze_audio", { start: 100 });
+    const exported = call("export_audio", { path: "/a.wav", start: 600 });
+    await arrived(fake, 1);
+    await call("set_volume_mixer", { trackId: "t", volumeDb: -6 });
+    const { message } = errorOf(await exported);
+    expect(message).toContain("Changes sent meanwhile are probably included: set_volume_mixer.");
+    expect(message).toContain("the engine was busy with something else");
+    expect((await first).isError ?? false).toBe(false);
   });
 
   it("T-209 a quick command that times out names the analysis it waited for", async () => {

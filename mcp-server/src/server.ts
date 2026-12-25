@@ -47,7 +47,8 @@ const OVERVIEW =
 /** T-209: what an agent that sends several calls at once has to know. */
 const ORDER =
   " Analyses, auditions, renders and exports run one at a time and can take up to a minute each. One that waits also " +
-  "gets the changes sent after it, so wait for the results before you change what they measure.";
+  "gets the changes sent after it, so wait for the results before you change what they measure. A call that opens " +
+  "another project or version waits for those sent before it, and what you send after it waits, too.";
 
 const INSTRUCTIONS =
   "Controls the Vibe DAW music production app (Arrangement View). Every tool is one engine command; " +
@@ -61,7 +62,8 @@ const READ_ONLY_INSTRUCTIONS =
   "questions and analysis only, so there are no tools that change the project, files, devices or transport. " +
   "Every tool is one engine command; " +
   NAMES_AND_TYPES +
-  OVERVIEW;
+  OVERVIEW +
+  " Analyses and auditions run one at a time and can take up to a minute each.";
 
 export interface McpServerOptions {
   /** T-024 `--read-only`: describes the server as read-only (the tool list is filtered by buildTools). */

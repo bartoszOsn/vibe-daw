@@ -101,15 +101,19 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 ### Queue for analyses, renders and exports (T-209)
 
 `analyze_audio`, `audition_plugin`, `render_project` and `export_audio` go to the engine one after another, in the order
-in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once.
+in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once, with one exception: a call that
+replaces the project (`new_project`, `open_project`, `switch_version`, `toggle_ab_version`, `restore_recovery`) waits until
+the engine has answered the analyses, renders and exports sent before it, and every call sent after it waits behind it.
 
 - The 55 s limit of a queued call starts when it is sent. An `engine_timeout` says how long it waited before and how long
   it ran (`data.waitedMs`, `data.ranMs`).
 - After a timeout or a cancellation the engine still works on the call, so the next one is sent when the engine has
-  answered. If the queue does not move for 5 minutes, the calls that wait fail with `engine_busy`.
+  answered. When the engine has worked on one call for 5 minutes, the calls that wait for it fail with `engine_busy`, and
+  so does every new one that would have to wait, until the engine answers.
 - A call that is cancelled while it waits is never sent. If the connection to the engine is lost, the waiting calls fail,
   too: a restarted engine has an empty project.
-- A waiting call sees the changes sent before it starts. Its result then has a `note` that names them.
+- A waiting call sees the changes sent before it starts. Its result then has a `note` that names them (only tools that
+  can change what is measured). If it runs too long, the error names them.
 - If the client sends a `progressToken`, it gets `notifications/progress` when the call starts to wait, when it starts to
   run, and every 5 s.
 
