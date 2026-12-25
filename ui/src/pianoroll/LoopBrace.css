@@ -1,0 +1,19 @@
+/* A bar with a downward end on each side, over the upper edge of the ruler; the sign hangs at its right end. */
+.pianoroll-loop-brace {
+  position: absolute;
+  top: 0;
+  height: 9px;
+  border: solid var(--color-loop-on);
+  border-width: 3px 2px 0;
+  pointer-events: none;
+}
+
+.pianoroll-loop-brace .loop-sign {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  background: var(--color-surface);
+  font-size: var(--font-size-xs);
+  line-height: 14px;
+}

@@ -15,12 +15,12 @@ import {
   clampMove,
   dragCopies,
   dragUpdates,
-  notesEnd,
   sameDragEdit,
   snapDrag,
   snapMove,
 } from "../noteEditing";
 import { rememberNoteLength } from "../lastNoteLength";
+import { contentOrigin, notesRange } from "../noteRange";
 import {
   type EditContext,
   type GridPress,
@@ -56,7 +56,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
     const grabbed = moved.find((note) => note.id === anchor.id);
     if (grabbed === undefined) return;
     // Limited to the pitch range like the notes themselves.
-    const pitch = grabbed.pitch + clampMove(moved, delta, notesEnd(now.clip), step).semitones;
+    const pitch = grabbed.pitch + clampMove(moved, delta, notesRange(now.clip), step).semitones;
     if (pitch === heardPitch) return;
     heardPitch = pitch;
     now.preview?.slide(pitch, grabbed.velocity);
@@ -79,12 +79,12 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
       let next: DragEdit;
       if (kind === "move") {
         // The dragged note's start snaps to the grid; the others keep their distance to it.
-        const beats = snapMove(now.clip.start + anchor.start, rawBeats, step);
+        const beats = snapMove(contentOrigin(now.clip) + anchor.start, rawBeats, step);
         const semitones = -Math.round((point.y - press.y) / now.rowHeight);
         next = { kind: point.copy ? "copy" : "move", ids, delta: { beats, semitones }, step };
       } else {
         // The dragged edge snaps to the grid; that edge of every selected note moves by the same amount.
-        const edge = now.clip.start + anchor.start + (kind === "resize" ? anchor.length : 0);
+        const edge = contentOrigin(now.clip) + anchor.start + (kind === "resize" ? anchor.length : 0);
         next = { kind, ids, deltaBeats: snapDrag(edge, rawBeats, step), step };
       }
       if (sameDragEdit(edit, next)) return;

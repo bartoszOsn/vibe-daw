@@ -54,7 +54,7 @@ interface ActiveGesture {
 export interface NoteEditingInput {
   client: EngineClient;
   clip: Clip;
-  /** The clip's notes from notes.list (null while loading). */
+  /** The notes from notes.list that are shown (null while loading). */
   notes: readonly Note[] | null;
   /** Edit sequence number taken when the request for `notes` was sent (useOpenClipNotes). */
   notesRequestedAt: number;
@@ -82,7 +82,7 @@ export interface NoteEditing {
   mode: EditMode;
   setMode: (mode: EditMode) => void;
   box: SelectionBox | null;
-  /** Where Ctrl+V pastes, in beats from the clip start; null = at the playhead. */
+  /** Where Ctrl+V pastes, in content beats; null = at the playhead. */
   pasteBeat: number | null;
   /** What the last action could not do, or null. */
   notice: string | null;
