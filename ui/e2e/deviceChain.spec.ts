@@ -123,8 +123,8 @@ test("T-053 AC1 reorder in the chain view produces the expected project.get devi
   page,
   agent,
 }) => {
-  // Wide enough to show all three devices with their panels (T-165): the mouse needs their titles in the window.
-  await page.setViewportSize({ width: 1700, height: 720 });
+  // Wide enough to show all three devices with their panels (T-165, T-167): the mouse needs their titles in the window.
+  await page.setViewportSize({ width: 2400, height: 720 });
   const { trackId, chain } = await leadWithChain(page, agent);
   // Delay dragged onto the left half of Reverb: it goes between Synth and Reverb.
   const reverbBox = await deviceItem(chain, "Reverb").boundingBox();

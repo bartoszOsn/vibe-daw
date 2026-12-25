@@ -62,6 +62,14 @@ export const frequencyAxis: GraphAxis = logAxis(
   ),
 );
 
+/** The same for a narrow graph: only the decades have numbers (T-167). */
+export const narrowFrequencyAxis: GraphAxis = {
+  ...frequencyAxis,
+  ticks: frequencyAxis.ticks.map(({ value, label }) =>
+    label !== undefined && [100, 1000, 10000].includes(value) ? { value, label } : { value },
+  ),
+};
+
 /** Levels or gains in dB with a labelled line every `every` dB; `signed`: +6 instead of 6. */
 export function decibelAxis(min: number, max: number, every: number, signed = false): GraphAxis {
   const ticks: GraphTick[] = [];
@@ -123,7 +131,7 @@ export function clampToRange(
 }
 
 /**
- * SVG path of a function over an axis, one point per pixel. The path has a gap where the function gives null.
+ * SVG path of a function over an axis, `perPx` points per pixel. The path has a gap where the function gives null.
  * Positions far outside the graph are cut, because browsers draw huge coordinates badly.
  */
 export function curvePath(
@@ -132,18 +140,19 @@ export function curvePath(
   width: number,
   height: number,
   valueAt: (x: number) => number | null,
+  perPx = 1,
 ): string {
   let path = "";
   let drawing = false;
-  for (let px = 0; px <= Math.ceil(width); px += 1) {
-    const at = Math.min(px, width);
+  for (let point = 0; point <= Math.ceil(width * perPx); point += 1) {
+    const at = Math.min(point / perPx, width);
     const value = valueAt(x.toValue(at / width));
     if (value === null || Number.isNaN(value)) {
       drawing = false;
       continue;
     }
     const position = Math.min(2, Math.max(-1, y.toPosition(value)));
-    path += `${drawing ? "L" : "M"}${at.toFixed(1)} ${((1 - position) * height).toFixed(2)}`;
+    path += `${drawing ? "L" : "M"}${at.toFixed(perPx === 1 ? 1 : 2)} ${((1 - position) * height).toFixed(2)}`;
     drawing = true;
   }
   return path;
