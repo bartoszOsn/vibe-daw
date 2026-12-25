@@ -103,3 +103,12 @@ test("T-012 UI works without the desktop shell (no window.__JUCE__)", async ({ p
   await openUi(page);
   expect(await page.evaluate(() => typeof window.__JUCE__)).toBe("undefined");
 });
+
+test("the top bar shows the app icon", async ({ page }) => {
+  await openUi(page);
+
+  const icon = page.getByTestId("app-icon");
+  await expect(icon).toBeVisible();
+  // A missing or broken image has no natural size.
+  await expect.poll(() => icon.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+});
