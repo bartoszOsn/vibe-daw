@@ -8,6 +8,11 @@
 // It behaves like Tracktion's MidiNode with the written-out notes: notes are cut at the loop end and at both edges of the
 // clip, a note that already sounds where the clip or the playback starts is started there, and note-offs come 0.1 ms
 // early. Times are seconds from the clip start at one tempo, like all loops of Vibe (docs/decisions/T-119.md).
+//
+// The time of an event is a sum (repeat + place in the repeat) and can be a rounding step off, while notes often begin
+// exactly where a block does. So getEventTime() is the only place that calculates it, every decision (already sounding,
+// in this block, still sounding at the end) compares its result, and it is a little late: a note within rounding of a
+// block edge belongs to the block that starts there.
 
 namespace tracktion { inline namespace engine
 {
@@ -49,7 +54,12 @@ public:
     int64_t getNumRepeats() const                       { return numRepeats; }
     double getStart (int64_t repeat) const              { return (double) repeat * length - offset; }
 
-    juce::MidiMessageSequence& getEvents (int64_t repeat)
+    double getEventTime (int64_t repeat, const juce::MidiMessage& event) const
+    {
+        return getStart (repeat) + event.getTimeStamp() + lateness;
+    }
+
+    const juce::MidiMessageSequence& getEvents (int64_t repeat) const
     {
         return repeat <= 0 ? first : (repeat >= numRepeats - 1 ? last : middle);
     }
@@ -61,6 +71,7 @@ public:
 
 private:
     static constexpr double noteOffNudge = 0.0001; // as in MidiNote::getPlaybackTime()
+    static constexpr double lateness = 1.0e-8;     // more than any rounding error, far less than a sample
 
     double length = 1.0, offset = 0.0;
     int64_t numRepeats = 1;
@@ -146,14 +157,13 @@ class VibeLoopedMidiNode final  : public tracktion::graph::Node,
                                   public TracktionEngineNode
 {
 public:
-    VibeLoopedMidiNode (VibeRepeatedMidi eventsToPlay, juce::Range<int> midiChannelNumbers, juce::Range<double> editTimeRange,
-                        LiveClipLevel liveClipLevel, ProcessState& processStateToUse, EditItemID editItemIDToUse,
+    VibeLoopedMidiNode (VibeRepeatedMidi eventsToPlay, juce::Range<double> editTimeRange, LiveClipLevel liveClipLevel,
+                        ProcessState& processStateToUse, EditItemID editItemIDToUse,
                         std::function<bool()> shouldBeMuted)
-        : TracktionEngineNode (processStateToUse), repeats (std::move (eventsToPlay)), channelNumbers (midiChannelNumbers),
+        : TracktionEngineNode (processStateToUse), repeats (std::move (eventsToPlay)),
           editRange (editTimeRange), clipLevel (liveClipLevel), editItemID (editItemIDToUse),
           shouldBeMutedDelegate (std::move (shouldBeMuted)), wasMute (liveClipLevel.isMute())
     {
-        controllerMessagesScratchBuffer.ensureStorageAllocated (32);
     }
 
     tracktion::graph::NodeProperties getNodeProperties() override
@@ -203,12 +213,10 @@ public:
 
         wasMute = false;
 
-        if (! getPlayHeadState().isContiguousWithPreviousBlock() || localTime.getStart() <= 0.00001 || shouldCreateMessagesForTime)
+        // Not also in every block that starts just after the clip, like MidiNode: the block before has played those notes.
+        if (! getPlayHeadState().isContiguousWithPreviousBlock() || shouldCreateMessagesForTime)
         {
-            const auto repeat = repeats.getRepeatAt (localTime.getStart());
-            MidiNodeHelpers::createMessagesForTime (pc.buffers.midi, repeats.getEvents (repeat),
-                                                    localTime.getStart() - repeats.getStart (repeat), channelNumbers, clipLevel,
-                                                    false, midiSourceID, controllerMessagesScratchBuffer);
+            startSoundingNotes (pc.buffers.midi, localTime.getStart());
             shouldCreateMessagesForTime = false;
         }
 
@@ -222,14 +230,35 @@ public:
 
 private:
     VibeRepeatedMidi repeats;
-    const juce::Range<int> channelNumbers;
     const juce::Range<double> editRange;
     LiveClipLevel clipLevel;
     const EditItemID editItemID;
     const std::function<bool()> shouldBeMutedDelegate;
     const MPESourceID midiSourceID = createUniqueMPESourceID();
     bool wasMute = false, shouldCreateMessagesForTime = false;
-    juce::Array<juce::MidiMessage> controllerMessagesScratchBuffer;
+
+    /** Starts the notes that began before `time` and go on after it, like MidiNodeHelpers::createMessagesForTime(). */
+    void startSoundingNotes (MidiMessageArray& destination, double time)
+    {
+        const auto repeat = repeats.getRepeatAt (time);
+
+        for (const auto* event : repeats.getEvents (repeat))
+        {
+            if (! event->message.isNoteOn() || event->noteOffObject == nullptr)
+                continue;
+
+            if (repeats.getEventTime (repeat, event->message) >= time)
+                break;
+
+            // Not the very last bit of a note.
+            if (repeats.getEventTime (repeat, event->noteOffObject->message) > time + 0.0001)
+            {
+                auto m = event->message;
+                m.multiplyVelocity (clipLevel.getGain());
+                destination.addMidiMessage (m, 0.0001, midiSourceID);
+            }
+        }
+    }
 
     /** Adds the events in `localTime`. Notes do not start in the last `noteOnMargin` seconds of it. */
     void addEvents (MidiMessageArray& destination, juce::Range<double> localTime, double noteOnMargin)
@@ -240,7 +269,6 @@ private:
         for (auto repeat = std::max ((int64_t) 0, repeats.getRepeatAt (localTime.getStart()) - 1);
              repeat < repeats.getNumRepeats() && repeats.getStart (repeat) < localTime.getEnd(); ++repeat)
         {
-            const auto start = repeats.getStart (repeat);
             const auto& events = repeats.getEvents (repeat);
             const auto numEvents = events.getNumEvents();
 
@@ -251,7 +279,7 @@ private:
             {
                 const auto half = count / 2;
 
-                if (start + events.getEventTime (index + half) < localTime.getStart())
+                if (repeats.getEventTime (repeat, events.getEventPointer (index + half)->message) < localTime.getStart())
                 {
                     index += half + 1;
                     count -= half + 1;
@@ -265,10 +293,13 @@ private:
             for (; index < numEvents; ++index)
             {
                 const auto& message = events.getEventPointer (index)->message;
-                const auto time = start + message.getTimeStamp();
+                const auto time = repeats.getEventTime (repeat, message);
 
-                if (time >= localTime.getEnd() - (message.isNoteOff() ? 0.0 : noteOnMargin))
+                if (time >= localTime.getEnd())
                     return;
+
+                if (message.isNoteOn() && time >= localTime.getEnd() - noteOnMargin)
+                    continue; // a note-off may follow
 
                 auto m = message;
                 m.multiplyVelocity (gain);
@@ -277,11 +308,32 @@ private:
         }
     }
 
+    /** Ends the notes that sound at `time`, like MidiNodeHelpers::createNoteOffs(). */
     void createNoteOffs (MidiMessageArray& destination, double time, double midiTimeOffset)
     {
         const auto repeat = repeats.getRepeatAt (time);
-        MidiNodeHelpers::createNoteOffs (destination, repeats.getEvents (repeat), midiSourceID,
-                                         time - repeats.getStart (repeat), midiTimeOffset, getPlayHead().isPlaying());
+        int channel = 0; // all notes of a clip have the same one
+
+        for (const auto* event : repeats.getEvents (repeat))
+        {
+            if (! event->message.isNoteOn())
+                continue;
+
+            channel = event->message.getChannel();
+
+            if (event->noteOffObject != nullptr && repeats.getEventTime (repeat, event->message) < time
+                 && repeats.getEventTime (repeat, event->noteOffObject->message) >= time)
+                destination.addMidiMessage (event->noteOffObject->message, midiTimeOffset, midiSourceID);
+        }
+
+        if (channel == 0)
+            return;
+
+        destination.addMidiMessage (juce::MidiMessage::controllerEvent (channel, 66 /* sostenuto off */, 0), midiTimeOffset, midiSourceID);
+        destination.addMidiMessage (juce::MidiMessage::controllerEvent (channel, 64 /* sustain off */, 0), midiTimeOffset, midiSourceID);
+
+        if (! getPlayHead().isPlaying())
+            destination.addMidiMessage (juce::MidiMessage::allNotesOff (channel), midiTimeOffset, midiSourceID);
     }
 };
 

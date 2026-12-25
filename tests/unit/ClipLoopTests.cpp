@@ -62,6 +62,20 @@ float largestDifference (const juce::AudioBuffer<float>& a, const juce::AudioBuf
     return largest;
 }
 
+json note (int pitch, double start, double length)
+{
+    return json{{"pitch", pitch}, {"start", start}, {"length", length}, {"velocity", 100}};
+}
+
+/** `count` sixteenths from the clip start that do not touch, each with a pitch of its own. */
+json sixteenths (int count)
+{
+    auto notes = json::array();
+    for (int i = 0; i < count; ++i)
+        notes.push_back (note (48 + i, 0.25 * i, 0.2));
+    return notes;
+}
+
 /** Deterministic noise with a slowly changing level: a wrong or shifted sample shows as a large difference. */
 juce::AudioBuffer<float> noise (int length, int channels = 1)
 {
@@ -75,17 +89,13 @@ juce::AudioBuffer<float> noise (int length, int channels = 1)
     return buffer;
 }
 
-json note (int pitch, double start, double length)
-{
-    return json{{"pitch", pitch}, {"start", start}, {"length", length}, {"velocity", 100}};
-}
-
 struct Fixture
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher{testEngine.engine()};
     std::string audioTrack;
     std::string midiTrack;
+    int pumpMs = 50; ///< after each command; less in tests with hundreds of them
 
     Fixture()
     {
@@ -100,7 +110,7 @@ struct Fixture
         const auto result = dispatcher.dispatch (method, params);
         INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
         REQUIRE (result.ok());
-        pumpMessageLoop();
+        pumpMessageLoop (pumpMs);
         return result.value();
     }
 
@@ -189,12 +199,12 @@ struct Fixture
     /** Offline render (48 kHz, 32-bit float) of the first `beats` beats. */
     juce::AudioBuffer<float> render (double beats) { return render (0, beats); }
 
-    juce::AudioBuffer<float> render (double from, double to)
+    juce::AudioBuffer<float> render (double from, double to, int blockSize = 512)
     {
         const auto beat = 60.0 / run ("transport.get").at ("tempoBpm").get<double>();
         vibe::RenderOptions options;
         options.sampleRate = renderRate;
-        options.blockSize = 512;
+        options.blockSize = blockSize;
         options.bitDepth = 32;
         const auto file = testEngine.tempDir().file ("render.wav");
         const auto result = vibe::renderToWav (
@@ -724,6 +734,111 @@ TEST_CASE ("T-120 AC1 splitting a looped MIDI clip leaves the render unchanged",
     f.run ("clip.split", {{"clipId", second}, {"beat", 4 * bar}});
     f.saveAndOpen();
     CHECK (largestDifference (whole, f.render (6 * bar + 1)) < 1.0e-4f);
+}
+
+// At these tempos sixteenths are whole samples, and many of them begin exactly where a block does. The time of a note
+// in a later repeat is a sum that can be a rounding step off: the note may be neither lost nor started twice.
+TEST_CASE ("T-120 AC1 splits at many places lose no note at a block edge", "[clip-loop][split]")
+{
+    const auto tempo = GENERATE (90.0, 125.0, 144.0);
+    CAPTURE (tempo);
+    Fixture f;
+    f.pumpMs = 2;
+    f.run ("transport.setTempo", {{"tempoBpm", tempo}});
+    const auto id = f.midiClip (0, 4, sixteenths (16));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 32}});
+    const auto whole = f.render (33);
+    REQUIRE (whole.getMagnitude (0, whole.getNumSamples()) > 0.05f);
+
+    // Whole beats, sixteenths and places between two notes.
+    for (const auto beat : {1.0, 2.0, 5.0, 6.0, 7.0, 11.0, 5.25, 13.5, 17.23})
+    {
+        CAPTURE (beat);
+        f.run ("clip.split", {{"clipId", id}, {"beat", beat}});
+        CHECK (largestDifference (whole, f.render (33)) < 1.0e-4f);
+        f.run ("edit.undo");
+    }
+}
+
+TEST_CASE ("T-120 a render that starts on a note in a later repeat plays it once", "[clip-loop]")
+{
+    const auto tempo = GENERATE (90.0, 125.0, 140.0, 150.0);
+    const auto loopOffset = GENERATE (0, 1); // beats
+    CAPTURE (tempo, loopOffset);
+    Fixture f;
+    f.pumpMs = 2;
+    f.run ("transport.setTempo", {{"tempoBpm", tempo}});
+    const auto id = f.midiClip (0, 4, sixteenths (16));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 20}});
+    if (loopOffset > 0)
+        f.run ("clip.setStart", {{"clipId", id}, {"start", loopOffset}});
+    const std::vector<double> places{5.25, 7.75, 10.5, 11.0, 14.5};
+    std::vector<juce::AudioBuffer<float>> looped;
+    for (const auto from : places)
+        looped.push_back (f.render (from, from + 0.5));
+
+    f.run ("clip.delete", {{"clipId", id}});
+    auto written = json::array();
+    for (int i = 4 * loopOffset; i < 80; ++i)
+        written.push_back (note (48 + i % 16, 0.25 * i - loopOffset, 0.2));
+    f.midiClip (loopOffset, 20 - loopOffset, written);
+    for (std::size_t i = 0; i < places.size(); ++i)
+    {
+        CAPTURE (places[i]);
+        const auto expected = f.render (places[i], places[i] + 0.5);
+        CHECK (expected.getMagnitude (0, expected.getNumSamples()) > 0.05f);
+        CHECK (largestDifference (looped[i], expected) < 1.0e-4f);
+    }
+}
+
+TEST_CASE ("T-120 random looped MIDI clips render like their notes written out", "[clip-loop][random]")
+{
+    juce::Random random (120);
+    const auto pick = [&] (const std::vector<double>& values)
+    { return values[static_cast<std::size_t> (random.nextInt (static_cast<int> (values.size())))]; };
+    for (int round = 0; round < 30; ++round)
+    {
+        const auto tempo = pick ({73, 90, 100, 110, 125, 133, 140, 144, 150, 174});
+        const auto loopLength = pick ({1, 1.5, 2, 2.75, 3, 4});
+        const auto clipStart = 4.0 + 0.25 * random.nextInt (12);
+        const auto clipLength = 6.0 + 0.25 * random.nextInt (24);
+        const auto offset = 0.25 * random.nextInt (static_cast<int> (loopLength * 4));
+        const auto from = random.nextBool() ? 0.0 : clipStart + 0.25 * random.nextInt (20);
+        const auto blockSize = static_cast<int> (pick ({64, 100, 256, 480, 512, 1024}));
+        CAPTURE (round, tempo, loopLength, clipStart, clipLength, offset, from, blockSize);
+
+        // A random choice of the sixteenths in the loop.
+        std::vector<int> places;
+        for (int i = 0; i < static_cast<int> (loopLength * 4); ++i)
+            if (i == 0 || random.nextInt (3) > 0)
+                places.push_back (i);
+        auto notes = json::array(), written = json::array();
+        for (const auto place : places)
+        {
+            notes.push_back (note (48 + place, 0.25 * place, 0.2));
+            for (int repeat = 0; repeat * loopLength - offset < clipLength; ++repeat)
+                if (const auto start = repeat * loopLength - offset + 0.25 * place; start >= 0.0 && start < clipLength)
+                    written.push_back (note (48 + place, start, 0.2));
+        }
+
+        Fixture f;
+        f.pumpMs = 2;
+        f.run ("transport.setTempo", {{"tempoBpm", tempo}});
+        const auto id = f.midiClip (clipStart - offset, loopLength, notes);
+        f.setLoop (id);
+        f.run ("clip.resize", {{"clipId", id}, {"length", offset + clipLength}});
+        if (offset > 0.0)
+            f.run ("clip.setStart", {{"clipId", id}, {"start", clipStart}});
+        const auto end = clipStart + clipLength + 0.5;
+        const auto looped = f.render (from, end, blockSize);
+        f.run ("clip.delete", {{"clipId", id}});
+        f.midiClip (clipStart, clipLength, written);
+        const auto expected = f.render (from, end, blockSize);
+        CHECK (expected.getMagnitude (0, expected.getNumSamples()) > 0.05f);
+        CHECK (largestDifference (looped, expected) < 1.0e-4f);
+    }
 }
 
 TEST_CASE ("T-120 a note that sounds at the split of a looped clip starts again there", "[clip-loop][split]")

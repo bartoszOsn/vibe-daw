@@ -468,7 +468,7 @@ string(PREPEND _vibe_te_builder
 set(_vibe_te_builder_call "// Use looped sequence in seconds time base")
 vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
                           "if (role != ClipRole::launcher && VibeRepeatedMidi::canPlay (clip)) // Vibe DAW patch (T-120), see cmake/Dependencies.cmake
-        return graph::makeNode<VibeLoopedMidiNode> (VibeRepeatedMidi (clip), channels,
+        return graph::makeNode<VibeLoopedMidiNode> (VibeRepeatedMidi (clip),
                                                     juce::Range<double> (clip.getEditTimeRange().getStart().inSeconds(),
                                                                          clip.getEditTimeRange().getEnd().inSeconds()),
                                                     clip.getLiveClipLevel(), params.processState, clip.itemID,
