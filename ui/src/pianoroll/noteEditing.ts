@@ -1,7 +1,9 @@
 // Pure helpers for piano roll editing (T-031): grid snapping, group moves and resizes that stay valid for
-// notes.update, and the velocity lane's value <-> pixel mapping. Times are beats relative to the clip start
-// unless a name says "song"; grid lines are on the song timeline (as notes.quantize, ADR-032).
-import type { Clip, Note, NoteInput, NoteUpdate } from "@vibe-daw/schema";
+// notes.update, and the velocity lane's value <-> pixel mapping. Times are content beats (noteRange.ts) unless a name
+// says "song"; grid lines are on the song timeline (as notes.quantize, ADR-032).
+import type { Note, NoteInput, NoteUpdate } from "@vibe-daw/schema";
+import type { ClipSpan } from "../arrangement/clipLoop";
+import { BEAT_TOLERANCE, type NotesRange, contentOrigin, notesRange } from "./noteRange";
 import { TOP_PITCH } from "./pianoRollMath";
 
 /** Grid step in beats, or null while snapping is switched off (Alt). */
@@ -23,8 +25,6 @@ export function roundBeats(beats: number): number {
 
 /** Every grid line of the piano roll is a multiple of 1/96 beat (1/32 notes are 12, 1/32 triplets 8 of them). */
 const LINES_PER_BEAT = 96;
-/** Beats closer than this are the same position; far below one audio sample. */
-const BEAT_TOLERANCE = 1e-6;
 
 /**
  * A song beat without the rounding errors that add up when a note is moved by 1/3 beat many times: beats next to
@@ -35,25 +35,35 @@ function exactBeat(songBeat: number): number {
   return roundBeats(Math.abs(songBeat - line) < BEAT_TOLERANCE ? line : songBeat);
 }
 
-/** Where a clip lies in the song, in beats, and what it repeats. */
-export type ClipSpan = Pick<Clip, "start" | "length" | "loop">;
-
-/** Where the notes of a clip that can be heard end, as the engine sees it (it refuses later note starts). */
-export function notesEnd({ length, loop }: ClipSpan): number {
-  return loop === undefined ? length : loop.start + loop.length;
-}
-
 /**
- * Start and length (relative to the clip start) with exact beats. The length comes from the exact end, so with
+ * Start and length with exact beats. The length comes from the exact end, so with
  * triplets a note never overlaps the next one by a rounding error.
  */
 export function placeNote(start: number, length: number, clip: ClipSpan): { start: number; length: number } {
-  const from = exactBeat(clip.start + start);
-  const exactLength = roundBeats(exactBeat(clip.start + start + length) - from);
+  const origin = contentOrigin(clip);
+  const from = exactBeat(origin + start);
+  const exactLength = roundBeats(exactBeat(origin + start + length) - from);
+  const first = notesRange(clip).start;
+  const placed = roundBeats(from - origin);
   return {
-    start: Math.max(0, roundBeats(from - clip.start)),
+    start: Math.max(0, Math.abs(placed - first) < BEAT_TOLERANCE ? first : placed),
     length: exactLength > 0 ? exactLength : length,
   };
+}
+
+/**
+ * placeNote for a note that is drawn. In a looped clip it ends at the loop end at the latest: the rest would never be
+ * heard.
+ */
+export function placeNewNote(
+  start: number,
+  length: number,
+  clip: ClipSpan,
+): { start: number; length: number } {
+  const placed = placeNote(start, length, clip);
+  if (clip.loop === undefined) return placed;
+  const room = Math.max(MIN_FREE_LENGTH, roundBeats(notesRange(clip).end - placed.start));
+  return { start: placed.start, length: Math.min(placed.length, room) };
 }
 
 /** True for notes that lie exactly on top of each other. */
@@ -99,13 +109,20 @@ export interface NoteDelta {
 }
 
 /**
- * Limits a move of `notes` so every note keeps a valid start (0 <= start < `end`, see notesEnd) and pitch (0..127).
+ * Limits a move of `notes` so every note keeps a valid start (inside `range`, see notesRange) and pitch (0..127).
  * A time delta that would leave this range is reduced by whole grid steps (keeping the notes on their grid
- * offset), or without a grid (`step` null) to exactly the clip start or just before `end`; if that is
- * not possible the notes do not move in time. They never move against the delta: with a note after `end` a move to the
- * left takes all of them back inside, and any other move leaves their starts as they are.
+ * offset), or without a grid (`step` null) to exactly the start of the range or just before its end; if
+ * that is not possible the notes do not move in time. They never move against the delta: with a note after the end a
+ * move to the left takes all of them back inside, with one before the start a move to the right, and any other move
+ * leaves their starts as they are.
  */
-export function clampMove(notes: readonly Note[], delta: NoteDelta, end: number, step: GridStep): NoteDelta {
+export function clampMove(
+  notes: readonly Note[],
+  delta: NoteDelta,
+  range: NotesRange,
+  step: GridStep,
+): NoteDelta {
+  const { start, end } = range;
   if (notes.length === 0) return { beats: 0, semitones: 0 };
   let minStart = Infinity;
   let maxStart = -Infinity;
@@ -119,14 +136,14 @@ export function clampMove(notes: readonly Note[], delta: NoteDelta, end: number,
   }
   let beats = delta.beats;
   const fits = (value: number): boolean =>
-    minStart + value >= -BEAT_TOLERANCE && maxStart + value < end - BEAT_TOLERANCE;
+    minStart + value >= start - BEAT_TOLERANCE && maxStart + value < end - BEAT_TOLERANCE;
   if (beats === 0) {
     // Only the pitch changes.
   } else if (step === null) {
-    beats = Math.max(-minStart, Math.min(beats, end - MIN_FREE_LENGTH - maxStart));
+    beats = Math.max(start - minStart, Math.min(beats, end - MIN_FREE_LENGTH - maxStart));
   } else {
-    if (minStart + beats < -BEAT_TOLERANCE) {
-      beats += Math.ceil((-(minStart + beats) - BEAT_TOLERANCE) / step) * step;
+    if (minStart + beats < start - BEAT_TOLERANCE) {
+      beats += Math.ceil((start - (minStart + beats) - BEAT_TOLERANCE) / step) * step;
     }
     if (maxStart + beats >= end - BEAT_TOLERANCE) {
       beats -= Math.ceil((maxStart + beats - end + BEAT_TOLERANCE) / step) * step;
@@ -152,7 +169,8 @@ export function moveUpdates(notes: readonly Note[], delta: NoteDelta, clip: Clip
 
 /**
  * New lengths after dragging the right edge by `deltaBeats`: every note's length changes by the same amount
- * but never drops below `minLength`. Notes whose length does not change are left out.
+ * but never drops below `minLength`. In a looped clip a note does not grow past the loop end, where nobody would hear
+ * it. Notes whose length does not change are left out.
  */
 export function resizeUpdates(
   notes: readonly Note[],
@@ -161,8 +179,10 @@ export function resizeUpdates(
   clip: ClipSpan,
 ): NoteUpdate[] {
   const updates: NoteUpdate[] = [];
+  const end = clip.loop === undefined ? Infinity : notesRange(clip).end;
   for (const note of notes) {
-    const wanted = Math.max(Math.min(minLength, note.length), note.length + deltaBeats);
+    const longest = Math.max(note.length, end - note.start);
+    const wanted = Math.min(longest, Math.max(Math.min(minLength, note.length), note.length + deltaBeats));
     if (wanted === note.length) continue;
     const { length } = placeNote(note.start, wanted, clip);
     if (length !== note.length) updates.push({ id: note.id, length });
@@ -172,21 +192,26 @@ export function resizeUpdates(
 
 /**
  * New starts and lengths after dragging the left edge by `deltaBeats`: every note keeps its end. A note cannot
- * get shorter than the shortest length for `step` (or than it already is), nor start before the clip or at or
- * after `end` (notesEnd). A note that already starts after it stays as it is unless it gets inside.
+ * get shorter than the shortest length for `step` (or than it already is), nor start outside `range`
+ * (notesRange). A note that already starts outside stays as it is unless it gets inside.
  */
 export function resizeStartUpdates(
   notes: readonly Note[],
   deltaBeats: number,
-  end: number,
+  range: NotesRange,
   step: GridStep,
 ): NoteUpdate[] {
+  const { start: first, end } = range;
   const updates: NoteUpdate[] = [];
   const outside = (start: number): boolean => start >= end - 1e-9;
   for (const note of notes) {
     const noteEnd = note.start + note.length;
     const latest = noteEnd - Math.min(minNoteLength(step), note.length);
-    let start = Math.max(0, Math.min(latest, note.start + deltaBeats));
+    let start = Math.min(latest, note.start + deltaBeats);
+    if (start < first) {
+      if (note.start < first) continue;
+      start = first;
+    }
     if (outside(start)) {
       if (outside(note.start)) continue;
       start = step === null ? end - MIN_FREE_LENGTH : start - Math.ceil((start - end + 1e-9) / step) * step;
@@ -205,22 +230,21 @@ export interface DrawAnchor {
 }
 
 /**
- * The note between the anchor and the pointer, in beats relative to the clip start. The anchor's start stays
- * when the pointer is to the right of it, the anchor's end when it is to the left. Never before the clip start
- * and never shorter than the shortest length for `step`.
+ * The note between the anchor and the pointer. The anchor's start stays
+ * when the pointer is to the right of it, the anchor's end when it is to the left. Never before the range
+ * of the notes and never shorter than the shortest length for `step`.
  */
 export function drawnSpan(
   anchor: DrawAnchor,
   pointerBeat: number,
-  clipStart: number,
+  clip: ClipSpan,
   step: GridStep,
 ): { start: number; length: number } {
   const shortest = minNoteLength(step);
+  const origin = contentOrigin(clip);
   const snapped =
-    step === null
-      ? roundBeats(pointerBeat)
-      : roundBeats(snapNearest(clipStart + pointerBeat, step) - clipStart);
-  const start = Math.max(0, snapped);
+    step === null ? roundBeats(pointerBeat) : roundBeats(snapNearest(origin + pointerBeat, step) - origin);
+  const start = Math.max(notesRange(clip).start, snapped);
   if (pointerBeat < anchor.start && start <= anchor.end - shortest + 1e-9) {
     return { start, length: roundBeats(anchor.end - start) };
   }
@@ -301,19 +325,19 @@ export function sameDragEdit(a: DragEdit | null, b: DragEdit | null): boolean {
 
 /**
  * notes.update entries for a drag applied to `notes` (the latest engine notes plus pending edits). Moves are
- * clamped to the clip again, resizes keep the shortest length, and only notes that change are listed.
+ * clamped to the range of the notes again, resizes keep the shortest length, and only notes that change are listed.
  */
 export function dragUpdates(edit: DragEdit, notes: readonly Note[], clip: ClipSpan): NoteUpdate[] {
   const targets = notes.filter((note) => edit.ids.has(note.id));
   switch (edit.kind) {
     case "move":
-      return moveUpdates(targets, clampMove(targets, edit.delta, notesEnd(clip), edit.step), clip);
+      return moveUpdates(targets, clampMove(targets, edit.delta, notesRange(clip), edit.step), clip);
     case "copy":
       return [];
     case "resize":
       return resizeUpdates(targets, edit.deltaBeats, minNoteLength(edit.step), clip);
     case "resizeStart":
-      return resizeStartUpdates(targets, edit.deltaBeats, notesEnd(clip), edit.step);
+      return resizeStartUpdates(targets, edit.deltaBeats, notesRange(clip), edit.step);
     case "velocity":
       return targets
         .filter((note) => note.velocity !== edit.velocity)
@@ -327,9 +351,9 @@ export function dragUpdates(edit: DragEdit, notes: readonly Note[], clip: ClipSp
  */
 export function dragCopies(edit: DragEdit, notes: readonly Note[], clip: ClipSpan): NoteInput[] {
   if (edit.kind !== "copy") return [];
-  const end = notesEnd(clip);
+  const range = notesRange(clip);
   const targets = notes.filter((note) => edit.ids.has(note.id));
-  const { beats, semitones } = clampMove(targets, edit.delta, end, edit.step);
+  const { beats, semitones } = clampMove(targets, edit.delta, range, edit.step);
   if (beats === 0 && semitones === 0) return [];
   return targets
     .map((note) => ({
@@ -337,7 +361,7 @@ export function dragCopies(edit: DragEdit, notes: readonly Note[], clip: ClipSpa
       ...placeNote(note.start + beats, note.length, clip),
       pitch: note.pitch + semitones,
     }))
-    .filter((note) => note.start < end);
+    .filter((note) => note.start < range.end);
 }
 
 /** A new note like `note`, with its velocity and mute. */
