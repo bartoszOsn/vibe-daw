@@ -5,7 +5,8 @@ description: How the tester verifies each acceptance criterion of a Vibe DAW tas
 
 # Verify acceptance criteria
 
-1. Take the criteria from `python3 scripts/backlog.py show T-NNN`.
+1. Take the criteria from the task text in your prompt (tasks live in Notion, which you cannot read). If it is missing, ask
+   the orchestrator for it; do not reconstruct it from the code.
 2. For each criterion, obtain evidence yourself (do not trust the developer's summary):
    - test-based: run the named test and see it pass; check that it actually asserts the criterion;
    - command-based: run the command, copy the relevant output lines;
@@ -18,4 +19,4 @@ description: How the tester verifies each acceptance criterion of a Vibe DAW tas
 5. Write the Verification section in `docs/reports/T-NNN.md` following `docs/reports/TEMPLATE.md`:
    - `Verdict: PASS` only if every row is `PASS` and the full suite is green, else `Verdict: FAIL`.
    - Each row: `| ACn | PASS | <evidence> |` or `| ACn | FAIL | <what failed> |`.
-   The backlog tool parses these exact formats.
+   `scripts/worktree.sh merge` parses these exact formats.
