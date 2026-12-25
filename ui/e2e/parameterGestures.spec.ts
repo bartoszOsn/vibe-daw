@@ -467,6 +467,40 @@ test("T-165 keys on a number and on its point before the engine's answer count f
   await expect(point).toHaveAttribute("aria-valuenow", String(defaultValue));
 });
 
+test("T-167 keys that wait on a number are dropped when it loses the focus: no field takes the focus back", async ({
+  page,
+  agent,
+}) => {
+  const answers = await holdAnswers(page);
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Bus" });
+  const { device } = await agent.call("device.addEffect", { trackId: track.id, pluginId: "compressor" });
+  const target = { deviceId: device.id, parameterId: "ratio" };
+  const value = async () => (await agent.call("device.getParameter", target)).parameter.value;
+  await agent.call("device.setParameter", { ...target, value: 4 });
+  await openUi(page);
+  await page.getByTestId(`track-header-${track.id}`).click();
+  const point = page.getByRole("slider", { name: "Compressor Ratio point", exact: true });
+  const number = page.getByRole("slider", { name: "Compressor Ratio", exact: true });
+  await expect(point).toHaveAttribute("aria-valuenow", "4");
+  await point.focus();
+  answers.hold();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(value).toBe(4.36);
+  await expect.poll(answers.held).toBeGreaterThan(0);
+  await number.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Tab");
+  await expect(number).not.toBeFocused();
+  const focused = await page.evaluateHandle(() => document.activeElement);
+  answers.letGo();
+  await expect(number).toHaveAttribute("aria-valuetext", /^4\.36/);
+  await page.waitForTimeout(200); // time to do the wrong thing
+  expect(await page.evaluate((element) => document.activeElement === element, focused)).toBe(true);
+  await expect(page.locator(".number-field")).toHaveCount(0);
+  expect(await value()).toBe(4.36);
+});
+
 for (const kind of ["separate presses", "a held key"] as const) {
   test(`T-165 ${kind} during a slow answer: the UI stays, and no long tail of keys runs afterwards`, async ({
     page,
