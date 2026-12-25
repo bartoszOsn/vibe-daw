@@ -4,7 +4,7 @@ A real AI agent mixes a prepared project in Vibe DAW using only the MCP tools. T
 (`tests/ai/run-scenario.sh m2-mix`) first builds the prepared project through MCP tools
 (`tests/ai/setup.mjs m2-mix`, `tests/ai/lib/m2MixProject.mjs`), then sends the text of the "Prompt" section
 below to the agent, then `node tests/ai/check.mjs m2-mix` checks the project in the engine. The checker rules
-are in `tests/ai/README.md` ("Checker m2-mix") and `tests/ai/lib/m2MixChecker.mjs`.
+are in `tests/ai/CHECKERS.md` ("Checker m2-mix") and `tests/ai/lib/m2MixChecker.mjs`.
 
 Only the "Prompt" section is sent to the agent. Keep it a natural user request: it must not name tools,
 parameter ids or values, because the scenario tests whether the agent figures them out.

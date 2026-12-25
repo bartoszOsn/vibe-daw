@@ -9,7 +9,7 @@ that as a second version, compares the two and exports the result as a 320 kbps 
 the text of the "Prompt" section below to the agent, with `{{setupDir}}` replaced by the absolute path of
 `<out>/setup` (`prompt.mjs --setup-dir`); then `node tests/ai/check.mjs m4-versions --transcript <transcript>
 --baseline <baseline>` checks the versions, the automation, the diff and the MP3. The checker rules are in
-`tests/ai/README.md` ("Checker m4-versions") and `tests/ai/lib/m4VersionsChecker.mjs`.
+`tests/ai/CHECKERS.md` ("Checker m4-versions") and `tests/ai/lib/m4VersionsChecker.mjs`.
 
 Only the "Prompt" section is sent to the agent. It must not name tools, ids or values beyond the request.
 

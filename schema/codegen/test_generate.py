@@ -185,8 +185,51 @@ int main()
         self.assertIn("using ThingGetResult = Thing;", gen.generate_cpp_header(model))
         ts = gen.generate_ts(model)
         self.assertIn("export type ThingGetResult = Thing;", ts)
-        self.assertNotIn('"$ref"', ts)
+        registry, docs = ts.split("export const resultDocs", 1)
+        self.assertNotIn('"$ref"', registry)
         self.assertEqual(model.commands[0].result_schema["properties"], {"x": {"type": "string"}})
+        # T-192: the docs keep the references and describe the type once.
+        self.assertEqual(model.commands[0].result_doc, {"$ref": "#/types/Thing"})
+        self.assertEqual(list(model.type_docs), ["Thing"])
+        self.assertEqual(docs.count('"title": "Thing"'), 1)
+
+    def test_t192_enum_next_to_a_ref_narrows_the_schema_but_not_the_type(self) -> None:
+        self.ws.add("types/Kind.json", {"title": "Kind", "type": "string", "enum": ["a", "b", "c"]})
+
+        def params(values: object) -> dict:
+            return {"type": "object", "properties": {"kind": {"$ref": "../types/Kind.json", "enum": values}}}
+
+        self.ws.add("commands/x.y.json", command("x.y", params=params(["a", "b"])))
+        model = self.ws.parse()
+        self.assertEqual(model.commands[0].params_schema["properties"]["kind"]["enum"], ["a", "b"])
+        self.assertEqual(model.type_docs["Kind"]["enum"], ["a", "b", "c"])
+        self.assertIn("std::optional<Kind> kind;", gen.generate_cpp_header(model))
+        for values in ([], ["d"], "a"):
+            self.ws.add("commands/x.y.json", command("x.y", params=params(values)))
+            with self.assertRaisesRegex(gen.SchemaError, "enum next to"):
+                self.ws.parse()
+
+    def test_t192_type_docs_keep_the_type_description_and_nested_references(self) -> None:
+        self.ws.add("types/In.json", {"title": "In", "description": "inner", "type": "object", "properties": {"x": {"type": "string"}}})
+        self.ws.add(
+            "types/Out.json",
+            {"title": "Out", "type": "object", "properties": {"in": {"$ref": "In.json", "description": "here"}}},
+        )
+        params = {"type": "object", "properties": {"out": {"$ref": "../types/Out.json"}}}
+        self.ws.add("commands/a.b.json", command("a.b", params=params))
+        docs = self.ws.parse().type_docs
+        self.assertEqual(docs["In"]["description"], "inner")
+        self.assertEqual(docs["Out"]["properties"]["in"], {"$ref": "#/types/In", "description": "here"})
+
+    def test_t192_details_are_optional_and_in_the_ts_registry_only(self) -> None:
+        self.ws.add("commands/a.b.json", command("a.b", details="A rare case."))
+        self.ws.add("commands/a.c.json", command("a.c"))
+        model = self.ws.parse()
+        self.assertEqual(gen.generate_ts(model).count('details: "A rare case.",'), 1)
+        self.assertNotIn("A rare case.", gen.generate_cpp_header(model))
+        self.ws.add("commands/a.c.json", command("a.c", details=" "))
+        with self.assertRaisesRegex(gen.SchemaError, "'details' must be"):
+            self.ws.parse()
 
     def test_registry_metadata(self) -> None:
         self.ws.add("commands/b.two.json", command("b.two", undoable=False, mutates=False, mcp=True))

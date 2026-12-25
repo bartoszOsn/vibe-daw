@@ -68,6 +68,7 @@ export function LiveCanvas({
       },
     );
     redraw.current = schedule;
+    schedule(); // what was drawn before a time off screen is out of date
     return () => {
       redraw.current = null;
       unsubscribe();

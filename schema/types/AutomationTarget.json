@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "target": {
-      "description": "Target id, unique within the track; pass it as `target` to the other automation.* commands. \"volume\", \"pan\", \"send:<returnTrackId>\" or \"device:<deviceId>:<parameterId>\" (parameterId as in device.listParameters).",
+      "description": "Target id, unique within the track; pass it as `target` to the other automation commands. \"volume\", \"pan\", \"send:<returnTrackId>\" or \"device:<deviceId>:<parameterId>\" (parameterId as in device.listParameters).",
       "type": "string",
       "examples": ["volume", "pan", "send:1042", "device:1043:level"]
     },
