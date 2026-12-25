@@ -21,6 +21,24 @@ const juce::Identifier& sourceBpmProperty()
     return property;
 }
 
+const juce::Identifier& pitchSemitonesProperty()
+{
+    static const juce::Identifier property{"vibePitchSemitones"};
+    return property;
+}
+
+const juce::Identifier& pitchCentsProperty()
+{
+    static const juce::Identifier property{"vibePitchCents"};
+    return property;
+}
+
+/** Whether the clip may need another file than its own. */
+bool isWarpedOrPitched (const tracktion::Clip& clip)
+{
+    return warpSourceBpm (clip).has_value() || clipPitch (clip).isShifted();
+}
+
 tracktion::TimeDuration seconds (double value)
 {
     return tracktion::TimeDuration::fromSeconds (value);
@@ -29,16 +47,23 @@ tracktion::TimeDuration seconds (double value)
 /** The stretched copy the clip needs, or nullopt if it plays its file as it is. */
 std::optional<StretchRequest> stretchRequest (tracktion::WaveAudioClip& clip)
 {
-    if (!warpSourceBpm (clip))
+    if (!isWarpedOrPitched (clip))
         return std::nullopt;
-    const auto stretch = contentStretch (clip);
+    const auto pitch = clipPitch (clip);
+    auto stretch = contentStretch (clip);
+    if (!(stretch > 0.0) || !std::isfinite (stretch))
+        return std::nullopt;
     // Tempo arithmetic is inexact; 1e-9 is far below one sample over the longest clip.
-    if (!(stretch > 0.0) || !std::isfinite (stretch) || std::abs (stretch - 1.0) < 1.0e-9)
-        return std::nullopt;
+    if (std::abs (stretch - 1.0) < 1.0e-9)
+    {
+        if (!pitch.isShifted())
+            return std::nullopt;
+        stretch = 1.0;
+    }
     const auto file = clip.getOriginalFile();
     if (!file.existsAsFile())
         return std::nullopt; // plays silence, as without warp
-    return StretchRequest{file, stretch};
+    return StretchRequest{file, stretch, pitch.semitones + pitch.cents / 100.0};
 }
 
 template <typename Callback>
@@ -60,6 +85,27 @@ std::vector<StretchRequest> stretchRequests (tracktion::Edit& edit)
                               requests.push_back (std::move (*request));
                       });
     return requests;
+}
+
+/** Fills `state` and `error` of Clip.warp and Clip.pitch. */
+template <typename Result>
+void addStretchState (tracktion::WaveAudioClip& clip, Result& result)
+{
+    result.state = schema::ClipWarpState::ready;
+    auto* cache = stretchedAudioCache (clip.edit.engine);
+    if (cache == nullptr)
+        return;
+    if (const auto request = stretchRequest (clip))
+    {
+        const auto status = cache->status (*request);
+        if (status.state == StretchStatus::State::stretching)
+            result.state = schema::ClipWarpState::stretching;
+        else if (status.state == StretchStatus::State::failed)
+        {
+            result.state = schema::ClipWarpState::failed;
+            result.error = status.error;
+        }
+    }
 }
 
 /** Song beats per second of the file, with this source tempo (nullopt: not warped). */
@@ -87,21 +133,48 @@ std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip)
         return std::nullopt;
     schema::ClipWarp result;
     result.sourceBpm = *bpm;
-    result.state = schema::ClipWarpState::ready;
-    auto* cache = stretchedAudioCache (clip.edit.engine);
-    if (cache == nullptr)
-        return result;
-    if (const auto request = stretchRequest (clip))
+    addStretchState (clip, result);
+    return result;
+}
+
+ClipPitch clipPitch (const tracktion::Clip& clip)
+{
+    const auto semitones = static_cast<double> (clip.state.getProperty (pitchSemitonesProperty(), 0.0));
+    const auto cents = static_cast<double> (clip.state.getProperty (pitchCentsProperty(), 0.0));
+    // Only a damaged project file has other values.
+    if (!(std::abs (semitones) <= maxPitchSemitones) || !(std::abs (cents) <= maxPitchCents))
+        return {};
+    return {static_cast<int> (std::lround (semitones)), cents};
+}
+
+std::vector<StoredValue> pitchValues (tracktion::WaveAudioClip& clip)
+{
+    return {StoredValue{clip.state, pitchSemitonesProperty()}, StoredValue{clip.state, pitchCentsProperty()}};
+}
+
+void setClipPitch (tracktion::WaveAudioClip& clip, const ClipPitch& pitch, ChangeMode mode)
+{
+    auto* undoManager = undoManagerFor (clip.edit, mode);
+    const auto set = [&] (const juce::Identifier& property, const juce::var& value, bool isDefault)
     {
-        const auto status = cache->status (*request);
-        if (status.state == StretchStatus::State::stretching)
-            result.state = schema::ClipWarpState::stretching;
-        else if (status.state == StretchStatus::State::failed)
-        {
-            result.state = schema::ClipWarpState::failed;
-            result.error = status.error;
-        }
-    }
+        if (isDefault)
+            clip.state.removeProperty (property, undoManager);
+        else
+            clip.state.setProperty (property, value, undoManager);
+    };
+    set (pitchSemitonesProperty(), pitch.semitones, pitch.semitones == 0);
+    set (pitchCentsProperty(), pitch.cents, juce::exactlyEqual (pitch.cents, 0.0));
+}
+
+std::optional<schema::ClipPitch> toSchemaPitch (tracktion::WaveAudioClip& clip)
+{
+    const auto pitch = clipPitch (clip);
+    if (!pitch.isShifted())
+        return std::nullopt;
+    schema::ClipPitch result;
+    result.semitones = pitch.semitones;
+    result.cents = pitch.cents;
+    addStretchState (clip, result);
     return result;
 }
 
@@ -257,7 +330,8 @@ std::vector<juce::String> WarpSync::playedFiles()
                           if (const auto request = stretchRequest (clip))
                               played.push_back (clip.itemID.toString() + "|" +
                                                 cache.find (*request).value_or (juce::File()).getFullPathName() + "|" +
-                                                juce::String (request->timeRatio, 12));
+                                                juce::String (request->timeRatio, 12) + "|" +
+                                                juce::String (request->semitones, 12));
                       });
     return played;
 }
@@ -268,7 +342,7 @@ void WarpSync::keepFilesOpen()
     forEachAudioClip (edit,
                       [&] (tracktion::WaveAudioClip& clip)
                       {
-                          if (!warpSourceBpm (clip))
+                          if (!isWarpedOrPitched (clip))
                               return;
                           const auto file = vibeWarpedPlayback (clip).file;
                           const auto path = file.getFile().getFullPathName();
@@ -307,6 +381,7 @@ std::map<std::string, WarpSync::ClipState> WarpSync::currentStates()
                           const auto loop = clip.getLoopRange();
                           states[clip.itemID.toString().toStdString()] = {
                               request->timeRatio,
+                              request->semitones,
                               {position.getStart().inSeconds(), position.getEnd().inSeconds(),
                                position.getOffset().inSeconds(), loop.getStart().inSeconds(),
                                loop.getLength().inSeconds()},
@@ -321,6 +396,7 @@ void WarpSync::noteStates()
     for (const auto& [id, now] : states)
         if (const auto last = lastStates.find (id);
             last != lastStates.end() && last->second.timeRatio == now.timeRatio &&
+            last->second.semitones == now.semitones &&
             (last->second.status.state != now.status.state || last->second.status.error != now.status.error))
             stateChanged = true;
     lastStates = std::move (states);

@@ -9,6 +9,7 @@
 #include "vibe/model/AudioPeaks.h"
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Project.h"
+#include "vibe/model/TempoDetections.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/recovery/Autosave.h"
 #include "vibe/samples/SampleLibrary.h"
@@ -59,6 +60,9 @@ public:
 
     /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
     [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
+
+    /** T-133: the tempo of audio files (analysis.detectTempo, clip.setWarp); kept across projects. */
+    [[nodiscard]] model::TempoDetections& tempoDetections() noexcept { return tempos; }
 
     /** Engine-owned folder for analysis output files such as spectrogram PNGs (analysis.analyze, T-063); deleted
         with this context (engine exit). */
@@ -177,6 +181,7 @@ private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
     model::AudioPeakCache peaks;
+    model::TempoDetections tempos; // T-133
     analysis::AnalysisOutputs analysisFiles;
     plugins::ScannerOptions scannerOptions;
     std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
@@ -416,6 +421,11 @@ public:
         within the wait limit. The RPC server then keeps the request and runs other clients' commands; the command
         itself would wait too, but block everything. `firstCheck`: also tries failed stretches again. */
     [[nodiscard]] bool shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck);
+
+    /** T-133: starts to detect the tempos of the audio files that `method` (with `params`, an object) needs. The RPC
+        server keeps the request as above until they are finished, and holds them until it has run, so that none is
+        forgotten in between. */
+    [[nodiscard]] model::TempoDetections::Hold holdTemposFor (std::string_view method, const nlohmann::json& params);
 
 private:
     struct Entry

@@ -145,6 +145,8 @@ class PermissionTests(unittest.TestCase):
             return {"deviceId": ids["drumSynthId"], "drum": "kick"}
         if method == "analysis.audition":
             return {"pluginId": "synth"}
+        if method == "analysis.detectTempo":  # T-133
+            return {"clipId": ids["audioClipId"]}
         if method == "automation.listTargets":  # T-077
             return {"trackId": ids["trackId"]}
         if method == "automation.get":

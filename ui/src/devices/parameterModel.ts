@@ -58,6 +58,15 @@ export function previewText(normalized: number): string {
   return `${(normalized * 100).toFixed(1)} %`;
 }
 
+/** The engine's text for a narrow place (T-167): without the unit, with one decimal at most, from 1000 on with none. */
+export function narrowNumber(text: string, unit: string): string {
+  const number = unit !== "" && text.endsWith(` ${unit}`) ? text.slice(0, -unit.length - 1) : text;
+  const value = Number(number);
+  if (Number.isNaN(value)) return number;
+  if (Math.abs(value) >= 1000) return String(Math.round(value));
+  return /\.\d{2}/.test(number) ? String(Math.round(value * 10) / 10) : number;
+}
+
 /** A plain value for a message: at most two decimals. */
 const plainNumber = (value: number): string => String(Math.round(value * 100) / 100);
 

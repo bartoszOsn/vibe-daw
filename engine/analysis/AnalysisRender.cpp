@@ -546,7 +546,8 @@ std::optional<AnalysisRenderResult> AnalysisRender::prepare (model::Project& pro
 
     copy = std::make_unique<RenderCopy> (project, keep, betweenSteps);
     if (const auto& stretched = copy->warpedAudio(); !stretched.error().empty())
-        return stretchFailure ("Cannot stretch the audio of a warped clip: " + stretched.error(), stretched.pending());
+        return stretchFailure ("Cannot make the audio of a warped or pitched clip: " + stretched.error(),
+                               stretched.pending());
     return std::nullopt;
 }
 

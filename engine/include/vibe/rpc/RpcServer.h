@@ -104,6 +104,8 @@ struct RpcServerOptions
     project fail with project_changed. Transport buttons (T-190) never wait. Live data (T-127) goes on for every client,
     also for the waiting one; its live.watch and live.unwatch requests wait like any other. Its watches and live notes
     end as soon as it disconnects.
+    A command that needs the tempo of an audio file waits in the same way until it is detected (T-133,
+    CommandDispatcher::holdTemposFor()); after the limit it fails with still_detecting.
 
     Long commands (T-207, docs/decisions/T-207.md): edit.batch between its commands, and the import of a file while it
     is copied, let other work in every CommandContext::interludeInterval. Meters, live data and the window go on, and
@@ -198,9 +200,10 @@ private:
         bool disconnected = false;
         /** T-190: not a message: a transport button of a MIDI keyboard. */
         std::optional<audio::TransportButton> button = {};
-        audio::PlaybackBrake::Token stop = {};   ///< T-207: of a transport.stop, transport.pause or button that stops
-        std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
-        bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
+        audio::PlaybackBrake::Token stop = {};    ///< T-207: of a transport.stop, transport.pause or button that stops
+        std::optional<Wait> wait = std::nullopt;  ///< T-132; message thread only
+        model::TempoDetections::Hold tempos = {}; ///< T-133: what it needs of them; message thread only
+        bool stretchesRetried = false;            ///< T-132: failed stretches were tried again; message thread only
         /** T-132: set when first needed (then nullopt inside: no live note); message thread only. */
         std::optional<std::optional<LiveNoteRequest>> liveNote = std::nullopt;
         std::optional<std::string> method = std::nullopt; ///< T-207: methodOf(); message thread only
@@ -262,7 +265,8 @@ private:
     void runStop (const std::string& command, bool duringCommand);
     /** T-132: what the request does with a live note, if anything. Reads the message only once. */
     static const std::optional<LiveNoteRequest>& liveNoteOf (PendingRequest& request);
-    /** T-132: true if the request renders warped clips and should wait for their stretched audio. */
+    /** T-132: true if the request renders warped clips and should wait for their stretched audio, or (T-133) for the
+        tempo of a file. */
     bool shouldHold (PendingRequest& request);
     /** T-132: notes since when, and for which project, a request waits, unless it is noted already. */
     void startWait (PendingRequest& request, bool forJobs);
@@ -301,7 +305,7 @@ private:
     std::deque<PendingRequest> queue;                     // guarded by queueMutex
     std::map<std::uint64_t, PendingTotals> pendingTotals; // per client, guarded by queueMutex
 
-    bool requestsWait = false; // T-132: for stretched audio; message thread only
+    bool requestsWait = false; // T-132: for stretched audio, T-133: for a tempo; message thread only
     bool processing = false;   // message thread only
     bool interrupted = false;  // T-207: in runInterlude(); message thread only
     bool serving = false;      // T-207: in serveDuringCommand(); message thread only

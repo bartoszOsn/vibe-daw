@@ -219,7 +219,8 @@ std::shared_ptr<RenderSession> copyForRender (CommandContext& context,
     const auto& stretched = session->copy.warpedAudio();
     failIfStretching (stretched.pending());
     if (!stretched.error().empty())
-        throw ioFailure (failed + "Cannot stretch the audio of a warped clip: " + stretched.error(), destination);
+        throw ioFailure (failed + "Cannot make the audio of a warped or pitched clip: " + stretched.error(),
+                         destination);
     return session;
 }
 } // namespace

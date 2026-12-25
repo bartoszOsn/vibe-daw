@@ -102,6 +102,10 @@ storeRecordedAudioFile (Project& project, const juce::File& recorded, const Work
 /** True if `name` has the form of a store file name (`<64 lowercase hex>.<wav|aiff|flac>`). */
 [[nodiscard]] bool isStoreFileName (const juce::String& name);
 
+/** Changes when the content of `file` does: for a file in the store its name, for others path, size and time. For
+   caches of what was computed from a file. */
+[[nodiscard]] std::string audioFileIdentity (const juce::File& file);
+
 /** Copies every store file of `fromRoot/audio` that `toRoot/audio` does not have yet into `toRoot/audio` (each one
     atomically). Used by saveProject for "save as" and for the first save of a staged project. Copies all store
     files, not only those of clips currently in the Edit, so clips restored by undo after the save still find their

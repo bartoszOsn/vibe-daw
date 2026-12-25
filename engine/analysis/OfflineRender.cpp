@@ -51,7 +51,7 @@ std::string argumentProblem (tracktion::TimeRange range, const juce::File& desti
 
 RenderResult stretchFailure (const model::WarpedAudioHold& warpedAudio)
 {
-    auto result = failure ("Cannot stretch the audio of a warped clip: " + warpedAudio.error());
+    auto result = failure ("Cannot make the audio of a warped or pitched clip: " + warpedAudio.error());
     result.pendingStretch = warpedAudio.pending();
     return result;
 }

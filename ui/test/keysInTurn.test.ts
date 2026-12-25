@@ -24,18 +24,20 @@ describe("T-165 keys before the engine's answer", () => {
   let root: Root;
   let errors: unknown[];
   let press: (event: ReactKeyboardEvent) => void;
+  let leave: () => void;
   /** What each handled key was and the value it counted from. */
   let handled: [key: string, from: number][];
 
   /** Each handled key adds 1 to the value, which the control shows at once, as useParameterControl does. */
   function Control({ outdated }: { outdated: boolean }) {
     const [value, setValue] = useState(0);
-    const onKey = useKeysInTurn(outdated, ({ key }) => {
+    const { onKey, onBlur } = useKeysInTurn(outdated, ({ key }) => {
       handled.push([key, value]);
       setValue(value + 1);
     });
     useLayoutEffect(() => {
       press = (event) => flushSync(() => onKey(event)); // rendered before the next event, as after a real key press
+      leave = onBlur;
     });
     return null;
   }
@@ -119,5 +121,24 @@ describe("T-165 keys before the engine's answer", () => {
     root.unmount();
     await settle();
     expect(handled).toEqual([]);
+  });
+
+  it("T-167 drops the waiting keys when the control loses the focus, and handles later ones", async () => {
+    show(true);
+    press(key("Enter"));
+    press(key("a"));
+    leave();
+    show(false);
+    await settle();
+    expect(handled).toEqual([]);
+    press(key("b"));
+    expect(handled).toEqual([["b", 0]]);
+    // Also between two waiting keys.
+    show(true);
+    press(key("c"));
+    show(false);
+    leave();
+    await settle();
+    expect(handled).toEqual([["b", 0]]);
   });
 });

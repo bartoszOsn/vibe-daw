@@ -502,12 +502,17 @@ test("T-161 the synth and the drum synth show all their parameters with fitting 
     await page.getByTestId(`track-header-${track.id}`).click();
     const panel = page.getByRole("group", { name: `${device.name} parameters` });
     const count = (types: string[]) => parameters.filter(({ type }) => types.includes(type)).length;
-    await expect(panel.getByRole("slider")).toHaveCount(count(["continuous", "frequency"]));
+    // The points of the synth's graphs (T-167) are sliders too, in addition to the numbers.
+    await expect(panel.locator('[role="slider"]:not(.graph-point)')).toHaveCount(
+      count(["continuous", "frequency"]),
+    );
     await expect(panel.getByRole("combobox")).toHaveCount(count(["choice"]));
     await expect(panel.getByRole("switch")).toHaveCount(count(["toggle"]));
+    const controls = panel.getByTestId(new RegExp(`^parameter-${device.id}-`));
+    await expect(controls).toHaveCount(parameters.length);
     const file = instrument === "synth" ? "synth" : "drum-synth";
     await screenshot(page, `${file}.png`);
-    await panel.locator(".device-parameter").last().scrollIntoViewIfNeeded();
+    await controls.last().scrollIntoViewIfNeeded();
     await screenshot(page, `${file}-end.png`);
   }
 });

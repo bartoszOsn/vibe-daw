@@ -801,6 +801,61 @@ TEST_CASE ("T-207 AC3 others are served while a command works on files", "[comma
     CHECK (rig.user->response (10)->step == 1);
 }
 
+TEST_CASE ("T-133 a detection asked for during a batch waits for its end, then for the tempo",
+           "[commands][batch][rpc][tempo][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    const auto file = rig.files.file ("sine.wav").getFullPathName().toStdString();
+    rig.onStep = [&] (int index)
+    {
+        if (index == 1)
+        {
+            rig.user->send (10, "analysis.detectTempo", {{"filePath", file}});
+            rig.user->send (11, "project.get");
+        }
+    };
+    rig.sendBatch (longBatch (rig.midiClip (rig.track ("midi")), 10, 30));
+    REQUIRE (rig.pumpUntil ([&] { return rig.user->response (11).has_value(); }));
+    CHECK (rig.batchResponse().contains ("result"));
+    REQUIRE (rig.pumpUntil ([&] { return rig.user->response (10).has_value(); }));
+    CHECK (rig.user->response (10)->content.contains ("result"));
+    CHECK (rig.user->response (10)->step == 10);
+}
+
+TEST_CASE ("T-133 a stop behind a client's own waiting detection silences playback at once",
+           "[commands][rpc][tempo][transport][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    struct Control
+    {
+        std::atomic<bool> begun{false}, finish{false};
+    };
+    const auto control = std::make_shared<Control>(); // the detecting thread may outlive this scope's end
+    rig.dispatcher.context().tempoDetections().setDetectFunctionForTests (
+        [control] (const juce::File&, const std::atomic<bool>& cancel) -> vibe::model::TempoDetections::Outcome
+        {
+            control->begun = true;
+            while (!control->finish && !cancel)
+                juce::Thread::sleep (2);
+            return vibe::analysis::TempoDetection{};
+        });
+    rig.play();
+    rig.user->send (1, "analysis.detectTempo",
+                    {{"filePath", rig.files.file ("sine.wav").getFullPathName().toStdString()}});
+    REQUIRE (rig.pumpUntil ([&] { return control->begun.load(); }));
+    rig.user->send (2, "transport.stop");
+    CHECK (rig.pumpUntil ([&] { return !rig.listener.audible; }, std::chrono::seconds (5)));
+    CHECK_FALSE (rig.user->response (2).has_value()); // the answer keeps its place in the order
+    control->finish = true;
+    REQUIRE (rig.pumpUntil ([&] { return rig.user->response (2).has_value(); }));
+    CHECK (rig.user->response (1).has_value());
+    CHECK_FALSE (rig.playing());
+    vibe::test::pumpMessageLoop (200);
+    CHECK_FALSE (rig.listener.audible);
+}
+
 TEST_CASE ("T-207 AC4 a batch is rolled back when the server stops in the middle of it",
            "[commands][batch][rpc][undo][testdevices]")
 {

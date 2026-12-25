@@ -150,7 +150,14 @@ struct Fixture
             {{"clip.setGain", {{"clipId", clip}}, values ("gainDb", {0, 0, -6, -70, 24})},
              {"clip.setFades",
               {{"clipId", clip}},
-              {{{"fadeIn", 0}}, {{"fadeIn", 4}}, {{"fadeOut", 0}}, {{"fadeOut", 4}}, {{"fadeIn", 1}, {"fadeOut", 0}}}}},
+              {{{"fadeIn", 0}}, {{"fadeIn", 4}}, {{"fadeOut", 0}}, {{"fadeOut", 4}}, {{"fadeIn", 1}, {"fadeOut", 0}}}},
+             {"clip.setPitch",
+              {{"clipId", clip}},
+              {{{"semitones", 0}},
+               {{"semitones", 7}},
+               {{"semitones", -24}, {"cents", -50}},
+               {{"semitones", 24}, {"cents", 12.5}},
+               {{"semitones", 0}, {"cents", 20}}}}},
             {{"sampler.updateSound",
               {{"deviceId", sampler}, {"soundId", sound}},
               {{{"gainDb", 0}},
@@ -190,6 +197,15 @@ struct Fixture
     {
         auto project = call ("project.get");
         project.erase ("dirty");
+        // How far the pitched audio is made depends on the time, not on the edits (T-133).
+        for (auto& track : project.at ("tracks"))
+            if (track.contains ("clips"))
+                for (auto& item : track.at ("clips"))
+                    if (item.contains ("pitch"))
+                    {
+                        CHECK (item.at ("pitch").value ("state", "") != "failed");
+                        item.at ("pitch").erase ("state");
+                    }
         json result{{"project", project}, {"sounds", call ("sampler.getSounds", {{"deviceId", sampler}})}};
         for (const auto& [device, parameter] : {std::make_pair (synth, std::string ("level")), {gain, gainParameter}})
             result["parameters"].push_back (
