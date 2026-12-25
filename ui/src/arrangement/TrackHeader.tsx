@@ -73,10 +73,10 @@ function RenameInput({ track, actions }: { track: Track; actions: TrackEditActio
   useEffect(() => {
     inputRef.current?.select();
   }, []);
-  const finish = (name: string | null): void => {
+  const finish = (name: string | null, restoreFocus = true): void => {
     if (done.current) return;
     done.current = true;
-    actions.finishRename(track.id, name);
+    actions.finishRename(track.id, name, restoreFocus);
   };
   return (
     <input
@@ -95,7 +95,9 @@ function RenameInput({ track, actions }: { track: Track; actions: TrackEditActio
         if (event.key === "Enter") finish(event.currentTarget.value);
         else if (event.key === "Escape") finish(null);
       }}
-      onBlur={(event) => finish(event.currentTarget.value)}
+      // The user went on to another element: it keeps the focus (T-201). The input is still the active element
+      // only when the whole window lost the focus.
+      onBlur={(event) => finish(event.currentTarget.value, document.activeElement === event.currentTarget)}
     />
   );
 }
@@ -119,8 +121,7 @@ export const TrackHeader = memo(function TrackHeader({
   const headerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (focusSequence === 0) return;
-    headerRef.current?.focus({ preventScroll: false });
-    actions.focusApplied(focusSequence);
+    if (actions.takeFocus(focusSequence)) headerRef.current?.focus({ preventScroll: false });
   }, [focusSequence, actions]);
 
   return (

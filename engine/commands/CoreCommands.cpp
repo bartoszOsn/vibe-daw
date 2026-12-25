@@ -3,6 +3,7 @@
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Automation.h"
 #include "vibe/model/Project.h"
+#include "vibe/model/Transport.h"
 
 #include <bit>
 #include <cstdint>
@@ -59,6 +60,10 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
 
     const auto description = isUndo ? undoManager.getUndoDescription() : undoManager.getRedoDescription();
 
+    auto& edit = project.edit();
+    const auto bpm = edit.tempoSequence.getTempo (0)->getBpm();
+    const auto playhead = edit.tempoSequence.toBeats (model::playheadTime (edit)).inBeats();
+
     if (isUndo)
     {
         project.edit().undo();
@@ -69,6 +74,13 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
         project.edit().redo();
         project.savePoint().redone();
     }
+    // T-198: the play head has the loop at once. With another tempo the loop is at another time, so the playhead, which
+    // Tracktion keeps at its beat only within the loop it knows, has to be put there.
+    if (auto& transport = edit.getTransport();
+        transport.isPlaying() && transport.looping.get() && edit.tempoSequence.getTempo (0)->getBpm() != bpm)
+        model::setPlayheadBeats (edit, playhead);
+    else
+        model::applyLoopToPlayHead (edit);
     // T-122: tracks that the undo/redo adds, removes, groups or ungroups follow mute and solo at once.
     project.edit().updateMuteSoloStatuses();
     // T-077: automation curves changed by the undo/redo play (and render) at once, not after Tracktion's timer.

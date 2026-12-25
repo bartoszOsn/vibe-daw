@@ -35,7 +35,8 @@ bool isValidId (const json& id) noexcept
     return id.is_string() || id.is_number() || id.is_null();
 }
 
-JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& dispatcher, commands::AccessLevel access)
+JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& dispatcher, commands::AccessLevel access,
+                        Turn turn)
 {
     JsonRpcOutcome outcome;
 
@@ -89,7 +90,8 @@ JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& d
     const auto method = methodIt->get<std::string>();
     const json params = paramsIt != request.end() ? *paramsIt : json (nullptr);
 
-    const auto result = dispatcher.dispatch (method, params, access);
+    const auto result = turn == Turn::own ? dispatcher.dispatch (method, params, access)
+                                          : dispatcher.dispatchDuringCommand (method, params, access);
     outcome.method = method;
     outcome.projectChanged = result.ok() && dispatcher.isMutating (method);
 
@@ -165,11 +167,11 @@ std::string serialize (const nlohmann::json& value)
 }
 
 JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
-                                     commands::AccessLevel access) noexcept
+                                     commands::AccessLevel access, Turn turn) noexcept
 {
     try
     {
-        return process (message, dispatcher, access);
+        return process (message, dispatcher, access, turn);
     }
     catch (...)
     {
@@ -197,16 +199,12 @@ std::string makeProjectChangedNotification (commands::CommandDispatcher& dispatc
         params.version = static_cast<std::int64_t> (version);
         params.reason = reason;
 
-        if (dispatcher.context().project() != nullptr)
-        {
-            const auto snapshot = dispatcher.dispatch ("project.get");
-            if (snapshot.ok())
-                params.project = snapshot.value().get<schema::Project>();
-        }
-
-        return serialize (json{{"jsonrpc", "2.0"},
-                               {"method", std::string (schema::notifications::ProjectChanged::name)},
-                               {"params", params}});
+        json message{{"jsonrpc", "2.0"},
+                     {"method", std::string (schema::notifications::ProjectChanged::name)},
+                     {"params", params}};
+        if (const auto snapshot = dispatcher.projectSnapshot())
+            message["params"]["project"] = *snapshot;
+        return serialize (message);
     }
     catch (...)
     {

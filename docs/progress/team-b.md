@@ -4,11 +4,12 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-165 (one review fix), T-208 (approved; waits for T-165, which fixes the T-164 flake), T-210.
+- Working on: T-210 (verified, waits for CI), T-208 (approved, last verification), T-220 (looped clip in the piano roll, reported by the PM).
 - Next step: T-209 (after T-208), T-215, T-166 to T-169 and T-218 (panels), T-175, T-176, T-205, T-149 to T-151.
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
 ## Log
+- 2026-12-25 — T-165 done: delay, reverb and chorus panels drawn from the engine's formulas; no stale values after an interrupted drag; frequency picker and key races fixed.
 - 2026-12-25 — T-173 done: grid list with triplets, copy, cut, paste, duplicate and Ctrl+drag of notes; notes.add accepts muted.
 - 2026-12-25 — T-192 done: the MCP tool list shrank from 870 KB to 168 KB; describe_tool gives details; a size budget test.
 - 2026-12-25 — T-164 done: filter and compressor panels with exact curves, level dot and scrolling gain reduction.

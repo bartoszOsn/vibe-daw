@@ -361,6 +361,99 @@ test("T-033 the fade-out and gain handles set fadeOut and gainDb (one undo step 
   expect((await onlyClip(agent, trackId)).start).toBe(clip.start);
 });
 
+test("T-165 a handle that disappears during its drag ends it, and the clip follows the engine again", async ({
+  page,
+  agent,
+}) => {
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Loop" });
+  const { clip } = await agent.call("clip.importAudio", {
+    trackId: track.id,
+    filePath: testWav("short.wav", { seconds: 2 }),
+    start: 0,
+  });
+  await openUi(page);
+  await zoomTo(page, 64);
+  const element = clipEl(page, clip.id);
+  await element.locator(".clip-title").click();
+  const body = element.getByTestId("clip-audio");
+  const handle = element.getByTestId("clip-gain-handle");
+  const { x, y, width, height } = await boxOf(handle);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2, y + height / 2 + 12, { steps: 4 });
+  await expect.poll(async () => (await onlyClip(agent, track.id)).gainDb ?? 0).toBeLessThan(-3);
+
+  // The agent makes the clip too narrow for its handles.
+  await agent.call("clip.resize", { clipId: clip.id, length: 0.25 });
+  await expect(handle).toHaveCount(0);
+  await page.mouse.up();
+  const { gainDb } = await onlyClip(agent, track.id);
+  await expect(body).toHaveAttribute("data-gain-db", String(gainDb));
+  await agent.call("clip.setGain", { clipId: clip.id, gainDb: 3 });
+  await expect(body).toHaveAttribute("data-gain-db", "3");
+  await agent.call("clip.resize", { clipId: clip.id, length: 4 });
+  await expect(handle).toBeVisible();
+  await expect(element.locator(".clip-gain-label")).toHaveCount(0);
+});
+
+for (const [shorter, length, otherFade] of [
+  ["too narrow for its handles", 0.25, 0],
+  ["too narrow for its handles, with a fade at the other end", 0.25, 1],
+  ["shorter than the fade", 1, 0],
+  ["shorter than the fades together", 1, 1],
+] as const) {
+  test(`T-165 a clip that becomes ${shorter} during a fade drag ends it without an error`, async ({
+    page,
+    agent,
+  }) => {
+    // The engine's answers to the "end" of a gesture.
+    const ends = new Set<unknown>();
+    const answers: { error?: unknown }[] = [];
+    page.on("websocket", (socket) => {
+      socket.on("framesent", ({ payload }) => {
+        const { id, method, params } = JSON.parse(String(payload)) as {
+          id: unknown;
+          method: string;
+          params: { gesture?: { phase: string } };
+        };
+        if (method === "clip.setFades" && params.gesture?.phase === "end") ends.add(id);
+      });
+      socket.on("framereceived", ({ payload }) => {
+        const message = JSON.parse(String(payload)) as { id?: unknown; error?: unknown };
+        if (message.id !== undefined && ends.has(message.id)) answers.push(message);
+      });
+    });
+    const { trackId, clip } = await audioTrackWithClip(agent, 2);
+    if (otherFade > 0) await agent.call("clip.setFades", { clipId: clip.id, fadeOut: otherFade });
+    await openUi(page);
+    await zoomTo(page, 64);
+    const element = clipEl(page, clip.id);
+    await selectClip(element);
+    const body = element.getByTestId("clip-audio");
+    const { x, y, width, height } = await boxOf(element.getByTestId("clip-fade-in-handle"));
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + 2 * 64, y + height / 2, { steps: 4 });
+    await expect.poll(async () => (await onlyClip(agent, trackId)).fadeIn).toBeCloseTo(2, 6);
+
+    await agent.call("clip.resize", { clipId: clip.id, length });
+    const resized = await onlyClip(agent, trackId);
+    await expect(element).toHaveAttribute("data-length", String(length));
+    await page.mouse.up();
+    await expect.poll(() => answers.length).toBe(1);
+    expect(answers[0]?.error).toBeUndefined();
+    await expect(page.locator(".statusbar-error")).toHaveCount(0);
+    // The engine has shortened the fades to fit, and the end of the drag changes nothing more.
+    expect(await onlyClip(agent, trackId)).toEqual(resized);
+    expect((await agent.call("edit.getHistory", {})).undoDescription).toBe("clip.resize");
+    await expect(body).toHaveAttribute("data-fade-in", String(resized.fadeIn));
+
+    // The clip follows the engine again.
+    await agent.call("clip.setFades", { clipId: clip.id, fadeIn: 0.1 });
+    await expect(body).toHaveAttribute("data-fade-in", "0.1");
+  });
+}
+
 test("T-033 AC3 screenshot of audio and MIDI clips side by side", async ({ browser, agent }) => {
   const viewport = { width: 1280, height: 720 };
   const context = await browser.newContext({ viewport });
