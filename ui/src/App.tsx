@@ -453,6 +453,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
                   onClose={() => setOpenClipId(null)}
                   onError={showCommandError}
                   takeFocusRequest={takePianoRollFocusRequest}
+                  transport={transport.store}
                 />
               )}
             </DetailPanel>

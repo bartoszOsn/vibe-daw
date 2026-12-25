@@ -93,6 +93,27 @@ export function shape(notes: readonly Note[]): Omit<Note, "muted">[] {
   return notes.map(({ id, pitch, start, length, velocity }) => ({ id, pitch, start, length, velocity }));
 }
 
+export type Span = [pitch: number, start: number, length: number];
+
+export const spans = async (agent: EngineClient, clipId: string): Promise<Span[]> =>
+  (await listNotes(agent, clipId)).map(({ pitch, start, length }) => [pitch, start, length]);
+export const expectSpans = (agent: EngineClient, clipId: string, expected: Span[]): Promise<void> =>
+  expect.poll(() => spans(agent, clipId)).toEqual(expected);
+export const selectedIds = (page: Page): Promise<(string | null)[]> =>
+  page
+    .locator('[data-testid="pianoroll-note"][data-selected="true"]')
+    .evaluateAll((notes) => notes.map((note) => note.getAttribute("data-note-id")));
+/** Number of undo steps, counted by undoing all of them and doing them again. */
+export async function undoSteps(agent: EngineClient): Promise<number> {
+  let steps = 0;
+  while ((await agent.call("edit.getHistory", {})).canUndo) {
+    await agent.call("edit.undo", {});
+    steps += 1;
+  }
+  for (let step = 0; step < steps; step++) await agent.call("edit.redo", {});
+  return steps;
+}
+
 export const editor = (page: Page): Locator => page.getByRole("group", { name: "Note editor" });
 
 export interface HeldMessages {

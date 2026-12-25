@@ -7,6 +7,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { DragEdit, GridStep } from "../noteEditing";
 import type { NotePreview } from "../notePreview";
 import { TOP_PITCH } from "../pianoRollMath";
+import type { NoteClipboard } from "../useNoteClipboard";
 import type { NoteCommands } from "../useNoteCommands";
 
 /** Pointer movement (px) below which a press counts as a click, not a drag. */
@@ -47,6 +48,7 @@ export interface EditContext {
   setDraft: Dispatch<SetStateAction<NoteInput | null>>;
   setBox: Dispatch<SetStateAction<SelectionBox | null>>;
   commands: NoteCommands;
+  clipboard: NoteClipboard;
   /** Length of the next clicked note: the last used one (lastNoteLength.ts), at first one grid step. */
   newNoteLength: () => number;
   /** Plays notes; null while the headphones switch is off. */
@@ -62,6 +64,8 @@ export interface Position {
 export interface PointerPoint extends Position {
   /** Alt is held: nothing snaps to the grid. */
   free: boolean;
+  /** Ctrl or Cmd is held: a drag of notes copies them. */
+  copy: boolean;
 }
 
 export interface Press extends PointerPoint {
@@ -82,8 +86,8 @@ export interface GridPress extends Press {
 }
 
 export interface PointerGesture {
-  /** What the mouse does; the note area shows the cursor for it during the whole gesture (pianoRoll.css). */
-  kind: "select" | "draw" | "move" | "resize" | "velocity";
+  /** What the mouse does now; the note area shows the cursor for it (pianoRoll.css). */
+  readonly kind: "select" | "draw" | "move" | "copy" | "resize" | "velocity";
   /** A new pointer position; also called with the release position before end(commit = true). */
   move: (context: EditContext, point: PointerPoint) => void;
   /** The press ended: released (`commit`) or cancelled. Clears the gesture's preview. */

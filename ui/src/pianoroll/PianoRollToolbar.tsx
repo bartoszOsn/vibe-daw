@@ -1,17 +1,23 @@
 // The bar above the piano roll: clip name, note count, editing tools, zoom buttons and the close button.
 import type { Clip } from "@vibe-daw/schema";
 import type { ReactNode } from "react";
+import { ChoiceControl } from "../controls/OptionControls";
+import { type GridChoice, gridOptions } from "./noteGrid";
 import type { EditMode } from "./tools/gesture";
+import "./PianoRollToolbar.css";
 
 /** Clip name, note count, tools (children) and the close button above the piano roll. */
 export function PianoRollToolbar({
   clip,
   noteCount,
+  notice = null,
   onClose,
   children,
 }: {
   clip: Clip | null;
   noteCount: number | null;
+  /** What the last action could not do, or null. */
+  notice?: string | null;
   onClose: () => void;
   children?: ReactNode;
 }) {
@@ -26,7 +32,14 @@ export function PianoRollToolbar({
           {noteCount === 1 ? "1 note" : `${String(noteCount)} notes`}
         </span>
       )}
-      <span className="pianoroll-toolbar-spacer" />
+      <span
+        className="pianoroll-notice"
+        role="status"
+        title={notice ?? undefined}
+        data-testid="pianoroll-notice"
+      >
+        {notice}
+      </span>
       {children}
       <button
         type="button"
@@ -37,6 +50,30 @@ export function PianoRollToolbar({
       >
         ×
       </button>
+    </div>
+  );
+}
+
+/** The grid that lines, drawing, snapping, arrow keys and Quantize use. */
+export function GridList({
+  choice,
+  onChoose,
+}: {
+  choice: GridChoice;
+  onChoose: (choice: GridChoice) => void;
+}) {
+  return (
+    <div className="pianoroll-grid-list">
+      <ChoiceControl
+        label="Grid"
+        enabled
+        title="Grid: a note value, or Adaptive to follow the zoom (Alt: no snap)"
+        testId="pianoroll-grid-choice"
+        onReset={() => onChoose("adaptive")}
+        options={gridOptions.map((option) => option.label)}
+        selected={gridOptions.findIndex((option) => option.choice === choice)}
+        onSelect={(index) => onChoose(gridOptions[index]?.choice ?? "adaptive")}
+      />
     </div>
   );
 }

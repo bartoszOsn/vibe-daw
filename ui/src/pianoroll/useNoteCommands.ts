@@ -7,10 +7,14 @@ import type { NotePreview } from "./notePreview";
 import type { PendingNotes } from "./usePendingNotes";
 
 export interface NoteCommands {
-  /** Adds notes and selects them; they are shown at once. `what` completes "Could not ..." in the error message. */
-  addNotes: (notes: NoteInput[], what: string) => void;
+  /**
+   * Adds notes and selects them; they are shown at once. `what` completes "Could not ..." in the error message.
+   * Resolves to the new ids, none if it failed.
+   */
+  addNotes: (notes: NoteInput[], what: string) => Promise<readonly string[]>;
   /** Changes notes; the change is shown at once. Sends nothing for an empty list. */
   updateNotes: (updates: NoteUpdate[], what: string) => void;
+  /** Removes notes; they disappear at once. */
   removeNotes: (ids: string[], what: string) => void;
   removeSelected: () => void;
   /** Moves the selected notes, limited to the clip and the pitch range. A new pitch sounds (one note only). */
@@ -37,6 +41,7 @@ function leadNote(notes: readonly Note[]): Note | null {
 export function useNoteCommands({
   client,
   clipId,
+  clipStart,
   clipLength,
   snapStep,
   selectedRef,
@@ -48,6 +53,7 @@ export function useNoteCommands({
 }: {
   client: EngineClient;
   clipId: string;
+  clipStart: number;
   clipLength: number;
   snapStep: number;
   /** The selection of the latest render. */
@@ -68,24 +74,40 @@ export function useNoteCommands({
     };
     const removeNotes = (ids: string[], what: string): void => {
       if (ids.length === 0) return;
-      client.call("notes.remove", { clipId, noteIds: ids }).catch(fail(what));
+      const sent = client.call("notes.remove", { clipId, noteIds: ids });
+      addPending({ removed: new Set(ids) }, sent);
+      sent.catch(fail(what));
     };
     return {
       updateNotes,
       addNotes(notes, what) {
         const sent = client.call("notes.add", { clipId, notes });
         addPending({ added: notes }, sent);
-        sent.then(({ noteIds }) => setSelected(new Set(noteIds)), fail(what));
+        return sent.then(
+          ({ noteIds }) => {
+            setSelected(new Set(noteIds));
+            return noteIds;
+          },
+          (reason: unknown) => {
+            fail(what)(reason);
+            return [];
+          },
+        );
       },
       removeNotes,
       removeSelected() {
-        removeNotes([...selectedRef.current], "delete the notes");
+        const ids = selectedRef.current;
+        const targets = currentNotes().filter((note) => ids.has(note.id));
+        removeNotes(
+          targets.map((note) => note.id),
+          "delete the notes",
+        );
       },
       moveSelected(beats, semitones) {
         const ids = selectedRef.current;
         const targets = currentNotes().filter((note) => ids.has(note.id));
         const delta = clampMove(targets, { beats, semitones }, clipLength, snapStep);
-        updateNotes(moveUpdates(targets, delta), "move the notes");
+        updateNotes(moveUpdates(targets, delta, { start: clipStart, length: clipLength }), "move the notes");
         const lead = leadNote(targets);
         if (lead !== null && delta.semitones !== 0) {
           preview?.slide(lead.pitch + delta.semitones, lead.velocity);
@@ -100,6 +122,7 @@ export function useNoteCommands({
   }, [
     client,
     clipId,
+    clipStart,
     clipLength,
     snapStep,
     selectedRef,
