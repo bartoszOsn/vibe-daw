@@ -110,8 +110,8 @@ public:
 
     /** T-207: the part of settlePendingChanges() that the next command of an edit.batch depends on: the order of tracks
         and clips, loaded sampler sounds and, if a curve changed, automated parameter values. The rest only serves
-        playback (above all the playback graph, built anew from the whole project) and is done once, when the batch ends:
-        done after every command, it made a batch cost its length times the size of the project. */
+        playback (above all the playback graph, built anew from the whole project) and is done once, when the batch
+       ends: done after every command, it made a batch cost its length times the size of the project. */
     void settleBetweenBatchCommands();
 
     /** Unsaved-changes tracking (`dirty` in the snapshot, T-034). A new or opened project is clean. */
@@ -172,8 +172,8 @@ private:
         juce::ValueTree state;
     };
 
-    /** T-207: notes whether an automation curve may have changed, so that a batch refreshes the curves (all of them) only
-        after commands that touched one. */
+    /** T-207: notes whether an automation curve may have changed, so that a batch refreshes the curves (all of them)
+       only after commands that touched one. */
     class CurveWatcher final : private juce::ValueTree::Listener
     {
     public:
