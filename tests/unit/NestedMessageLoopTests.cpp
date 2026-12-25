@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <vector>
 
 TEST_CASE ("T-215 AC1 a message loop inside a message delivers the messages posted before it started",
            "[engine][messages]")
@@ -47,6 +48,32 @@ TEST_CASE ("T-215 AC1 a message loop inside a message delivers the messages post
         vibe::test::pumpMessageLoop (5);
     REQUIRE (firstEnded);
     CHECK (deliveredInside);
-    // Unpatched, JUCE's Windows message loop keeps the timer message back until its timer thread gives up on it (300 ms).
+    // Unpatched, JUCE's Windows message loop keeps the timer message back until its timer thread gives up on it (300
+    // ms).
     CHECK (ticksInside >= 3);
 }
+
+#if JUCE_WINDOWS
+TEST_CASE ("T-215 AC1 one pass of the Windows message loop delivers all messages that were waiting",
+           "[engine][messages]")
+{
+    // The server lets others in between the parts of a batch with a loop of 1 ms (RpcServer::runInterlude); what waited
+    // then must be delivered there, however long each message takes, and in order.
+    const vibe::test::TestEngine testEngine;
+    vibe::test::pumpMessageLoop (50);
+
+    std::vector<int> delivered;
+    for (int i = 0; i < 10; ++i)
+        juce::MessageManager::callAsync (
+            [&, i]
+            {
+                delivered.push_back (i);
+                juce::Thread::sleep (5);
+            });
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+    const auto inOnePass = delivered;
+    for (int i = 0; i < 1000 && delivered.size() < 10; ++i)
+        vibe::test::pumpMessageLoop (5);
+    CHECK (inOnePass == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+}
+#endif
