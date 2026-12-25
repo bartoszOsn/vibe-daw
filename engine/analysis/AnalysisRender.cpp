@@ -111,20 +111,26 @@ private:
 };
 
 /** Takes the needed tracks and groups below `parent` out of it, in display order; those of a needed group stay in it.
- */
-void takeNeededTracks (juce::ValueTree parent, const NeededTracks& needed, std::vector<juce::ValueTree>& taken)
+    One that leaves a muted group (`inMutedGroup`: `parent` or a group around it is muted) gets the mute itself, as the
+    group silences its sends in the mix. The rest of what a group does (fader, devices, their automation) comes behind
+   the sends of its tracks, so it can be left out. */
+void takeNeededTracks (juce::ValueTree parent, const NeededTracks& needed, std::vector<juce::ValueTree>& taken,
+                       bool inMutedGroup = false)
 {
     for (int i = 0; i < parent.getNumChildren();)
     {
-        const auto child = parent.getChild (i);
+        auto child = parent.getChild (i);
         if (isTrackState (child) && needed.tracks.count (child.getProperty (tracktion::IDs::id).toString()) > 0)
         {
             parent.removeChild (i, nullptr);
+            if (inMutedGroup)
+                child.setProperty (tracktion::IDs::mute, true, nullptr);
             taken.push_back (child);
             continue;
         }
         if (isTrackState (child))
-            takeNeededTracks (child, needed, taken);
+            takeNeededTracks (child, needed, taken,
+                              inMutedGroup || static_cast<bool> (child.getProperty (tracktion::IDs::mute, false)));
         ++i;
     }
 }
@@ -150,9 +156,10 @@ void removeSendsAndSolo (juce::ValueTree track, const NeededTracks& needed)
     Reduces a copied Edit state to a render of the given tracks and groups (EditItemIDs) as they go into the group
    around them or the master. Every track that is not `needed` is removed, needed ones leave a group that is not needed.
    All lose their solo and the sends that no sidechain needs. Only the given ones are heard
-   (vibe::renderedTrackProperty()), also if they are muted. Every track keeps its mute flag, so what a group plays, also
-   as a source, does not depend on what is listed; a track listed with its group is not added twice (T-122, T-123). The
-   master plugins are dropped: the render leaves out the master chain anyway, this avoids instantiating them.
+   (vibe::renderedTrackProperty()), also if they are muted. Every track keeps its mute (also that of a group it
+   leaves), so what a group plays, also as a source, does not depend on what is listed; a track listed with its group is
+   not added twice (T-122, T-123). The master plugins are dropped: the render leaves out the master chain anyway, this
+   avoids instantiating them.
 */
 void keepOnlyTracks (juce::ValueTree& state, const std::set<juce::String>& keep, const NeededTracks& needed)
 {
