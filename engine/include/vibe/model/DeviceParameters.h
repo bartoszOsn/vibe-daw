@@ -71,8 +71,10 @@ struct AutomatableDeviceParameter
 [[nodiscard]] std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugin,
                                                                       std::string_view parameterId);
 
-/** True if the device has the parameter and an automation curve with points, not switched off, sets it. */
-[[nodiscard]] bool parameterFollowsAutomation (tracktion::Plugin& plugin, std::string_view parameterId);
+/** The normalized command value of a parameter that automation sets now (its curve has points and is not switched off);
+    nullopt for any other parameter. */
+[[nodiscard]] std::optional<float> commandValueUnderAutomation (tracktion::Plugin& plugin,
+                                                                std::string_view parameterId);
 
 /**
     Keeps values that automation plays away from the automated parameters of a hosted plugin while it exists, so that

@@ -395,10 +395,12 @@ std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugi
     return std::nullopt;
 }
 
-bool parameterFollowsAutomation (tracktion::Plugin& plugin, std::string_view parameterId)
+std::optional<float> commandValueUnderAutomation (tracktion::Plugin& plugin, std::string_view parameterId)
 {
     const auto ref = findParameter (plugin, parameterId);
-    return ref && audio::followsAutomation (*ref->parameter);
+    if (!ref || !audio::followsAutomation (*ref->parameter))
+        return std::nullopt;
+    return normalizedOf (*ref);
 }
 
 PlayedValuesHold::PlayedValuesHold (tracktion::Plugin& plugin)

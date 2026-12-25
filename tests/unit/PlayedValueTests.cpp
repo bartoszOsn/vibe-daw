@@ -2,12 +2,14 @@
 // AC1: a plugin that reports the played values, in the order behind the failure on CI; 100 copies of a track during
 //      playback. (There is no command that copies a single device.)
 // AC2: project.save, version.save and device.loadPreset (with undo and redo) during playback.
+// Also: a drag in the plugin's window during playback.
 
 #include "support/TestEngine.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/commands/ParameterGestures.h"
 #include "vibe/model/DeviceParameters.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/PluginEditors.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -251,17 +253,6 @@ TEST_CASE ("T-211 AC1 a hosted plugin that reports its values keeps the command 
         CHECK (is (parameter.parameter->getValue(), 0.9));
         CHECK (is (reported(), 0.25));
     }
-    SECTION ("a drag in the plugin's window sets the command value, and undo restores it")
-    {
-        // As the engine does when the window reports the end of the drag.
-        parameter.parameter->setValueNotifyingHost (0.6f);
-        f.run ("device.setParameter",
-               vibe::commands::parameterGestureCommand (f.dispatcher.context(), {gain, parameter.id, 0.9f, 0.6f}));
-        CHECK (is (reported(), 0.6));
-        f.run ("edit.undo");
-        CHECK (is (reported(), 0.25));
-        CHECK (pluginGets (0.9));
-    }
     SECTION ("switched off, the plugin's own changes count")
     {
         f.run ("automation.setEnabled", {{"trackId", id}, {"target", target}, {"enabled", false}});
@@ -446,4 +437,50 @@ TEST_CASE ("T-211 AC2 a preset sets the command value of an automated parameter,
     f.run ("edit.undo"); // the points are back
     f.run ("edit.undo");
     a.checkCommandValue (commandValue);
+}
+
+TEST_CASE ("T-211 a drag in the plugin's window during playback sets the command value", "[automation][gestures][vst3]")
+{
+    const auto curve = GENERATE (Curve::singlePoint, Curve::constant, Curve::steps);
+    CAPTURE (nameOf (curve));
+    Fixture f;
+    Automated a (f, "VibeTestGain", curve);
+    auto& dragged = *vibe::model::hostedDeviceParameters (f.plugin (a.device)).at (0).parameter;
+    std::vector<vibe::model::ParameterGesture> gestures;
+    vibe::model::ParameterGestureWatcher watcher (f.plugin (a.device),
+                                                  [&gestures] (const auto& gesture) { gestures.push_back (gesture); });
+    const auto drag = [&dragged] (const std::vector<float>& values)
+    {
+        dragged.beginChangeGesture();
+        for (const auto value : values)
+        {
+            dragged.setValueNotifyingHost (value);
+            pumpMessageLoop (10);
+        }
+        pumpMessageLoop (300); // held: automation plays its values again
+        dragged.endChangeGesture();
+    };
+    const auto automation = f.track (a.track).at ("automation");
+    f.run ("transport.play");
+    REQUIRE (f.pluginGets (a.device, playedValue));
+
+    drag ({});
+    drag ({0.5f, static_cast<float> (a.reported())}); // back to the command value
+    CHECK (gestures.empty());
+
+    drag ({0.7f, 0.6f});
+    REQUIRE (gestures.size() == 1);
+    CHECK (is (gestures[0].before, commandValue));
+    CHECK (is (gestures[0].after, 0.6));
+    CHECK (f.pluginGets (a.device, playedValue));
+    f.run ("device.setParameter", vibe::commands::parameterGestureCommand (f.dispatcher.context(), gestures[0]));
+    CHECK (is (a.reported(), 0.6));
+    f.run ("edit.undo");
+    CHECK (is (a.reported(), commandValue));
+    f.run ("edit.redo");
+    CHECK (is (a.reported(), 0.6));
+    CHECK (f.pluginGets (a.device, playedValue));
+    CHECK (f.track (a.track).at ("automation") == automation);
+    f.run ("transport.stop");
+    a.checkCommandValue (0.6);
 }

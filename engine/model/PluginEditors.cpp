@@ -61,13 +61,14 @@ bool closeEditor (tracktion::Plugin& plugin)
     return true;
 }
 
-ParameterGestureWatcher::ParameterGestureWatcher (tracktion::Plugin& plugin, Callback onGestureEnd)
-    : deviceId (plugin.itemID.toString().toStdString())
+ParameterGestureWatcher::ParameterGestureWatcher (tracktion::Plugin& watchedPlugin, Callback onGestureEnd)
+    : plugin (watchedPlugin)
+    , deviceId (plugin.itemID.toString().toStdString())
     , callback (std::move (onGestureEnd))
 {
     for (auto& parameter : hostedDeviceParameters (plugin))
     {
-        watched.push_back (Watched{std::move (parameter.id), parameter.parameter, std::nullopt});
+        watched.push_back (Watched{std::move (parameter.id), parameter.parameter, std::nullopt, std::nullopt});
         watched.back().parameter->addListener (this);
     }
 }
@@ -78,14 +79,29 @@ ParameterGestureWatcher::~ParameterGestureWatcher()
         entry.parameter->removeListener (this);
 }
 
+ParameterGestureWatcher::Watched* ParameterGestureWatcher::findWatched (int parameterIndex)
+{
+    const auto entry = std::find_if (watched.begin(), watched.end(), [parameterIndex] (const Watched& w)
+                                     { return w.parameter->getParameterIndex() == parameterIndex; });
+    return entry != watched.end() ? &*entry : nullptr;
+}
+
+void ParameterGestureWatcher::parameterValueChanged (int parameterIndex, float newValue)
+{
+    // Also called on the audio thread, when the plugin's processor changes a parameter: not the user's drag.
+    if (!juce::MessageManager::existsAndIsCurrentThread())
+        return;
+    if (auto* entry = findWatched (parameterIndex); entry != nullptr && entry->gestureStart.has_value())
+        entry->lastReported = std::clamp (newValue, 0.0f, 1.0f);
+}
+
 void ParameterGestureWatcher::parameterGestureChanged (int parameterIndex, bool gestureIsStarting)
 {
     if (!juce::MessageManager::existsAndIsCurrentThread())
         return;
 
-    const auto entry = std::find_if (watched.begin(), watched.end(), [parameterIndex] (const Watched& w)
-                                     { return w.parameter->getParameterIndex() == parameterIndex; });
-    if (entry == watched.end())
+    auto* entry = findWatched (parameterIndex);
+    if (entry == nullptr)
         return;
 
     const auto value = std::clamp (entry->parameter->getValue(), 0.0f, 1.0f);
@@ -97,9 +113,20 @@ void ParameterGestureWatcher::parameterGestureChanged (int parameterIndex, bool 
     }
 
     // An end without a begin (some plugins send only performEdit + endEdit) has no start: nothing to record.
-    const auto start = std::exchange (entry->gestureStart, std::nullopt);
-    if (!start.has_value() || juce::exactlyEqual (*start, value) || !callback)
+    auto before = std::exchange (entry->gestureStart, std::nullopt);
+    auto after = std::optional<float> (value);
+    const auto lastReported = std::exchange (entry->lastReported, std::nullopt);
+    if (!before.has_value())
         return;
-    callback (ParameterGesture{deviceId, entry->id, *start, value});
+    // T-211: automation sets the parameter again during the drag, so the plugin's values at both ends can be played
+    // ones. The drag changes the command value to the last value that the plugin reported.
+    if (const auto commandValue = commandValueUnderAutomation (plugin, entry->id))
+    {
+        before = commandValue;
+        after = lastReported;
+    }
+    if (!after.has_value() || juce::exactlyEqual (*before, *after) || !callback)
+        return;
+    callback (ParameterGesture{deviceId, entry->id, *before, *after});
 }
 } // namespace vibe::model
