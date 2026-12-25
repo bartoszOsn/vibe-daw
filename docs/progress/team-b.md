@@ -4,8 +4,8 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-165 and T-173 (last review, verification), T-208 (approved; waits for T-165, which fixes the T-164 flake).
-- Next step: T-209, T-210 (MCP, wished by the PM), T-215, T-166 to T-169 (panels), T-175, T-176, T-149 to T-151.
+- Working on: T-165 (one review fix), T-208 (approved; waits for T-165, which fixes the T-164 flake), T-210.
+- Next step: T-209 (after T-208), T-215, T-166 to T-169 and T-218 (panels), T-175, T-176, T-205, T-149 to T-151.
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
 ## Log
