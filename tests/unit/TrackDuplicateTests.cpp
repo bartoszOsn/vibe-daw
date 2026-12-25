@@ -7,13 +7,9 @@
 #include "support/TestEngine.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/commands/CommandDispatcher.h"
-#include "vibe/commands/ParameterGestures.h"
-#include "vibe/model/DeviceParameters.h"
-#include "vibe/model/Devices.h"
 #include "vibe/model/Tracks.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -345,12 +341,7 @@ TEST_CASE ("T-124 a copy has the command values of parameters while automation p
     const std::string parameter =
         f.run ("device.listParameters", {{"deviceId", gain}}).at ("parameters").at (0).at ("id");
     f.run ("device.setParameter", {{"deviceId", gain}, {"parameterId", parameter}, {"normalized", 0.25}});
-    const auto target = "device:" + gain + ":" + parameter;
-    if (GENERATE (false, true))
-        f.automate (id, target, 0.9, 0.9);
-    else // Tracktion treats a curve with a single point differently
-        f.run ("automation.setPoints",
-               {{"trackId", id}, {"target", target}, {"points", {{{"beat", 0}, {"value", 0.9}}}}});
+    f.automate (id, "device:" + gain + ":" + parameter, 0.9, 0.9);
     f.run ("transport.play");
     pumpMessageLoop (300);
 
@@ -361,105 +352,7 @@ TEST_CASE ("T-124 a copy has the command values of parameters while automation p
         const auto value = f.run ("device.getParameter", {{"deviceId", device}, {"parameterId", parameter}});
         CHECK (std::abs (value.at ("parameter").at ("normalized").get<double>() - 0.25) < 1.0e-4);
     }
-    const auto pointsOf = [&f, &parameter] (const std::string& track, const std::string& device)
-    {
-        return f.run ("automation.get", {{"trackId", track}, {"target", "device:" + device + ":" + parameter}})
-            .at ("lane")
-            .at ("points");
-    };
-    CHECK (pointsOf (id, gain).at (0).at ("value") == 0.9);
-    CHECK (pointsOf (copy.at ("id"), copied) == pointsOf (id, gain));
     f.run ("transport.stop");
-}
-
-TEST_CASE ("T-124 a hosted plugin that reports its values keeps the command value of an automated parameter",
-           "[tracks][duplicate][automation][vst3]")
-{
-    // The order behind a rare CI failure, forced: automation has set the plugin to 0.9, then the plugin tells the host
-    // that its values changed (JUCE's plugins do so after their state was set, as in a copy).
-    Fixture f (vibe::AudioDeviceMode::nullRealtime);
-    f.scanTestPlugins();
-    const auto id = f.sineTrack ("A", 440.0);
-    const auto gain = f.addDevice ("device.addEffect", id, f.pluginId ("VibeTestGain"));
-    auto& edit = f.dispatcher.context().project()->edit();
-    auto& plugin = *vibe::model::findDevice (edit, gain)->plugin;
-    const auto parameter = vibe::model::hostedDeviceParameters (plugin).at (0);
-    const json address = {{"deviceId", gain}, {"parameterId", parameter.id}};
-    const auto target = "device:" + gain + ":" + parameter.id;
-    const auto reported = [&]
-    { return f.run ("device.getParameter", address).at ("parameter").at ("normalized").get<double>(); };
-    const auto is = [] (double value, double expected) { return std::abs (value - expected) < 1.0e-4; };
-    const auto pluginGets = [&] (double expected)
-    {
-        for (int i = 0; i < 500 && !is (parameter.parameter->getValue(), expected); ++i)
-            pumpMessageLoop (10);
-        return is (parameter.parameter->getValue(), expected);
-    };
-
-    auto command = address;
-    command["normalized"] = 0.25;
-    f.run ("device.setParameter", command);
-    json points = {{{"beat", 0}, {"value", 0.9}}};
-    if (GENERATE (false, true)) // Tracktion treats a curve with a single point differently
-        points.push_back ({{"beat", 2}, {"value", 0.9}});
-    CAPTURE (points.size());
-    f.run ("automation.setPoints", {{"trackId", id}, {"target", target}, {"points", points}});
-    f.run ("transport.play");
-    REQUIRE (pluginGets (0.9));
-    CHECK (is (reported(), 0.25));
-    const auto automation = f.track (id).at ("automation");
-
-    SECTION ("all values at once")
-    {
-        dynamic_cast<tracktion::ExternalPlugin&> (plugin).getAudioPluginInstance()->updateHostDisplay (
-            juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
-        pumpMessageLoop (100);
-        CHECK (is (reported(), 0.25));
-    }
-    SECTION ("one value")
-    {
-        parameter.parameter->sendValueChangedMessageToListeners (parameter.parameter->getValue());
-        pumpMessageLoop (100);
-        CHECK (is (reported(), 0.25));
-    }
-    SECTION ("a value of its own: the automation takes the parameter back")
-    {
-        parameter.parameter->setValueNotifyingHost (0.1f);
-        CHECK (pluginGets (0.9));
-        pumpMessageLoop (100);
-        CHECK (is (parameter.parameter->getValue(), 0.9));
-        CHECK (is (reported(), 0.25));
-    }
-    SECTION ("a drag in the plugin's window sets the command value, and undo restores it")
-    {
-        // As the engine does when the window reports the end of the drag.
-        parameter.parameter->setValueNotifyingHost (0.6f);
-        f.run ("device.setParameter",
-               vibe::commands::parameterGestureCommand (f.dispatcher.context(), {gain, parameter.id, 0.9f, 0.6f}));
-        CHECK (is (reported(), 0.6));
-        f.run ("edit.undo");
-        CHECK (is (reported(), 0.25));
-        CHECK (pluginGets (0.9));
-    }
-    SECTION ("switched off, the plugin's own changes count")
-    {
-        f.run ("automation.setEnabled", {{"trackId", id}, {"target", target}, {"enabled", false}});
-        parameter.parameter->setValueNotifyingHost (0.7f);
-        pumpMessageLoop (100);
-        CHECK (is (reported(), 0.7));
-        f.run ("device.setParameter", {{"deviceId", gain}, {"parameterId", parameter.id}, {"normalized", 0.25}});
-        f.run ("automation.setEnabled", {{"trackId", id}, {"target", target}, {"enabled", true}});
-    }
-    CHECK (f.track (id).at ("automation") == automation);
-    f.run ("transport.stop");
-    f.run ("automation.removePoints", {{"trackId", id}, {"target", target}});
-    CHECK (is (reported(), 0.25));
-    CHECK (is (parameter.parameter->getValue(), 0.25));
-
-    // Without automation the plugin's own changes count, as before.
-    parameter.parameter->setValueNotifyingHost (0.4f);
-    pumpMessageLoop (100);
-    CHECK (is (reported(), 0.4));
 }
 
 TEST_CASE ("T-124 automation keeps a hosted parameter whose id equals an item id", "[tracks][duplicate][automation]")

@@ -71,9 +71,6 @@ struct AutomatableDeviceParameter
 [[nodiscard]] std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugin,
                                                                       std::string_view parameterId);
 
-/** True if the device has the parameter and an automation curve with points, not switched off, sets it. */
-[[nodiscard]] bool parameterFollowsAutomation (tracktion::Plugin& plugin, std::string_view parameterId);
-
 /** Ids of the device's reported parameters, quoted and comma-separated (for error messages); "none" if empty. */
 [[nodiscard]] std::string deviceParameterIds (tracktion::Plugin& plugin);
 

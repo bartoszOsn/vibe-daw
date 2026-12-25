@@ -7,8 +7,7 @@
 
 // Tracktion declares ExternalAutomatableParameter (a hosted plugin's parameter) only in its plugins translation
 // unit; this header-only class is needed to map a parameter to the hosted plugin's own parameter (its index).
-// The copy with Vibe's patch, the one Tracktion is compiled with (cmake/Dependencies.cmake).
-#include <tracktion_engine/tracktion_ExternalAutomatableParameter.h>
+#include <tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h>
 
 #include <algorithm>
 #include <cmath>
@@ -393,12 +392,6 @@ std::optional<schema::DeviceParameter> deviceParameter (tracktion::Plugin& plugi
     if (const auto ref = findParameter (plugin, parameterId))
         return toSchema (*ref);
     return std::nullopt;
-}
-
-bool parameterFollowsAutomation (tracktion::Plugin& plugin, std::string_view parameterId)
-{
-    const auto ref = findParameter (plugin, parameterId);
-    return ref && audio::followsAutomation (*ref->parameter);
 }
 
 std::string deviceParameterIds (tracktion::Plugin& plugin)

@@ -2,7 +2,6 @@
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/commands/ParameterGestures.h"
-#include "vibe/model/DeviceParameters.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/PluginEditors.h"
 
@@ -38,12 +37,7 @@ tracktion::Plugin& requireDevicePlugin (CommandContext& context, const std::stri
 
 nlohmann::json parameterGestureCommand (CommandContext& context, const model::ParameterGesture& gesture)
 {
-    // An automated parameter started at the value automation played, but its command value has not changed yet: undo
-    // restores that one.
-    auto* project = context.project();
-    const auto device = project != nullptr ? model::findDevice (project->edit(), gesture.deviceId) : std::nullopt;
-    if (!device || !model::parameterFollowsAutomation (*device->plugin, gesture.parameterId))
-        context.noteParameterGestureStart (gesture.deviceId, gesture.parameterId, gesture.before);
+    context.noteParameterGestureStart (gesture.deviceId, gesture.parameterId, gesture.before);
     return nlohmann::json{
         {"deviceId", gesture.deviceId}, {"parameterId", gesture.parameterId}, {"normalized", gesture.after}};
 }
