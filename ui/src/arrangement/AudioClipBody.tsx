@@ -17,6 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -250,6 +251,22 @@ export function AudioClipBody({
       call(values, handle, gesture).then((ok) => (ok ? values : null)),
     );
   };
+
+  const latestSend = useRef(send);
+  useLayoutEffect(() => {
+    latestSend.current = send;
+  });
+  // The handles disappear during a drag (the clip became too narrow for them, or was deselected) while the clip stays:
+  // the same end, and the clip shows the engine's values again (T-165).
+  useLayoutEffect(() => {
+    const current = drag.current;
+    if (showHandles || current === null) return;
+    drag.current = null;
+    setActiveHandle(null);
+    const end = current.gesture.finish();
+    if (end === undefined) preview(null);
+    else latestSend.current(current.last, current.handle, end);
+  }, [showHandles, preview]);
 
   // One set of handlers for the three handles; the handle is identified by its data-clip-handle attribute.
   const handleEvents = {

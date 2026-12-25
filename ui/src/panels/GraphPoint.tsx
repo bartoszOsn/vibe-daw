@@ -9,8 +9,16 @@
 // - keys and the wheel do nothing while the mouse button is held
 // The selected (focused) point lies on top. Points that hide each other are reached with Tab, or with a click on
 // their names next to the graph (PointName).
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isResetKey } from "../controls/sliderKeys";
+import { useKeysInTurn } from "../controls/useKeysInTurn";
 import { type DragAxis, useAxesDrag, type ValueScale } from "../controls/useValueDrag";
 import { useWheelGesture, WHEEL_CONTROL_ATTRIBUTE } from "../controls/useWheelGesture";
 import type { ParameterControl } from "../devices/useParameterControl";
@@ -139,7 +147,7 @@ export function GraphPoint({
   wheel?: SteppedParameter;
   /** CSS colour. */
   color: string;
-  /** Called with true when the button goes down on the point, with false when it is released. */
+  /** Called with true when the button goes down on the point, with false when it is released or the point disappears. */
   onDrag?: (dragging: boolean) => void;
 }) {
   const { device, canEdit } = usePanel();
@@ -180,8 +188,16 @@ export function GraphPoint({
     area: graph.plotRef,
   });
 
-  const onKeyDown = (event: ReactKeyboardEvent): void => {
-    if (!canEdit || event.ctrlKey || event.metaKey || event.altKey) return;
+  const onDragLatest = useRef(onDrag);
+  useLayoutEffect(() => {
+    onDragLatest.current = onDrag;
+  });
+  // An element that disappears during its drag gets no release.
+  useEffect(() => () => onDragLatest.current?.(false), []);
+
+  /** What a key does to the point, or null for a key that is not for it. */
+  const actionOf = (event: ReactKeyboardEvent): (() => void) | null => {
+    if (!canEdit || event.ctrlKey || event.metaKey || event.altKey) return null;
     const resets = isResetKey(event);
     const [which, direction = 1] = KEY_STEPS[event.key] ?? [];
     const target =
@@ -192,18 +208,28 @@ export function GraphPoint({
         ? target.step(from, direction, event.shiftKey)
         : sliderKeyTarget(event, from, single);
     };
-    if (!resets && (target === undefined || nextFrom(valueOf(target.control)) === null)) return;
+    if (!resets && (target === undefined || nextFrom(valueOf(target.control)) === null)) return null;
+    return () => {
+      if (drag.dragging()) return;
+      const turned = finishWheel();
+      if (resets) restoreDefaults();
+      else if (target !== undefined) {
+        const { control } = target;
+        const from = control === wheel?.control ? (turned ?? valueOf(control)) : valueOf(control);
+        const next = clampToRange(nextFrom(from) ?? from, control.parameter);
+        if (next !== from) control.plain.commit(next);
+      }
+    };
+  };
+  const onPointKey = useKeysInTurn(
+    controls.some(({ plain }) => plain.outdated),
+    (event) => actionOf(event)?.(),
+  );
+  const onKeyDown = (event: ReactKeyboardEvent): void => {
+    if (actionOf(event) === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (drag.dragging()) return;
-    const turned = finishWheel();
-    if (resets) restoreDefaults();
-    else if (target !== undefined) {
-      const { control } = target;
-      const from = control === wheel?.control ? (turned ?? valueOf(control)) : valueOf(control);
-      const next = clampToRange(nextFrom(from) ?? from, control.parameter);
-      if (next !== from) control.plain.commit(next);
-    }
+    onPointKey(event);
   };
 
   const positionOn = (axis: ValueScale, on: PointParameter | number): number => {

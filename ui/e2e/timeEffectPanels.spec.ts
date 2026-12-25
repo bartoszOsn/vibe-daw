@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
 import { chorusDelayMs } from "../src/panels/chorus/chorusWave";
-import { decayDb, HIGH_HZ, LOW_HZ } from "../src/panels/reverb/reverbDecay";
+import { decayDb, decayMs, HIGH_HZ, LOW_HZ } from "../src/panels/reverb/reverbDecay";
 import { expect, openUi, test } from "./fixtures";
 import { drawnValues, expectOneStep, mark, newestStep, RATE, set, toneFile } from "./panelHelpers";
 
@@ -286,7 +286,8 @@ test("T-165 switching sync during a drag ends the drag and leaves the other valu
   page,
   agent,
 }) => {
-  const { deviceId, device, value, centre, point } = await openPanel(page, agent, "delay");
+  const panel = await openPanel(page, agent, "delay");
+  const { deviceId, device, value, centre, point, caption } = panel;
   await dragBy(page, await centre("Time point"), 30, 0);
   await expect.poll(() => value("time")).toBeGreaterThan(300);
   await set(agent, deviceId, { sync: 1 });
@@ -300,7 +301,38 @@ test("T-165 switching sync during a drag ends the drag and leaves the other valu
   await dragBy(page, await centre("Note value point"), 60, 0);
   await page.mouse.up();
   await expect.poll(() => value("noteValue")).not.toBe(9);
-  await expect(device.getByTestId("panel-caption")).toContainText("at 120 BPM");
+  await expect(caption).toContainText("at 120 BPM");
+
+  // The panel shows what the engine has: no value of an interrupted drag stays.
+  const expectShown = async (text: string, every: number): Promise<void> => {
+    await expect(caption).toHaveText(text);
+    await expect
+      .poll(async () => {
+        const pixel = await panel.msPerPx();
+        const repeats = await drawnRepeats(panel);
+        return Math.max(...repeats.map(({ ms }, i) => Math.abs(ms - (i + 1) * every) / pixel));
+      })
+      .toBeLessThan(1);
+  };
+  await set(agent, deviceId, { time: 700, sync: 0 });
+  await expect(device.getByRole("slider", { name: "Delay Time", exact: true })).toHaveAttribute(
+    "aria-valuetext",
+    /^700(\.0)? ms$/,
+  );
+  await expectShown("Repeats every 700 ms", 700);
+  await set(agent, deviceId, { time: 900 });
+  await expectShown("Repeats every 900 ms", 900);
+
+  // The same with the note value, when sync is switched off.
+  await set(agent, deviceId, { sync: 1, noteValue: 9 });
+  await expect(caption).toContainText("1/8 = 250 ms");
+  await dragBy(page, await centre("Note value point"), 60, 0);
+  await expect.poll(() => value("noteValue")).not.toBe(9);
+  await set(agent, deviceId, { sync: 0 });
+  await expect(point("Time point")).toBeVisible();
+  await page.mouse.up();
+  await set(agent, deviceId, { noteValue: 6, sync: 1 });
+  await expectShown("Repeats every 1/4 = 500 ms at 120 BPM", 500);
 });
 
 test("T-165 AC2 dragging the reverb's points changes size and damping, and the curves are the engine's decay", async ({
@@ -360,15 +392,41 @@ test("T-165 AC2 dragging the reverb's points changes size and damping, and the c
 
   before = await mark(agent, trackId);
   at = await centre("Damping point");
-  await dragBy(page, at, -20, 0);
-  await expect.poll(() => value("damping")).toBeGreaterThan(55);
-  await expectAt(panel, "Damping point", at.x - 20, at.y);
+  await dragBy(page, at, -60, 0);
+  const afterDrag = (from: number, dx: number, width: number): number =>
+    Math.round(from - (100 * dx) / width);
+  const { width } = await panel.plot();
+  await expect.poll(() => value("damping")).toBe(afterDrag(50, -60, width));
+  // The width of the graph is the whole range; the point stays on the curve.
+  const expectOnCurve = async (): Promise<void> => {
+    const settings = { size: await value("size"), damping: await value("damping") };
+    const box = await panel.plot();
+    const ms = decayMs(settings, HIGH_HZ, RATE, -30);
+    await expectAt(
+      panel,
+      "Damping point",
+      box.x + ms / (await panel.msPerPx()),
+      box.y + (30 / 72) * box.height,
+    );
+  };
+  await expectOnCurve();
   expect(await high.getAttribute("d")).not.toBe(firstHigh);
   await expectDrawn();
   await screenshot(page, "reverb-damping-drag.png");
   await page.mouse.up();
   await expectOneStep(agent, before);
   expect(await value("size")).toBe(50);
+
+  // The same way at every size: the damping hardly moves the curve of a small reverb.
+  for (const reverbSize of [0, 100]) {
+    await set(agent, deviceId, { size: reverbSize, damping: 50 });
+    await expect(panel.point("Size point")).toHaveAttribute("aria-valuenow", String(reverbSize));
+    await expect(panel.point("Damping point")).toHaveAttribute("aria-valuenow", "50");
+    await dragBy(page, await centre("Damping point"), 30, 0);
+    await page.mouse.up();
+    await expect.poll(() => value("damping")).toBe(afterDrag(50, 30, width));
+    await expectOnCurve();
+  }
 
   // The longest reverb, still on the graph.
   await set(agent, deviceId, { size: 100, damping: 0 });

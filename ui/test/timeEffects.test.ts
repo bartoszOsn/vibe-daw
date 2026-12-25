@@ -15,7 +15,7 @@ import {
   repeatDb,
 } from "../src/panels/delay/delayRepeats";
 import { factorStep } from "../src/panels/graphAxis";
-import { dampingFor, decayDb, decayMs, HIGH_HZ, LOW_HZ, sizeFor } from "../src/panels/reverb/reverbDecay";
+import { decayDb, decayMs, HIGH_HZ, LOW_HZ, sizeFor } from "../src/panels/reverb/reverbDecay";
 import { formatTime, timeAxis } from "../src/panels/timeAxis";
 
 const table = (name: string): unknown =>
@@ -111,13 +111,11 @@ describe("T-165 the drawn decay of the reverb", () => {
     expect(ms(50, 100, LOW_HZ)).toBeGreaterThan(0.97 * ms(50, 0, LOW_HZ));
   });
 
-  it("finds the size and the damping of a point again", () => {
+  it("finds the size of a point again", () => {
     for (const size of [0, 1, 37, 99, 100])
       for (const damping of [0, 50, 100]) {
         const settings = { size, damping };
-        const point = (hz: number, db: number): number => decayMs(settings, hz, 48000, db);
-        expect(sizeFor(damping, 48000, -60, point(LOW_HZ, -60))).toBeCloseTo(size, 3);
-        expect(dampingFor(size, 48000, -30, point(HIGH_HZ, -30))).toBeCloseTo(damping, 3);
+        expect(sizeFor(damping, 48000, -60, decayMs(settings, LOW_HZ, 48000, -60))).toBeCloseTo(size, 3);
       }
     expect(sizeFor(50, 48000, -60, 1)).toBeCloseTo(0, 6);
     expect(sizeFor(50, 48000, -60, 1e6)).toBeCloseTo(100, 6);

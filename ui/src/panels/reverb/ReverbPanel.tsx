@@ -3,20 +3,23 @@
 // have fallen by 60 dB, the usual measure of a reverb's length, and moves the size sideways; D stands on the curve of the
 // high ones at -30 dB and moves the damping, to the left for more.
 import { Graph, GraphCurve } from "../Graph";
-import { decibelAxis, parameterScale, percentStep, roundToStep } from "../graphAxis";
+import { decibelAxis, linearAxis, parameterScale, percentStep, roundToStep } from "../graphAxis";
 import { GraphPoint } from "../GraphPoint";
 import { usePanel, usePanelParameter, useSampleRate } from "../panelContext";
 import { PanelNumbers } from "../PanelNumbers";
 import type { PanelDefinition } from "../panelRegistry";
 import { formatTime, timeAxis, useAxisLength } from "../timeAxis";
 import { CurveKey, TimePanel } from "../TimePanel";
-import { dampingFor, decayDb, decayMs, HIGH_HZ, LOW_HZ, type ReverbSettings, sizeFor } from "./reverbDecay";
+import { decayDb, decayMs, HIGH_HZ, LOW_HZ, type ReverbSettings, sizeFor } from "./reverbDecay";
 
 const levelAxis = decibelAxis(-72, 0, 12);
 const LENGTHS = [1000, 1500, 2000, 3000, 5000, 8000, 14000];
 /** Where the points stand. */
 const SIZE_DB = -60;
 const DAMPING_DB = -30;
+/** The width of the graph is the whole range, to the left for more: at high sample rates and small sizes the damping
+    hardly moves the curve, and a pixel along it would be many percent. */
+const dampingScale = linearAxis(100, 0);
 
 /** To three digits: the drawing is not more exact. */
 const formatLength = (ms: number): string => formatTime(Number(ms.toPrecision(3)));
@@ -51,15 +54,8 @@ function ReverbPanel() {
   };
   const dampingParameter = {
     control: damping,
-    scale: parameterScale(
-      {
-        toPosition: (value) =>
-          axis.toPosition(decayMs({ ...settings, damping: value }, HIGH_HZ, sampleRate, DAMPING_DB)),
-        toValue: (position) => dampingFor(settings.size, sampleRate, DAMPING_DB, axis.toValue(position)),
-      },
-      damping.parameter,
-      roundPercent,
-    ),
+    scale: parameterScale(dampingScale, damping.parameter, roundPercent),
+    at: decayMs(settings, HIGH_HZ, sampleRate, DAMPING_DB),
     step: percentStep,
   };
   return (

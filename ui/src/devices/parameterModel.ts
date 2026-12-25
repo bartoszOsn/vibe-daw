@@ -17,6 +17,9 @@ export interface ParameterDisplay {
   normalized: number;
   value: number | undefined;
   text: string;
+  /** Set until the engine has answered a change: only the engine turns a plain value into a position and back, so the
+      other one of the two is still that from before the change (T-165). */
+  outdated?: "normalized" | "value";
 }
 
 /** Number of discrete positions (>= 2), or null for a continuous parameter. */

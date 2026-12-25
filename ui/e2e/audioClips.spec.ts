@@ -361,6 +361,41 @@ test("T-033 the fade-out and gain handles set fadeOut and gainDb (one undo step 
   expect((await onlyClip(agent, trackId)).start).toBe(clip.start);
 });
 
+test("T-165 a handle that disappears during its drag ends it, and the clip follows the engine again", async ({
+  page,
+  agent,
+}) => {
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Loop" });
+  const { clip } = await agent.call("clip.importAudio", {
+    trackId: track.id,
+    filePath: testWav("short.wav", { seconds: 2 }),
+    start: 0,
+  });
+  await openUi(page);
+  await zoomTo(page, 64);
+  const element = clipEl(page, clip.id);
+  await element.locator(".clip-title").click();
+  const body = element.getByTestId("clip-audio");
+  const handle = element.getByTestId("clip-gain-handle");
+  const { x, y, width, height } = await boxOf(handle);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2, y + height / 2 + 12, { steps: 4 });
+  await expect.poll(async () => (await onlyClip(agent, track.id)).gainDb ?? 0).toBeLessThan(-3);
+
+  // The agent makes the clip too narrow for its handles.
+  await agent.call("clip.resize", { clipId: clip.id, length: 0.25 });
+  await expect(handle).toHaveCount(0);
+  await page.mouse.up();
+  const { gainDb } = await onlyClip(agent, track.id);
+  await expect(body).toHaveAttribute("data-gain-db", String(gainDb));
+  await agent.call("clip.setGain", { clipId: clip.id, gainDb: 3 });
+  await expect(body).toHaveAttribute("data-gain-db", "3");
+  await agent.call("clip.resize", { clipId: clip.id, length: 4 });
+  await expect(handle).toBeVisible();
+  await expect(element.locator(".clip-gain-label")).toHaveCount(0);
+});
+
 test("T-033 AC3 screenshot of audio and MIDI clips side by side", async ({ browser, agent }) => {
   const viewport = { width: 1280, height: 720 };
   const context = await browser.newContext({ viewport });

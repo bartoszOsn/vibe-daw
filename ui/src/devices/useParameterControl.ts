@@ -55,6 +55,8 @@ export interface ParameterControl {
   numberProps: ValueControlProps;
   /** The changes of `numberProps` in the parameter's plain unit; only for parameters with a plain `value`. */
   plain: {
+    /** As ValueControlProps.outdated, for the plain value. */
+    outdated: boolean;
     preview: (value: number | null) => void;
     commit: (value: number, gesture?: Gesture) => void;
     live: GestureSender<number, unknown> | undefined;
@@ -87,11 +89,12 @@ export function useParameterControl({
     start: ParameterDisplay;
   } | null>(null);
   const displayFor = (target: ParameterTarget, answer: ParameterDisplay | null): ParameterDisplay => {
-    if ("value" in target) return { ...(answer ?? shown), ...target };
+    if ("value" in target) return { ...(answer ?? shown), ...target, outdated: "normalized" };
     return {
       value: answer?.value ?? shown.value,
       ...target,
       text: answer?.text ?? previewText(target.normalized),
+      outdated: "value",
     };
   };
 
@@ -212,13 +215,14 @@ export function useParameterControl({
     defaultValue,
     defaultTarget,
     change: (normalized) => {
-      if (normalized !== shown.normalized) sendValue({ normalized });
+      if (normalized !== shown.normalized || shown.outdated === "normalized") sendValue({ normalized });
     },
     restoreDefault,
     common,
     numberProps: {
       ...common,
       value: shown.normalized,
+      outdated: shown.outdated === "normalized",
       text: shown.text,
       title: `${parameter.name}: ${shown.text}. Drag (Shift = fine), click the number to type, wheel when focused${defaultValue === null ? "" : ", double-click for the default"}`,
       scale: { toPosition: (normalized) => normalized, toValue: snap },
@@ -240,6 +244,7 @@ export function useParameterControl({
       frequency,
     },
     plain: {
+      outdated: shown.outdated === "value",
       preview: (value) => showPreview(value === null ? null : { value }),
       commit: (value, gesture) => sendValue({ value }, gesture),
       live: canEdit ? (value, gesture) => sendLive({ value }, gesture) : undefined,

@@ -62,7 +62,3 @@ export const decayMs = (settings: ReverbSettings, hz: number, sampleRate: number
 /** The size at which the low frequencies fall by `db` in `ms`. */
 export const sizeFor = (damping: number, sampleRate: number, db: number, ms: number): number =>
   solveFalling((size) => -decayDb({ size, damping }, LOW_HZ, sampleRate, ms), -db, 0, 100);
-
-/** The damping at which the high frequencies fall by `db` in `ms`. */
-export const dampingFor = (size: number, sampleRate: number, db: number, ms: number): number =>
-  solveFalling((damping) => decayDb({ size, damping }, HIGH_HZ, sampleRate, ms), db, 0, 100);

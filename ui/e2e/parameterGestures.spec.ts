@@ -1,9 +1,11 @@
 // T-161 (review findings): what the shared drag, wheel and typing rules do when something interrupts them: a lost
 // connection, another change during a wheel gesture, a release that never arrives, a deleted device or track. Each
 // is tested on a mixer fader and on a device parameter where both can meet it; results are checked in the engine.
+// T-165: a handle that disappears during its drag while the control lives on, and keys before the engine's answer.
 import type { Locator, Page } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
-import { controllableConnection, expect, openUi, test } from "./fixtures";
+import { controllableConnection, engineUrl, expect, openUi, test } from "./fixtures";
+import { expectOneStep, mark } from "./panelHelpers";
 
 interface Control {
   slider: Locator;
@@ -324,4 +326,162 @@ test("T-161 finding 3: a key, press or reset during a wheel gesture ends the ges
     await page.keyboard.press("Enter");
     await expect(field(page, size.label)).toHaveCount(0);
   }, 0.1);
+});
+
+for (const [pluginId, pointName, parameterId, other] of [
+  ["eq", "Mid 1", "mid1Freq", 3000],
+  ["filter", "Point", "cutoff", 3000],
+  ["compressor", "Threshold point", "threshold", -7],
+  ["delay", "Time point", "time", 900],
+  ["reverb", "Size point", "size", 100],
+  ["chorus", "Point", "rate", 0.2],
+] as const) {
+  test(`T-165 a point of the ${pluginId} that disappears during a drag ends it, and the panel follows the engine again`, async ({
+    page,
+    agent,
+  }) => {
+    const { track } = await agent.call("track.create", { kind: "audio", name: "Bus" });
+    const { device } = await agent.call("device.addEffect", { trackId: track.id, pluginId });
+    const target = { deviceId: device.id, parameterId };
+    const read = async () => (await agent.call("device.getParameter", target)).parameter;
+    await openUi(page);
+    await page.getByTestId(`track-header-${track.id}`).click();
+    const panel = page.getByTestId(`device-${device.id}`);
+    const point = panel.getByRole("slider", { name: `${device.name} ${pointName}`, exact: true });
+    const number = page.getByTestId(`parameter-${device.id}-${parameterId}`);
+    const axis = panel.locator(".graph-grid").first();
+    await expect(point).toBeVisible();
+    const before = await mark(agent, track.id);
+    const { value: start } = await read();
+
+    const { x, y } = await centre(point);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 25, y, { steps: 5 });
+    await expect.poll(async () => (await read()).value).not.toBe(start);
+    // A graph without a size has no points; the panel and its controls stay.
+    const plot = panel.locator(".graph-plot").first();
+    await plot.evaluate((element) => void (element.style.display = "none"));
+    await expect(point).toHaveCount(0);
+    await expectOneStep(agent, before);
+    await page.mouse.up();
+    await plot.evaluate((element) => void (element.style.display = ""));
+    const dragged = await read();
+    await expect(point).toHaveAttribute("aria-valuenow", String(dragged.value));
+    const draggedAxis = await axis.innerHTML();
+
+    await agent.call("device.setParameter", { ...target, value: other });
+    const { text, normalized } = await read();
+    await expect(point).toHaveAttribute("aria-valuenow", String(other));
+    await expect(number).toHaveAttribute("aria-valuetext", text);
+    await expect(number).toHaveAttribute("aria-valuenow", String(normalized));
+    // The time axis is no longer held for the drag.
+    if (pluginId === "reverb") expect(await axis.innerHTML()).not.toBe(draggedAxis);
+    await expect(page.locator(".statusbar-error")).toHaveCount(0);
+  });
+}
+
+/** Holds back what the engine sends to this page from its next answer to device.setParameter on, as a busy engine or
+    page would. The order stays: the engine answers before it reports the change. */
+async function holdAnswers(page: Page): Promise<{ hold: () => void; held: () => number; letGo: () => void }> {
+  let holding = false;
+  const waiting: (() => void)[] = [];
+  await page.routeWebSocket(engineUrl(), (ws) => {
+    const server = ws.connectToServer();
+    const ids = new Set<unknown>();
+    ws.onMessage((data) => {
+      const { id, method } = JSON.parse(String(data)) as { id: unknown; method: string };
+      if (method === "device.setParameter") ids.add(id);
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      const { id } = JSON.parse(String(data)) as { id?: unknown };
+      if (holding && (waiting.length > 0 || ids.has(id))) waiting.push(() => ws.send(data));
+      else ws.send(data);
+    });
+  });
+  return {
+    hold: () => void (holding = true),
+    held: () => waiting.length,
+    letGo: () => {
+      holding = false;
+      for (const send of waiting.splice(0)) send();
+    },
+  };
+}
+
+test("T-165 keys on a number and on its point before the engine's answer count from the new value", async ({
+  page,
+  agent,
+}) => {
+  const answers = await holdAnswers(page);
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Bus" });
+  const { device } = await agent.call("device.addEffect", { trackId: track.id, pluginId: "compressor" });
+  const target = { deviceId: device.id, parameterId: "ratio" };
+  const read = async () => (await agent.call("device.getParameter", target)).parameter;
+  const value = async () => (await read()).value;
+  await agent.call("device.setParameter", { ...target, value: 4 });
+  await openUi(page);
+  await page.getByTestId(`track-header-${track.id}`).click();
+  const point = page.getByRole("slider", { name: "Compressor Ratio point", exact: true });
+  const number = page.getByRole("slider", { name: "Compressor Ratio", exact: true });
+  await expect(point).toHaveAttribute("aria-valuenow", "4");
+
+  // A plain value from the point: the number does not know its position yet.
+  await point.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(value).toBe(4.36);
+  await expect(number).toHaveAttribute("aria-valuenow", String((await read()).normalized));
+  answers.hold();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(value).toBe(4);
+  await expect.poll(answers.held).toBeGreaterThan(0);
+  await number.focus();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  answers.letGo();
+  await expect.poll(async () => (await read()).normalized).toBeCloseTo(0.52, 5);
+  await expect(number).toHaveAttribute("aria-valuenow", String((await read()).normalized));
+
+  // A position from the number: the point does not know its plain value yet. The key is not lost, nor are the next ones.
+  answers.hold();
+  await page.keyboard.press("PageUp");
+  await expect.poll(async () => (await read()).normalized).toBeCloseTo(0.62, 5);
+  const raised = (await value()) ?? NaN;
+  await point.focus();
+  await page.keyboard.press("PageDown");
+  await page.keyboard.press("ArrowUp");
+  answers.letGo();
+  await expect.poll(value).toBe(Math.round(Math.round(raised * 50) * 2 ** (1 / 8)) / 100);
+
+  // Delete waits its turn.
+  answers.hold();
+  await page.keyboard.press("ArrowUp");
+  await number.focus();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Delete");
+  answers.letGo();
+  const { defaultValue } = await read();
+  await expect.poll(value).toBe(defaultValue);
+  await expect(point).toHaveAttribute("aria-valuenow", String(defaultValue));
+});
+
+test("T-165 a choice before the engine's answer to a point's key is not ignored", async ({ page, agent }) => {
+  const answers = await holdAnswers(page);
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Bus" });
+  const { device } = await agent.call("device.addEffect", { trackId: track.id, pluginId: "delay" });
+  const target = { deviceId: device.id, parameterId: "noteValue" };
+  const value = async () => (await agent.call("device.getParameter", target)).parameter.value;
+  await agent.call("device.setParameter", { deviceId: device.id, parameterId: "sync", value: 1 });
+  await agent.call("device.setParameter", { ...target, value: 17 }); // the last one, at position 1 exactly
+  await openUi(page);
+  await page.getByTestId(`track-header-${track.id}`).click();
+  const start = await value();
+  answers.hold();
+  await page.getByRole("slider", { name: "Delay Note value point" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(value).not.toBe(start);
+  await page.getByRole("combobox", { name: "Delay Note value" }).selectOption({ index: 17 });
+  answers.letGo();
+  await expect.poll(value).toBe(start);
 });
