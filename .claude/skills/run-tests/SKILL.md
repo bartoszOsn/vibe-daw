@@ -1,6 +1,6 @@
 ---
 name: run-tests
-description: Commands to build Vibe DAW and run each test level (C++ unit, golden renders, RPC/MCP, UI Playwright, backlog validation) and how to read failures. Use before reporting work as done or when verifying.
+description: Commands to build Vibe DAW and run each test level (C++ unit, golden renders, RPC/MCP, UI Playwright, task archive validation) and how to read failures. Use before reporting work as done or when verifying.
 ---
 
 # Build and test
@@ -18,7 +18,7 @@ differs.
 | RPC/MCP integration | `pnpm --filter mcp-server test` |
 | UI (Playwright) | `pnpm --filter ui test:e2e` (screenshots in `ui/test-results/`) |
 | Type check | `pnpm -r typecheck` |
-| Backlog + hooks | `python3 scripts/backlog.py validate && scripts/hooks/selftest.sh` |
+| Task archive + hooks | `python3 scripts/backlog.py validate && scripts/hooks/selftest.sh` |
 
 ## Rules
 - "All C++ tests" means `ctest --preset linux-debug`: running `bin/vibe-tests` alone misses `vibe-schema-tests`, the codegen
