@@ -6,9 +6,9 @@ export function PasteMarker({
   offsetBeats,
   pixelsPerBeat,
 }: {
-  /** Beats from the clip start. */
+  /** Content beat. */
   beat: number;
-  /** Song beat of the clip start minus the first shown beat. */
+  /** Song beat of content beat 0 minus the first shown beat. */
   offsetBeats: number;
   pixelsPerBeat: number;
 }) {
