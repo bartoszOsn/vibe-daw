@@ -160,6 +160,9 @@ export const ClipView = memo(function ClipView({
         <LoopSign clip={clip} testId="clip-loop-sign" />
         {clip.name}
       </div>
+      {clip.loop === undefined ? null : (
+        <LoopMarks clip={clip} loop={clip.loop} pixelsPerBeat={pixelsPerBeat} />
+      )}
       <div className="clip-body">
         {clip.kind === "midi" ? (
           clip.loop === undefined ? (
@@ -176,9 +179,6 @@ export const ClipView = memo(function ClipView({
           <AudioClipBody clip={clip} peaks={peaks} pixelsPerBeat={pixelsPerBeat} />
         )}
       </div>
-      {clip.loop === undefined ? null : (
-        <LoopMarks clip={clip} loop={clip.loop} pixelsPerBeat={pixelsPerBeat} />
-      )}
       {editing === null ? null : (
         <>
           <div

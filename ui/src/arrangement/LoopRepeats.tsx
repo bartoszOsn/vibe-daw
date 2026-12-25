@@ -8,6 +8,7 @@ import {
   type BeatRange,
   DrawnRangeContext,
   markedRepeats,
+  MIN_MARKED_REPEAT_PX,
   MIN_REPEAT_PX,
   repeatsInRange,
   repeatStart,
@@ -80,7 +81,19 @@ export function LoopRepeats({
   );
 }
 
-/** Notches at the top and bottom edge of the clip where a repeat begins, as in Ableton Live. */
+/** Half the width and the height of a notch, in px. */
+const NOTCH_HALF_PX = 4;
+const NOTCH_HEIGHT_PX = 3;
+/** The line begins below the title (--size-clip-title), so it does not cross the clip name. */
+const LINE_START_PX = 14;
+/** Longer than any clip is high; the clip cuts the line off. */
+const LINE_LENGTH_PX = 1000;
+
+/**
+ * Where a repeat begins: a notch at the top edge of the clip, as in Ableton Live, and a thin line through its body. One
+ * path for all marks in view, as clips with hundreds of repeats must scroll smoothly. It must stay between the title and
+ * the body of the clip, so that notes and waveforms are drawn over it.
+ */
 export function LoopMarks({
   clip,
   loop,
@@ -91,15 +104,28 @@ export function LoopMarks({
   pixelsPerBeat: number;
 }) {
   const range = useDrawnRange(clip);
-  if (!areSeparate(loop, pixelsPerBeat)) return null;
-  return markedRepeats(loop, clip.length, range).map((repeat) => (
-    <div
-      key={repeat}
-      className="clip-loop-mark"
-      style={{ left: `${String(repeatStart(loop, repeat) * pixelsPerBeat)}px` }}
+  if (loop.length * pixelsPerBeat < MIN_MARKED_REPEAT_PX) return null;
+  const repeats = markedRepeats(loop, clip.length, range);
+  const [first] = repeats;
+  if (first === undefined) return null;
+  // x from the first mark: large numbers would lose their fractions in a long clip.
+  const path = repeats
+    .map((repeat) => {
+      const x = (repeat - first) * loop.length * pixelsPerBeat;
+      return (
+        `M${String(x - NOTCH_HALF_PX)} 0h${String(2 * NOTCH_HALF_PX)}l${String(-NOTCH_HALF_PX)} ${String(NOTCH_HEIGHT_PX)}z` +
+        `m${String(NOTCH_HALF_PX - 0.5)} ${String(LINE_START_PX)}h1v${String(LINE_LENGTH_PX)}h-1z`
+      );
+    })
+    .join("");
+  return (
+    <svg
+      className="clip-loop-marks"
+      style={{ left: `${String(repeatStart(loop, first) * pixelsPerBeat)}px` }}
       aria-hidden="true"
-      data-testid="clip-loop-mark"
-      data-start={repeatStart(loop, repeat)}
-    />
-  ));
+      data-testid="clip-loop-marks"
+    >
+      <path d={path} />
+    </svg>
+  );
 }

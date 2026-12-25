@@ -6,6 +6,8 @@ import { createContext } from "react";
 
 /** Repeats narrower than this are not drawn one by one: their content would only be a smear. */
 export const MIN_REPEAT_PX = 4;
+/** Repeats narrower than this get no marks: these would merge into a band and say nothing. */
+export const MIN_MARKED_REPEAT_PX = 16;
 /** Rounded beats from the engine: a boundary this close to a clip edge is on it. */
 const EDGE_TOLERANCE_BEATS = 1e-4;
 /** The drawn range grows in steps of this many px, so scrolling redraws looped clips only once per step. */

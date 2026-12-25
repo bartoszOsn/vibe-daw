@@ -59,6 +59,20 @@ const clipEl = (page: Page, id: string): Locator => page.locator(`.clip[data-cli
 const starts = (clip: Locator, testId: string): Promise<number[]> =>
   clip.getByTestId(testId).evaluateAll((list) => list.map((el) => Number(el.getAttribute("data-start"))));
 
+/** Where the repeat marks of a clip are drawn, in beats from the clip start (all marks of a clip are one path). */
+async function markStarts(page: Page, id: string): Promise<number[]> {
+  const zoom = Number(await page.getByTestId("arrangement-view").getAttribute("data-pixels-per-beat"));
+  const pixels = await clipEl(page, id).evaluate((clip) => {
+    const svg = clip.querySelector("[data-testid=clip-loop-marks]");
+    if (svg === null) return [];
+    const left = svg.getBoundingClientRect().left - clip.getBoundingClientRect().left;
+    const path = svg.querySelector("path")?.getAttribute("d") ?? "";
+    // Each mark begins with the left end of its notch, 4 px before the boundary.
+    return Array.from(path.matchAll(/M(-?[\d.]+) /g), (match) => left + Number(match[1]) + 4);
+  });
+  return pixels.map((x) => Math.round((x / zoom) * 1000) / 1000);
+}
+
 /** Checks that every repeat is painted where it belongs: `contentStart` = first drawn beat of a pass. */
 async function expectPainted(page: Page, id: string, contentStart: number): Promise<void> {
   const zoom = Number(await page.getByTestId("arrangement-view").getAttribute("data-pixels-per-beat"));
@@ -151,12 +165,23 @@ test.describe("T-219 at two device pixels per CSS pixel", () => {
 
     // One bar over five bars.
     await expect.poll(() => starts(clip(bass.id), "clip-repeat")).toEqual([0, 4, 8, 12, 16]);
-    expect(await starts(clip(bass.id), "clip-loop-mark")).toEqual([4, 8, 12, 16]);
+    expect(await markStarts(page, bass.id)).toEqual([4, 8, 12, 16]);
     await expect(clip(bass.id).getByTestId("clip-notes")).toHaveAttribute("data-note-count", "4");
     await expect(clip(bass.id).getByTestId("clip-loop-sign")).toBeVisible();
     await expect(clip(bass.id).getByTestId("clip-loop-sign")).toHaveText("5×");
     await expect(clip(bass.id)).toHaveAttribute("aria-label", "Bass (midi clip), looped");
     await expectPainted(page, bass.id, 0);
+    // The marks are under the notes, so they never hide the start of one.
+    for (const id of [bass.id, drums.id])
+      expect(
+        await clip(id).evaluate((element) => {
+          const marks = element.querySelector(".clip-loop-marks");
+          const body = element.querySelector(".clip-body");
+          if (marks === null || body === null) throw new Error("no marks or body");
+          const isLater = marks.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING;
+          return isLater !== 0 && getComputedStyle(body).position === "relative";
+        }),
+      ).toBe(true);
 
     // With an offset and a part repeat at the end: repeats begin where the engine says.
     const engineLoop = async (id: string): Promise<number[]> => {
@@ -173,7 +198,7 @@ test.describe("T-219 at two device pixels per CSS pixel", () => {
     for (const id of [lead.id, cut.id]) {
       const expected = await engineLoop(id);
       await expect.poll(() => starts(clip(id), "clip-repeat")).toEqual(expected);
-      expect(await starts(clip(id), "clip-loop-mark")).toEqual(expected.filter((start) => start > 0));
+      expect(await markStarts(page, id)).toEqual(expected.filter((start) => start > 0));
       await expect(clip(id).getByTestId("clip-loop-sign")).toBeVisible();
     }
     // The note on beat 0 is outside the loop.
@@ -185,7 +210,7 @@ test.describe("T-219 at two device pixels per CSS pixel", () => {
     await expect(waveform).toHaveAttribute("data-points", String(4 * 16));
     expect(Number(await waveform.getAttribute("data-peak"))).toBeGreaterThan(0.7);
     await expect.poll(() => starts(clip(drums.id), "clip-repeat")).toEqual([0, 4, 8, 12, 16]);
-    expect(await starts(clip(drums.id), "clip-loop-mark")).toEqual([4, 8, 12, 16]);
+    expect(await markStarts(page, drums.id)).toEqual([4, 8, 12, 16]);
     await expectPainted(page, drums.id, 0);
     // This loop does not contain the loud first beat of the file.
     const cutPeak = clip(cut.id).getByTestId("clip-waveform");
@@ -193,7 +218,7 @@ test.describe("T-219 at two device pixels per CSS pixel", () => {
 
     // AC3: not looped = no repeats, marks or sign.
     await expect(clip(plain.id).getByTestId("clip-notes")).toHaveAttribute("viewBox", /^0 0 20 /);
-    for (const testId of ["clip-repeat", "clip-loop-mark", "clip-loop-sign"])
+    for (const testId of ["clip-repeat", "clip-loop-marks", "clip-loop-sign"])
       await expect(clip(plain.id).getByTestId(testId)).toHaveCount(0);
     await expect(clip(plain.id)).toHaveAttribute("aria-label", "Plain (midi clip)");
 
@@ -240,7 +265,8 @@ test("T-219 AC3 changing the notes or the loop updates all repeats; switching of
   ] as const) {
     await agent.call("clip.setLoop", { clipId: clip.id, enabled: true, loopStart: 0, loopLength: 2 });
     await expect(element.getByTestId("clip-repeat")).toHaveCount(8);
-    await expect(element.getByTestId("clip-loop-mark")).toHaveCount(7);
+    await expect(element.getByTestId("clip-loop-marks")).toHaveCount(1);
+    expect(await markStarts(page, clip.id)).toEqual([2, 4, 6, 8, 10, 12, 14]);
     await agent.call("clip.resize", { clipId: clip.id, length: 20 });
     await expect(element.getByTestId("clip-repeat")).toHaveCount(10);
   }
@@ -260,7 +286,7 @@ test("T-219 AC3 changing the notes or the loop updates all repeats; switching of
   ] as const) {
     await agent.call("clip.setLoop", { clipId: clip.id, enabled: false });
     await expect(element.getByTestId("clip-loop-sign")).toHaveCount(0);
-    await expect(element.getByTestId("clip-loop-mark")).toHaveCount(0);
+    await expect(element.getByTestId("clip-loop-marks")).toHaveCount(0);
     await expect(element.getByTestId("clip-repeat")).toHaveCount(0);
   }
   await expect(notes).toHaveAttribute("viewBox", /^0 0 2 /);
@@ -307,8 +333,8 @@ test("T-219 AC4 a clip with 5000 repeats draws only the repeats in view while sc
       const result = await drawn(id);
       expect(result.repeats).toBeGreaterThan(0);
       expect(result.repeats).toBeLessThanOrEqual(result.limit);
-      // Each repeat is one element plus one mark; the rest of a clip is a handful.
-      expect(result.elements).toBeLessThanOrEqual(2 * result.limit + 20);
+      // Each repeat is one element; the marks are one for all, and the rest of a clip is a handful.
+      expect(result.elements).toBeLessThanOrEqual(result.limit + 20);
     }
   };
 
@@ -331,12 +357,15 @@ test("T-219 AC4 a clip with 5000 repeats draws only the repeats in view while sc
     await page.keyboard.press("-");
     await expect(view).toHaveAttribute("data-pixels-per-beat", String(zoom));
     if (zoom >= 4) await check();
+    // Marks need more room than notes: below 16 px per repeat they would merge into a band.
+    for (const id of [midi.id, audio.id])
+      await expect(clipEl(page, id).getByTestId("clip-loop-marks")).toHaveCount(zoom >= 16 ? 1 : 0);
   }
   for (const id of [midi.id, audio.id]) {
     const clip = clipEl(page, id);
     await expect(clip.getByTestId("clip-repeats-dense")).toHaveCount(1);
     await expect(clip.getByTestId("clip-repeat")).toHaveCount(0);
-    await expect(clip.getByTestId("clip-loop-mark")).toHaveCount(0);
+    await expect(clip.getByTestId("clip-loop-marks")).toHaveCount(0);
     await expect(clip.getByTestId("clip-loop-sign")).toHaveCount(1);
     expect((await drawn(id)).elements).toBeLessThanOrEqual(20);
   }
