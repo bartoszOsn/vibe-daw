@@ -436,6 +436,30 @@ file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_WarpedPlayback.h" _vibe_t
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                                        "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_WarpedPlayback.h")
 string(PREPEND _vibe_te_builder "${_vibe_te_warp_code}\n")
+
+# Local patch (T-137) of the same file: a track's instrument can have layers (engine/include/vibe/audio/InstrumentLayers.h),
+# tracks inside the track in Tracktion's model. They play behind the instrument, in the chain of their track; Tracktion
+# would play each one on its own to the master. An instrument whose outputs are layers keeps all its output channels
+# instead of the first two. Without layers the graph is the same as before.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_InstrumentLayers.h" _vibe_te_layer_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_InstrumentLayers.h")
+set(_vibe_te_builder_call "std::unique_ptr<tracktion::graph::Node> createFadeNodeForClip (AudioClipBase& clip, EditTimeRange clipTimeRangeToUse,")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "${_vibe_te_layer_code}${_vibe_te_builder_call}")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "if (! t->createsOutput())"
+                          "if (! t->createsOutput() || dynamic_cast<AudioTrack*> (t->getParentTrack()) != nullptr) // Vibe DAW patch (T-137)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "if (! plugin.getSidechainSourceID().isValid())"
+                          "if (! plugin.getSidechainSourceID().isValid() && ! vibe::feedsInstrumentLayers (plugin)) // Vibe DAW patch (T-137)")
+set(_vibe_te_builder_call "if (! params.forRendering && node.get() == vibeNodeBefore) node = vibe::tapUnprocessedDevice (*p, std::move (node)); // Vibe DAW patch (T-127)")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "${_vibe_te_builder_call}
+            if (vibe::feedsInstrumentLayers (*p)) node = createInstrumentLayersNode (*p, std::move (node), playHeadState, params); // Vibe DAW patch (T-137)")
+string(PREPEND _vibe_te_builder
+       "namespace vibe { bool feedsInstrumentLayers (tracktion::Plugin&); "
+       "std::vector<std::pair<tracktion::AudioTrack*, std::unique_ptr<tracktion::graph::Node>>> "
+       "makeLayerInputNodes (tracktion::Plugin&, const std::shared_ptr<tracktion::graph::Node>&); "
+       "std::unique_ptr<tracktion::graph::Node> makeLayerMidiBypassNode (const std::shared_ptr<tracktion::graph::Node>&); }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
 
 # Local patch (T-206), same technique: offline renders are complete when a plugin has latency. NodeRenderContext renders
@@ -458,6 +482,17 @@ vibe_replace_exactly_once(tracktion_NodeRenderContext.cpp _vibe_te_render
                           "samplesToWrite = tracktion::toSamples ((originalParams.time.getLength() + r.endAllowance), r.sampleRateForAudio) + numLatencySamplesToDrop; // Vibe DAW patch (T-206)")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_NodeRenderContext.cpp" "${_vibe_te_render}")
 
+# Local patch (T-137): whether an instrument layer plays depends on its own mute, the solo of the layers next to it and
+# on whether its track plays. Tracktion's solo would silence all other tracks.
+file(READ "${_vibe_te_module_dir}/model/tracks/tracktion_AudioTrack.cpp" _vibe_te_track)
+vibe_replace_exactly_once(tracktion_AudioTrack.cpp _vibe_te_track "if (areAnyTracksSolo && isInputTrackSolo (*this))"
+                          "if (auto* vibeTrack = dynamic_cast<AudioTrack*> (getParentTrack())) // Vibe DAW patch (T-137)
+        return vibe::instrumentLayerPlays (*this) && vibeTrack->isTrackAudible (areAnyTracksSolo);
+
+    if (areAnyTracksSolo && isInputTrackSolo (*this))")
+string(PREPEND _vibe_te_track "namespace vibe { bool instrumentLayerPlays (const tracktion::AudioTrack&); }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AudioTrack.cpp" "${_vibe_te_track}")
+
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
 # here; another patch of a file that is already listed only adds its replacements above, before that file is written.
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_utils.cpp
@@ -466,6 +501,8 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp
                        playback/graph/tracktion_NodeRenderContext.cpp)
+vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_2.cpp
+                       model/tracks/tracktion_AudioTrack.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_audio_files.cpp
                        audio_files/tracktion_AudioFileCache.cpp
                        audio_files/tracktion_BufferedAudioReader.cpp)
@@ -486,7 +523,8 @@ vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.c
                        tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp)
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder
-                     builder_call node_h node_cpp graph_dir player warp_code render)
+                     builder_call node_h node_cpp graph_dir player warp_code render
+                     layer_code track)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)
