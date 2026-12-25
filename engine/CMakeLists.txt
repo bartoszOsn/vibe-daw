@@ -65,6 +65,8 @@ target_sources(vibe_engine_lib PRIVATE model/ClipLoops.cpp)
 # interface shared with the patched Tracktion graph builder.
 target_sources(vibe_engine_lib PRIVATE audio/TimeStretch.cpp model/StretchedAudio.cpp model/ClipWarp.cpp)
 target_include_directories(vibe_engine_lib PRIVATE "${PROJECT_SOURCE_DIR}/cmake/patches")
+# Patched copy of a Tracktion header (engine/model/DeviceParameters.cpp).
+target_include_directories(vibe_engine_lib PRIVATE "${CMAKE_BINARY_DIR}/_vibe_patched")
 target_link_libraries(vibe_engine_lib PRIVATE vibe::rubberband)
 # T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
