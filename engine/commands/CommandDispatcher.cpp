@@ -5,6 +5,7 @@
 #include "AudioClipCommands.h"
 #include "AudioDeviceCommands.h"
 #include "AutomationCommands.h"
+#include "BatchReferences.h"
 #include "ClipCommands.h"
 #include "ClipEditCommands.h"
 #include "CoreCommands.h"
@@ -29,6 +30,7 @@
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Recording.h"
 #include "vibe/model/TempoDetections.h"
+#include "vibe/model/Tracks.h"
 #include "vibe/model/Transport.h"
 
 #include <algorithm>
@@ -819,54 +821,128 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
 
 namespace
 {
-/** T-133: adds the audio files whose tempo the command needs. Invalid params add nothing: the command reports them. */
-void addFilesToDetect (CommandContext& context, std::string_view method, const nlohmann::json& params, bool inBatch,
-                       std::vector<juce::File>& files)
+/** T-133: finds the audio files whose tempo a request needs. Invalid params add nothing: the command reports them. */
+class FilesToDetect
 {
-    namespace sc = schema::commands;
-    if (!params.is_object())
-        return;
-    const auto text = [&params] (const char* name)
+public:
+    explicit FilesToDetect (CommandContext& context)
+        : edit (context.project() != nullptr ? &context.project()->edit() : nullptr)
+    {
+    }
+
+    void addFor (std::string_view method, const nlohmann::json& params)
+    {
+        namespace sc = schema::commands;
+        if (!params.is_object())
+            return;
+        if (method == sc::EditBatch::name && commands == nullptr)
+        {
+            const auto list = params.find ("commands");
+            if (list == params.end() || !list->is_array())
+                return;
+            commands = &*list;
+            for (std::size_t index = 0; index < commands->size(); ++index)
+                addFor (methodOf (index), paramsOf (index));
+            return;
+        }
+        const bool detects = method == sc::AnalysisDetectTempo::name;
+        if (!detects && method != sc::ClipSetWarp::name)
+            return;
+        if (const auto path = text (params, "filePath"); detects && !path.empty())
+        {
+            addPath (path);
+            return;
+        }
+        // T-212: a reference to a boolean can be true; one to a tempo is a tempo.
+        const auto enabled = params.value ("enabled", nlohmann::json());
+        if (!detects && (!(enabled == true || isBatchReference (enabled)) ||
+                         !params.value ("sourceBpm", nlohmann::json()).is_null()))
+            return;
+        // An earlier command of a batch may switch the warp off, so there a warped clip counts, too.
+        addClip (params, commands != nullptr ? commands->size() : 0, detects || commands != nullptr);
+    }
+
+    std::vector<juce::File> files;
+
+private:
+    static std::string text (const nlohmann::json& params, const char* name)
     {
         const auto found = params.find (name);
         return found != params.end() && found->is_string() ? found->get<std::string>() : std::string();
-    };
-    if (method == sc::EditBatch::name)
-    {
-        if (const auto commands = params.find ("commands");
-            commands != params.end() && commands->is_array() && !inBatch)
-            for (const auto& command : *commands)
-                if (command.is_object() && command.contains ("method") && command["method"].is_string() &&
-                    command.contains ("params"))
-                    addFilesToDetect (context, command["method"].get<std::string>(), command["params"], true, files);
-        return;
     }
-    const bool detects = method == sc::AnalysisDetectTempo::name;
-    if (!detects && method != sc::ClipSetWarp::name)
-        return;
-    if (const auto path = text ("filePath"); detects && !path.empty())
+
+    std::string methodOf (std::size_t index) const
     {
-        if (!model::absolutePathProblem (path))
+        const auto& command = (*commands)[index];
+        return command.is_object() ? text (command, "method") : std::string();
+    }
+
+    const nlohmann::json& paramsOf (std::size_t index) const
+    {
+        static const nlohmann::json none = nlohmann::json::object();
+        const auto& command = (*commands)[index];
+        const auto found = command.is_object() ? command.find ("params") : command.end();
+        return command.is_object() && found != command.end() && found->is_object() ? *found : none;
+    }
+
+    void addPath (const std::string& path)
+    {
+        if (!path.empty() && !model::absolutePathProblem (path))
             files.emplace_back (juce::String::fromUTF8 (path.data(), static_cast<int> (path.size())));
-        return;
     }
-    if (!detects && (!params.value ("enabled", nlohmann::json()).is_boolean() || !params["enabled"].get<bool>() ||
-                     !params.value ("sourceBpm", nlohmann::json()).is_null()))
-        return;
-    auto* const project = context.project();
-    auto* const clip = project != nullptr ? model::findAudioClip (project->edit(), text ("clipId")) : nullptr;
-    // An earlier command of a batch may switch the warp off, so there a warped clip counts, too.
-    if (clip != nullptr && (detects || inBatch || !model::warpSourceBpm (*clip)))
-        files.push_back (clip->getOriginalFile());
-}
+
+    /** Adds the file of the clip that params.clipId names. T-212: a reference in a batch leads to the clip it was made
+        from or to the file it is imported from. Only commands before `limit` count, so this ends. */
+    void addClip (const nlohmann::json& params, std::size_t limit, bool alsoWarped)
+    {
+        const auto clipId = params.find ("clipId");
+        if (edit == nullptr || clipId == params.end())
+            return;
+        if (clipId->is_string())
+        {
+            auto* const clip = model::findAudioClip (*edit, clipId->get<std::string>());
+            if (clip != nullptr && (alsoWarped || !model::warpSourceBpm (*clip)))
+                files.push_back (clip->getOriginalFile());
+            return;
+        }
+        const auto source = referencedCommand (*clipId);
+        if (!source || *source >= limit || commands == nullptr)
+            return;
+        const auto& sourceParams = paramsOf (*source);
+        if (methodOf (*source) == schema::commands::ClipImportAudio::name)
+            addPath (text (sourceParams, "filePath"));
+        else if (sourceParams.contains ("clipId"))
+            addClip (sourceParams, *source, alsoWarped);
+        else
+            addAll();
+    }
+
+    /** The result lists whole tracks (track.duplicate, track.move, ...): it can be any clip of the project or batch. */
+    void addAll()
+    {
+        if (std::exchange (allAdded, true))
+            return;
+        for (auto* const track : model::arrangementTracks (*edit))
+            for (auto* const item : track->getClips())
+                if (auto* const clip = dynamic_cast<tracktion::WaveAudioClip*> (item))
+                    files.push_back (clip->getOriginalFile());
+        for (std::size_t index = 0; index < commands->size(); ++index)
+            if (methodOf (index) == schema::commands::ClipImportAudio::name)
+                addPath (text (paramsOf (index), "filePath"));
+    }
+
+    tracktion::Edit* const edit;
+    const nlohmann::json* commands = nullptr; ///< of the batch
+    bool allAdded = false;
+};
 } // namespace
 
 model::TempoDetections::Hold CommandDispatcher::holdTemposFor (std::string_view method, const nlohmann::json& params)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    std::vector<juce::File> files;
-    addFilesToDetect (commandContext, method, params, false, files);
-    return commandContext.tempoDetections().hold (files);
+    FilesToDetect needed (commandContext);
+    needed.addFor (method, params);
+    return commandContext.tempoDetections().hold (needed.files);
 }
 
 std::vector<EngineChange> CommandDispatcher::takeEngineChanges()
@@ -1012,7 +1088,7 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
     // Runs inside edit.batch's own undo transaction (runInTransaction). Sub-commands call their handlers
     // directly, without starting transactions, so everything they record is one undo step; any failure is
     // rethrown, and runHandler() then rolls back the whole transaction.
-    const auto batch = params.get<schema::EditBatchParams>();
+    auto batch = params.get<schema::EditBatchParams>();
 
     if (batch.commands.size() > maxBatchCommands)
         throw CommandFailure (ErrorCode::limitExceeded,
@@ -1069,22 +1145,38 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
     project.undoManager().setCurrentTransactionName (
         juce::String (batch.label.value_or (std::string (schema::commands::EditBatch::name))));
 
-    schema::EditBatchResult result;
-    result.results.reserve (entries.size());
+    std::vector<BatchStep> done;
+    done.reserve (entries.size());
     for (std::size_t index = 0; index < entries.size(); ++index)
     {
         const auto& entry = *entries[index];
-        const auto& subParams = batch.commands[index].params;
+        auto subParams = std::move (batch.commands[index].params).value_or (nlohmann::json::object());
         // T-101: a live gesture is a sequence of calls, each applied at once; it cannot be part of one batch.
-        if (subParams && subParams->is_object() && subParams->contains ("gesture") &&
-            !subParams->at ("gesture").is_null())
+        if (subParams.is_object() && subParams.contains ("gesture") && !subParams.at ("gesture").is_null())
         {
             const auto path = "params.commands[" + std::to_string (index) + "].params.gesture";
             throw CommandFailure (ErrorCode::invalidParams,
                                   path + ": gestures cannot be batched (send each call of a gesture on its own)",
                                   nlohmann::json{{"index", index}, {"method", entry.spec.name}, {"path", path}});
         }
-        auto subResult = runHandler (entry, subParams.value_or (nlohmann::json::object()), {});
+        const auto subResult = [&]
+        {
+            std::vector<ResolvedReference> references; // T-212
+            try
+            {
+                references = resolveBatchReferences (subParams, done, entries.size());
+            }
+            catch (const CommandFailure& failure)
+            {
+                return CommandResult::failure (failure.code, failure.what(), failure.data);
+            }
+            auto outcome = runHandler (entry, subParams, {});
+            if (outcome.ok() || references.empty())
+                return outcome;
+            auto error = outcome.error();
+            explainBatchReference (error, references);
+            return CommandResult::failure (std::move (error));
+        }();
 
         if (!subResult.ok())
         {
@@ -1108,12 +1200,16 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
         // Later commands must see the settled state, as they would between separate commands. What only serves playback
         // is settled once, by runInTransaction() (T-207).
         project.settleBetweenBatchCommands();
-        result.results.push_back (subResult.value());
+        done.push_back ({entry.spec.name, subResult.value()});
         // T-207. At the end of the batch in any case: the graph follows, in one piece.
         if (!context.letOthersRun (index + 1 == entries.size()))
             throw CommandFailure (ErrorCode::internalError, "edit.batch was given up: the engine is shutting down");
     }
 
+    schema::EditBatchResult result;
+    result.results.reserve (done.size());
+    for (auto& step : done)
+        result.results.push_back (std::move (step.result));
     return nlohmann::json (result);
 }
 

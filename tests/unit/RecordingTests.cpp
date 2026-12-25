@@ -1648,6 +1648,46 @@ TEST_CASE ("T-073 review 6 edit.batch ends the take only if one of its commands 
     CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
 }
 
+TEST_CASE ("T-212 AC3 a batch that deletes the recorded track by reference finishes the take first",
+           "[recording][realtime][testdevices][references]")
+{
+    RecordingRig rig;
+    const auto track = rig.armedTrack (json::array ({"Test In 1"}));
+    recordAtLeast (rig, 0.5);
+    const auto ref = [] (const char* path) { return json{{"$result", 0}, {"path", path}}; };
+    const auto command = [] (const char* method, const json& params)
+    { return json{{"method", method}, {"params", params}}; };
+
+    // References that delete nothing do not end the take.
+    call (rig.dispatcher, "edit.batch",
+          {{"commands",
+            json::array ({command ("track.rename", {{"trackId", track}, {"name", "A"}}),
+                          command ("track.setColor", {{"trackId", ref ("track.id")}, {"color", "#3FA9F5"}})})}});
+    REQUIRE (rig.transport().at ("recording").at ("active") == true);
+
+    json commands;
+    SECTION ("the track itself")
+    {
+        commands = {command ("track.rename", {{"trackId", track}, {"name", "B"}}),
+                    command ("track.delete", {{"trackId", ref ("track.id")}})};
+    }
+    SECTION ("a new group around it")
+    {
+        commands = {command ("track.group", {{"trackIds", {track}}}),
+                    command ("track.delete", {{"trackId", ref ("group.id")}})};
+    }
+    call (rig.dispatcher, "edit.batch", {{"commands", commands}});
+    CHECK (rig.transport().at ("recording").at ("active") == false);
+    CHECK_FALSE (hasTrack (rig, track));
+
+    // The take is a step of its own and is there again.
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "edit.batch");
+    REQUIRE (hasTrack (rig, track));
+    REQUIRE (rig.clipsOf (track).size() == 1);
+    CHECK (rig.audioFileOf (rig.clipsOf (track)[0]).existsAsFile());
+    CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
+}
+
 TEST_CASE ("T-073 review 6 edit.undo during a recording removes the take; edit.redo brings it back",
            "[recording][realtime][testdevices]")
 {

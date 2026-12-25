@@ -161,7 +161,8 @@ Results stay in an agent's context, so the server leaves out what a call did not
   (`clipCount` instead of the clips). Without arguments they return everything.
 - `batch_edit` takes tool names as well as command names as `method`, with the arguments of the tool. `results: "ids"`
   reduces the result of each command to ids: of all it created and of the object it changed or removed. The default,
-  `"full"`, is what each tool returns by itself.
+  `"full"`, is what each tool returns by itself. References such as `{"$result": 0, "path": "clip.id"}` (T-212) go to the
+  engine unchanged, which looks them up in its complete results, whatever `results` says.
 
 ### Analysis tools: spectrogram as image content (T-066)
 

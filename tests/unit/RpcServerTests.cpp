@@ -1222,6 +1222,88 @@ TEST_CASE ("T-133 a waiting detection of a clip fails when the project is replac
     CHECK (s.errorCode (s.responses (*s.agent).front()) == (byClip ? "project_changed" : "none"));
 }
 
+namespace
+{
+json resultRef (int command, const char* path)
+{
+    return {{"$result", command}, {"path", path}};
+}
+
+json batchEntry (const char* method, const json& params)
+{
+    return {{"method", method}, {"params", params}};
+}
+
+/** T-212: a batch whose last command warps a clip that only a reference names. */
+json warpByReference (DetectingServer& s, const std::string& kind)
+{
+    const auto warp = [] (int command, const char* path, const json& enabled = true)
+    { return batchEntry ("clip.setWarp", {{"clipId", resultRef (command, path)}, {"enabled", enabled}}); };
+    const auto duplicate = batchEntry ("clip.duplicate", {{"clipId", s.clip}, {"start", 200}});
+    const auto import =
+        batchEntry ("clip.importAudio", {{"trackId", s.track}, {"filePath", s.path ("new.wav")}, {"start", 100}});
+    if (kind == "copy of a copy")
+        return json::array ({duplicate,
+                             batchEntry ("clip.duplicate", {{"clipId", resultRef (0, "clip.id")}, {"start", 300}}),
+                             warp (1, "clip.id")});
+    if (kind == "import")
+        return json::array ({import, warp (0, "clip.id")});
+    if (kind == "track")
+        return json::array (
+            {batchEntry ("track.duplicate", {{"trackIds", {s.track}}}), warp (0, "tracks[0].clips[0].id")});
+    // `muted` is true after the first command.
+    return json::array ({batchEntry ("clip.update", {{"clipId", s.clip}, {"muted", true}}),
+                         warp (0, "clip.id", resultRef (0, "clip.muted"))});
+}
+} // namespace
+
+TEST_CASE ("T-212 AC3 a batch waits for the tempo of a clip named by reference and does not hold up others",
+           "[rpc][server][tempo][references]")
+{
+    DetectingServer s;
+    REQUIRE (vibe::test::writeWav (s.file ("new.wav"), vibe::test::sineBuffer (0.5, 300.0, 48000.0, 1), 48000.0, 24));
+    s.start();
+    const std::string kind = GENERATE ("copy of a copy", "import", "track", "enabled by reference");
+    CAPTURE (kind);
+    s.send (*s.agent, 1, "edit.batch", {{"commands", warpByReference (s, kind)}});
+    REQUIRE (pumpUntil ([&] { return s.detections == 1; }));
+    s.succeeds (*s.user, 1, "transport.setTempo", {{"tempoBpm", 100}});
+    CHECK (s.responses (*s.agent).empty());
+
+    s.detected = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 1; }));
+    const auto response = s.responses (*s.agent).front();
+    INFO (response.dump());
+    REQUIRE (response.contains ("result"));
+    CHECK (response["result"]["results"].back()["clip"]["warp"]["sourceBpm"] == 77.0);
+    CHECK (s.detections == 1);
+}
+
+TEST_CASE ("T-212 AC3 a batch with references is not run in another project", "[rpc][server][tempo][references]")
+{
+    DetectingServer s;
+    s.start();
+    s.send (*s.agent, 1, "edit.batch", {{"commands", warpByReference (s, "copy of a copy")}});
+    REQUIRE (pumpUntil ([&] { return s.detections == 1; }));
+    s.succeeds (*s.user, 1, "project.new");
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 1; }));
+    CHECK (s.errorCode (s.responses (*s.agent).front()) == "project_changed");
+    CHECK (s.run ("project.get")["tracks"].empty());
+}
+
+TEST_CASE ("T-212 AC3 a read-only client starts nothing with a batch with references",
+           "[rpc][server][tempo][access][references]")
+{
+    DetectingServer s;
+    s.start();
+    Client reader (s.server->port(), "/?access=read");
+    REQUIRE (pumpUntil ([&] { return reader.open.load(); }));
+    s.send (reader, 1, "edit.batch", {{"commands", warpByReference (s, "copy of a copy")}});
+    REQUIRE (pumpUntil ([&] { return s.responses (reader).size() == 1; }));
+    CHECK (s.errorCode (s.responses (reader).front()) == "permission_denied");
+    CHECK (s.detections == 0);
+}
+
 TEST_CASE ("T-133 a batch may warp clips of many files, and of missing ones", "[rpc][server][tempo]")
 {
     DetectingServer s;

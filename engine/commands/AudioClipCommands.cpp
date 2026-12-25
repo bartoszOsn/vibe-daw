@@ -161,6 +161,7 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             if (const auto* problem = std::get_if<model::AudioFileFailure> (&stored))
                 fail (*problem);
             const auto& file = std::get<model::StoredAudioFile> (stored);
+            context.tempoDetections().shareOutcome (source, file.file); // T-212: clip.setWarp in the same batch
 
             // The stored copy is what plays; recheck in case the source changed since it was probed.
             if (file.info.lengthInSeconds() != lengthSeconds)

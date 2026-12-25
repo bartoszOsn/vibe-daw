@@ -1,11 +1,14 @@
 // T-028: edit.batch runs several undoable commands as one undo step, all-or-nothing.
+// T-212: references to results of earlier commands.
 
 #include "support/TestEngine.h"
 #include "vibe/commands/CommandDispatcher.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 using vibe::commands::AccessLevel;
@@ -294,4 +297,194 @@ TEST_CASE ("T-028 a failing batch leaves the redo history intact", "[commands][b
     call (dispatcher, "edit.redo");
     vibe::test::pumpMessageLoop();
     CHECK (projectJson (dispatcher) == moved);
+}
+
+namespace
+{
+json ref (int command, std::string_view path)
+{
+    return json{{"$result", command}, {"path", std::string (path)}};
+}
+} // namespace
+
+TEST_CASE ("T-212 AC1 a batch creates a track, a clip with notes and a moved copy by reference, as one undo step",
+           "[commands][batch][undo][references]")
+{
+    Fixture f;
+    auto& dispatcher = f.dispatcher;
+    const auto before = projectJson (dispatcher);
+
+    const auto note = [] (int pitch, const json& start)
+    { return json{{"pitch", pitch}, {"start", start}, {"length", 1}, {"velocity", 100}}; };
+    const auto result = call (
+        dispatcher, "edit.batch",
+        {{"label", "Build"},
+         {"commands",
+          json::array (
+              {entry ("track.create", {{"kind", "midi"}, {"name", "$[0.clip.id]"}}),
+               entry ("clip.createMidi", {{"trackId", ref (0, "track.id")}, {"start", 2}, {"length", 4}}),
+               // A number, inside an array of objects.
+               entry ("notes.add", {{"clipId", ref (1, "clip.id")},
+                                    {"notes", json::array ({note (60, 0), note (64, ref (1, "clip.start"))})}}),
+               entry ("clip.duplicate", {{"clipId", ref (1, "clip.id")}, {"start", 1000}}),
+               entry ("clip.move", {{"clipId", ref (3, "clip.id")}, {"start", 8}, {"trackId", ref (0, "track.id")}}),
+               // A whole list, and one item of a list as an item of a list.
+               entry ("notes.transpose",
+                      {{"clipId", ref (1, "clip.id")}, {"noteIds", ref (2, "noteIds")}, {"semitones", 12}}),
+               entry ("notes.remove",
+                      {{"clipId", ref (1, "clip.id")}, {"noteIds", json::array ({ref (2, "noteIds[1]")})}}),
+               entry ("track.duplicate", {{"trackIds", json::array ({ref (0, "track.id")})}}),
+               entry ("clip.delete", {{"clipId", ref (7, "tracks[0].clips[1].id")}}),
+               entry ("clip.update",
+                      {{"clipId", ref (7, "tracks.0.clips.0.id")}, {"name", ref (0, "track.name")}})})}});
+    const auto& results = result.at ("results");
+    REQUIRE (results.size() == 10);
+
+    const auto after = json::parse (projectJson (dispatcher));
+    REQUIRE (after.at ("tracks").size() == 4);
+    const auto& track = after.at ("tracks")[2];
+    CHECK (track.at ("id") == results[0].at ("track").at ("id"));
+    CHECK (track.at ("name") == "$[0.clip.id]"); // text is never a reference
+    REQUIRE (track.at ("clips").size() == 2);
+    CHECK (track.at ("clips")[0].at ("id") == results[1].at ("clip").at ("id"));
+    CHECK (track.at ("clips")[1].at ("id") == results[3].at ("clip").at ("id"));
+    CHECK (track.at ("clips")[1].at ("start") == 8);
+    const auto notesOf = [&] (const json& clip)
+    { return call (dispatcher, "notes.list", {{"clipId", clip.at ("id")}}).at ("notes"); };
+    const auto notes = notesOf (track.at ("clips")[0]);
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0].at ("pitch") == 72);
+    const auto copied = notesOf (track.at ("clips")[1]);
+    REQUIRE (copied.size() == 2);
+    CHECK (copied[1].at ("start") == 2);
+    const auto& copy = after.at ("tracks")[3];
+    REQUIRE (copy.at ("clips").size() == 1);
+    CHECK (copy.at ("clips")[0].at ("name") == "$[0.clip.id]");
+
+    vibe::test::pumpMessageLoop();
+    CHECK (call (dispatcher, "edit.undo").at ("description") == "Build");
+    CHECK (projectJson (dispatcher) == before);
+    CHECK (nextUndoDescription (dispatcher) == "clip.createMidi");
+    call (dispatcher, "edit.redo");
+    CHECK (json::parse (projectJson (dispatcher)) == after);
+}
+
+TEST_CASE ("T-212 AC2 a wrong reference fails with invalid_params, says what there is and rolls back",
+           "[commands][batch][undo][references]")
+{
+    struct Case
+    {
+        const char* name;
+        json clipId; ///< of clip.move, the third of four commands
+        std::vector<std::string> said;
+    };
+    // Command 0 returns {clip}, command 1 {noteIds}.
+    const auto wrong = GENERATE_COPY (values<Case> ({
+        {"later command", ref (3, "clip.id"), {"$result 3 is not an earlier command", "0 to 1"}},
+        {"itself", ref (2, "clip.id"), {"$result 2 is not an earlier command", "0 to 1"}},
+        {"missing command", ref (4, "clip.id"), {"$result 4 does not exist, the batch has 4 commands", "0 to 1"}},
+        {"negative", ref (-1, "clip.id"), {"$result must be the position", "got -1"}},
+        {"not a position", {{"$result", "0"}, {"path", "clip.id"}}, {"$result must be the position", "got \"0\""}},
+        {"unknown field at the top", ref (0, "track.id"), {"command 0 (clip.duplicate)", "an object with clip"}},
+        {"unknown field", ref (0, "clip.name.x"), {"there is no \"clip.name.x\"", "clip.name in", "is \"MIDI"}},
+        {"unknown field below", ref (0, "clip.ident"), {"there is no \"clip.ident\"", "id,", "trackId"}},
+        {"position too large", ref (1, "noteIds[2]"), {"there is no \"noteIds[2]\"", "a list of 1 item"}},
+        {"field of a list", ref (1, "noteIds.id"), {"there is no \"noteIds.id\"", "a list of 1 item"}},
+        {"position in an object", ref (0, "[0]"), {"there is no \"[0]\"", "an object with clip"}},
+        {"badly written", ref (0, "clip..id"), {"is not written like", "trackId"}},
+        {"badly written position", ref (0, "clip[id]"), {"is not written like", "trackId"}},
+        {"no path", {{"$result", 0}}, {"needs a path", "an object with clip"}},
+        {"path of a wrong type", {{"$result", 0}, {"path", 1}}, {"needs a path", "an object with clip"}},
+        {"something else", {{"$result", 0}, {"path", "clip.id"}, {"x", 1}}, {"has only $result and path"}},
+        {"object for a string", ref (0, "clip"), {"\"clip\" in the result of command 0", "trackId"}},
+        {"number for a string", ref (0, "clip.start"), {"\"clip.start\" in the result", "is 20", "trackId"}},
+        {"list for a string", ref (1, "noteIds"), {"\"noteIds\" in the result", "a list of 1 item"}},
+    }));
+    INFO (wrong.name);
+
+    Fixture f;
+    auto& dispatcher = f.dispatcher;
+    const auto before = projectJson (dispatcher);
+    const auto result = dispatcher.dispatch (
+        "edit.batch",
+        {{"commands",
+          json::array (
+              {entry ("clip.duplicate", {{"clipId", f.clipA}, {"start", 20}}),
+               entry ("notes.add",
+                      {{"clipId", f.clipA},
+                       {"notes", json::array ({json{{"pitch", 62}, {"start", 0}, {"length", 1}, {"velocity", 100}}})}}),
+               entry ("clip.move", {{"clipId", wrong.clipId}, {"start", 40}}),
+               entry ("clip.duplicate", {{"clipId", f.clipA}, {"start", 60}})})}});
+    requireError (result, ErrorCode::invalidParams);
+    CHECK (result.error().data.at ("index") == 2);
+    CHECK (result.error().data.at ("method") == "clip.move");
+    CHECK (result.error().data.at ("path") == "params.commands[2].params.clipId");
+    for (const auto& text : wrong.said)
+    {
+        INFO (text);
+        CHECK (result.error().message.find (text) != std::string::npos);
+    }
+    CHECK (projectJson (dispatcher) == before);
+    CHECK (nextUndoDescription (dispatcher) == "clip.createMidi");
+    CHECK_FALSE (dispatcher.context().project()->undoManager().canRedo());
+}
+
+TEST_CASE ("T-212 AC2 wrong references elsewhere", "[commands][batch][references]")
+{
+    Fixture f;
+    auto& dispatcher = f.dispatcher;
+    const auto before = projectJson (dispatcher);
+    const auto errorOf = [&] (const json& commands)
+    {
+        const auto result = dispatcher.dispatch ("edit.batch", {{"commands", commands}});
+        requireError (result, ErrorCode::invalidParams);
+        CHECK (projectJson (dispatcher) == before);
+        return result.error();
+    };
+
+    const auto first = errorOf (json::array ({entry ("clip.delete", {{"clipId", ref (0, "clip.id")}})}));
+    CHECK (first.message.find ("this is the first command") != std::string::npos);
+
+    // The path of the message leads into arrays, and to a value of the wrong type inside of what was inserted.
+    const auto rename = entry ("track.rename", {{"trackId", f.track}, {"name", "X"}});
+    const auto inArray = errorOf (
+        json::array ({rename, entry ("track.duplicate", {{"trackIds", json::array ({f.track, ref (0, "track.x")})}})}));
+    CHECK (inArray.data.at ("path") == "params.commands[1].params.trackIds[1]");
+    const auto inside =
+        errorOf (json::array ({rename, entry ("track.duplicate", {{"trackIds", ref (0, "track.clips")}})}));
+    CHECK (inside.data.at ("path") == "params.commands[1].params.trackIds[0]");
+    CHECK (inside.message.find ("\"track.clips\" in the result of command 0 (track.rename)") != std::string::npos);
+
+    const auto allParams = errorOf (json::array ({rename, entry ("track.delete", ref (0, "track"))}));
+    CHECK (allParams.data.at ("path") == "params.commands[1].params");
+}
+
+TEST_CASE ("T-212 AC3 a batch with references needs full access and cannot hold a gesture",
+           "[commands][batch][access][references]")
+{
+    Fixture f;
+    auto& dispatcher = f.dispatcher;
+    const auto before = projectJson (dispatcher);
+    const auto rename = entry ("track.rename", {{"trackId", f.track}, {"name", "X"}});
+
+    const json byReference{
+        {"commands", json::array ({rename, entry ("track.delete", {{"trackId", ref (0, "track.id")}})})}};
+    requireError (dispatcher.dispatch ("edit.batch", byReference, AccessLevel::read), ErrorCode::permissionDenied);
+
+    for (const auto& gesture : {ref (0, "track"), json{{"id", ref (0, "track.id")}, {"phase", "begin"}}})
+    {
+        const auto result = dispatcher.dispatch (
+            "edit.batch",
+            {{"commands",
+              json::array ({rename, entry ("mixer.setVolume",
+                                           {{"trackId", f.track}, {"volumeDb", -3}, {"gesture", gesture}})})}});
+        requireError (result, ErrorCode::invalidParams);
+        CHECK (result.error().data.at ("path") == "params.commands[1].params.gesture");
+    }
+    // A command is named by its text only, so the checks of the commands themselves see all of them.
+    requireError (
+        dispatcher.dispatch ("edit.batch", {{"commands", json::array ({rename, json{{"method", ref (0, "track.name")},
+                                                                                    {"params", json::object()}}})}}),
+        ErrorCode::invalidParams);
+    CHECK (projectJson (dispatcher) == before);
 }

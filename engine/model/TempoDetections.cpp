@@ -167,6 +167,18 @@ TempoDetections::Hold TempoDetections::hold (const std::vector<juce::File>& file
     return result;
 }
 
+void TempoDetections::shareOutcome (const juce::File& source, const juce::File& copy)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (const auto known = jobs.find (audioFileIdentity (source)); known != jobs.end())
+    {
+        const auto job = known->second;
+        auto& own = jobs[audioFileIdentity (copy)];
+        if (own == nullptr || job->finished)
+            own = job;
+    }
+}
+
 std::shared_ptr<const TempoDetections::Outcome> TempoDetections::get (const juce::File& file)
 {
     const auto job = jobFor (file);
