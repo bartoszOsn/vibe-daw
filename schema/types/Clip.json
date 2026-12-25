@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "id": {
-      "description": "Stable clip identifier, unique within the project. Pass it as clipId to clip.* and notes.* commands. It stays the same when the clip is moved, resized, or the project is saved and opened again.",
+      "description": "Stable clip identifier, unique within the project. Pass it as clipId to commands on clips and notes. It stays the same when the clip is moved, resized, or the project is saved and opened again.",
       "type": "string"
     },
     "trackId": {

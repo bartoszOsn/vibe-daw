@@ -3,7 +3,7 @@ import { commandRegistry } from "@vibe-daw/schema";
 import { describe, expect, it } from "vitest";
 import { MAX_SPECTROGRAM_IMAGE_BYTES, spectrogramImageParams } from "../src/analysisTools.js";
 import { callTool, type CommandTransport } from "../src/server.js";
-import { buildTools, toolNameForCommand, type ToolDefinition } from "../src/tools.js";
+import { buildTools, toolNameForCommand, type ToolDefinition, withToolNames } from "../src/tools.js";
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -59,7 +59,9 @@ describe("T-066 analysis tool names and schemas", () => {
   it("T-066 the tool descriptions document the image content and its size cap", () => {
     for (const name of ["analyze_audio", "audition_plugin"]) {
       const tool = toolNamed(name);
-      expect(tool.description.startsWith(commandRegistry[tool.command as "analysis.analyze"].description)).toBe(true);
+      expect(
+        tool.description.startsWith(withToolNames(commandRegistry[tool.command as "analysis.analyze"].description)),
+      ).toBe(true);
       expect(tool.description).toContain("image/png");
       expect(tool.description).toContain(`${MAX_SPECTROGRAM_IMAGE_BYTES} bytes`);
       expect(tool.description).toContain("1024 px per side");

@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "id": {
-      "description": "Stable track identifier, unique within the project. Pass it as trackId to track.* and clip.* commands.",
+      "description": "Stable track identifier, unique within the project. Pass it as trackId to commands on tracks and clips.",
       "type": "string"
     },
     "name": {

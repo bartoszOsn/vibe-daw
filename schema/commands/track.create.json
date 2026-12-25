@@ -1,6 +1,6 @@
 {
   "name": "track.create",
-  "description": "Create a new empty track in the arrangement and return it. kind \"midi\" makes a MIDI track (for MIDI clips and an instrument), \"audio\" an audio track (for audio clips), \"return\" a return track: it holds no clips and plays what other tracks send to it (send.add) through its own effects (device.addEffect), volume, pan, mute and solo, into the master. Groups are made of existing tracks with track.group, not here (kind \"group\" fails with invalid_params). The new track gets a new unique id; use it as trackId in other track.* commands. Undoable (one edit.undo removes the track again). Fails with limit_exceeded (data.limit = maximum number of tracks) if the project already has the maximum number of tracks.",
+  "description": "Create a new empty track in the arrangement and return it. kind \"midi\" makes a MIDI track (for MIDI clips and an instrument), \"audio\" an audio track (for audio clips), \"return\" a return track: it holds no clips and plays what other tracks send to it (send.add) through its own effects (device.addEffect), volume, pan, mute and solo, into the master. Groups are made of existing tracks with track.group, not here. The new track gets a new unique id; use it as trackId in other commands. Undoable (one edit.undo removes the track again). Fails with limit_exceeded (data.limit = maximum number of tracks) if the project already has the maximum number of tracks.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -9,7 +9,8 @@
     "properties": {
       "kind": {
         "$ref": "../types/TrackKind.json",
-        "description": "Track type: \"midi\", \"audio\" or \"return\" (not \"group\", see track.group)."
+        "description": "Track type.",
+        "enum": ["audio", "midi", "return"]
       },
       "name": {
         "description": "Display name, 1 to 64 characters, not blank, stored exactly as given (no trimming). Names of the form \"Track <number>\" are reserved and rejected. Default: \"MIDI <n>\", \"Audio <n>\" or \"Return <n>\" (by kind), where <n> is the smallest positive number whose name is not used by another track (e.g. \"MIDI 1\", then \"MIDI 2\").",

@@ -8,6 +8,9 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation/types.js";
+import { buildTools } from "../src/tools.js";
 
 export const mcpServerDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const repoRoot = resolve(mcpServerDir, "..");
@@ -107,6 +110,7 @@ export async function startMcp(options: { args?: string[]; env?: Record<string, 
   });
   const client = new Client({ name: "vibe-daw-mcp-tests", version: "0.0.0" });
   await client.connect(transport);
+  checkResultSchemas(client);
   return {
     client,
     close: async () => {
@@ -115,6 +119,30 @@ export async function startMcp(options: { args?: string[]; env?: Record<string, 
       await enginesGone(engines);
       rmSync(home, { recursive: true, force: true });
     },
+  };
+}
+
+const validators = new AjvJsonSchemaValidator();
+const resultValidators = new Map(
+  buildTools().flatMap((tool) =>
+    tool.outputSchema ? [[tool.name, validators.getValidator(tool.outputSchema as JsonSchemaType)] as const] : [],
+  ),
+);
+
+/**
+ * Checks every structured result against the command's result schema. The SDK client did this by itself while the
+ * tool list had output schemas (T-192).
+ */
+function checkResultSchemas(client: Client): void {
+  const callTool = client.callTool.bind(client);
+  client.callTool = async (...args) => {
+    const result = await callTool(...args);
+    const validate = resultValidators.get(args[0].name);
+    if (validate && result.isError !== true) {
+      const { valid, errorMessage } = validate(result.structuredContent);
+      if (!valid) throw new Error(`result of ${args[0].name} does not match its schema: ${errorMessage}`);
+    }
+    return result;
   };
 }
 

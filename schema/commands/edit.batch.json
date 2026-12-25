@@ -1,6 +1,6 @@
 {
   "name": "edit.batch",
-  "description": "Run several undoable commands as ONE undo step, all-or-nothing: the commands run in order, each seeing the changes of the ones before; if any fails, everything already applied is rolled back and that command's error is returned with data.index (position in commands) and data.method added, and a data.path of the command is prefixed with \"params.commands[i].\" (e.g. \"params.commands[1].params.start\"). Only undoable commands may be listed (clip.*, notes.*, track.*, transport.setTempo/setTimeSignature/setLoop, device.*, ...); edit.batch itself, edit.undo/redo, project.*, transport.play/stop/record/setPosition/setMetronome, track.setArmed and queries fail with invalid_params (data.index, data.path = \"params.commands[i].method\"), an unknown method with unknown_command (data.index). At most 256 commands (limit_exceeded). One project.changed notification follows the batch. While a long batch runs, transport.stop, transport.pause and reading requests of other clients are served: project.get, track.list and edit.getHistory return the state before the batch, details of single objects (notes.list, device.listParameters, ...) what the batch has done so far; every other request waits for its end, and so do transport.stop and transport.pause while recording (they end the take, which is a change of its own). Playback goes on with the project as it was and takes over the changes to clips, notes, tracks and devices at the end. A batch that changes nothing (e.g. an empty list) adds no undo step. edit.undo reports the label (default \"edit.batch\") as its description. Undoable.",
+  "description": "Run several undoable commands as ONE undo step, all-or-nothing: the commands run in order, each seeing the changes of the ones before; if any fails, everything already applied is rolled back and that command's error is returned with data.index (position in commands) and data.method added, and a data.path of the command is prefixed with \"params.commands[i].\" (e.g. \"params.commands[1].params.start\"). method is a command name, not a tool name: describe_tool {tool} returns it as command (set_volume_mixer: \"mixer.setVolume\"). Allowed are the undoable commands: automation.*, clip.*, device.* (not openEditor, closeEditor), mixer.*, notes.*, sampler.*, send.*, track.* (not setArmed, noteOn, noteOff, playNote), \"transport.setTempo\", \"transport.setTimeSignature\" and \"transport.setLoop\". Everything else, also queries such as \"notes.list\" and a batch in a batch, fails with invalid_params (data.index, data.path = \"params.commands[i].method\"), an unknown method with unknown_command (data.index). At most 256 commands (limit_exceeded). One project.changed notification follows the batch. While a long batch runs, transport.stop, transport.pause and reading requests of other clients are served: project.get, track.list and edit.getHistory return the state before the batch, details of single objects (notes.list, device.listParameters, ...) what the batch has done so far; every other request waits for its end, and so do transport.stop and transport.pause while recording (they end the take, which is a change of its own). Playback goes on with the project as it was and takes over the changes to clips, notes, tracks and devices at the end. A batch that changes nothing (e.g. an empty list) adds no undo step. edit.undo reports the label (default \"edit.batch\") as its description. Undoable.",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -8,7 +8,7 @@
     "type": "object",
     "properties": {
       "label": {
-        "description": "Name of the undo step (edit.undo/redo report it as description). Default: \"edit.batch\".",
+        "description": "Name of the undo step (edit.undo and edit.redo report it as description). Default: \"edit.batch\".",
         "type": "string",
         "examples": ["Move clips"]
       },
@@ -21,7 +21,7 @@
           "type": "object",
           "properties": {
             "method": {
-              "description": "Command name, e.g. \"clip.move\".",
+              "description": "Command name, e.g. \"clip.move\" (not the tool name move_clip).",
               "type": "string",
               "examples": ["clip.move"]
             },
