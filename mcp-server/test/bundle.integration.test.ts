@@ -21,6 +21,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { replaceFile } from "../replaceFile.mjs";
+import { listedTools } from "../src/server.js";
 import { buildTools } from "../src/tools.js";
 import { isolatedEnv, mcpServerDir, serverEntry, startEngine, type RunningEngine } from "./helpers.js";
 
@@ -149,7 +150,7 @@ describe("T-100 self-contained MCP server bundle", () => {
       await client.connect(transport);
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name).sort()).toEqual(
-        buildTools()
+        listedTools(buildTools())
           .map((tool) => tool.name)
           .sort(),
       );

@@ -6,7 +6,7 @@ project through MCP tools (`tests/ai/setup.mjs m3-listen`, `tests/ai/lib/m3Liste
 measures every track and writes the baseline `<out>/setup/m3-listen-baseline.json`; then it sends the text of
 the "Prompt" section below to the agent; then `node tests/ai/check.mjs m3-listen --transcript <transcript>
 --baseline <baseline>` checks the agent's tool calls and re-analyses the project in the engine. The checker
-rules are in `tests/ai/README.md` ("Checker m3-listen") and `tests/ai/lib/m3ListenChecker.mjs`.
+rules are in `tests/ai/CHECKERS.md` ("Checker m3-listen") and `tests/ai/lib/m3ListenChecker.mjs`.
 
 Only the "Prompt" section is sent to the agent. It must not name the problem, the track, tools or values:
 the scenario tests whether the agent finds the problem by listening.
