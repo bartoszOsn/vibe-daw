@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace vibe::model
 {
@@ -107,6 +108,12 @@ public:
         that command's transaction (ADR-015: one command = one undo step). */
     void settlePendingChanges();
 
+    /** T-207: the part of settlePendingChanges() that the next command of an edit.batch depends on: the order of tracks
+        and clips, loaded sampler sounds and, if a curve changed, automated parameter values. The rest only serves
+        playback (above all the playback graph, built anew from the whole project) and is done once, when the batch
+       ends: done after every command, it made a batch cost its length times the size of the project. */
+    void settleBetweenBatchCommands();
+
     /** Unsaved-changes tracking (`dirty` in the snapshot, T-034). A new or opened project is clean. */
     [[nodiscard]] SavePoint& savePoint() noexcept { return savedState; }
 
@@ -165,6 +172,33 @@ private:
         juce::ValueTree state;
     };
 
+    /** T-207: notes whether an automation curve may have changed, so that a batch refreshes the curves (all of them)
+       only after commands that touched one. */
+    class CurveWatcher final : private juce::ValueTree::Listener
+    {
+    public:
+        explicit CurveWatcher (tracktion::Edit& edit);
+        ~CurveWatcher() override;
+        CurveWatcher (const CurveWatcher&) = delete;
+        CurveWatcher& operator= (const CurveWatcher&) = delete;
+
+        /** True if a curve may have changed since the last call. */
+        [[nodiscard]] bool takeChanged() noexcept { return std::exchange (changed, false); }
+
+    private:
+        void note (juce::ValueTree tree);
+        void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override { note (tree); }
+        void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child) override;
+        void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int) override;
+        void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override { note (parent); }
+
+        juce::ValueTree state;
+        bool changed = true;
+    };
+
+    /** The changes that commands (or the end of a command) need: order of tracks and clips. Recorded for undo. */
+    void sortLikeTracktion();
+
     StagingFolder stagingFolder; // declared first: destroyed after the Edit has released its files
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
@@ -173,6 +207,7 @@ private:
     std::unique_ptr<LoopTimeSync> loopTimeSync;             // destroyed before the Edit
     std::unique_ptr<PlaybackController> playbackController; // destroyed before the Edit
     std::unique_ptr<PluginOrderWatcher> pluginOrderWatcher; // destroyed before the Edit
+    std::unique_ptr<CurveWatcher> curveWatcher;             // T-207; destroyed before the Edit
     std::unique_ptr<MasterVolumeSync> masterVolumeSync;     // destroyed before the Edit
     std::unique_ptr<SendLevelSync> sendLevelSync;           // destroyed before the Edit
     std::unique_ptr<LiveNotes> heldNotes;                   // destroyed before the Edit

@@ -99,8 +99,9 @@ describe("T-172 AC3 moves with Alt", () => {
     expect(clampMove(notes, { beats: 0.37, semitones: 0 }, 8, null).beats).toBe(0.37);
     expect(clampMove(notes, { beats: -5, semitones: 0 }, 8, null).beats).toBe(-1);
     expect(clampMove(notes, { beats: 50, semitones: 0 }, 8, null).beats).toBe(6 - MIN_FREE_LENGTH);
-    expect(clampMove([note("a", 9, 1)], { beats: 0.1, semitones: 0 }, 8, null).beats).toBe(
-      -1 - MIN_FREE_LENGTH,
-    );
+    // After the end: back inside when dragged to the left, but never against the drag (T-173, finding 8).
+    const after = [note("a", 9, 1)];
+    expect(clampMove(after, { beats: -0.1, semitones: 0 }, 8, null).beats).toBe(-1 - MIN_FREE_LENGTH);
+    expect(clampMove(after, { beats: 0.1, semitones: 0 }, 8, null).beats).toBe(0);
   });
 });

@@ -148,6 +148,8 @@ set_tests_properties("T-089 AC1 project.render over RPC matches renderToWav" PRO
 target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 # T-028: edit.batch
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
+# T-207: everybody else during a long batch
+target_sources(vibe-tests PRIVATE unit/BatchResponsivenessTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-137: layers of an instrument (prototype)
 target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)

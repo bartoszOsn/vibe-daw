@@ -5,20 +5,24 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import type { NoteInput } from "@vibe-daw/schema";
-import type { EngineClient } from "../src/engine/rpcClient";
 import { engineUrl, expect, test } from "./fixtures";
 import {
   type Geometry,
+  type Span,
   arrangementClip,
   boxOf,
   drag,
+  expectSpans,
   geometry,
   holdableMessages,
   listNotes,
   openClipWithNotes,
   pianoNote,
   pointAt,
+  selectedIds,
   shape,
+  spans,
+  undoSteps,
 } from "./pianoRollHelpers";
 
 const screenshotDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "test-results");
@@ -26,27 +30,6 @@ const screenshotDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "te
 interface Point {
   x: number;
   y: number;
-}
-
-type Span = [pitch: number, start: number, length: number];
-
-const spans = async (agent: EngineClient, clipId: string): Promise<Span[]> =>
-  (await listNotes(agent, clipId)).map(({ pitch, start, length }) => [pitch, start, length]);
-const expectSpans = (agent: EngineClient, clipId: string, expected: Span[]): Promise<void> =>
-  expect.poll(() => spans(agent, clipId)).toEqual(expected);
-const selectedIds = (page: Page): Promise<(string | null)[]> =>
-  page
-    .locator('[data-testid="pianoroll-note"][data-selected="true"]')
-    .evaluateAll((notes) => notes.map((note) => note.getAttribute("data-note-id")));
-/** Number of undo steps, counted by undoing all of them and doing them again. */
-async function undoSteps(agent: EngineClient): Promise<number> {
-  let steps = 0;
-  while ((await agent.call("edit.getHistory", {})).canUndo) {
-    await agent.call("edit.undo", {});
-    steps += 1;
-  }
-  for (let step = 0; step < steps; step++) await agent.call("edit.redo", {});
-  return steps;
 }
 
 async function screenshot(page: Page, name: string): Promise<void> {
@@ -260,6 +243,65 @@ for (const engine of ["fast", "slow"] as const) {
     await expectAdded([62, 5, drawn[2]]);
   });
 }
+
+// 30 ms between the clicks: with a fast engine the added note is there before the next click, or the deleted one gone.
+for (const engine of ["fast", "slow"] as const) {
+  for (const mode of ["select", "draw"] as const) {
+    test(`T-173 further quick clicks after a double click do nothing: ${mode} mode, ${engine} engine`, async ({
+      page,
+      agent,
+    }) => {
+      const messages = await holdableMessages(page);
+      const { clipId } = await openClipWithNotes(page, agent, [{ pitch: 60, start: 6, length: 1 }]);
+      const g = await geometry(page);
+      if (mode === "draw") await drawMode(page);
+      const clicks = async (at: Point, count: number): Promise<void> => {
+        if (engine === "slow") await messages.hold();
+        for (let index = 0; index < count; index++) {
+          await click(page, at);
+          await page.waitForTimeout(30);
+        }
+        await messages.release();
+        await page.waitForTimeout(200);
+      };
+      // The track, the clip and its note.
+      let steps = 3;
+      const expected: Span[] = [[60, 6, 1]];
+      for (const [index, count] of [2, 3, 4, 5, 6].entries()) {
+        await clicks(pointAt(g, index + 0.1, 62), count);
+        expected.splice(index, 0, [62, index, 0.25]);
+        await expectSpans(agent, clipId, expected);
+        await expect(page.getByTestId("pianoroll-note")).toHaveCount(expected.length);
+        steps += 1;
+      }
+      // Deleting: the clicks after the second one hit the empty space where the note was.
+      for (const [index, count] of [4, 5, 3, 6].entries()) {
+        await clicks(pointAt(g, index + 0.1, 62), count);
+        expected.shift();
+        await expectSpans(agent, clipId, expected);
+        await expect(page.getByTestId("pianoroll-note")).toHaveCount(expected.length);
+        steps += 1;
+      }
+      expect(await undoSteps(agent)).toBe(steps);
+    });
+  }
+}
+
+test("T-173 right after a double click a drag still moves the new note, and a later double click deletes it", async ({
+  page,
+  agent,
+}) => {
+  const { clipId } = await openClipWithNotes(page, agent, []);
+  const g = await geometry(page);
+  const at = pointAt(g, 2.1, 62);
+  await doubleClick(page, at);
+  await expect(page.getByTestId("pianoroll-note")).toHaveCount(1);
+  await drag(page, at, shifted(g, at, 1));
+  await expectSpans(agent, clipId, [[62, 3, 0.25]]);
+  await expect(page.locator('[data-testid="pianoroll-note"][data-start="3"]')).toBeVisible();
+  await doubleClick(page, shifted(g, at, 1));
+  await expectSpans(agent, clipId, []);
+});
 
 test("T-172 a click on a note that the engine has not answered yet does nothing", async ({ page, agent }) => {
   const messages = await holdableMessages(page);

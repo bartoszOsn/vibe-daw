@@ -82,7 +82,8 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             requireFreeSpan (track, model::audioClipSpan (edit, params.start, lengthSeconds), nullptr, "params.start");
             requireRoomForClip (track);
 
-            auto stored = model::storeAudioFile (project, source);
+            auto stored = model::storeAudioFile (project, source, [&context] (const std::function<void()>& work)
+                                                 { context.runInBackground (work); });
             if (const auto* problem = std::get_if<model::AudioFileFailure> (&stored))
                 fail (*problem);
             const auto& file = std::get<model::StoredAudioFile> (stored);

@@ -117,6 +117,7 @@ target_sources(vibe_engine_lib PRIVATE recovery/Autosave.cpp commands/RecoveryCo
 target_sources(vibe_engine_lib PRIVATE audio/TestAudioInput.cpp audio/TestDevices.cpp commands/TestDeviceCommands.cpp)
 # T-190: transport buttons of MIDI keyboards.
 target_sources(vibe_engine_lib PRIVATE audio/TransportButtons.cpp audio/MidiControllers.cpp commands/TransportButtonCommands.cpp)
+target_sources(vibe_engine_lib PRIVATE audio/PlaybackBrake.cpp) # T-207
 # T-070: audio and MIDI device settings commands.
 target_sources(vibe_engine_lib PRIVATE audio/AudioDeviceSettings.cpp commands/AudioDeviceCommands.cpp)
 
