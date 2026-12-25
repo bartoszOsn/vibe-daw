@@ -220,6 +220,30 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   unset(_vibe_je_messaging)
 endif()
 
+# Local patch (T-215), Windows only, same technique: a message loop that runs inside a message (live.getData, analysis
+# commands, renders) delivers the messages posted before it started. Unpatched, InternalMessageQueue::dispatchMessages
+# (juce_events/native/juce_Messaging_windows.cpp) takes all waiting messages out of the queue and calls them one after
+# another. If one of them runs a message loop, the ones behind it wait until it returns. When that is the message of
+# JUCE's timer thread, no timer of the process runs until the thread gives up on it after 300 ms: live data and meters
+# stood still. Patched: one message at a time, as on Linux; the rest stays in the queue and wakes the loop again.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_events" _vibe_je_module_dir)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_events" _vibe_je_patched_dir)
+
+  file(READ "${_vibe_je_module_dir}/native/juce_Messaging_windows.cpp" _vibe_je_messaging)
+  # Single-line match: a checkout with CRLF line endings patches the same way.
+  vibe_replace_exactly_once(
+    juce_Messaging_windows.cpp _vibe_je_messaging "messagesToDispatch.swapWith (messageQueue);"
+    "messagesToDispatch.add (messageQueue.removeAndReturn (0)); if (! messageQueue.isEmpty()) PostMessage (juce_messageWindowHandle, customMessageID, 0, 0); // Vibe DAW patch (T-215), see cmake/Dependencies.cmake"
+  )
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_Messaging_windows.cpp" "${_vibe_je_messaging}")
+
+  vibe_use_patched_files(juce_events "${_vibe_je_module_dir}" juce_events.cpp native/juce_Messaging_windows.cpp)
+  unset(_vibe_je_module_dir)
+  unset(_vibe_je_patched_dir)
+  unset(_vibe_je_messaging)
+endif()
+
 vibe_fetch_git_commit(tracktion_engine https://github.com/Tracktion/tracktion_engine.git
                       ${VIBE_TRACKTION_COMMIT} tracktion_engine_SOURCE_DIR)
 
