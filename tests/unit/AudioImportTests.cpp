@@ -304,6 +304,8 @@ TEST_CASE (
     const auto opened = call (f.dispatcher, "project.open", {{"path", pathOf (first)}});
     CHECK (opened.at ("project").at ("audioFolder") == pathOf (first.getChildFile ("audio")));
     CHECK (audioFolderOf (f) == first.getChildFile ("audio"));
+    for (int i = 0; i < 200 && temporary.exists(); ++i) // deleted in the background (T-215)
+        pumpMessageLoop();
     CHECK_FALSE (temporary.exists()); // deleted with the project it belonged to
 
     // Undo keeps the folder: it is no part of the project's state.
