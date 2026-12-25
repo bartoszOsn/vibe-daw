@@ -4,7 +4,7 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-220 (review, verification), T-209, T-215.
+- Working on: T-209 and T-215 (review, verification). Move to Notion (PR 15): waits for the Notion tools in the team B session.
 - Next step: T-166 to T-169 and T-218 (panels), T-175, T-176, T-205, T-149 to T-151.
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
