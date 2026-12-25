@@ -31,6 +31,10 @@
       "description": "Absolute path of the project folder (<name>.vibe). Absent until the project is saved or opened from a folder.",
       "type": "string"
     },
+    "audioFolder": {
+      "description": "Absolute path of the folder with the project's audio files (imported and recorded); it exists. An audioFile \"audio/<file>\" of a clip or sampler sound is <file> in this folder. The folder changes on the first save and on save as, so get it again after project.save: before the first save it is a temporary folder, deleted when another project replaces this one. You may read the files, but never change, rename, delete or add files there by hand: clips, undo and versions rely on them; use clip.importAudio to add one. Absent only if the folder is missing and cannot be created.",
+      "type": "string"
+    },
     "dirty": {
       "description": "True if the project has unsaved changes: false right after project.new, project.open and project.save (after version.switch only if the project file holds the version's state); true after any command that changes the project (every undoable command, including edit.batch). Undoing or redoing back to the saved state makes it false again. Transport playback and position do not count as changes.",
       "type": "boolean"

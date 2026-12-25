@@ -14,8 +14,11 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { spectrogramImageParams, spectrogramImageResult } from "./analysisTools.js";
+import { ArgumentError } from "./argumentError.js";
+import { BATCH_COMMAND, batchParams, batchResult } from "./batchEdit.js";
 import { EngineConnectionError, EngineExitedError, EngineRpcError, EngineTimeoutError } from "./engineClient.js";
 import { DESCRIBE_TOOL, describe } from "./describeTool.js";
+import { filterTracks, shortResult, splitTrackFilter, TRACK_FILTER_COMMANDS } from "./shortResults.js";
 import { buildTools, type ToolDefinition } from "./tools.js";
 
 export const SERVER_NAME = "vibe-daw";
@@ -32,18 +35,21 @@ const NAMES_AND_TYPES =
   "Descriptions end with the fields returned; describe_tool explains the fields of a type such as Clip or Track, or a tool in " +
   "full. ";
 
+const OVERVIEW =
+  "Use get_project to see the current project (tempo, time signature, tracks); clips: false keeps it short.";
+
 const INSTRUCTIONS =
   "Controls the Vibe DAW music production app (Arrangement View). Every tool is one engine command; " +
   NAMES_AND_TYPES +
   "state-changing tools are undoable with undo_edit unless their description says otherwise. " +
-  "Use get_project to see the current project (tempo, time signature, tracks).";
+  OVERVIEW;
 
 const READ_ONLY_INSTRUCTIONS =
   "Reads the Vibe DAW music production app (Arrangement View) in read-only mode: the user allowed " +
   "questions and analysis only, so there are no tools that change the project, files, devices or transport. " +
   "Every tool is one engine command; " +
   NAMES_AND_TYPES +
-  "Use get_project to see the current project (tempo, time signature, tracks).";
+  OVERVIEW;
 
 export interface McpServerOptions {
   /** T-024 `--read-only`: describes the server as read-only (the tool list is filtered by buildTools). */
@@ -51,7 +57,7 @@ export interface McpServerOptions {
 }
 
 function errorResult(payload: Record<string, unknown>): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: payload }, null, 2) }] };
+  return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: payload }) }] };
 }
 
 /**
@@ -68,19 +74,42 @@ function withoutNulls(tool: ToolDefinition, args: Record<string, unknown>): Reco
   return Object.fromEntries(Object.entries(args).filter(([key, value]) => value !== null || isNullable(key)));
 }
 
+interface EngineCall {
+  params: Record<string, unknown>;
+  /** Makes the tool's result of the engine's. */
+  shape: (result: unknown) => unknown;
+}
+
+let allTools: ToolDefinition[] | undefined;
+
+/** Translates the arguments of a tool call for the engine. Also used for each entry of a batch (T-208). */
+function engineCall(tool: ToolDefinition, args: Record<string, unknown>): EngineCall {
+  const given = withoutNulls(tool, args);
+  if (tool.spectrogramImage === true) return { params: spectrogramImageParams(given), shape: (result) => result };
+  if (TRACK_FILTER_COMMANDS.has(tool.command)) {
+    const { filter, params } = splitTrackFilter(given);
+    return { params, shape: (result) => filterTracks(result, filter) };
+  }
+  if (tool.command === BATCH_COMMAND) {
+    allTools ??= buildTools();
+    const { params, ids } = batchParams(given, allTools, (entry, entryArgs) => engineCall(entry, entryArgs).params);
+    return { params, shape: (result) => batchResult(result, params, ids) };
+  }
+  return { params: given, shape: (result) => shortResult(tool.command, result) };
+}
+
 export async function callTool(
   engine: CommandTransport,
   tool: ToolDefinition,
   args: Record<string, unknown> | undefined,
 ): Promise<CallToolResult> {
   let result: unknown;
-  const params = withoutNulls(tool, args ?? {});
   try {
-    result = await engine.request(
-      tool.command,
-      tool.spectrogramImage === true ? spectrogramImageParams(params) : params,
-    );
+    const { params, shape } = engineCall(tool, args ?? {});
+    result = shape(await engine.request(tool.command, params));
   } catch (error) {
+    if (error instanceof ArgumentError)
+      return errorResult({ code: error.code, message: error.message, data: error.data });
     if (error instanceof EngineRpcError) {
       // Engine errors (invalid params, track_not_found, ...) are tool errors the model can react to.
       const payload: Record<string, unknown> = { code: error.code ?? error.rpcCode, message: error.message };
@@ -99,7 +128,7 @@ export async function callTool(
     throw error;
   }
   if (tool.spectrogramImage === true) return spectrogramImageResult(result);
-  const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(result, null, 2) }];
+  const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(result) }];
   if (tool.outputSchema && typeof result === "object" && result !== null && !Array.isArray(result)) {
     return { content, structuredContent: result as Record<string, unknown> };
   }

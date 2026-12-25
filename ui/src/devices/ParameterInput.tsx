@@ -33,14 +33,26 @@ export function ParameterInput({ control }: { control: ParameterControl }) {
 }
 
 /** A parameter in a row: its name and the control that fits its type (T-126 `type`, T-161). */
-export function NamedParameter({ control }: { control: ParameterControl }) {
+export function NamedParameter({
+  control,
+  unused,
+}: {
+  control: ParameterControl;
+  /** Why the parameter has no effect at the moment (T-165); absent if it has. */
+  unused?: string | undefined;
+}) {
   const { parameter, defaultValue, restoreDefault } = control;
   const unit = parameter.unit === "" ? "" : ` (${parameter.unit})`;
   return (
-    <div className="device-parameter" data-parameter-type={parameter.type}>
+    <div
+      className="device-parameter"
+      data-parameter-type={parameter.type}
+      data-unused={unused === undefined ? undefined : true}
+      title={unused}
+    >
       <span
         className="device-parameter-name"
-        title={`${parameter.name}${unit}${defaultValue === null ? "" : ". Double-click for the default"}`}
+        title={`${parameter.name}${unit}${defaultValue === null ? "" : ". Double-click for the default"}${unused === undefined ? "" : `. ${unused}`}`}
         onDoubleClick={restoreDefault}
       >
         {parameter.name}

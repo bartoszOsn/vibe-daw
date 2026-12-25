@@ -1092,6 +1092,7 @@ DiffState diffStateOf (model::Project& project)
     state.project.dirty = false;
     state.project.name.reset();
     state.project.path.reset();
+    state.project.audioFolder.reset();
     state.project.ab.reset();
 
     const auto collect = [&] (const std::vector<schema::Device>& devices)

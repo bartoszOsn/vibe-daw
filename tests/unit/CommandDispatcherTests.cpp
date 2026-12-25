@@ -608,14 +608,16 @@ TEST_CASE ("T-005 AC2 project.new then project.get returns an empty project at 1
     const auto created = call (dispatcher, "project.new");
     const auto project = call (dispatcher, "project.get");
 
-    const auto expected = json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
+    auto expected = json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
             "loop":{"enabled":false,"start":0.0,"length":16.0},"tracks":[],
             "master":{"id":"master","devices":[],"volumeDb":0.0,"pan":0.0,"automation":[]},"dirty":false})"); // T-049
+    expected["audioFolder"] = project.at ("audioFolder"); // T-210: a temporary folder with a random name
     CHECK (project == expected);
     CHECK (project.dump() ==
-           R"({"dirty":false,"loop":{"enabled":false,"length":16.0,"start":0.0},)"
-           R"("master":{"automation":[],"devices":[],"id":"master","pan":0.0,"volumeDb":0.0},"tempoBpm":120.0,)"
-           R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
+           R"({"audioFolder":)" + project.at ("audioFolder").dump() +
+               R"(,"dirty":false,"loop":{"enabled":false,"length":16.0,"start":0.0},)"
+               R"("master":{"automation":[],"devices":[],"id":"master","pan":0.0,"volumeDb":0.0},"tempoBpm":120.0,)"
+               R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
     CHECK (created.at ("project") == project);
 
     // The typed result parses back into the schema type.

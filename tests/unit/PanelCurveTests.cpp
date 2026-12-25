@@ -1,6 +1,6 @@
-// T-164 AC2: what the built-in filter and compressor do to a signal, measured from renders, equals the tables in
-// tests/fixtures, which ui/test/filterResponse.test.ts and ui/test/compressorCurve.test.ts compare with the curves of
-// the device panels (support/DeviceMeasurement.h).
+// T-164, T-165: what the built-in filter, compressor, delay, reverb and chorus do to a signal, measured from renders,
+// equals the tables in tests/fixtures, which ui/test (filterResponse, compressorCurve, timeEffects) compares with the
+// drawings of the device panels (support/DeviceMeasurement.h).
 
 #include "support/DeviceMeasurement.h"
 
@@ -63,4 +63,141 @@ TEST_CASE ("T-164 the measured curve of the compressor is the one the UI's curve
     }
     vibe::test::checkMeasurementTable ("compressor-curve.json", {{"inputDb", inputDb}, {"cases", cases}}, "outputDb",
                                        0.05);
+}
+
+TEST_CASE ("T-165 AC1 the measured repeats of the delay are those the UI's drawing is tested against",
+           "[devices][effects][delay]")
+{
+    constexpr double rate = 48000.0;
+    constexpr std::size_t clickAt = 480;
+    std::vector<float> click (static_cast<std::size_t> (5.5 * rate));
+    click[clickAt] = 0.5f;
+    vibe::test::DeviceMeasurement measurement (click, rate);
+    const auto dry = measurement.renderDry();
+    const auto dryPeak = static_cast<double> (dry.at (clickAt));
+
+    // The time after the click in ms and the level in dB of the dry sound and of the first two repeats. A time between
+    // two samples spreads a repeat over its neighbours: their centre is the time, their sum the level.
+    const auto measure = [&] (double bpm, const json& settings)
+    {
+        measurement.setTempo (bpm);
+        const auto wet = measurement.renderThrough ("delay", settings);
+        json values = json::array();
+        for (std::size_t i = 0; i < wet.signal.size() && values.size() < 6; ++i)
+        {
+            if (std::abs (wet.signal[i]) < 1.0e-6f)
+                continue;
+            double sum = 0.0;
+            double moment = 0.0;
+            for (const auto end = std::min (i + 8, wet.signal.size()); i < end; ++i)
+            {
+                sum += static_cast<double> (wet.signal[i]);
+                moment += static_cast<double> (wet.signal[i]) * (static_cast<double> (i) - clickAt);
+            }
+            values.push_back (vibe::test::roundedDb (moment / sum * 1000.0 / rate));
+            values.push_back (vibe::test::roundedDb (20.0 * std::log10 (sum / dryPeak)));
+        }
+        return json{{"bpm", bpm}, {"parameters", wet.parameters}, {"timesAndLevels", values}};
+    };
+
+    json cases = json::array();
+    // The note value and the tempo do not count without sync.
+    for (const auto time : {1.0, 37.3, 250.0, 2000.0})
+        cases.push_back (measure (90.0, {{"time", time}, {"noteValue", 3}, {"feedback", 35}, {"mix", 30}}));
+    for (int note = 0; note < 18; ++note)
+        cases.push_back (measure (137.0, {{"sync", 1}, {"noteValue", note}, {"feedback", 95}, {"mix", 80}}));
+    for (const auto bpm : {60.0, 90.0, 120.0, 240.0})
+        cases.push_back (measure (bpm, {{"sync", 1}, {"noteValue", 9}, {"feedback", 50}, {"mix", 50}}));
+    vibe::test::checkMeasurementTable ("delay-repeats.json", {{"cases", cases}}, "timesAndLevels", 0.01);
+}
+
+TEST_CASE ("T-165 the measured decay of the reverb is the one the UI's drawing is tested against",
+           "[devices][effects][reverb]")
+{
+    // The energy of the reverb of a click in a band, in windows around these times, against the first window.
+    const std::vector<double> times{0.2, 0.4, 0.7, 1.0, 1.5, 2.5};
+    constexpr double windowSeconds = 0.1;
+    const std::vector<std::pair<std::string, std::pair<double, double>>> bands{{"low", {50.0, 450.0}},
+                                                                               {"high", {4800.0, 5200.0}}};
+    json cases = json::array();
+    for (const auto rate : {48000.0, 96000.0})
+    {
+        std::vector<float> click (static_cast<std::size_t> (3.0 * rate));
+        click[0] = 0.9f;
+        vibe::test::DeviceMeasurement measurement (click, rate);
+        for (const auto& [size, damping] :
+             std::vector<std::pair<int, int>>{{50, 50}, {0, 0}, {0, 100}, {100, 0}, {100, 100}, {80, 25}})
+        {
+            const auto wet = measurement.renderThrough ("reverb", {{"size", size}, {"damping", damping}, {"mix", 100}});
+            const auto energyAt = [&] (double time, std::pair<double, double> band)
+            {
+                const auto length = static_cast<std::size_t> (windowSeconds * rate);
+                const auto start = static_cast<std::size_t> (std::lround ((time - windowSeconds / 2.0) * rate));
+                double energy = 0.0;
+                for (auto frequency = band.first; frequency <= band.second; frequency += 1.0 / windowSeconds)
+                {
+                    const auto step = std::polar (1.0, -juce::MathConstants<double>::twoPi * frequency / rate);
+                    std::complex<double> phase = 1.0;
+                    std::complex<double> sum;
+                    for (std::size_t i = 0; i < length; ++i, phase *= step)
+                    {
+                        const auto hann = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi *
+                                                                static_cast<double> (i) / static_cast<double> (length));
+                        sum += hann * static_cast<double> (wet.signal.at (start + i)) * phase;
+                    }
+                    energy += std::norm (sum);
+                }
+                return 10.0 * std::log10 (energy);
+            };
+            for (const auto& [name, band] : bands)
+            {
+                const auto first = energyAt (times.front(), band);
+                json decay = json::array();
+                for (const auto time : times)
+                    // Further down one would measure the rounding of the samples.
+                    decay.push_back (std::max (-70.0, vibe::test::roundedDb (energyAt (time, band) - first)));
+                cases.push_back (
+                    {{"sampleRate", rate}, {"parameters", wet.parameters}, {"band", name}, {"decayDb", decay}});
+            }
+        }
+    }
+    vibe::test::checkMeasurementTable ("reverb-decay.json", {{"times", times}, {"cases", cases}}, "decayDb", 0.1);
+}
+
+TEST_CASE ("T-165 the measured delay of the chorus is the wave the UI's drawing is tested against",
+           "[devices][effects][chorus]")
+{
+    // A signal that rises steadily: how far the output lies below the input tells how old it is. The wave has begun
+    // before the first sample, because a render starts the devices earlier (0.5 s).
+    constexpr double rate = 48000.0;
+    constexpr double seconds = 3.0;
+    std::vector<float> ramp (static_cast<std::size_t> (seconds * rate));
+    for (std::size_t i = 0; i < ramp.size(); ++i)
+        ramp[i] = static_cast<float> (0.9 * static_cast<double> (i) / static_cast<double> (ramp.size()));
+    vibe::test::DeviceMeasurement measurement (ramp, rate);
+    const auto dry = measurement.renderDry();
+    const auto risePerMs =
+        static_cast<double> (dry.at (dry.size() - 100)) / static_cast<double> (dry.size() - 100) * rate / 1000.0;
+    std::vector<double> times;
+    for (int i = 1; i < 29; ++i)
+        times.push_back (i / 10.0);
+
+    json cases = json::array();
+    for (const auto& [chorusRate, depth] :
+         std::vector<std::pair<double, double>>{{0.8, 3.0}, {0.05, 10.0}, {5.0, 10.0}, {1.3, 0.0}, {2.7, 6.5}})
+    {
+        const auto wet = measurement.renderThrough ("chorus", {{"rate", chorusRate}, {"depth", depth}, {"mix", 100}});
+        for (const auto right : {false, true})
+        {
+            json delays = json::array();
+            for (const auto time : times)
+            {
+                const auto at = static_cast<std::size_t> (std::lround (time * rate));
+                const auto out = static_cast<double> ((right ? wet.right : wet.signal).at (at));
+                delays.push_back (vibe::test::roundedDb ((static_cast<double> (dry.at (at)) - out) / risePerMs));
+            }
+            cases.push_back ({{"parameters", wet.parameters}, {"right", right}, {"delayMs", delays}});
+        }
+    }
+    vibe::test::checkMeasurementTable ("chorus-delay.json", {{"times", times}, {"cases", cases}}, "delayMs", 0.02);
 }

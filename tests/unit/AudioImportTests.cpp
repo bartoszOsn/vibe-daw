@@ -11,6 +11,7 @@
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioFiles.h"
+#include "vibe/versioning/VersionDiff.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <juce_cryptography/juce_cryptography.h>
@@ -257,6 +258,97 @@ TEST_CASE ("T-021 AC2 importing the same file twice stores exactly one file in a
         f.import (other, 8);
         CHECK (storeFiles (folder).size() == 2);
     }
+}
+
+namespace
+{
+/** project.get's audioFolder, checked: an absolute path of an existing folder that holds the audio file of every clip.
+ */
+juce::File audioFolderOf (Fixture& f)
+{
+    const auto project = call (f.dispatcher, "project.get");
+    const juce::String path = juce::String::fromUTF8 (project.at ("audioFolder").get<std::string>().c_str());
+    INFO (path);
+    REQUIRE (juce::File::isAbsolutePath (path));
+    const juce::File folder (path);
+    CHECK (folder.isDirectory());
+    for (const auto& track : project.at ("tracks"))
+        for (const auto& clip : track.at ("clips"))
+            if (const auto audioFile = juce::String (clip.at ("audioFile").get<std::string>());
+                audioFile.startsWith ("audio/"))
+                CHECK (folder.getChildFile (audioFile.fromFirstOccurrenceOf ("/", false, false)).existsAsFile());
+    return folder;
+}
+} // namespace
+
+TEST_CASE (
+    "T-210 AC1 project.get returns the existing audio folder before the first save, after save, save as and open",
+    "[audio][project]")
+{
+    Fixture f;
+    const auto first = f.testEngine.tempDir().file ("First.vibe");
+    const auto second = f.testEngine.tempDir().file ("Second.vibe");
+
+    const auto temporary = audioFolderOf (f); // nothing imported yet: the folder exists already
+    f.import (f.sine, 0);
+    CHECK (audioFolderOf (f) == temporary);
+
+    call (f.dispatcher, "project.save", {{"path", pathOf (first)}});
+    CHECK (audioFolderOf (f) == first.getChildFile ("audio"));
+    call (f.dispatcher, "project.save"); // in place
+    CHECK (audioFolderOf (f) == first.getChildFile ("audio"));
+
+    call (f.dispatcher, "project.save", {{"path", pathOf (second)}});
+    CHECK (audioFolderOf (f) == second.getChildFile ("audio"));
+
+    const auto opened = call (f.dispatcher, "project.open", {{"path", pathOf (first)}});
+    CHECK (opened.at ("project").at ("audioFolder") == pathOf (first.getChildFile ("audio")));
+    CHECK (audioFolderOf (f) == first.getChildFile ("audio"));
+    CHECK_FALSE (temporary.exists()); // deleted with the project it belonged to
+
+    // Undo keeps the folder: it is no part of the project's state.
+    call (f.dispatcher, "track.create", {{"kind", "midi"}});
+    call (f.dispatcher, "edit.undo");
+    CHECK (audioFolderOf (f) == first.getChildFile ("audio"));
+
+    const auto created = call (f.dispatcher, "project.new");
+    const auto fresh = audioFolderOf (f);
+    CHECK (created.at ("project").at ("audioFolder") == pathOf (fresh));
+    CHECK (fresh != temporary);
+}
+
+TEST_CASE ("T-210 AC1 version.diff reports no change for the audio folder", "[audio][project][versions]")
+{
+    Fixture f;
+    f.import (f.sine, 0);
+    const auto unsaved = vibe::versioning::diffStateOf (f.project());
+    CHECK_FALSE (unsaved.project.audioFolder.has_value());
+
+    call (f.dispatcher, "project.save", {{"path", pathOf (f.testEngine.tempDir().file ("Song.vibe"))}});
+    const auto saved = vibe::versioning::diffStateOf (f.project());
+    CHECK (json (unsaved.project) == json (saved.project));
+    CHECK (vibe::versioning::diffStates (unsaved, saved).changeCount == 0);
+
+    const auto version = call (f.dispatcher, "version.save", {{"name", "One"}}).at ("version").at ("id");
+    const auto diff = call (f.dispatcher, "version.diff", {{"from", version}, {"to", "current"}});
+    CHECK (diff.at ("changeCount") == 0);
+    CHECK (diff.at ("changes").empty());
+}
+
+TEST_CASE ("T-210 AC1 a missing audio folder is created again, a missing project folder is not", "[audio][project]")
+{
+    Fixture f;
+    const auto folder = f.testEngine.tempDir().file ("Song.vibe");
+    call (f.dispatcher, "project.save", {{"path", pathOf (folder)}});
+
+    // For example a checkout: version control does not keep an empty folder.
+    REQUIRE (folder.getChildFile ("audio").deleteRecursively());
+    call (f.dispatcher, "project.open", {{"path", pathOf (folder)}});
+    CHECK (audioFolderOf (f) == folder.getChildFile ("audio"));
+
+    REQUIRE (folder.deleteRecursively());
+    CHECK_FALSE (call (f.dispatcher, "project.get").contains ("audioFolder"));
+    CHECK_FALSE (folder.exists());
 }
 
 TEST_CASE ("T-021 AC2 a missing or unsupported file returns not_found / invalid_params and changes nothing",

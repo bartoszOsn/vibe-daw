@@ -1,5 +1,5 @@
 // vibe-engine: console entry point.
-//   --headless  run the engine without window or audio hardware until SIGINT/SIGTERM (playback runs in
+//   --headless  run the engine without window or audio hardware until SIGINT/SIGTERM/SIGHUP (playback runs in
 //               real time on the null audio device, T-090), serving the command layer as JSON-RPC 2.0 over WebSocket on
 //               127.0.0.1 (engine/rpc)
 //   --port N    RPC port (default 7653); 0 picks a free port. The actual port is printed on stdout as a
@@ -83,6 +83,30 @@ extern "C" void onTerminationSignal (int signalNumber)
     std::signal (signalNumber, SIG_DFL);
 }
 
+#if !JUCE_WINDOWS
+extern "C" void onHangUp (int signalNumber)
+{
+    // Unlike SIGINT and SIGTERM, a second one is no request to quit at once: when a terminal closes, both its shell and
+    // the system may signal the engine, and the recovery copy of unsaved work must still be written (T-210).
+    pendingSignal.store (signalNumber);
+}
+
+/** SIGHUP (the terminal was closed) is a clean shutdown too, unless the engine was started to survive it (nohup). */
+bool installHangUpHandler()
+{
+    struct sigaction action = {};
+    if (::sigaction (SIGHUP, nullptr, &action) != 0)
+        return false;
+    if (action.sa_handler == SIG_IGN)
+        return true;
+    action = {};
+    action.sa_handler = onHangUp;
+    action.sa_flags = SA_RESTART;
+    ::sigemptyset (&action.sa_mask);
+    return ::sigaction (SIGHUP, &action, nullptr) == 0;
+}
+#endif
+
 /** Polls for a termination signal on the message thread and stops the dispatch loop. */
 class SignalWatcher final : private juce::Timer
 {
@@ -144,6 +168,12 @@ int runHeadless (int port, const HeadlessOptions& options)
     }
 
 #if !JUCE_WINDOWS
+    if (!installHangUpHandler())
+    {
+        std::cerr << "vibe-engine: failed to install the SIGHUP handler" << std::endl;
+        return 1;
+    }
+
     // T-191: stdout and stderr may be pipes of a parent process that is gone (--exit-on-stdin-eof). The next message
     // must then fail, not end the engine before its clean shutdown has saved a recovery copy.
     std::signal (SIGPIPE, SIG_IGN);
@@ -231,7 +261,7 @@ void printUsage()
     std::cout << "Usage: vibe-engine [--headless [--port N] [--exit-on-stdin-eof] [--settings-dir PATH]\n"
                  "                   [--test-devices [--test-audio-input WAV] [--test-midi-port NAME]...]] [--version] "
                  "[--help]\n"
-                 "  --headless  run the engine without window or audio hardware (stop with SIGINT/SIGTERM)\n"
+                 "  --headless  run the engine without window or audio hardware (stop with SIGINT/SIGTERM/SIGHUP)\n"
                  "              and serve JSON-RPC over WebSocket on 127.0.0.1\n"
                  "  --port N    RPC port (default "
               << vibe::rpc::defaultRpcPort
