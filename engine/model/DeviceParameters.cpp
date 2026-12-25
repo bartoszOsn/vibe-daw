@@ -401,6 +401,53 @@ bool parameterFollowsAutomation (tracktion::Plugin& plugin, std::string_view par
     return ref && audio::followsAutomation (*ref->parameter);
 }
 
+PlayedValuesHold::PlayedValuesHold (tracktion::Plugin& plugin)
+{
+    for (auto* parameter : plugin.getAutomatableParameters())
+        if (auto* hosted = dynamic_cast<tracktion::ExternalAutomatableParameter*> (parameter);
+            hosted != nullptr && hosted->hasAutomationPoints())
+        {
+            hosted->vibeHoldsPlayedValues.store (true, std::memory_order_release);
+            held.emplace_back (hosted);
+        }
+}
+
+PlayedValuesHold::~PlayedValuesHold()
+{
+    for (const auto& parameter : held)
+    {
+        auto& hosted = static_cast<tracktion::ExternalAutomatableParameter&> (*parameter);
+        hosted.vibeHoldsPlayedValues.store (false, std::memory_order_release);
+        // Tracktion passes only changed values on, so it has to know the plugin's value to play the next one.
+        hosted.valueChangedByPlugin();
+    }
+}
+
+std::vector<ParameterValue> automatedCommandValues (tracktion::Plugin& plugin)
+{
+    std::vector<ParameterValue> values;
+    for (const auto& ref : reportedParameters (plugin))
+        if (ref.hosted != nullptr && isAutomated (ref))
+            values.push_back (ParameterValue{idOf (ref), ref.parameter->getCurrentExplicitValue()});
+    return values;
+}
+
+std::vector<ParameterValue> automatedPluginValues (tracktion::Plugin& plugin)
+{
+    std::vector<ParameterValue> values;
+    for (const auto& ref : reportedParameters (plugin))
+        if (ref.hosted != nullptr && isAutomated (ref))
+            values.push_back (ParameterValue{idOf (ref), ref.hosted->getValue()});
+    return values;
+}
+
+void applyHostedParameterValues (tracktion::Plugin& plugin, const std::vector<ParameterValue>& values)
+{
+    for (const auto& value : values)
+        if (const auto ref = findParameter (plugin, value.parameterId); ref && ref->hosted != nullptr)
+            applyHostedValue (*ref, value.normalized);
+}
+
 std::string deviceParameterIds (tracktion::Plugin& plugin)
 {
     std::string ids;

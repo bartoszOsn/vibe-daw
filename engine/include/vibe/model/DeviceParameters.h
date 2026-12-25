@@ -74,6 +74,43 @@ struct AutomatableDeviceParameter
 /** True if the device has the parameter and an automation curve with points, not switched off, sets it. */
 [[nodiscard]] bool parameterFollowsAutomation (tracktion::Plugin& plugin, std::string_view parameterId);
 
+/**
+    Keeps values that automation plays away from the automated parameters of a hosted plugin while it exists, so that
+   the plugin's own values (after a preset or state was loaded) can be read during playback (T-211). The audio thread
+   goes on and only skips passing the values on; the automation takes the parameters back afterwards. Keep it short, and
+   keep the plugin alive. Does nothing for a built-in device. Message thread only.
+*/
+class PlayedValuesHold
+{
+public:
+    explicit PlayedValuesHold (tracktion::Plugin& plugin);
+    ~PlayedValuesHold();
+
+    PlayedValuesHold (const PlayedValuesHold&) = delete;
+    PlayedValuesHold& operator= (const PlayedValuesHold&) = delete;
+
+private:
+    std::vector<tracktion::AutomatableParameter::Ptr> held;
+};
+
+/** A parameter id (as in device.listParameters) and a normalized value. */
+struct ParameterValue
+{
+    std::string parameterId;
+    float normalized = 0.0f;
+};
+
+/** The command values of a hosted plugin's parameters with automation points. */
+[[nodiscard]] std::vector<ParameterValue> automatedCommandValues (tracktion::Plugin& plugin);
+
+/** The values the hosted plugin itself has now for its parameters with automation points; the played ones, unless
+    a PlayedValuesHold has been there since they were set. */
+[[nodiscard]] std::vector<ParameterValue> automatedPluginValues (tracktion::Plugin& plugin);
+
+/** Sets values of a hosted plugin's parameters without an undo action; for a parameter with automation points its
+    command value. */
+void applyHostedParameterValues (tracktion::Plugin& plugin, const std::vector<ParameterValue>& values);
+
 /** Ids of the device's reported parameters, quoted and comma-separated (for error messages); "none" if empty. */
 [[nodiscard]] std::string deviceParameterIds (tracktion::Plugin& plugin);
 

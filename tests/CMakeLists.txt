@@ -159,6 +159,8 @@ set_tests_properties("T-132 quitting during renders and stale stretched audio (R
 # T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TrackDuplicateTests.cpp)
+# T-211: values played by automation in copies, saved projects, versions and presets.
+target_sources(vibe-tests PRIVATE unit/PlayedValueTests.cpp)
 target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # T-123: reads from audio files that are not open yet.
