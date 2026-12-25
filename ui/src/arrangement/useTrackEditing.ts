@@ -23,9 +23,15 @@ export interface TrackEditActions {
   /** Adds a track below the selected one (or at the end; return tracks always at the end) and selects it. */
   add(kind: TrackKind): void;
   startRename(trackId: string): void;
-  /** Ends inline editing; renames the track if `name` (trimmed) is a different, non-blank name. */
-  finishRename(trackId: string, name: string | null): void;
-  /** Deletes the track; selects (and with `focusNext` focuses) the track that takes its place. */
+  /**
+   * Ends inline editing; renames the track if `name` (trimmed) is a different, non-blank name. With
+   * `restoreFocus` the track's header gets the keyboard focus.
+   */
+  finishRename(trackId: string, name: string | null, restoreFocus: boolean): void;
+  /**
+   * Deletes the track; selects (and with `focusNext` focuses) the track that takes its place, unless the
+   * user selected or focused something else in the meantime.
+   */
   remove(trackId: string, focusNext: boolean): void;
   /**
    * Moves the track (a group with everything in it) to `index` and keeps focus on it. `index` is the
@@ -37,8 +43,11 @@ export interface TrackEditActions {
   openMenu(menu: TrackMenuState): void;
   /** Closes the menu; with `restoreFocus` the menu's track header gets keyboard focus back. */
   closeMenu(restoreFocus: boolean): void;
-  /** A header took the focus request `sequence`; clears it so a header mounted later does not take it. */
-  focusApplied(sequence: number): void;
+  /**
+   * A header answers the focus request `sequence`: true if it should take the focus, false if another element
+   * got it since the request. Clears the request, so a header mounted later does not take it.
+   */
+  takeFocus(sequence: number): boolean;
 }
 
 export interface TrackEditing {
@@ -53,6 +62,14 @@ export interface TrackEditing {
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+/** Whether the focus is still in a row of the deleted tracks, or nowhere because that row is already gone. */
+function focusIsFreeAfterDelete(deletedIds: ReadonlySet<string>): boolean {
+  const focused = document.activeElement;
+  if (focused === null || focused === document.body) return true;
+  const rowId = focused.closest("[data-track-id]")?.getAttribute("data-track-id") ?? null;
+  return rowId !== null && deletedIds.has(rowId);
 }
 
 /**
@@ -86,6 +103,9 @@ export function useTrackEditing({
   const [focusRequest, setFocusRequest] = useState<TrackEditing["focusRequest"]>(null);
   // Focus request numbers keep growing after a request is cleared, so every request is a new value.
   const focusSequence = useRef(0);
+  // The element that had the focus at the last request: if another one has it when the header is about to take
+  // it, the user went on to that one and it keeps the focus (T-201).
+  const focusedAtRequest = useRef<Element | null>(null);
 
   // Disconnected (or no project): end an inline rename, so it does not come back on reconnect. Adjusting
   // state while rendering, as React recommends.
@@ -101,6 +121,7 @@ export function useTrackEditing({
 
   const requestFocus = useCallback((trackId: string) => {
     focusSequence.current += 1;
+    focusedAtRequest.current = document.activeElement;
     setFocusRequest({ trackId, sequence: focusSequence.current });
   }, []);
 
@@ -114,7 +135,10 @@ export function useTrackEditing({
       const from = list.findIndex((track) => track.id === trackId);
       if (!editable || from < 0 || index === from || index < 0 || index >= list.length) return;
       setSelected(trackId);
-      run("Could not move track", engine.call("track.move", { trackId, index }), () => requestFocus(trackId));
+      // Now, not when the reply arrives: by then the user may be on another track or in a text field (T-201).
+      // Reordering the rows does not lose the focus: React restores it after moving DOM nodes.
+      requestFocus(trackId);
+      run("Could not move track", engine.call("track.move", { trackId, index }));
     };
     return {
       select: (trackId) => setSelected(trackId),
@@ -136,9 +160,9 @@ export function useTrackEditing({
         setSelected(trackId);
         setRenaming(trackId);
       },
-      finishRename: (trackId, name) => {
+      finishRename: (trackId, name, restoreFocus) => {
         setRenaming(null);
-        requestFocus(trackId);
+        if (restoreFocus) requestFocus(trackId);
         const { client: engine, tracks: list, canEdit: editable } = latest.current;
         const next = name?.trim() ?? "";
         const track = list.find((candidate) => candidate.id === trackId);
@@ -151,10 +175,13 @@ export function useTrackEditing({
         // A group goes with everything in it (T-123).
         const block = trackBlock(list, trackId);
         const neighbour = block === null ? undefined : (list[block.end] ?? list[block.start - 1]);
+        const deletedIds = new Set(list.slice(block?.start, block?.end).map((track) => track.id));
         run("Could not delete track", engine.call("track.delete", { trackId }), () => {
           if (neighbour === undefined) return;
-          setSelected(neighbour.id);
-          if (focusNext) requestFocus(neighbour.id);
+          // The user may have gone on to something else since: leave the selection and the focus there (T-201),
+          // except on a track that was deleted along with the group.
+          setSelected((current) => (current !== null && deletedIds.has(current) ? neighbour.id : current));
+          if (focusNext && focusIsFreeAfterDelete(deletedIds)) requestFocus(neighbour.id);
         });
       },
       move,
@@ -171,8 +198,11 @@ export function useTrackEditing({
         if (restoreFocus && owner !== null) requestFocus(owner);
         setMenu(null);
       },
-      focusApplied: (sequence) =>
-        setFocusRequest((current) => (current?.sequence === sequence ? null : current)),
+      takeFocus: (sequence) => {
+        setFocusRequest((current) => (current?.sequence === sequence ? null : current));
+        const focused = document.activeElement;
+        return focused === null || focused === document.body || focused === focusedAtRequest.current;
+      },
     };
   }, [requestFocus]);
 
