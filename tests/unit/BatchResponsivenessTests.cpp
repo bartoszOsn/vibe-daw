@@ -63,16 +63,16 @@ public:
             return;
         float peak = 0.0f;
         for (int i = 0; i < numSamples; ++i)
-            peak = std::max (peak, std::abs (channels[0][i]));
+            peak = juce::jmax (peak, std::abs (channels[0][i]));
         if (peak > 0.01f)
             loud.fetch_add (numSamples);
         audible.store (peak > 0.01f);
 
         const int start = kept.load();
-        const int todo = keeping.load() ? std::min (numSamples, static_cast<int> (recorded.size()) - start) : 0;
+        const int todo = keeping.load() ? juce::jmin (numSamples, static_cast<int> (recorded.size()) - start) : 0;
         for (int i = 0; i < todo; ++i)
             recorded[static_cast<std::size_t> (start + i)] = channels[0][i];
-        kept.store (start + std::max (0, todo));
+        kept.store (start + juce::jmax (0, todo));
     }
 
     [[nodiscard]] double loudMilliseconds() const { return static_cast<double> (loud.load()) * 1000.0 / sampleRate; }
@@ -403,8 +403,8 @@ double worstBreak (const Listener& listener)
     double worst = 0.0;
     const auto& x = listener.recorded;
     for (std::size_t i = 2; i < static_cast<std::size_t> (listener.kept.load()); ++i)
-        worst = std::max (worst, std::abs (static_cast<double> (x[i]) - factor * static_cast<double> (x[i - 1]) +
-                                           static_cast<double> (x[i - 2])));
+        worst = juce::jmax (worst, std::abs (static_cast<double> (x[i]) - factor * static_cast<double> (x[i - 1]) +
+                                             static_cast<double> (x[i - 2])));
     return worst;
 }
 } // namespace
@@ -687,7 +687,7 @@ TEST_CASE ("T-207 AC3 other clients read and see meters during a batch", "[comma
         INFO (message.content.dump().substr (0, 500));
         REQUIRE (message.content.contains ("result"));
         const auto& result = message.content.at ("result");
-        widest = std::max (widest, message.step - lastStep);
+        widest = juce::jmax (widest, message.step - lastStep);
         lastStep = message.step;
         ++answers;
         switch (message.content.at ("id").get<int>() % 4)
@@ -699,7 +699,7 @@ TEST_CASE ("T-207 AC3 other clients read and see meters during a batch", "[comma
             CHECK (result == before); // never a half-done batch
             break;
         case 2:
-            mostNotes = std::max (mostNotes, result.at ("notes").size());
+            mostNotes = juce::jmax (mostNotes, result.at ("notes").size());
             break;
         default:
             CHECK (result == history);
