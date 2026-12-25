@@ -895,6 +895,32 @@ button:disabled {
   fill: var(--color-clip-note-muted);
 }
 
+/* Looped clips (T-219). `left` and `width` are set in px from the edge of the clip, which has a border of 1px. */
+.clip-notes.clip-repeats,
+.clip-waveform.clip-repeats {
+  right: auto;
+  margin-left: -1px;
+}
+
+/* The sign of T-220 (LoopSign.css) in the colour of the title, as orange is hard to read on some clip colours. */
+.clip-title .loop-sign {
+  margin-right: var(--space-1);
+  color: inherit;
+  vertical-align: top;
+}
+
+/* Over the title, under the notes and waveform of .clip-body, which follows it in the DOM. */
+.clip-loop-marks {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  margin-left: -1px;
+  overflow: visible;
+  fill: var(--color-clip-border);
+  pointer-events: none;
+}
+
 .clip-audio-placeholder {
   position: absolute;
   inset: 0;

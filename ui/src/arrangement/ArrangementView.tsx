@@ -18,7 +18,8 @@
 // Rendering: plain DOM in one native scroll container. The ruler row sticks to the top and the track
 // headers stick to the right, so lanes, clips and ruler share one coordinate system (x = beat * zoom from
 // the content's left edge) and stay aligned with the track rows. Lanes and clips are memoised, so a scroll
-// only re-renders the ruler, which renders just the visible marks. Bar/tick grid lines are CSS gradients;
+// only re-renders the ruler, which renders just the visible marks, and now and then the looped clips, which draw
+// just the repeats in view (DrawnRangeContext, T-219). Bar/tick grid lines are CSS gradients;
 // a clip's note preview is a single SVG path, an audio clip's waveform one SVG path per channel (T-033,
 // peaks from clip.getPeaks at a resolution chosen from the zoom, see useClipPeaks).
 import type { Project } from "@vibe-daw/schema";
@@ -28,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -39,6 +41,7 @@ import { useRecordingStore } from "../recording/recordingStore";
 import { TrackRecordingContext, useTrackRecording } from "../recording/useTrackRecording";
 import type { TransportStore } from "../transport/transportStore";
 import { ClipGhosts } from "./ClipGhosts";
+import { DrawnRangeContext, drawnPixels } from "./clipRepeats";
 import { LoopStrip } from "./LoopStrip";
 import { Playhead } from "./Playhead";
 import { Ruler } from "./Ruler";
@@ -279,6 +282,11 @@ export function ArrangementView({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleAutomation]);
+  const { fromPx, toPx } = drawnPixels(scrollLeft, viewWidth);
+  const drawnRange = useMemo(
+    () => ({ from: fromPx / pixelsPerBeat, to: toPx / pixelsPerBeat }),
+    [fromPx, toPx, pixelsPerBeat],
+  );
   const grid = gridSpacing(signature, pixelsPerBeat);
   const contentStyle = {
     "--timeline-width": `${String(timelineWidth)}px`,
@@ -359,17 +367,19 @@ export function ArrangementView({
         <ClipEditingContext.Provider value={clipEditing.value}>
           <TrackRecordingContext.Provider value={trackRecording}>
             <AutomationContext.Provider value={automation.shown ? automation.value : null}>
-              <TrackList
-                tracks={project?.tracks ?? NO_TRACKS}
-                notes={notes}
-                peaks={peaks}
-                pixelsPerBeat={pixelsPerBeat}
-                selectedTrackId={trackEditing.selectedTrackId}
-                renamingTrackId={trackEditing.renamingTrackId}
-                focusRequest={trackEditing.focusRequest}
-                actions={trackEditing.actions}
-                automationShown={automation.shown}
-              />
+              <DrawnRangeContext.Provider value={drawnRange}>
+                <TrackList
+                  tracks={project?.tracks ?? NO_TRACKS}
+                  notes={notes}
+                  peaks={peaks}
+                  pixelsPerBeat={pixelsPerBeat}
+                  selectedTrackId={trackEditing.selectedTrackId}
+                  renamingTrackId={trackEditing.renamingTrackId}
+                  focusRequest={trackEditing.focusRequest}
+                  actions={trackEditing.actions}
+                  automationShown={automation.shown}
+                />
+              </DrawnRangeContext.Provider>
             </AutomationContext.Provider>
           </TrackRecordingContext.Provider>
         </ClipEditingContext.Provider>
