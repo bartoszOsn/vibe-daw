@@ -213,20 +213,28 @@ export function AudioClipBody({
     [],
   );
 
+  /** The values with the dragged fade shortened to what the clip has room for: it may have become shorter, or its other
+      fade longer, since the drag began. */
+  const fitted = (values: Values, handle: Handle): Values => {
+    if (handle === "gain") return values;
+    const [dragged, other] =
+      handle === "fade-in" ? (["fadeIn", "fadeOut"] as const) : (["fadeOut", "fadeIn"] as const);
+    const fade = clampFade(values[dragged], clip.length - FADE_EPSILON, engineValues[other]);
+    if (fade === values[dragged]) return values;
+    // The engine shortens the fades with the clip. If its fade fills the room already, that value is kept: one that
+    // differs in the last digit would be an undo step of its own.
+    const full = Math.abs(engineValues[dragged] - fade) <= 3 * FADE_EPSILON;
+    return { ...values, [dragged]: full ? engineValues[dragged] : fade };
+  };
+
   const valuesFor = (current: HandleDrag, event: ReactPointerEvent): Values => {
     const { start } = current;
     const deltaBeats = (event.clientX - current.pressX) / pixelsPerBeat;
     if (current.handle === "fade-in") {
-      return {
-        ...start,
-        fadeIn: clampFade(start.fadeIn + deltaBeats, clip.length - FADE_EPSILON, start.fadeOut),
-      };
+      return fitted({ ...start, fadeIn: Math.max(0, start.fadeIn + deltaBeats) }, current.handle);
     }
     if (current.handle === "fade-out") {
-      return {
-        ...start,
-        fadeOut: clampFade(start.fadeOut - deltaBeats, clip.length - FADE_EPSILON, start.fadeIn),
-      };
+      return fitted({ ...start, fadeOut: Math.max(0, start.fadeOut - deltaBeats) }, current.handle);
     }
     const dbPerPixel = event.shiftKey ? FINE_DB_PER_PIXEL : DB_PER_PIXEL;
     return { ...start, gainDb: draggedGain(start.gainDb, event.clientY - current.pressY, dbPerPixel) };
@@ -252,9 +260,12 @@ export function AudioClipBody({
     );
   };
 
-  const latestSend = useRef(send);
+  /** Ends a drag whose handle has disappeared, at its last value. */
+  const endAtLast = ({ last, handle }: HandleDrag, end: Gesture): void =>
+    send(fitted(last, handle), handle, end);
+  const latestEnd = useRef(endAtLast);
   useLayoutEffect(() => {
-    latestSend.current = send;
+    latestEnd.current = endAtLast;
   });
   // The handles disappear during a drag (the clip became too narrow for them, or was deselected) while the clip stays:
   // the same end, and the clip shows the engine's values again (T-165).
@@ -265,7 +276,7 @@ export function AudioClipBody({
     setActiveHandle(null);
     const end = current.gesture.finish();
     if (end === undefined) preview(null);
-    else latestSend.current(current.last, current.handle, end);
+    else latestEnd.current(current, end);
   }, [showHandles, preview]);
 
   // One set of handlers for the three handles; the handle is identified by its data-clip-handle attribute.
@@ -314,7 +325,7 @@ export function AudioClipBody({
       const current = drag.current;
       if (current === null) return;
       drag.current = null;
-      current.gesture.cancel(current.start);
+      current.gesture.cancel(fitted(current.start, current.handle));
       setActiveHandle(null);
       preview(null);
     },

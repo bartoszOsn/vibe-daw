@@ -3,6 +3,7 @@
 // is tested on a mixer fader and on a device parameter where both can meet it; results are checked in the engine.
 // T-165: a handle that disappears during its drag while the control lives on, and keys before the engine's answer.
 import type { Locator, Page } from "@playwright/test";
+import { MAX_WAITING_KEYS } from "../src/controls/useKeysInTurn";
 import type { EngineClient } from "../src/engine/rpcClient";
 import { controllableConnection, engineUrl, expect, openUi, test } from "./fixtures";
 import { expectOneStep, mark } from "./panelHelpers";
@@ -465,6 +466,57 @@ test("T-165 keys on a number and on its point before the engine's answer count f
   await expect.poll(value).toBe(defaultValue);
   await expect(point).toHaveAttribute("aria-valuenow", String(defaultValue));
 });
+
+for (const kind of ["separate presses", "a held key"] as const) {
+  test(`T-165 ${kind} during a slow answer: the UI stays, and no long tail of keys runs afterwards`, async ({
+    page,
+    agent,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", ({ message }) => errors.push(message));
+    const answers = await holdAnswers(page);
+    const { track } = await agent.call("track.create", { kind: "audio", name: "Bus" });
+    const { device } = await agent.call("device.addEffect", { trackId: track.id, pluginId: "compressor" });
+    const target = { deviceId: device.id, parameterId: "ratio" };
+    const read = async () => (await agent.call("device.getParameter", target)).parameter;
+    const value = async () => (await read()).value;
+    await agent.call("device.setParameter", { ...target, value: 4.36 });
+    await openUi(page);
+    await page.getByTestId(`track-header-${track.id}`).click();
+    const point = page.getByRole("slider", { name: "Compressor Ratio point", exact: true });
+    const number = page.getByRole("slider", { name: "Compressor Ratio", exact: true });
+    await expect(point).toHaveAttribute("aria-valuenow", "4.36");
+
+    // A plain value from the point: the number does not know its position until the answer.
+    await point.focus();
+    answers.hold();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(value).toBe(4);
+    await expect.poll(answers.held).toBeGreaterThan(0);
+    const start = (await read()).normalized;
+    await number.focus();
+    for (let i = 0; i < 80; i += 1) {
+      await page.keyboard.down("ArrowUp"); // a repeat if the key is down already
+      if (kind === "separate presses") await page.keyboard.up("ArrowUp");
+    }
+    await page.keyboard.up("ArrowUp");
+    answers.letGo();
+
+    // The held key was pressed once. Of the separate presses the first few count.
+    const steps = kind === "a held key" ? 1 : MAX_WAITING_KEYS;
+    await expect.poll(async () => (await read()).normalized).toBeCloseTo(start + steps * 0.01, 5);
+    await expect(number).toHaveAttribute("aria-valuenow", String((await read()).normalized));
+    await page.waitForTimeout(300); // nothing more comes
+    expect((await read()).normalized).toBeCloseTo(start + steps * 0.01, 5);
+    // One undo step per key, and the control works as before.
+    for (let i = 0; i < steps; i += 1) await agent.call("edit.undo", {});
+    expect(await value()).toBe(4);
+    await expect(point).toHaveAttribute("aria-valuenow", "4");
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(async () => (await read()).normalized).toBeCloseTo(start + 0.01, 5);
+    expect(errors).toEqual([]);
+  });
+}
 
 test("T-165 a choice before the engine's answer to a point's key is not ignored", async ({ page, agent }) => {
   const answers = await holdAnswers(page);
