@@ -89,6 +89,21 @@
   opacity: 0.14;
 }
 
+.graph-curve[data-reference="true"] .graph-curve-line {
+  stroke: var(--color-text-dim);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+
+.graph-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--color-accent);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 /* The box is larger than the visible point, so it is easy to hit. */
 .graph-point {
   position: absolute;
@@ -104,6 +119,14 @@
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+
+.graph-point[data-axis="x"] {
+  cursor: ew-resize;
+}
+
+.graph-point[data-axis="y"] {
+  cursor: ns-resize;
 }
 
 .graph-point-mark {
@@ -138,6 +161,9 @@
 
 .graph-point[data-dragging="true"] {
   z-index: 4;
+}
+
+.graph-point[data-axis="both"][data-dragging="true"] {
   cursor: grabbing;
 }
 
@@ -217,6 +243,23 @@
 
 .device-body {
   box-sizing: border-box;
+}
+
+/* A bypassed device: its curve and points are grey, because they do not act. */
+.device[data-bypassed="true"] .graph-curve,
+.device[data-bypassed="true"] .graph-marker,
+.device[data-bypassed="true"] .graph-point-mark {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+/* Named numbers next to a graph (PanelNumbers). */
+.panel-numbers {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .device-parameters-graphical {

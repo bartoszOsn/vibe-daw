@@ -83,10 +83,13 @@ export function Graph({
 export function GraphCurve({
   valueAt,
   fillFrom,
+  reference = false,
   testId,
 }: {
   valueAt: (x: number) => number | null;
   fillFrom?: number;
+  /** A thin dashed line to compare the curve with, e.g. "output = input". */
+  reference?: boolean;
   testId?: string;
 }) {
   const { x, y, width, height } = useGraph();
@@ -96,11 +99,17 @@ export function GraphCurve({
   const ends = [...path.matchAll(/[ML]([\d.]+) /g)];
   const [first, last] = [ends[0]?.[1], ends[ends.length - 1]?.[1]];
   return (
-    <svg className="graph-curve" width={width} height={height} aria-hidden="true">
+    <svg className="graph-curve" data-reference={reference} width={width} height={height} aria-hidden="true">
       {fillFrom === undefined || first === undefined || last === undefined ? null : (
         <path className="graph-curve-fill" d={`${path}L${last} ${String(base)}L${first} ${String(base)}Z`} />
       )}
       <path className="graph-curve-line" d={path} data-testid={testId} />
     </svg>
   );
+}
+
+/** A dashed vertical line at a value of the x axis, e.g. a threshold. */
+export function GraphMarker({ at }: { at: number }) {
+  const { x } = useGraph();
+  return <div className="graph-marker" aria-hidden="true" style={{ left: percent(x.toPosition(at)) }} />;
 }

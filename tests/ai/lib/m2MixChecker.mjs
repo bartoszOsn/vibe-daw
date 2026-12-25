@@ -4,7 +4,7 @@
 // the result of `get_project` and `parameters` maps device ids to their `list_parameters_device` parameters
 // (tests/ai/lib/mcpStdio.mjs readProjectState). Unit-tested in mcp-server/test/aiM2Checker.test.ts.
 //
-// Rules (documented in tests/ai/README.md, keep both in sync). The chord track is the one MIDI track named
+// Rules (documented in tests/ai/CHECKERS.md, keep both in sync). The chord track is the one MIDI track named
 // "Chords" (case-insensitive, trimmed) of the prepared project (m2MixProject.mjs); if there is not exactly one,
 // every rule fails.
 //  R1 volume: the chord track's volumeDb is below its initial value (0 dB) by more than 0.01 dB and above

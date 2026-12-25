@@ -11,7 +11,7 @@
 // check.mjs collects it (`check.mjs m3-listen --transcript <file> --baseline <file>`). Unit-tested in
 // mcp-server/test/aiM3Checker.test.ts.
 //
-// Rules (documented in tests/ai/README.md, keep both in sync). The offending track is the one non-return track
+// Rules (documented in tests/ai/CHECKERS.md, keep both in sync). The offending track is the one non-return track
 // named "Keys" (case-insensitive, trimmed) of the prepared project; if there is not exactly one, R2 fails.
 //  R1 listened: the transcript has at least one successful call of an analysis tool (analyze_audio or
 //     audition_plugin, ADR-088).
