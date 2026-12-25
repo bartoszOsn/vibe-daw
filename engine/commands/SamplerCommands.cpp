@@ -149,7 +149,7 @@ void setRange (schema::SamplerSound& sound, const Input& input, std::optional<do
 
 /** Sets the file of `sound` to `filePath` (checked, decoded and, if it is an outside file, copied into the store), its
     name to that of the file, and start and end to all of it. Returns the length of the file in seconds. */
-double setFile (model::Project& project, audio::BuiltinSamplerPlugin& sampler,
+double setFile (CommandContext& context, model::Project& project, audio::BuiltinSamplerPlugin& sampler,
                 const std::vector<schema::SamplerSound>& current, schema::SamplerSound& sound,
                 const std::string& filePath, const std::string& filePathPath)
 {
@@ -196,7 +196,8 @@ double setFile (model::Project& project, audio::BuiltinSamplerPlugin& sampler,
         const auto* problem = std::get_if<model::AudioFileFailure> (&probed))
         fail (*problem, filePathPath);
 
-    auto stored = model::storeAudioFile (project, source);
+    auto stored = model::storeAudioFile (project, source, [&context] (const std::function<void()>& work)
+                                         { context.runInBackground (work); });
     if (const auto* problem = std::get_if<model::AudioFileFailure> (&stored))
         fail (*problem, filePathPath);
     const auto length = decodedLength (std::get<model::StoredAudioFile> (stored).file);
@@ -206,7 +207,8 @@ double setFile (model::Project& project, audio::BuiltinSamplerPlugin& sampler,
 }
 
 /** A new sound (without id) as it will be stored. */
-schema::SamplerSound prepareSound (model::Project& project, audio::BuiltinSamplerPlugin& sampler,
+schema::SamplerSound prepareSound (CommandContext& context, model::Project& project,
+                                   audio::BuiltinSamplerPlugin& sampler,
                                    const std::vector<schema::SamplerSound>& current,
                                    const schema::SamplerSoundInput& input, const std::string& path)
 {
@@ -215,7 +217,7 @@ schema::SamplerSound prepareSound (model::Project& project, audio::BuiltinSample
     sound.lowNote = defaultLowNote;
     sound.highNote = defaultHighNote;
     setValues (sound, input, path); // cheap checks before the file is read
-    const auto length = setFile (project, sampler, current, sound, input.filePath, path + ".filePath");
+    const auto length = setFile (context, project, sampler, current, sound, input.filePath, path + ".filePath");
     setValues (sound, input, path); // the given name, not the file's
     setRange (sound, input, length, path);
     return sound;
@@ -303,7 +305,7 @@ void registerSamplerCommands (CommandDispatcher& dispatcher)
             const juce::ScopeGuard forget{[&sampler] { sampler.clearPreloadedFiles(); }};
             std::vector<schema::SamplerSound> sounds;
             for (std::size_t i = 0; i < params.sounds.size(); ++i)
-                sounds.push_back (prepareSound (project, sampler, current, params.sounds[i],
+                sounds.push_back (prepareSound (context, project, sampler, current, params.sounds[i],
                                                 "params.sounds[" + std::to_string (i) + "]"));
             keepNames (current, params.sounds, sounds);
 
@@ -327,7 +329,7 @@ void registerSamplerCommands (CommandDispatcher& dispatcher)
             const auto current = model::samplerSounds (sampler);
             requireRoom (current, 1);
             const juce::ScopeGuard forget{[&sampler] { sampler.clearPreloadedFiles(); }};
-            const auto sound = prepareSound (project, sampler, current, params.sound, "params.sound");
+            const auto sound = prepareSound (context, project, sampler, current, params.sound, "params.sound");
             return schema::SamplerAddSoundResult{model::addSamplerSounds (sampler, {sound}).front()};
         });
 
@@ -353,7 +355,7 @@ void registerSamplerCommands (CommandDispatcher& dispatcher)
             {
                 schema::SamplerSound sound;
                 sound.rootNote = sound.lowNote = sound.highNote = firstNote + static_cast<std::int64_t> (i);
-                setFile (project, sampler, current, sound, params.filePaths[i],
+                setFile (context, project, sampler, current, sound, params.filePaths[i],
                          "params.filePaths[" + std::to_string (i) + "]");
                 sounds.push_back (std::move (sound));
             }
@@ -374,7 +376,7 @@ void registerSamplerCommands (CommandDispatcher& dispatcher)
             std::optional<double> length;
             if (params.filePath)
             {
-                length = setFile (project, sampler, model::samplerSounds (sampler), sound, *params.filePath,
+                length = setFile (context, project, sampler, model::samplerSounds (sampler), sound, *params.filePath,
                                   "params.filePath");
                 setValues (sound, params, "params"); // the given name, not the file's
             }

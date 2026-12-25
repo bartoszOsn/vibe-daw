@@ -335,6 +335,34 @@ TEST_CASE ("T-015 AC1 clip.resize changes the clip length in project.get", "[com
     CHECK (clipsOf (d, 0).at (0).at ("length") == 8.0);
 }
 
+TEST_CASE ("T-173 notes.add adds muted notes in one undo step", "[commands][notes]")
+{
+    Fixture f;
+    auto& d = f.dispatcher;
+    const auto id = createClip (d, f.midi, 0, 4).at ("id").get<std::string>();
+
+    auto muted = note (60, 0, 1, 90);
+    muted["muted"] = true;
+    auto unmuted = note (62, 1, 1, 91);
+    unmuted["muted"] = false;
+    call (d, "notes.add", {{"clipId", id}, {"notes", {muted, unmuted, note (64, 2, 1, 92)}}});
+
+    const auto notes = notesOf (d, id);
+    REQUIRE (notes.size() == 3);
+    CHECK (notes.at (0).at ("muted") == true);
+    CHECK (notes.at (1).at ("muted") == false);
+    CHECK (notes.at (2).at ("muted") == false);
+
+    call (d, "notes.update", {{"clipId", id}, {"notes", {{{"id", notes.at (0).at ("id")}, {"muted", false}}}}});
+    CHECK (notesOf (d, id).at (0).at ("muted") == false);
+    call (d, "edit.undo");
+    CHECK (notesOf (d, id) == notes);
+    call (d, "edit.undo");
+    CHECK (notesOf (d, id).empty());
+    call (d, "edit.redo");
+    CHECK (notesOf (d, id) == notes);
+}
+
 TEST_CASE ("T-015 AC1 notes.add adds notes with stable ids; project.get shows count and hash", "[commands][notes]")
 {
     Fixture f;

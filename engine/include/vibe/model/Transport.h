@@ -102,6 +102,14 @@ void setLoop (tracktion::Edit& edit, const schema::Loop& loop);
 /** Sets Tracktion's loop points (seconds, not recorded) from the stored loop beats, if any. */
 void syncLoopTimes (tracktion::Edit& edit);
 
+/** T-198: gives the play head of `edit` the loop as it is now. Left alone, Tracktion does that only on every tenth tick
+   of its transport timer (up to 200 ms later): until then playback stays in the old loop and a new position is clipped
+   into it. The timer also moves the play head without the audio callback lock, so a block that runs meanwhile plays
+   twice; here the lock is held, and the timer then finds nothing to do. Playback outside the new loop goes on at its
+   start. Does nothing if the play head has the loop. Called by setLoop() and setPlayheadBeats(); for the caller after
+   an undo, a redo or a rollback. Message thread. */
+void applyLoopToPlayHead (tracktion::Edit& edit);
+
 /** Sets the (single) tempo. Clips, automation, loop range and the playhead keep their beat positions (their
     times in seconds are remapped); everything that is project state is recorded in the UndoManager. */
 void setTempo (tracktion::Edit& edit, double bpm);

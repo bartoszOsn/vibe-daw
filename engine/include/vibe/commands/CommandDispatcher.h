@@ -118,6 +118,33 @@ public:
     [[nodiscard]] bool recordingFinishedForCommand() const noexcept { return finishedRecording; }
     void setRecordingFinishedForCommand (bool finished) noexcept { finishedRecording = finished; }
 
+    /**
+        T-207: lets a long command be interrupted by other work of the message thread. `interlude` runs that work for a
+        moment (rpc::RpcServer: other clients' reading requests, stop and pause, meters, the window) and returns false
+        when the engine is shutting down. Without one, commands are never interrupted (tests, tools).
+    */
+    using Interlude = std::function<bool()>;
+    void setInterlude (Interlude interludeToRun) { interlude = std::move (interludeToRun); }
+
+    /** Shortest time between two interludes; with the length of a single step it bounds how long others wait. */
+    static constexpr std::chrono::milliseconds interludeInterval{15};
+
+    /** Command handlers, between two steps of a long command: runs an interlude if the last one, or the start of the
+        command, is interludeInterval ago. The project does not change meanwhile (the RPC server holds back every
+        command that changes it), but Tracktion's timers and other messages run. `now`: a step that can take long
+        follows, do not wait for the interval. False: the engine is shutting down, give up. */
+    [[nodiscard]] bool letOthersRun (bool now = false);
+
+    /** Command handlers: runs `work` (files, no project or JUCE message-thread calls) on another thread and interludes
+        until it is done. Without an interlude it runs right here. Rethrows what `work` throws. */
+    void runInBackground (const std::function<void()>& work);
+
+    /** The dispatcher, when a client's command starts. */
+    void restartInterludes() noexcept { lastInterlude = std::chrono::steady_clock::now(); }
+    [[nodiscard]] bool hasInterlude() const noexcept { return interlude != nullptr; }
+    /** The dispatcher: called before the first change of a command that has interludes. */
+    void setBeforeInterludes (std::function<void()> callback) { beforeInterludes = std::move (callback); }
+
     /** T-104, tests only: called by version.switch / version.setAB / version.toggleAB right after the target version
         was loaded and before the open project is replaced, so tests can make a version load slow. */
     std::function<void()> versionLoadedHookForTests;
@@ -162,6 +189,9 @@ private:
     std::uint64_t generation = 0;
     std::optional<std::uint64_t> expectedGeneration; // T-132
     std::function<void()> takesChangedHandler;       // T-108
+    Interlude interlude;                             // T-207
+    std::function<void()> beforeInterludes;          // T-207
+    std::chrono::steady_clock::time_point lastInterlude;
     recovery::AutosaveManager autosaveManager;
     samples::SampleLibrary sampleFolders; // T-148
 };
@@ -182,6 +212,14 @@ struct CommandSpec
     /** True if the command can change project state (schema flag `mutates`; implied by undoable). After a
         successful mutating command the RPC server broadcasts `project.changed`. */
     bool mutates = false;
+};
+
+/** T-207: whether a command may run in the middle of another one (CommandContext::letOthersRun()). */
+enum class DuringCommand
+{
+    no,   ///< it changes something, takes long, or runs a message loop itself: waits for the command to end
+    read, ///< reads; keeps its place behind changes that its own client sent before
+    live, ///< reads or ends playback; overtakes everything
 };
 
 /** T-073/T-110: a change the engine made to the project on its own, between commands (one project.changed each). */
@@ -234,6 +272,28 @@ public:
         is refused with `permission_denied` (data.method) before its params are even parsed (T-024). */
     [[nodiscard]] CommandResult dispatch (std::string_view method, const nlohmann::json& params = nullptr,
                                           AccessLevel access = AccessLevel::full) noexcept;
+
+    /** T-207: whether `method` may run in the middle of another command. */
+    [[nodiscard]] static DuringCommand duringCommand (std::string_view method) noexcept;
+
+    /**
+        T-207: runs such a command (duringCommand() is not `no`) while another one is interrupted. It joins neither the
+        running command's undo transaction nor starts one. project.get, track.list and edit.getHistory answer with the
+        state before the running command, so nobody takes a half-done batch for the project. Everything else reads what
+        is there now: details of single tracks, clips and devices can be those of a batch that is not finished, or that
+        fails. The RPC server also calls it right after a batch, before project.changed: everybody reads the result
+       then.
+    */
+    [[nodiscard]] CommandResult dispatchDuringCommand (std::string_view method, const nlohmann::json& params,
+                                                       AccessLevel access) noexcept;
+
+    /** T-207: the project.get result, or nullptr if no project is open; during a command that was interrupted, the one
+        from before it. Kept until the project changes, so that a batch need not take one before it starts. */
+    [[nodiscard]] std::shared_ptr<const nlohmann::json> projectSnapshot();
+
+    /** T-207: no autosave while the result lives (runAutosave() does nothing; the timer tries again later). For the
+        interludes after a batch: a copy of a large project would make others wait longer still. */
+    [[nodiscard]] juce::ScopedValueSetter<bool> holdAutosave() { return {autosaveHeld, true}; }
 
     /** Registers the handler of schema command `Cmd` (a vibe::schema::commands:: trait). Params are parsed
         strictly with the generated from_json (errors become invalid_params); the result is serialized with
@@ -343,6 +403,8 @@ private:
     void applyTakesChanged();
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
                               const std::function<void()>& rollBackOnFailure);
+    /** T-207: before a command that may be interrupted changes anything: keeps what readers get meanwhile. */
+    void keepCommittedState();
     /** edit.batch (T-028): runs undoable commands in the caller's undo transaction, all-or-nothing. */
     nlohmann::json runBatch (CommandContext& context, const nlohmann::json& params);
 
@@ -366,7 +428,16 @@ private:
     CommandContext commandContext;
     std::map<std::string, Entry, std::less<>> handlers;
     UndoFingerprint fingerprintAfterLastCommand;
+    std::shared_ptr<const nlohmann::json> snapshot; ///< T-207: see projectSnapshot(); nullptr: not known
+    /** T-207: what readers get while the running command is interrupted. */
+    struct CommittedState
+    {
+        std::shared_ptr<const nlohmann::json> project;
+        nlohmann::json history;
+    };
+    std::optional<CommittedState> committed;
     bool commandRunning = false;                // T-086: no autosave inside a command
+    bool autosaveHeld = false;                  // T-207: see holdAutosave()
     bool takesChangedPending = false;           // T-108: see noteTakesChanged()
     std::vector<EngineChange> engineChanges;    // T-073: see takeEngineChanges()
     std::unique_ptr<juce::Timer> autosaveTimer; // T-086
