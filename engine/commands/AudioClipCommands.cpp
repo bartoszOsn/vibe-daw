@@ -395,13 +395,19 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipGetPeaksParams& params)
         {
             auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
-            requireNotLooped (clip, "clip.getPeaks"); // T-120
+            const bool loopOnly = params.loopOnly.value_or (false);
+            const auto loop = model::toSchemaLoop (clip);
+            if (loopOnly && !loop)
+                throw invalidParam ("params.loopOnly", "the clip is not looped (see clip.setLoop)");
+            if (!loopOnly)
+                requireNotLooped (clip, "clip.getPeaks without loopOnly"); // T-120
             if (!(params.pointsPerBeat > 0.0 && params.pointsPerBeat <= maxPointsPerBeat))
                 throw invalidParam ("params.pointsPerBeat", "must be greater than 0 and at most 1024");
 
-            const auto points = model::peakPointCount (model::toSchemaClip (clip).length, params.pointsPerBeat);
+            const auto lengthBeats = loopOnly ? loop->length : model::toSchemaClip (clip).length;
+            const auto points = model::peakPointCount (lengthBeats, params.pointsPerBeat);
             if (points > maxPeakPoints)
-                throw invalidParam ("params.pointsPerBeat", "the clip would have " + std::to_string (points) +
+                throw invalidParam ("params.pointsPerBeat", "the result would have " + std::to_string (points) +
                                                                 " points, more than " + std::to_string (maxPeakPoints) +
                                                                 "; use a smaller pointsPerBeat");
 
@@ -412,7 +418,8 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
                                       nlohmann::json{{"path", failure->path}});
             const auto& summary = *std::get<std::shared_ptr<const model::PeakSummary>> (cached);
 
-            const auto peaks = model::clipPeaks (clip, summary, params.pointsPerBeat, points);
+            const auto peaks = loopOnly ? model::clipLoopPeaks (clip, summary, params.pointsPerBeat, points)
+                                        : model::clipPeaks (clip, summary, params.pointsPerBeat, points);
             schema::ClipGetPeaksResult result;
             result.clipId = params.clipId;
             result.pointsPerBeat = params.pointsPerBeat;
