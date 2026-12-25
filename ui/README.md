@@ -64,6 +64,8 @@ drawings of its own) are the examples. A new panel is one module that exports a
   keys, defaults and numbers are built in.
 - `LiveCanvas` subscribes to live data only while the graph is on screen and draws without React. A drawing is an object with
   `receive` and `draw` (`SpectrumDrawing`).
+- The number of a frequency parameter comes with the piano keyboard (`controls/FrequencyPicker`, T-162): `ParameterInput`, or a
+  `ValueSlider` or `ValueKnob` with the `numberProps` of the parameter, shows it without further code. Leave about 80 px.
 - Parameters missing in `parameterIds` appear as the generic list below the panel.
 - A curve computed in the UI needs a proof against the engine, such as `tests/unit/EqResponseTests.cpp` with
   `test/eqResponse.test.ts`; `tests/support/DeviceMeasurement.h` does the measuring.
