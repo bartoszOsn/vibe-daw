@@ -1,7 +1,8 @@
 // Process-level tests of `dist/main.js --spawn-engine`: stdout hygiene, engine lifetime and engine crashes.
 // The server runs as a raw child process (no SDK client) so stdout can be checked line by line and the
 // server can be killed. Uses pgrep to find the spawned engine (Linux/macOS).
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   childPids,
@@ -201,7 +202,51 @@ describe("MCP server process with --spawn-engine", () => {
       expect(await exited).toBe(0);
       await waitForExit(enginePid, 1_000);
     } finally {
-      await server.close();
+      await server.close({ engineKilled: true });
     }
   });
+
+  it("T-210 the raw test helper fails when the server had to kill the engine", async () => {
+    const server = startRawMcp(["--spawn-engine", engineBinary()]);
+    await initializeRaw(server);
+    process.kill(enginePidOf(server), "SIGSTOP"); // and never continued
+    await expect(server.close()).rejects.toThrow("the server had to kill it");
+  });
+
+  // What closing a terminal does. The shell and the system may both send the signal, so a second one must do no harm.
+  it.each([1, 2])(
+    "T-210 AC2 SIGHUP to the process group of server and engine (%i times) leaves one recovery copy with the last change",
+    async (times) => {
+      const server = startRawMcp(["--spawn-engine", engineBinary()], { ownProcessGroup: true });
+      try {
+        await initializeRaw(server);
+        expect((await callTool(server, "create_track", { kind: "midi", name: "First" })).isError ?? false).toBe(false);
+        expect((await callTool(server, "create_track", { kind: "midi", name: "Last" })).isError ?? false).toBe(false);
+        const enginePid = enginePidOf(server);
+        const group = server.child.pid;
+        if (group === undefined) throw new Error("MCP server has no pid");
+        const exited = new Promise<number | null>((done) => server.child.once("exit", done));
+
+        // Two signals sent at once can merge into one, so the second one waits until the first was handled.
+        for (let i = 0; i < times; ++i) {
+          process.kill(-group, "SIGHUP");
+          await delay(5);
+        }
+        expect(await exited).toBe(0);
+        await waitForExit(enginePid, 1_000);
+
+        const files = readdirSync(server.home, { recursive: true, encoding: "utf8" });
+        const copies = files.filter((file) => file.endsWith("recovery.json"));
+        expect(copies).toHaveLength(1);
+        const entry = join(server.home, dirname(copies[0] ?? ""));
+        expect(JSON.parse(readFileSync(join(entry, "recovery.json"), "utf8"))).toMatchObject({ trackCount: 2 });
+        const contents = readdirSync(entry, { recursive: true, withFileTypes: true })
+          .filter((file) => file.isFile())
+          .map((file) => readFileSync(join(file.parentPath, file.name), "utf8"));
+        expect(contents.join("\n")).toContain('name="Last"');
+      } finally {
+        await server.close();
+      }
+    },
+  );
 });
