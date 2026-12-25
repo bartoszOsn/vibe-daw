@@ -152,6 +152,7 @@ target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 target_sources(vibe-tests PRIVATE unit/BatchResponsivenessTests.cpp)
 # T-213: everybody else during a render or an analysis
 target_sources(vibe-tests PRIVATE unit/RenderResponsivenessTests.cpp)
+target_sources(vibe-tests PRIVATE unit/RenderPriorityMeasurement.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-137: layers of an instrument (prototype)
 target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
