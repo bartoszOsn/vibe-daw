@@ -1,7 +1,7 @@
 // Unit tests of the command -> MCP tool mapping (no engine needed).
 import { commandRegistry, type CommandInfo } from "@vibe-daw/schema";
 import { describe, expect, it } from "vitest";
-import { buildTools, toolNameForCommand } from "../src/tools.js";
+import { buildTools, resultSummary, toolNameForCommand } from "../src/tools.js";
 
 describe("tool name mapping", () => {
   it("maps <noun>.<verb> to <verb>_<noun> (snake_case, list pluralizes)", () => {
@@ -191,7 +191,9 @@ describe("buildTools", () => {
 
   it("uses the command description and params schema; queries are read-only", () => {
     const [getProject] = buildTools([commandRegistry["project.get"]]);
-    expect(getProject?.description).toBe(commandRegistry["project.get"].description);
+    expect(getProject?.description).toBe(
+      `${commandRegistry["project.get"].description}\n\n${resultSummary(commandRegistry["project.get"].resultSchema)}`,
+    );
     expect(getProject?.inputSchema).toEqual(commandRegistry["project.get"].paramsSchema);
     expect(getProject?.outputSchema).toEqual(commandRegistry["project.get"].resultSchema);
     expect(getProject?.annotations.readOnlyHint).toBe(true);

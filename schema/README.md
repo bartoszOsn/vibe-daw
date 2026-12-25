@@ -20,6 +20,7 @@ C++ and TypeScript types from these files; nothing generated is checked in.
 {
   "name": "project.get",
   "description": "Shown to agents (MCP tool description) and used as doc comment.",
+  "details": "Optional: rare cases and background, only shown when an agent asks (describe_tool).",
   "undoable": false,
   "mutates": false,
   "mcp": true,
@@ -39,6 +40,22 @@ too. Queries (`project.get`) set `mutates: false`.
 project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
 transport or recording. Writing engine-owned temp/cache files does not count. Neither do live notes (`track.noteOn`,
 `track.noteOff`, `track.playNote`, T-125): they only make sound. Watching and measuring live data (`live.watch`, `live.getData`, T-127) only reads.
+
+### Text for agents
+
+The MCP tool list (names, descriptions, params schemas) is in the context of every agent for the whole session, so its
+size is limited (T-192). `mcp-server/test/toolList.test.ts` fails above **2048 characters per description**, **6 KB per
+tool** or **240 KB in total**. Some clients cut a longer description without telling the agent. Rules for a new command:
+
+- `description`: what it does, units, ranges, defaults, side effects, undo and errors: all that a correct ordinary call
+  needs. Mention a parameter's meaning once, at the parameter.
+- `details` (optional): rare cases, exact timing, file formats, background. An agent reads it with the MCP tool
+  `describe_tool`; the description then ends with a pointer to it. Nothing that prevents a wrong call or a loss of work
+  belongs only here.
+- Do not list the result fields in the description: a line "Returns {clip: Clip}." is generated from `result`. The result
+  schema itself is not in the tool list, an agent looks up its types with `describe_tool`. So explain in the
+  `description` only what an agent has to know about the result without asking.
+- Over the budget: shorten first. Raising a limit needs an ADR.
 
 ## Notification file
 
@@ -108,9 +125,10 @@ pure ASCII.
   sample values for round-trip tests.
 - TypeScript (`ts/generated/commands.ts`): interfaces, `CommandMap` (method → `{params, result}`),
   `CommandName`, `CommandParams<N>`, `CommandResult<N>`, `commandNames` and `commandRegistry` with the
-  `$ref`-resolved JSON Schemas of params and result (for MCP tool definitions); `NotificationMap`,
+  `$ref`-resolved JSON Schemas of params and result (for MCP tool definitions); `resultDocs` and `typeDocs`, the result
+  schemas and named types with `#/types/<Name>` references instead (for `describe_tool`); `NotificationMap`,
   `NotificationName`, `NotificationParams<N>` and `notificationRegistry` for notifications.
 
-Adding a command: drop a new file into `commands/` and build — CMake re-globs and regenerates both
+Adding a command (read "Text for agents" above first): drop a new file into `commands/` and build — CMake re-globs and regenerates both
 outputs. Outputs are only rewritten (atomically) when their content changes, so a no-op regeneration
 rebuilds nothing. Standalone TS generation: `pnpm codegen`; type check: `pnpm -r typecheck`.

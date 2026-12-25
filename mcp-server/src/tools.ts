@@ -43,7 +43,10 @@ export interface ToolDefinition {
   command: string;
   description: string;
   inputSchema: JsonSchema & { type: "object" };
-  /** Present when the command result is a JSON object (MCP structuredContent must be an object). */
+  /**
+   * Present when the command result is a JSON object (MCP structuredContent must be an object). Not sent in tools/list
+   * (T-192): it was 80 % of the list. The description ends with a one-line summary, describe_tool returns the rest.
+   */
   outputSchema?: JsonSchema & { type: "object" };
   /** readOnlyHint = the command is a query (`mutates: false`). */
   annotations: { readOnlyHint: boolean };
@@ -78,6 +81,42 @@ function isObjectSchema(schema: JsonSchema): schema is JsonSchema & { type: "obj
   return schema["type"] === "object";
 }
 
+interface SchemaNode {
+  type?: unknown;
+  title?: string;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+  required?: string[];
+}
+
+/** "Clip", "Note[]", "{...}[]"; undefined for plain values, whose field name says enough. */
+function typeLabel(node: SchemaNode): string | undefined {
+  if (node.type === "array") {
+    const item = node.items ? typeLabel(node.items) : undefined;
+    return `${item ?? ""}[]`;
+  }
+  if (node.type !== "object") return undefined;
+  return node.title ?? "{...}";
+}
+
+/** One line that says what a command returns, e.g. "Returns {device: Device, index}." ("?" = optional). */
+export function resultSummary(resultSchema: JsonSchema): string {
+  const { title, properties = {}, required = [] } = resultSchema as SchemaNode;
+  const fields = Object.entries(properties).map(([name, node]) => {
+    const label = typeLabel(node);
+    return `${name}${required.includes(name) ? "" : "?"}${label === undefined ? "" : `: ${label}`}`;
+  });
+  return `Returns ${title === undefined ? "" : `${title} `}{${fields.join(", ")}}.`;
+}
+
+/** The description in the tool list: the command's, its result in one line, and a pointer to `details`. */
+function toolDescription(info: CommandInfo, spectrogramImage: boolean): string {
+  const parts = [info.description + (spectrogramImage ? SPECTROGRAM_IMAGE_NOTE : "")];
+  if (isObjectSchema(info.resultSchema)) parts.push(resultSummary(info.resultSchema));
+  if (info.details !== undefined) parts.push("Rare cases: describe_tool.");
+  return parts.join("\n\n");
+}
+
 export interface BuildToolsOptions {
   /** T-024 `--read-only`: only commands with `mutates: false` become tools. */
   readOnly?: boolean;
@@ -106,7 +145,7 @@ export function buildTools(
     const tool: ToolDefinition = {
       name,
       command: info.name,
-      description: spectrogramImage ? info.description + SPECTROGRAM_IMAGE_NOTE : info.description,
+      description: toolDescription(info, spectrogramImage),
       inputSchema: spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
       annotations: { readOnlyHint: !info.mutates },
     };

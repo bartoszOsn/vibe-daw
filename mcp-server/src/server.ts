@@ -11,9 +11,11 @@ import {
   ListToolsRequestSchema,
   McpError,
   type CallToolResult,
+  type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { spectrogramImageParams, spectrogramImageResult } from "./analysisTools.js";
 import { EngineConnectionError, EngineExitedError, EngineRpcError, EngineTimeoutError } from "./engineClient.js";
+import { DESCRIBE_TOOL, describe } from "./describeTool.js";
 import { buildTools, type ToolDefinition } from "./tools.js";
 
 export const SERVER_NAME = "vibe-daw";
@@ -24,14 +26,23 @@ export interface CommandTransport {
   request(method: string, params: unknown): Promise<unknown>;
 }
 
+/** T-192: how to read the descriptions, and where the parts left out of the tool list are. */
+const NAMES_AND_TYPES =
+  'descriptions name commands as "track.create", which is the tool create_track (batch_edit takes the command name). ' +
+  "They end with the fields returned; describe_tool explains the fields of a type such as Clip or Track, or a tool in " +
+  "full. ";
+
 const INSTRUCTIONS =
   "Controls the Vibe DAW music production app (Arrangement View). Every tool is one engine command; " +
+  NAMES_AND_TYPES +
   "state-changing tools are undoable with undo_edit unless their description says otherwise. " +
   "Use get_project to see the current project (tempo, time signature, tracks).";
 
 const READ_ONLY_INSTRUCTIONS =
   "Reads the Vibe DAW music production app (Arrangement View) in read-only mode: the user allowed " +
   "questions and analysis only, so there are no tools that change the project, files, devices or transport. " +
+  "Every tool is one engine command; " +
+  NAMES_AND_TYPES +
   "Use get_project to see the current project (tempo, time signature, tracks).";
 
 export interface McpServerOptions {
@@ -95,6 +106,19 @@ export async function callTool(
   return { content };
 }
 
+/** The `tools` of a tools/list answer. Output schemas are left out on purpose (T-192, see ToolDefinition). */
+export function listedTools(tools: readonly ToolDefinition[]): Tool[] {
+  return [
+    ...tools.map(({ name, description, inputSchema, annotations }) => ({
+      name,
+      description,
+      inputSchema: inputSchema,
+      annotations,
+    })),
+    DESCRIBE_TOOL,
+  ];
+}
+
 export function createMcpServer(
   engine: CommandTransport,
   tools: ToolDefinition[] = buildTools(),
@@ -108,17 +132,10 @@ export function createMcpServer(
     { capabilities: { tools: {} }, instructions: options.readOnly === true ? READ_ONLY_INSTRUCTIONS : INSTRUCTIONS },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: tools.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-      ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
-      annotations: tool.annotations,
-    })),
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: listedTools(tools) }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (request.params.name === DESCRIBE_TOOL.name) return describe(tools, request.params.arguments);
     const tool = byName.get(request.params.name);
     // Unknown tool = protocol error (MCP spec, "Error Handling": JSON-RPC -32602).
     if (!tool) throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${request.params.name}`);
