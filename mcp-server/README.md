@@ -102,8 +102,11 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 - When the server is asked to stop (stdin EOF, SIGINT/SIGTERM/SIGHUP), it shuts the engine down cleanly (unsaved work
   gets a last recovery copy) and exits only after the engine has. An engine that is still running after 10 s is killed.
   A fatal error of the server stops the engine too.
+  Closing a terminal (SIGHUP to server and engine) is a clean shutdown too.
 - If the server is killed (`SIGKILL`, crash), the engine still stops: it runs with `--exit-on-stdin-eof`
-  and its stdin is a pipe held only by the server, so the OS closes it when the server dies.
+  and its stdin is a pipe held only by the server, so the OS closes it when the server dies. The engine then shuts down
+  cleanly on its own. Not on Windows: there the system ends the engine together with the server, without a last recovery
+  copy. That includes an MCP client that ends the server before the engine has finished (the MCP SDK waits 2 s).
 - If the engine crashes, the next tool call returns `engine_exited` (the unsaved project is lost) and starts a
   new engine with an empty project in the same call; the call after that works normally. A call that was in
   flight when the engine died also gets `engine_exited`, and then the next call restarts without an error.

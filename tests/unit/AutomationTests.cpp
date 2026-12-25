@@ -547,7 +547,7 @@ TEST_CASE ("T-077 AC3 automation survives project.save and project.open", "[auto
 
     auto reopened = f.project();
     auto expected = project;
-    for (const auto* key : {"path", "name", "dirty"})
+    for (const auto* key : {"path", "name", "audioFolder", "dirty"})
     {
         reopened.erase (key);
         expected.erase (key);
@@ -922,7 +922,7 @@ TEST_CASE ("T-077 live playback of automation leaves the command values (sends, 
         const auto state = [&]
         {
             auto result = call (d, "project.get");
-            for (const auto* key : {"dirty", "path", "name"}) // saving changes these
+            for (const auto* key : {"dirty", "path", "name", "audioFolder"}) // saving changes these
                 result.erase (key);
             return result;
         };

@@ -314,8 +314,9 @@ def run(argv: list[str]) -> int:
             code = main(argv)
     finally:
         try:
-            sys.stdout.write(output.getvalue())
-            sys.stdout.flush()
+            if sys.stdout is not None:  # None: started with a closed stdout (`>&-`)
+                sys.stdout.write(output.getvalue())
+                sys.stdout.flush()
         except BrokenPipeError:
             # The interpreter flushes stdout once more at exit.
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

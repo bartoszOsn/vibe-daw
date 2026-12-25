@@ -131,6 +131,11 @@ public:
         audio files (T-021, ADR in DECISIONS.md). */
     [[nodiscard]] juce::File audioRoot() const;
 
+    /** T-210: the `audio/` folder of audioRoot() for clients, created if it is missing (the staging folder before the
+        first import, or an `audio/` that a copy or a checkout of the project dropped because it was empty). nullopt
+        if it cannot be created, or if the project folder itself is gone: a query never brings that back. */
+    [[nodiscard]] std::optional<juce::File> existingAudioFolder() const;
+
     /** T-086: this project's private staging folder (audioRoot() while it has no folder; may not exist yet). */
     [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder.path; }
 

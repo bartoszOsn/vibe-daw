@@ -178,6 +178,18 @@ juce::File Project::audioRoot() const
     return projectFolder != juce::File{} ? projectFolder : stagingFolder.path;
 }
 
+std::optional<juce::File> Project::existingAudioFolder() const
+{
+    const auto folder = audioRoot().getChildFile (projectFiles::audioFolderName);
+    if (folder.isDirectory())
+        return folder;
+    if (projectFolder != juce::File{} && !projectFolder.isDirectory())
+        return std::nullopt;
+    if (folder.createDirectory().failed())
+        return std::nullopt;
+    return folder;
+}
+
 void Project::pointEditAt (const juce::File& root)
 {
     // Tracktion's default filePathResolver resolves a relative clip source path as a sibling of this file.
@@ -215,6 +227,8 @@ schema::Project Project::snapshot() const
         result.path = projectFolder.getFullPathName().toStdString();
         result.name = projectFolder.getFileNameWithoutExtension().toStdString();
     }
+    if (const auto folder = existingAudioFolder())
+        result.audioFolder = folder->getFullPathName().toStdString();
 
     return result;
 }
