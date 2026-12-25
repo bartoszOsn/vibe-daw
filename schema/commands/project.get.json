@@ -1,6 +1,6 @@
 {
   "name": "project.get",
-  "description": "Return the current project: tempo, time signature and tracks.",
+  "description": "Return the current project: tempo, time signature, loop, master and all tracks, each with its clips (their notes: notes.list), devices (their parameters: device.listParameters), sends, volume, pan, mute, solo and automated targets (their points: automation.get).",
   "undoable": false,
   "mutates": false,
   "mcp": true,

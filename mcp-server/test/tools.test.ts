@@ -1,7 +1,7 @@
 // Unit tests of the command -> MCP tool mapping (no engine needed).
 import { commandRegistry, type CommandInfo } from "@vibe-daw/schema";
 import { describe, expect, it } from "vitest";
-import { buildTools, toolNameForCommand } from "../src/tools.js";
+import { buildTools, resultSummary, schemaWithToolNames, toolNameForCommand, withToolNames } from "../src/tools.js";
 
 describe("tool name mapping", () => {
   it("maps <noun>.<verb> to <verb>_<noun> (snake_case, list pluralizes)", () => {
@@ -35,6 +35,16 @@ describe("tool name mapping", () => {
     expect(() => toolNameForCommand("project")).toThrow(/<noun>.<verb>/);
     expect(() => toolNameForCommand("a.b.c")).toThrow(/<noun>.<verb>/);
     expect(() => toolNameForCommand("track.")).toThrow(/<noun>.<verb>/);
+  });
+
+  it("T-192 AC2 writes tool names for command names in texts, but not for quoted values and other dotted names", () => {
+    expect(withToolNames("See notes.list, `analysis.audition` (analysis.analyze-style), or edit.undo.")).toBe(
+      "See list_notes, `audition_plugin` (analyze_audio-style), or undo_edit.",
+    );
+    const unchanged = 'method "clip.move"; clip.loop.offset, clip.update.x, data.path, e.g. main.js, live.watch';
+    expect(withToolNames(unchanged)).toBe(unchanged);
+    const schema = { description: "clip.move", properties: { description: { default: "clip.move" } } };
+    expect(schemaWithToolNames(schema)).toEqual({ ...schema, description: "move_clip" });
   });
 
   it("exposes the T-040 device chain commands as tools", () => {
@@ -191,7 +201,9 @@ describe("buildTools", () => {
 
   it("uses the command description and params schema; queries are read-only", () => {
     const [getProject] = buildTools([commandRegistry["project.get"]]);
-    expect(getProject?.description).toBe(commandRegistry["project.get"].description);
+    expect(getProject?.description).toBe(
+      `${withToolNames(commandRegistry["project.get"].description)}\n\n${resultSummary(commandRegistry["project.get"].resultSchema)}`,
+    );
     expect(getProject?.inputSchema).toEqual(commandRegistry["project.get"].paramsSchema);
     expect(getProject?.outputSchema).toEqual(commandRegistry["project.get"].resultSchema);
     expect(getProject?.annotations.readOnlyHint).toBe(true);

@@ -3,7 +3,7 @@
 A real AI agent builds a short loop in Vibe DAW using only the MCP tools. The harness
 (`tests/ai/run-scenario.sh m1-loop`) sends the text of the "Prompt" section below to the agent, then
 `node tests/ai/check.mjs m1-loop` checks the project in the engine. The checker rules are in
-`tests/ai/README.md` ("Checker m1-loop") and `tests/ai/lib/m1LoopChecker.mjs`.
+`tests/ai/CHECKERS.md` ("Checker m1-loop") and `tests/ai/lib/m1LoopChecker.mjs`.
 
 Only the "Prompt" section is sent to the agent. Keep it a natural user request: it must not name tools,
 pitches or other implementation hints, because the scenario tests whether the agent figures them out.
