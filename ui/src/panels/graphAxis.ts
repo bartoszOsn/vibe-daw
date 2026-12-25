@@ -90,11 +90,18 @@ export const semitoneStep = (from: number, steps: number, fine: boolean): number
 export const decibelStep = (from: number, steps: number, fine: boolean): number =>
   roundToStep(from + steps * (fine ? 0.1 : 0.5), 0.1);
 
-/** One key press or wheel notch for a factor (Q, ratio): an eighth of a doubling, about 9 %, or a fifth of that. */
+/** One key press or wheel notch for a factor (Q, ratio) or a time: an eighth of a doubling, about 9 %, or a fifth of
+    that, but at least `round`, so that small values do not stay where they are. */
 export const factorStep =
   (round: number) =>
-  (from: number, steps: number, fine: boolean): number =>
-    roundToStep(from * 2 ** (steps / (fine ? 40 : 8)), round);
+  (from: number, steps: number, fine: boolean): number => {
+    const next = roundToStep(from * 2 ** (steps / (fine ? 40 : 8)), round);
+    const least = roundToStep(from + Math.sign(steps) * round, round);
+    return steps > 0 ? Math.max(next, least) : Math.min(next, least);
+  };
+
+/** One key press or wheel notch for a percentage: 1 %, the smallest step its number shows. */
+export const percentStep = (from: number, steps: number): number => roundToStep(from + steps, 1);
 
 /** The values a parameter can be dragged to on `axis`: rounded, and within the parameter's own range. */
 export function parameterScale(

@@ -26,6 +26,10 @@ Code (subscription or API key) and its result is not deterministic.
 | `lib/toolCalls.mjs`                    | Reads the agent's tool calls from a stream-json transcript or the bridge's call log.        |
 | `lib/mcpStdio.mjs`                     | Tiny dependency-free MCP stdio client used by the bridge and the checker.                   |
 
+**The scenario files `<name>.md` hold answers too**: outside `## Prompt` they describe the prepared project and what the
+checker asserts (`m3-listen.md` even names the track with the problem). Like `CHECKERS.md`, do not give them to an agent
+that runs a scenario; `prompt.mjs` prints the prompt alone.
+
 Scenarios:
 
 - `m1-loop` (M1, starts from an empty project) — "create a 4-bar loop at 100 BPM: a MIDI track with a synth
@@ -182,7 +186,7 @@ It reads `get_project`, `list_notes` of every MIDI clip and `list_parameters_dev
 check failed) or `2` (state could not be read, e.g. the engine is unreachable: `engine_unavailable`).
 
 The rules of each checker, the prepared projects and the tests of both are in `CHECKERS.md`. They contain the answers, so
-they are kept out of this file: do not give them to an agent that runs a scenario.
+they are kept out of this file: do not give them, or the scenario files, to an agent that runs a scenario.
 
 ### Running m2-mix with a real AI (tester)
 

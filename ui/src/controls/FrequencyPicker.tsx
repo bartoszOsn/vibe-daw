@@ -3,10 +3,11 @@
 // parameter of type "frequency". Only the frequency is set; the note is not kept anywhere.
 // - A click on a key, or Enter, sets its frequency at once as one undo step, and the popup stays open to try others.
 // - Enter or a click on the key that is set already closes the popup, so a double click chooses and closes.
-// - Escape brings back the value from before the first choice, as one more undo step, and closes.
+// - Escape brings back the value from before the first choice, as one more undo step, and closes. If the control shows
+//   a value that was not chosen here (an agent has changed it, or the choice was undone), Escape leaves it.
 // - Arrow keys left and right: a semitone; up and down, Page Up and Page Down: an octave; Home and End: the range.
-// - Tab, a click outside, scrolling the control away, a lost connection or the control's removal close the popup and
-//   keep the value.
+// - Tab, a click outside, scrolling the control, anything that moves it out of sight, a lost connection or the control's
+//   removal close the popup and keep the value.
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -43,6 +44,11 @@ interface PickerProps {
   value: number;
   frequency: FrequencyChoice;
   onRefused: (message: string) => void;
+}
+
+interface Choice {
+  id: symbol;
+  pitch: number;
 }
 
 const OCTAVE = 12;
@@ -130,10 +136,18 @@ function KeyboardPopup({
   const [hovered, setHovered] = useState<number | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   /** The last choice and the control's value it led to: a plugin may show 131 Hz for 130.81 Hz. */
-  const [chosen, setChosen] = useState<{ pitch: number; value: number } | null>(null);
+  const [chosen, setChosen] = useState<Choice & { value: number }>();
   const restore = useRef<(() => void) | null>(null);
-  const sending = useRef<number | null>(null);
+  /** The values that choices of this popup led to, since `restore`. */
+  const ownValues = useRef(new Set<number>());
+  /** The newest choice, until the control shows it. */
+  const sending = useRef<Choice | null>(null);
   const closed = useRef(false);
+  // Not already when the answer arrives: a key press can come before React has rendered it, and would still see the
+  // control's old value (T-165).
+  useLayoutEffect(() => {
+    if (chosen !== undefined && sending.current?.id === chosen.id) sending.current = null;
+  }, [chosen]);
 
   const setPitch =
     chosen?.value === value
@@ -163,24 +177,30 @@ function KeyboardPopup({
     setRefusal(null);
   };
 
+  /** Whether the value is the work of this popup, so that Escape may take it back. */
+  const showsOwnChoice = (): boolean => sending.current !== null || ownValues.current.has(value);
+
   const choose = async (pitch: number): Promise<void> => {
     setActive(pitch);
-    if (pitch === (sending.current ?? setPitch)) {
+    if (pitch === (sending.current?.pitch ?? setPitch)) {
       close(true);
       return;
     }
     setRefusal(null);
-    sending.current = pitch;
-    const firstChoice = restore.current === null;
-    restore.current ??= frequency.restorePoint();
+    if (!showsOwnChoice()) {
+      restore.current = frequency.restorePoint();
+      ownValues.current.clear();
+    }
+    const choice: Choice = { id: Symbol(), pitch };
+    sending.current = choice;
     const result = await frequency.pick(frequencyOfPitch(pitch));
-    const newest = sending.current === pitch;
-    if (newest) sending.current = null;
+    const newest = sending.current === choice;
     if ("value" in result) {
-      if (newest) setChosen({ pitch, value: result.value });
+      ownValues.current.add(result.value);
+      if (newest) setChosen({ ...choice, value: result.value });
       return;
     }
-    if (newest && firstChoice) restore.current = null; // nothing was changed
+    if (newest) sending.current = null;
     if (closed.current) onRefused(result.refusal);
     else if (newest) setRefusal(result.refusal);
   };
@@ -213,11 +233,20 @@ function KeyboardPopup({
       if (event.target instanceof Node && event.target.contains(button)) closeForPointer();
     };
     const onResize = (): void => placeNextTo(popup, button);
+    // Moved out of sight without scrolling, e.g. by devices that an agent has added before this one.
+    let seen = false;
+    const observer = new IntersectionObserver((entries) => {
+      const inSight = entries[entries.length - 1]?.isIntersecting === true;
+      if (seen && !inSight) closeForPointer();
+      seen ||= inSight;
+    });
+    observer.observe(button);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("focusin", onFocusIn);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
     return () => {
+      observer.disconnect();
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("scroll", onScroll, true);
@@ -244,7 +273,7 @@ function KeyboardPopup({
         if (!event.repeat) void choose(active);
       },
       Escape: () => {
-        restore.current?.();
+        if (showsOwnChoice()) restore.current?.();
         close(true);
       },
       Tab: () => close(true),

@@ -8,6 +8,15 @@
 // Exceptions (TOOL_NAME_OVERRIDES): the analysis tools (T-066), export.audio (T-083), the audio/MIDI device tools
 // (T-070) and the sample folder tools (T-148), whose generated names read badly.
 import { SPECTROGRAM_IMAGE_COMMANDS, SPECTROGRAM_IMAGE_NOTE, spectrogramImageInputSchema } from "./analysisTools.js";
+import { BATCH_COMMAND, BATCH_DESCRIPTION, batchInputSchema } from "./batchEdit.js";
+import {
+  COMMANDS_WITHOUT_CLIPS,
+  shortResultSchema,
+  TRACK_FILTER_COMMANDS,
+  TRACK_FILTER_NOTE,
+  trackFilterInputSchema,
+  WITHOUT_CLIPS_NOTE,
+} from "./shortResults.js";
 import { commandRegistry, type CommandInfo, type JsonSchema } from "@vibe-daw/schema";
 
 /** MCP tool names must match this (MCP spec / Claude API tool name rules). */
@@ -48,6 +57,8 @@ export interface ToolDefinition {
    * (T-192): it was 80 % of the list. The description ends with a one-line summary, describe_tool returns the rest.
    */
   outputSchema?: JsonSchema & { type: "object" };
+  /** The command is an undo step; batch_edit takes only those (T-208). */
+  undoable: boolean;
   /** readOnlyHint = the command is a query (`mutates: false`). */
   annotations: { readOnlyHint: boolean };
   /** T-066: the result is shaped as description text + stats text + spectrogram image (analysisTools.ts). */
@@ -140,10 +151,25 @@ export function resultSummary(resultSchema: JsonSchema): string {
 
 /** The description in the tool list: the command's, its result in one line, and a pointer to `details`. */
 function toolDescription(info: CommandInfo, spectrogramImage: boolean): string {
-  const parts = [withToolNames(info.description) + (spectrogramImage ? SPECTROGRAM_IMAGE_NOTE : "")];
-  if (isObjectSchema(info.resultSchema)) parts.push(resultSummary(info.resultSchema));
+  const description = info.name === BATCH_COMMAND ? BATCH_DESCRIPTION : info.description;
+  const parts = [withToolNames(description) + (spectrogramImage ? SPECTROGRAM_IMAGE_NOTE : "")];
+  if (isObjectSchema(info.resultSchema)) {
+    // For get_project and list_tracks the line shows the default, a complete result.
+    if (TRACK_FILTER_COMMANDS.has(info.name)) parts.push(`${resultSummary(info.resultSchema)} ${TRACK_FILTER_NOTE}`);
+    else if (COMMANDS_WITHOUT_CLIPS.has(info.name))
+      parts.push(`${resultSummary(shortResultSchema(info.name, info.resultSchema))} ${WITHOUT_CLIPS_NOTE}`);
+    else parts.push(resultSummary(info.resultSchema));
+  }
   if (info.details !== undefined) parts.push("Rare cases: describe_tool.");
   return parts.join("\n\n");
+}
+
+/** The input schema of a tool: the command's params, changed where the server's own arguments differ. */
+function toolInputSchema(command: string, params: JsonSchema & { type: "object" }): JsonSchema & { type: "object" } {
+  if (SPECTROGRAM_IMAGE_COMMANDS.has(command)) return spectrogramImageInputSchema(params);
+  if (TRACK_FILTER_COMMANDS.has(command)) return trackFilterInputSchema(params);
+  if (command === BATCH_COMMAND) return batchInputSchema(params);
+  return params;
 }
 
 export interface BuildToolsOptions {
@@ -175,13 +201,12 @@ export function buildTools(
       name,
       command: info.name,
       description: toolDescription(info, spectrogramImage),
-      inputSchema: schemaWithToolNames(
-        spectrogramImage ? spectrogramImageInputSchema(info.paramsSchema) : info.paramsSchema,
-      ),
+      inputSchema: schemaWithToolNames(toolInputSchema(info.name, info.paramsSchema)),
+      undoable: info.undoable,
       annotations: { readOnlyHint: !info.mutates },
     };
     if (spectrogramImage) tool.spectrogramImage = true;
-    if (isObjectSchema(info.resultSchema)) tool.outputSchema = info.resultSchema;
+    if (isObjectSchema(info.resultSchema)) tool.outputSchema = shortResultSchema(info.name, info.resultSchema);
     tools.push(tool);
   }
   return tools.sort((a, b) => a.name.localeCompare(b.name));

@@ -47,8 +47,9 @@ def call(client: WebSocketClient, method: str, params: dict | None = None) -> di
 
 
 def state(project: dict) -> dict:
-    """project.get without `dirty` (recovered work is dirty by definition)."""
-    return {key: value for key, value in project.items() if key != "dirty"}
+    """project.get without `dirty` (recovered work is dirty by definition) and `audioFolder` (the temporary folder of a
+    never-saved project is a new one in every engine)."""
+    return {key: value for key, value in project.items() if key not in ("dirty", "audioFolder")}
 
 
 def kill(engine: Engine) -> None:

@@ -1,0 +1,444 @@
+{
+ "cases": [
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -9.738,
+    -23.315,
+    -36.104,
+    -58.191,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 50,
+    "mix": 100,
+    "size": 50,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -11.756,
+    -30.085,
+    -49.253,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 50,
+    "mix": 100,
+    "size": 50,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -18.702,
+    -45.998,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -18.106,
+    -44.945,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -18.689,
+    -46.079,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -27.134,
+    -68.144,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -1.682,
+    -2.549,
+    -4.777,
+    -7.002,
+    -13.541
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -0.348,
+    -1.068,
+    -5.001,
+    -7.535,
+    -13.469
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -1.635,
+    -2.724,
+    -4.852,
+    -7.351,
+    -14.303
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -10.274,
+    -27.381,
+    -42.857,
+    -69.579,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -4.831,
+    -10.694,
+    -17.169,
+    -27.137,
+    -48.467
+   ],
+   "parameters": {
+    "damping": 25,
+    "mix": 100,
+    "size": 80,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -4.891,
+    -12.728,
+    -23.651,
+    -37.345,
+    -62.035
+   ],
+   "parameters": {
+    "damping": 25,
+    "mix": 100,
+    "size": 80,
+    "width": 100.0
+   },
+   "sampleRate": 48000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -9.516,
+    -23.451,
+    -35.899,
+    -57.985,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 50,
+    "mix": 100,
+    "size": 50,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -10.575,
+    -25.696,
+    -39.95,
+    -65.303,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 50,
+    "mix": 100,
+    "size": 50,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -18.526,
+    -45.97,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -19.334,
+    -46.344,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -18.512,
+    -45.993,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -21.806,
+    -53.248,
+    -70.0,
+    -70.0,
+    -70.0
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 0,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -1.439,
+    -2.856,
+    -4.731,
+    -7.589,
+    -14.249
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -1.133,
+    -2.538,
+    -4.961,
+    -10.008,
+    -12.873
+   ],
+   "parameters": {
+    "damping": 0,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -1.406,
+    -2.903,
+    -4.679,
+    -7.853,
+    -14.614
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -4.029,
+    -10.601,
+    -17.126,
+    -26.893,
+    -46.448
+   ],
+   "parameters": {
+    "damping": 100,
+    "mix": 100,
+    "size": 100,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "low",
+   "decayDb": [
+    0.0,
+    -4.591,
+    -10.943,
+    -17.044,
+    -27.343,
+    -49.226
+   ],
+   "parameters": {
+    "damping": 25,
+    "mix": 100,
+    "size": 80,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  },
+  {
+   "band": "high",
+   "decayDb": [
+    0.0,
+    -4.862,
+    -11.717,
+    -18.91,
+    -32.358,
+    -51.699
+   ],
+   "parameters": {
+    "damping": 25,
+    "mix": 100,
+    "size": 80,
+    "width": 100.0
+   },
+   "sampleRate": 96000.0
+  }
+ ],
+ "times": [
+  0.2,
+  0.4,
+  0.7,
+  1.0,
+  1.5,
+  2.5
+ ]
+}

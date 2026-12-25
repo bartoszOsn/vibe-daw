@@ -70,6 +70,7 @@ interface Project {
   tracks: Track[];
   master: { id: string; devices: Device[] };
   path?: string;
+  audioFolder?: string;
 }
 interface Note {
   id: string;
@@ -231,8 +232,10 @@ function normalizeSnapshot(snapshot: Snapshot, projectDir: string): unknown {
   const project = structuredClone(snapshot.project);
   if (project.path !== undefined) {
     if (!project.path.startsWith(projectDir)) throw new Error(`project path ${project.path} not in ${projectDir}`);
+    expect(project.audioFolder).toBe(join(project.path, "audio")); // T-210
     project.path = `<projectDir>${project.path.slice(projectDir.length).replaceAll("\\", "/")}`;
   }
+  delete project.audioFolder; // the folder in `path` (checked above) or a temporary one
   for (const device of project.master.devices) device.id = idOf(device.id);
   for (const track of project.tracks) {
     track.id = idOf(track.id);

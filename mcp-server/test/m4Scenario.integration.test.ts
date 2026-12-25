@@ -93,6 +93,7 @@ interface Project {
   tracks: Track[];
   master: { id: string; devices: Device[]; automation?: AutomationLane[] };
   path?: string;
+  audioFolder?: string;
 }
 interface Note {
   id: string;
@@ -266,8 +267,10 @@ function normalizeSnapshot(snapshot: Snapshot, workDir: string): unknown {
   const project = structuredClone(snapshot.project);
   if (project.path !== undefined) {
     if (!project.path.startsWith(workDir)) throw new Error(`project path ${project.path} not in ${workDir}`);
+    expect(project.audioFolder).toBe(join(project.path, "audio")); // T-210
     project.path = `<workDir>${project.path.slice(workDir.length).replaceAll("\\", "/")}`;
   }
+  delete project.audioFolder; // the folder in `path` (checked above) or a temporary one
   const normalizeLanes = (lanes: AutomationLane[] | undefined): void => {
     for (const lane of lanes ?? []) lane.target = targetOf(lane.target);
   };
