@@ -1,7 +1,9 @@
 // --spawn-engine: the MCP server starts its own headless engine and owns its lifetime.
 //
 // Lifetime: the engine runs with --exit-on-stdin-eof and a stdin pipe held by this process, so it stops
-// even when this process is killed with SIGKILL (the OS closes the pipe). close() ends that pipe itself and waits
+// even when this process is killed with SIGKILL (the OS closes the pipe). On Windows it ends together with this process,
+// however that ended: Node puts it into a job object that the system closes with its owner, so there only close() leaves
+// it the time for a clean shutdown. close() ends that pipe itself and waits
 // until the engine has exited: a clean shutdown writes a last recovery copy of unsaved work (T-086) and the settings,
 // and nobody may find it still writing after this server is gone. Never send a signal on top: the engine takes a
 // second request as "quit at once", and on Windows a signal ends it without any shutdown (T-191).
@@ -27,9 +29,13 @@ const ENGINE_STARTUP_TIMEOUT_MS = 60_000;
 const EXIT_GRACE_MS = 1_000;
 /**
  * How long close() waits for the engine's clean shutdown (normally below 0.2 s) before it kills a stuck engine. Longer
- * than MCP clients wait for this server (the SDK kills it after 4 s), so a slow last recovery copy is not cut off.
+ * than MCP clients wait for this server (the SDK kills it after 4 s), so this limit does not cut off a slow last recovery
+ * copy while a client waits. When the client kills this server first, the engine finishes on its own, except on Windows,
+ * where it ends with the server (see above).
  */
 const ENGINE_STOP_TIMEOUT_MS = 10_000;
+/** Start of the log message when close() had to kill the engine; the test helpers look for it. */
+export const ENGINE_KILLED_LOG = "the engine did not stop within";
 
 interface ExitInfo {
   code: number | null;
@@ -210,7 +216,7 @@ export class SpawnedEngine implements CommandTransport {
     // A restart in progress stops its new engine itself (see start()).
     const stopped = Promise.allSettled([current?.exited, this.restarting]).then(() => true);
     if (await Promise.race([stopped, timeout(ENGINE_STOP_TIMEOUT_MS)])) return;
-    this.log(`the engine did not stop within ${ENGINE_STOP_TIMEOUT_MS / 1000} s; killing it`);
+    this.log(`${ENGINE_KILLED_LOG} ${ENGINE_STOP_TIMEOUT_MS / 1000} s; killing it`);
     current?.child.kill("SIGKILL");
   }
 }
