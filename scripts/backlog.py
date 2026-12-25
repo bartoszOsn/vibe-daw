@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Backlog tool for docs/backlog/T-NNN.md (one file per task; format rules in docs/BACKLOG.md).
+"""Reports of finished tasks and the archive in docs/backlog/. Tasks live in Notion (docs/BACKLOG.md).
 
 Usage:
-  backlog.py status                 counts per status + in-progress/blocked tasks
-  backlog.py ready                  todo tasks whose dependencies are all done
-  backlog.py show T-001             print one task
-  backlog.py claim T-001 team-a     take a ready task for a team (in_progress + Owner); refuses a taken one
-  backlog.py set T-001 <status>     change status (done requires a PASS report)
-  backlog.py attempt T-001          record a failed attempt; 3rd failure -> blocked
-  backlog.py check-done T-001       exit 0 if the task's report allows `done`
-  backlog.py validate               format, dependencies, cycles, done-without-report
+  backlog.py check-done T-223 4     exit 0 if docs/reports/T-223.md allows `done`; 4 = number of acceptance criteria
+  backlog.py show T-001             print an archived task (finished before the move to Notion)
+  backlog.py validate               the archive: format, dependencies, cycles, done with a PASS report
 
 Exit codes: 0 ok, 1 validation/usage error.
 """
@@ -27,8 +22,6 @@ ROOT = Path(os.environ.get("VIBE_REPO_ROOT", Path(__file__).resolve().parent.par
 BACKLOG = ROOT / "docs" / "backlog"
 REPORTS = ROOT / "docs" / "reports"
 
-STATUSES = ("todo", "in_progress", "done", "blocked", "needs_decision")
-MAX_ATTEMPTS = 3
 FIELDS = ("Status", "Depends", "Attempts", "Milestone", "Description", "Acceptance")
 
 TEAMS = ("team-a", "team-b")
@@ -36,7 +29,6 @@ TEAMS = ("team-a", "team-b")
 HEADING_RE = re.compile(r"^# (T-\d{3}): (.+)$")
 FIELD_RE = re.compile(r"^- (\w+):\s*(.*)$")
 AC_RE = re.compile(r"^  - \[( |x)\] (AC\d+): (.+)$")
-ATTEMPTS_RE = re.compile(r"^(\d+)/(\d+)$")
 
 
 @dataclass
@@ -59,11 +51,6 @@ class Task:
             return []
         return [d.strip() for d in raw.split(",") if d.strip()]
 
-    @property
-    def attempts(self) -> int:
-        m = ATTEMPTS_RE.match(self.fields.get("Attempts", (-1, "0/3"))[1].strip())
-        return int(m.group(1)) if m else 0
-
 
 def load() -> list[Task]:
     """All tasks in ID order. A file that does not start with `# T-NNN: <title>` is reported by `validate`."""
@@ -84,28 +71,26 @@ def load() -> list[Task]:
     return tasks
 
 
-def save(task: Task) -> None:
-    task.path.write_text("\n".join(task.lines) + "\n", encoding="utf-8")
-
-
 def by_id(tasks: list[Task]) -> dict[str, Task]:
     return {t.id: t for t in tasks}
 
 
-def report_problems(task: Task) -> list[str]:
-    """Reasons why `task` may not be marked done (empty list = OK)."""
-    path = REPORTS / f"{task.id}.md"
+def report_problems(tid: str, ac_ids: list[str]) -> list[str]:
+    """Reasons why task `tid` with these acceptance criteria may not be marked done (empty list = OK)."""
+    path = REPORTS / f"{tid}.md"
     if not path.exists():
-        return [f"{task.id}: missing report {path.relative_to(ROOT)}"]
+        return [f"{tid}: missing report {path.relative_to(ROOT)}"]
     text = path.read_text(encoding="utf-8")
     problems = []
     if not re.search(r"^Verdict:\s*PASS\s*$", text, re.M):
-        problems.append(f"{task.id}: report has no 'Verdict: PASS' line")
+        problems.append(f"{tid}: report has no 'Verdict: PASS' line")
     if not re.search(r"^Review:\s*APPROVE\s*$", text, re.M):
-        problems.append(f"{task.id}: report has no 'Review: APPROVE' line")
-    for _, ac_id, _, _ in task.acs:
+        problems.append(f"{tid}: report has no 'Review: APPROVE' line")
+    for ac_id in ac_ids:
         if not re.search(rf"^\|\s*{ac_id}\s*\|\s*PASS\b[^|]*\|", text, re.M):
-            problems.append(f"{task.id}: {ac_id} is not PASS in the report")
+            problems.append(f"{tid}: {ac_id} is not PASS in the report")
+    for ac_id in sorted(set(re.findall(r"^\|\s*(AC\d+)\s*\|", text, re.M)) - set(ac_ids)):
+        problems.append(f"{tid}: the report has {ac_id}, but the task has only {len(ac_ids)} criteria")
     return problems
 
 
@@ -145,17 +130,15 @@ def validate(tasks: list[Task]) -> list[str]:
         for f in FIELDS:
             if f not in t.fields:
                 errors.append(f"{t.id}: missing field '{f}'")
-        if t.status not in STATUSES:
-            errors.append(f"{t.id}: invalid status '{t.status}'")
-        if not ATTEMPTS_RE.match(t.fields.get("Attempts", (-1, ""))[1].strip()):
-            errors.append(f"{t.id}: Attempts must look like 'n/{MAX_ATTEMPTS}'")
+        if t.status != "done":
+            errors.append(f"{t.id}: status '{t.status}'; open tasks live in Notion, docs/backlog/ holds only finished ones")
         if not t.acs:
             errors.append(f"{t.id}: no acceptance criteria")
         for dep in t.depends:
             if dep not in index:
                 errors.append(f"{t.id}: unknown dependency {dep}")
         if t.status == "done":
-            errors.extend(report_problems(t))
+            errors.extend(report_problems(t.id, [ac_id for _, ac_id, _, _ in t.acs]))
             for _, ac_id, checked, _ in t.acs:
                 if not checked:
                     errors.append(f"{t.id}: done but {ac_id} not ticked")
@@ -164,37 +147,6 @@ def validate(tasks: list[Task]) -> list[str]:
                     errors.append(f"{t.id}: done but dependency {dep} is not done")
     errors.extend(f"dependency cycle: {c}" for c in find_cycles(tasks))
     return errors
-
-
-def ready(tasks: list[Task]) -> list[Task]:
-    index = by_id(tasks)
-    return [
-        t
-        for t in tasks
-        if t.status == "todo" and all(d in index and index[d].status == "done" for d in t.depends)
-    ]
-
-
-def cmd_status(tasks: list[Task]) -> int:
-    counts = {s: 0 for s in STATUSES}
-    for t in tasks:
-        counts[t.status] = counts.get(t.status, 0) + 1
-    print(" ".join(f"{s}={n}" for s, n in counts.items()))
-    for s in ("in_progress", "blocked", "needs_decision"):
-        for t in tasks:
-            if t.status == s:
-                owner = f", {t.fields['Owner'][1]}" if "Owner" in t.fields else ""
-                print(f"{s}: {t.id} {t.title} (attempts {t.attempts}/{MAX_ATTEMPTS}{owner})")
-    return 0
-
-
-def cmd_ready(tasks: list[Task]) -> int:
-    r = ready(tasks)
-    if not r:
-        print("NO_READY_TASKS")
-    for t in r:
-        print(f"{t.id} [{t.fields.get('Milestone', (0, '?'))[1]}] {t.title}")
-    return 0
 
 
 def cmd_show(tasks: list[Task], tid: str) -> int:
@@ -206,67 +158,15 @@ def cmd_show(tasks: list[Task], tid: str) -> int:
     return 0
 
 
-def set_field(t: Task, name: str, value: str) -> None:
-    idx, _ = t.fields[name]
-    t.lines[idx] = f"- {name}: {value}"
-    t.fields[name] = (idx, value)
-
-
-def cmd_claim(tasks: list[Task], tid: str, team: str) -> int:
-    t = by_id(tasks).get(tid)
-    if team not in TEAMS:
-        print(f"unknown team {team}; use one of {', '.join(TEAMS)}", file=sys.stderr)
+def cmd_check_done(tid: str, count: str) -> int:
+    if not re.fullmatch(r"T-\d{3}", tid) or not re.fullmatch(r"[1-9]\d?", count):
+        print("usage: backlog.py check-done T-NNN <number of acceptance criteria>", file=sys.stderr)
         return 1
-    if t is None or t not in ready(tasks):
-        print(f"REFUSED: {tid} is not ready (status {t.status if t else 'unknown'})", file=sys.stderr)
+    problems = report_problems(tid, [f"AC{n}" for n in range(1, int(count) + 1)])
+    if problems:
+        print("REFUSED: the task is not done:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
-    set_field(t, "Status", "in_progress")
-    if "Owner" in t.fields:
-        set_field(t, "Owner", team)
-    else:
-        t.lines.insert(t.fields["Status"][0] + 1, f"- Owner: {team}")
-    save(t)
-    print(f"{tid} -> in_progress ({team}). The claim counts only once it is pushed (scripts/worktree.sh claim does both).")
-    return 0
-
-
-def cmd_set(tasks: list[Task], tid: str, status: str) -> int:
-    t = by_id(tasks).get(tid)
-    if not t:
-        print(f"unknown task {tid}", file=sys.stderr)
-        return 1
-    if status not in STATUSES:
-        print(f"invalid status {status}; use one of {', '.join(STATUSES)}", file=sys.stderr)
-        return 1
-    if status == "done":
-        problems = report_problems(t)
-        index = by_id(tasks)
-        problems += [f"{tid}: dependency {d} is not done" for d in t.depends if index[d].status != "done"]
-        if problems:
-            print("REFUSED: task cannot be marked done:\n  " + "\n  ".join(problems), file=sys.stderr)
-            return 1
-        for idx, ac_id, _, text in t.acs:
-            t.lines[idx] = f"  - [x] {ac_id}: {text}"
-    set_field(t, "Status", status)
-    save(t)
-    print(f"{tid} -> {status}")
-    return 0
-
-
-def cmd_attempt(tasks: list[Task], tid: str) -> int:
-    t = by_id(tasks).get(tid)
-    if not t:
-        print(f"unknown task {tid}", file=sys.stderr)
-        return 1
-    n = t.attempts + 1
-    set_field(t, "Attempts", f"{n}/{MAX_ATTEMPTS}")
-    if n >= MAX_ATTEMPTS:
-        set_field(t, "Status", "blocked")
-        save(t)
-        print(f"{tid}: attempt {n}/{MAX_ATTEMPTS} failed -> blocked. Document the reason in docs/PROGRESS.md.")
-    else:
-        save(t)
-        print(f"{tid}: attempt {n}/{MAX_ATTEMPTS} failed; retry allowed.")
+    print(f"{tid}: the report allows done")
     return 0
 
 
@@ -274,32 +174,18 @@ def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 1
-    tasks = load()
     cmd, args = argv[0], argv[1:]
-    if cmd == "status":
-        return cmd_status(tasks)
-    if cmd == "ready":
-        return cmd_ready(tasks)
+    if cmd == "check-done" and len(args) == 2:
+        return cmd_check_done(args[0], args[1])
+    tasks = load()
     if cmd == "show" and len(args) == 1:
         return cmd_show(tasks, args[0])
-    if cmd == "claim" and len(args) == 2:
-        return cmd_claim(tasks, args[0], args[1])
-    if cmd == "set" and len(args) == 2:
-        return cmd_set(tasks, args[0], args[1])
-    if cmd == "attempt" and len(args) == 1:
-        return cmd_attempt(tasks, args[0])
-    if cmd == "check-done" and len(args) == 1:
-        t = by_id(tasks).get(args[0])
-        problems = report_problems(t) if t else [f"unknown task {args[0]}"]
-        for p in problems:
-            print(p, file=sys.stderr)
-        return 1 if problems else 0
     if cmd == "validate":
         errors = validate(tasks)
         for e in errors:
             print(e, file=sys.stderr)
         if not errors:
-            print(f"OK: {len(tasks)} tasks")
+            print(f"OK: {len(tasks)} archived tasks")
         return 1 if errors else 0
     print(__doc__)
     return 1
