@@ -10,21 +10,25 @@
 //   usePianoRollView   zoom and scroll            noteGrid            grid lines and the snap step
 //   useNoteEditing     selection and gestures     tools/              one module per mouse tool
 //   usePendingNotes    edits still in flight      noteShortcuts       keys of the note editor
+//   useNoteClipboard   copy, cut, paste           PasteMarker         where Ctrl+V pastes
 //   usePianoKeys       lit and pressed key        notePreview         playing notes
 //   Keyboard, Rows, Notes, PianoRollRuler, VelocityLane, PianoRollToolbar: what is drawn
 import type { Clip, Note, Project, TimeSignature } from "@vibe-daw/schema";
 import { type CSSProperties, useEffect, useRef } from "react";
 import { beatsPerBar } from "../arrangement/timeline";
 import type { ConnectionStatus, EngineClient } from "../engine/rpcClient";
+import type { TransportStore } from "../transport/transportStore";
 import { useElementSize } from "../layout/useElementSize";
 import { Keyboard } from "./Keyboard";
+import { forgetNoteLength } from "./lastNoteLength";
 import { noteGrid } from "./noteGrid";
 import { DraftNotes, Notes, SelectionRect } from "./Notes";
 import { KEYS_WIDTH, RULER_HEIGHT } from "./pianoRollLayout";
 import { clipBeatRange } from "./pianoRollMath";
 import { usePianoRollSettings } from "./pianoRollSettings";
 import { PianoRollRuler } from "./PianoRollRuler";
-import { NoteTools, PianoRollToolbar, ZoomButtons } from "./PianoRollToolbar";
+import { PasteMarker } from "./PasteMarker";
+import { GridList, NoteTools, PianoRollToolbar, ZoomButtons } from "./PianoRollToolbar";
 import { PreviewSwitch } from "./PreviewSwitch";
 import { Rows } from "./Rows";
 import { useNoteEditing } from "./useNoteEditing";
@@ -60,6 +64,7 @@ function PianoRollEditor({
   onClose,
   onError,
   takeFocusRequest,
+  transport,
 }: {
   client: EngineClient;
   trackId: string;
@@ -76,6 +81,7 @@ function PianoRollEditor({
   onError: (message: string) => void;
   /** True once per keyboard open of a clip: the note editor then takes the focus. */
   takeFocusRequest: () => boolean;
+  transport: TransportStore;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(scrollRef);
@@ -99,7 +105,7 @@ function PianoRollEditor({
   const visibleBars = Math.ceil(viewWidth / pixelsPerBeat / bar);
   const shownEnd = Math.max(range.end, range.start + visibleBars * bar);
   const timelineWidth = (shownEnd - range.start) * pixelsPerBeat;
-  const grid = noteGrid(signature, pixelsPerBeat);
+  const grid = noteGrid(signature, pixelsPerBeat, settings.grid);
   const editing = useNoteEditing({
     client,
     clip,
@@ -112,6 +118,7 @@ function PianoRollEditor({
     onError,
     editorRef: scrollRef,
     preview,
+    transport,
   });
   const clipStartX = (clip.start - range.start) * pixelsPerBeat;
   const clipEndX = clipStartX + clip.length * pixelsPerBeat;
@@ -125,13 +132,29 @@ function PianoRollEditor({
     "--pr-grid-major-offset": `${String(-((range.start * pixelsPerBeat) % grid.majorPx))}px`,
     "--pr-grid-minor": `${String(grid.minorPx)}px`,
     "--pr-grid-fine": `${String(grid.finePx)}px`,
+    // The lines count from the song start, not from the bar line at the left edge.
+    "--pr-grid-minor-offset": `${String(-((range.start * pixelsPerBeat) % grid.minorPx))}px`,
+    "--pr-grid-fine-offset": `${String(-((range.start * pixelsPerBeat) % grid.finePx))}px`,
     // Clip colour is project data from the engine, not a theme value.
     "--clip-color": clip.color,
   } as CSSProperties;
 
   return (
     <>
-      <PianoRollToolbar clip={clip} noteCount={notes?.length ?? null} onClose={onClose}>
+      <PianoRollToolbar
+        clip={clip}
+        noteCount={notes?.length ?? null}
+        notice={editing.notice}
+        onClose={onClose}
+      >
+        <GridList
+          choice={settings.grid}
+          onChoose={(choice) => {
+            forgetNoteLength();
+            updateSettings({ grid: choice });
+          }}
+          onMouseChoice={() => scrollRef.current?.focus({ preventScroll: true })}
+        />
         <PreviewSwitch
           on={settings.notePreview}
           onChange={(notePreview) => updateSettings({ notePreview })}
@@ -170,7 +193,7 @@ function PianoRollEditor({
         role="group"
         aria-label="Note editor"
         aria-roledescription="piano roll"
-        aria-keyshortcuts="Delete Control+A Control+U ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown Escape B"
+        aria-keyshortcuts="Delete Control+A Control+C Control+X Control+V Control+D Control+U ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown Escape B"
         onKeyDown={editing.onKeyDown}
         onScroll={(event) => {
           view.onScroll(event);
@@ -223,6 +246,13 @@ function PianoRollEditor({
                 pixelsPerBeat={pixelsPerBeat}
                 rowHeight={rowHeight}
               />
+              {editing.pasteBeat === null ? null : (
+                <PasteMarker
+                  beat={editing.pasteBeat}
+                  offsetBeats={clip.start - range.start}
+                  pixelsPerBeat={pixelsPerBeat}
+                />
+              )}
               {editing.box === null ? null : <SelectionRect box={editing.box} />}
             </div>
           </div>
@@ -257,6 +287,7 @@ export function PianoRoll({
   onClose,
   onError,
   takeFocusRequest = noFocusRequest,
+  transport,
 }: {
   client: EngineClient;
   status: ConnectionStatus;
@@ -267,6 +298,7 @@ export function PianoRoll({
   onError: (message: string) => void;
   /** Returns true once per keyboard open of a clip; the note editor then takes the focus. */
   takeFocusRequest?: () => boolean;
+  transport: TransportStore;
 }) {
   const found = findClip(project, clipId);
   const clip = found?.clip ?? null;
@@ -299,6 +331,7 @@ export function PianoRoll({
           onClose={onClose}
           onError={onError}
           takeFocusRequest={takeFocusRequest}
+          transport={transport}
         />
       )}
     </section>

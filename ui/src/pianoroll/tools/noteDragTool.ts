@@ -1,6 +1,9 @@
-// Press on a note: selects it; a drag moves the selected notes, or resizes them from the pressed edge. The drag
-// is kept as a change relative to the dragged notes (DragEdit) and applied to the latest notes, for the
-// preview and for the command sent on release.
+// Press on a note: selects it; a drag moves the selected notes, copies them while Ctrl is held (T-173), or resizes
+// them from the pressed edge. The drag is kept as a change relative to the dragged notes (DragEdit) and applied to the
+// latest notes, for the preview and for the command sent on release.
+//
+// Ctrl also adds the pressed note to the selection, but that is for clicks: a drag that starts with Ctrl on a note
+// that was not selected takes only this note.
 //
 // A resize makes the pressed note's new length the length of the next clicked note (T-172).
 //
@@ -10,9 +13,12 @@ import {
   type GridStep,
   type NoteDelta,
   clampMove,
+  dragCopies,
   dragUpdates,
+  notesEnd,
   sameDragEdit,
   snapDrag,
+  snapMove,
 } from "../noteEditing";
 import { rememberNoteLength } from "../lastNoteLength";
 import {
@@ -35,7 +41,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
   const anchor = context.currentNotes().find((note) => note.id === id);
   if (anchor === undefined) return null;
   const wasSelected = context.selected.has(anchor.id);
-  const ids: ReadonlySet<string> =
+  let ids: ReadonlySet<string> =
     wasSelected || press.additive ? new Set([...context.selected, anchor.id]) : new Set([anchor.id]);
   context.setSelected(ids);
 
@@ -50,25 +56,32 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
     const grabbed = moved.find((note) => note.id === anchor.id);
     if (grabbed === undefined) return;
     // Limited to the pitch range like the notes themselves.
-    const pitch = grabbed.pitch + clampMove(moved, delta, now.clip.length, step).semitones;
+    const pitch = grabbed.pitch + clampMove(moved, delta, notesEnd(now.clip), step).semitones;
     if (pitch === heardPitch) return;
     heardPitch = pitch;
     now.preview?.slide(pitch, grabbed.velocity);
   };
 
   return {
-    kind: kind === "move" ? "move" : "resize",
+    get kind() {
+      if (kind !== "move") return "resize";
+      return edit?.kind === "copy" ? "copy" : "move";
+    },
     move(now, point) {
       if (!isDrag(point)) return;
+      if (!dragged && kind === "move" && press.copy && !wasSelected) {
+        ids = new Set([anchor.id]);
+        now.setSelected(ids);
+      }
       dragged = true;
       const step = gridStep(now, point);
       const rawBeats = (point.x - press.x) / now.pixelsPerBeat;
       let next: DragEdit;
       if (kind === "move") {
         // The dragged note's start snaps to the grid; the others keep their distance to it.
-        const beats = snapDrag(now.clip.start + anchor.start, rawBeats, step);
+        const beats = snapMove(now.clip.start + anchor.start, rawBeats, step);
         const semitones = -Math.round((point.y - press.y) / now.rowHeight);
-        next = { kind, ids, delta: { beats, semitones }, step };
+        next = { kind: point.copy ? "copy" : "move", ids, delta: { beats, semitones }, step };
       } else {
         // The dragged edge snaps to the grid; that edge of every selected note moves by the same amount.
         const edge = now.clip.start + anchor.start + (kind === "resize" ? anchor.length : 0);
@@ -77,7 +90,7 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
       if (sameDragEdit(edit, next)) return;
       edit = next;
       now.setDrag(next);
-      if (next.kind === "move") soundNewPitch(now, next.delta, step);
+      if ("delta" in next) soundNewPitch(now, next.delta, step);
     },
     end(now, commit) {
       now.setDrag(null);
@@ -94,9 +107,14 @@ export function startNoteDrag(context: EditContext, press: GridPress): PointerGe
         return;
       }
       if (edit === null) return;
+      if (edit.kind === "copy") {
+        const copies = dragCopies(edit, now.currentNotes(), now.clip);
+        if (copies.length > 0) now.clipboard.addCopies(copies, "copy");
+        return;
+      }
       // Applied to the latest notes: an agent's change to the dragged notes during the drag is kept, and
       // notes deleted meanwhile are left out.
-      const updates = dragUpdates(edit, now.currentNotes(), now.clip.length);
+      const updates = dragUpdates(edit, now.currentNotes(), now.clip);
       now.commands.updateNotes(updates, kind === "move" ? "move the notes" : "resize the notes");
       const length = updates.find((update) => update.id === anchor.id)?.length;
       if (length !== undefined) rememberNoteLength(length);
