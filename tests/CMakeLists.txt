@@ -89,6 +89,9 @@ set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_
 # must be the same in every job: otherwise the parts overlap and some tests run in none of them.
 set(VIBE_TEST_LIST_ORDER "--order=decl")
 catch_discover_tests(vibe-tests TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
+# T-213: tests that run alone. After the discovery above, which adds them. (Not with a TEST_SPEC of their own: Catch2 uses
+# only the first item of TEST_SPEC, so the order would be lost.)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AloneTests.cmake")
 
 # Command schema tests (T-004): generated types and (de)serializers. Links only vibe_schema (no JUCE),
 # so it builds in seconds.

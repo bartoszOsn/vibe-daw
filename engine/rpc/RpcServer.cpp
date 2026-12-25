@@ -273,6 +273,8 @@ void RpcServer::startWait (PendingRequest& request, bool forJobs)
 {
     if (!request.wait)
         request.wait = Wait{std::chrono::steady_clock::now(), dispatcher.context().projectGeneration()};
+    else if (request.wait->forJobs && !forJobs)
+        request.wait->since = std::chrono::steady_clock::now(); // see mustWaitForJobs()
     request.wait->forJobs = forJobs;
 }
 
@@ -331,8 +333,9 @@ bool RpcServer::mustWaitForJobs (PendingRequest& request)
             outputs.begin(), outputs.end(), [&] (const Output& output)
             { return std::find (request.files->begin(), request.files->end(), output.file) != request.files->end(); });
     }();
-    // The time it may wait for stretched audio (T-132) begins afterwards.
-    if (std::exchange (request.heldForJobs, waits) && !waits && request.wait)
+    request.heldForJobs = waits;
+    // The time it may wait for stretched audio (T-132) begins afterwards, also if it only waited behind such a request.
+    if (!waits && request.wait && request.wait->forJobs)
         request.wait->since = std::chrono::steady_clock::now();
     return waits;
 }

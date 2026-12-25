@@ -6,6 +6,7 @@
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "support/WaitingJobs.h"
 #include "vibe/EngineHost.h"
 #include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/SignalTap.h"
@@ -961,6 +962,34 @@ TEST_CASE ("T-132 a render has one wait limit and never holds up other clients",
         CHECK (response["error"]["data"]["clipIds"] == json{s.clip});
     }
     CHECK_FALSE (s.file ("out.wav").exists());
+}
+
+TEST_CASE ("T-213 the time to wait for stretched audio does not run while a request in front waits for a render",
+           "[rpc][server][clip-warp]")
+{
+    WarpedServer s;
+    const auto other = s.run ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    s.cache().setWaitLimitSeconds (2.0);
+    s.start();
+    vibe::test::WaitingJobs jobs (s.dispatcher.backgroundJobs(), vibe::commands::BackgroundJobs::maxJobs);
+    // The first waits for a free place (nothing in it is warped), the others behind it.
+    s.send (*s.agent, 1, "analysis.analyze", {{"target", "tracks"}, {"trackIds", {other}}, {"start", 0}, {"end", 1}});
+    s.send (*s.agent, 2, "clip.setWarp", {{"clipId", s.clip}, {"enabled", true}, {"sourceBpm", 110}});
+    s.send (*s.agent, 3, "analysis.analyze", {{"start", 0}, {"end", 1}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (2500)); // longer than the limit
+    REQUIRE (s.responses (*s.agent).empty());
+
+    jobs.release();
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 2; }));
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (s.responses (*s.agent).size() == 2); // the last one waits for the stretched audio now
+    s.released = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 3; }));
+    for (const auto& response : s.responses (*s.agent))
+    {
+        INFO (response.dump());
+        CHECK (response.contains ("result"));
+    }
 }
 
 TEST_CASE ("T-132 a waiting render tries a failed stretch again once", "[rpc][server][clip-warp]")

@@ -12,6 +12,7 @@
 #include "support/ResponsivenessRig.h"
 #include "support/ScopedLogCapture.h"
 #include "support/TestEngine.h"
+#include "support/WaitingJobs.h"
 #include "vibe/analysis/AudioExport.h"
 #include "vibe/commands/BackgroundJobs.h"
 #include "vibe/model/AudioFiles.h"
@@ -550,19 +551,28 @@ TEST_CASE ("T-213 AC1 reads pass an analysis that waits because there are too ma
 {
     Rig rig;
     rig.addSine();
-    addTracks (rig, 4);
-    const int count = static_cast<int> (BackgroundJobs::maxJobs) + 1;
-    rig.agent->send (1, "analysis.analyze", {{"start", 0.0}, {"end", 60.0}});
-    for (int id = 2; id <= count; ++id)
+    // The job in front of them ends when the test says so. With it there is one more than there are places.
+    vibe::test::WaitingJobs first (rig.dispatcher.backgroundJobs(), 1);
+    const int count = static_cast<int> (BackgroundJobs::maxJobs);
+    for (int id = 1; id <= count; ++id)
         rig.agent->send (id, "analysis.analyze", {{"start", 0.0}, {"end", 1.0}});
     rig.agent->send (50, "project.get");
     REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (50).has_value(); }));
-    CHECK (rig.dispatcher.backgroundJobs().isFull());
-    CHECK_FALSE (rig.agent->response (1).has_value());
+    CHECK (rig.agent->response (50)->content.contains ("result"));
+    CHECK (rig.dispatcher.backgroundJobs().size() == BackgroundJobs::maxJobs);
+    for (int id = 1; id <= count; ++id)
+        CHECK_FALSE (rig.agent->response (id).has_value());
+    first.release();
     REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (count).has_value(); }));
-    CHECK (rig.agent->response (count)->content.contains ("result"));
+    for (int id = 1; id <= count; ++id)
+    {
+        INFO ("request " << id);
+        REQUIRE (rig.agent->response (id).has_value());
+        CHECK (rig.agent->response (id)->content.contains ("result"));
+    }
 }
 
+// No other test runs beside it, see tests/cmake/AloneTests.cmake.
 TEST_CASE ("T-213 AC1 an analysis gets on beside programs that keep every processor busy",
            "[analysis][rpc][testdevices]")
 {
