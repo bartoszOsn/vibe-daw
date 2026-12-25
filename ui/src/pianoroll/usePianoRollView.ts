@@ -1,6 +1,6 @@
 // Zoom and scroll of the piano roll: view-only state like the arrangement's zoom (ADR-041). Scrolling is
 // native. On opening, the clip's bars fill the width and the view is scrolled to its notes.
-import type { Clip, Note, TimeSignature } from "@vibe-daw/schema";
+import type { Clip, Note } from "@vibe-daw/schema";
 import {
   type RefObject,
   type UIEvent,
@@ -14,7 +14,7 @@ import { anchoredScrollLeft, clampZoom, zoomLimits } from "../arrangement/timeli
 import type { ElementSize } from "../layout/useElementSize";
 import { KEYS_WIDTH, RULER_HEIGHT } from "./pianoRollLayout";
 import {
-  clipBeatRange,
+  type BeatRange,
   fitPixelsPerBeat,
   initialScrollLeft,
   initialScrollTop,
@@ -51,15 +51,20 @@ export function usePianoRollView({
   size,
   clip,
   notes,
-  signature,
+  range,
+  fitRequest,
 }: {
   /** The scroll container (keyboard, ruler and note area). */
   scrollRef: RefObject<HTMLElement | null>;
   /** Its measured size: the view is fitted once it has one. */
   size: ElementSize;
   clip: Clip;
+  /** The notes to scroll to; null while they are loading. */
   notes: readonly Note[] | null;
-  signature: TimeSignature;
+  /** The shown song beats. */
+  range: BeatRange;
+  /** The view is fitted on opening and again whenever this number changes. */
+  fitRequest: number;
 }): PianoRollView {
   const [view, setView] = useState<View>({
     pixelsPerBeat: zoomLimits.initial,
@@ -73,7 +78,7 @@ export function usePianoRollView({
   const pendingScroll = useRef<ScrollOffset | null>(null);
   // Incremented by every view change, so the layout effect applying pendingScroll always runs.
   const [viewSequence, setViewSequence] = useState(0);
-  const initialized = useRef(false);
+  const fitted = useRef<number | null>(null);
 
   const applyView = useCallback((next: View, scroll: ScrollOffset) => {
     viewRef.current = next;
@@ -83,25 +88,24 @@ export function usePianoRollView({
     setViewSequence((sequence) => sequence + 1);
   }, []);
 
-  // On opening (once the notes are known): fit the clip's bars to the width and scroll to its notes.
+  // On opening (once the notes are known) and on request: fit the clip's bars to the width and scroll to its notes.
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (initialized.current || notes === null || element === null) return;
+    if (fitted.current === fitRequest || notes === null || element === null) return;
     const width = element.clientWidth - KEYS_WIDTH;
     const height = element.clientHeight - RULER_HEIGHT;
     if (width <= 0 || height <= 0) return;
-    initialized.current = true;
-    const openRange = clipBeatRange(clip, notes, signature);
-    const pixelsPerBeat = fitPixelsPerBeat(openRange, width);
+    fitted.current = fitRequest;
+    const pixelsPerBeat = fitPixelsPerBeat(range, width);
     const rowHeight = viewRef.current.rowHeight;
     applyView(
       { pixelsPerBeat, rowHeight, opened: true },
       {
-        left: initialScrollLeft(clip, notes, openRange, pixelsPerBeat, width),
+        left: initialScrollLeft(clip, notes, range, pixelsPerBeat, width),
         top: initialScrollTop(pitchSpan(notes), rowHeight, height),
       },
     );
-  }, [scrollRef, clip, notes, signature, applyView, size]);
+  }, [scrollRef, clip, notes, range, fitRequest, applyView, size]);
 
   // Apply the pending scroll offset after the content got its new size.
   useLayoutEffect(() => {

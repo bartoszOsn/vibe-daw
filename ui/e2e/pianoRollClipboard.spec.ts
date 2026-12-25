@@ -682,8 +682,24 @@ for (const kind of ["looped", "shortened"] as const) {
     const length = kind === "looped" ? 9 : 3;
     await agent.call("clip.resize", { clipId, length });
     await expect(arrangementClip(page, clipId)).toHaveAttribute("data-length", String(length));
-    const g = await geometry(page);
+    // Counting the undo steps removes the clip and brings it back, so the piano roll can open it again. A looped clip
+    // then shows only its loop; the note after the loop end is shown on request (T-220).
+    let playhead = 0;
+    const showBothNotes = async (): Promise<void> => {
+      // Messages arrive in order: with this position the page knows the clip that came back.
+      playhead += 1;
+      await setPlayhead(page, agent, playhead);
+      const outside = page.getByTestId("pianoroll-outside-notes");
+      if (kind === "looped") {
+        await expect(outside).toHaveText("1 note outside the loop");
+        if ((await outside.getAttribute("aria-pressed")) !== "true") await outside.click();
+        await expect(outside).toHaveAttribute("aria-pressed", "true");
+      }
+      await expect(page.getByTestId("pianoroll-note")).toHaveCount(2);
+    };
     const before = await undoSteps(agent);
+    await showBothNotes();
+    const g = await geometry(page);
     const from = pointAt(g, 2.75, 60);
     const right = pointAt(g, 3.75, 60);
     const unchanged = async (): Promise<void> => {
@@ -703,6 +719,7 @@ for (const kind of ["looped", "shortened"] as const) {
       await unchanged();
     }
     expect(await undoSteps(agent)).toBe(before);
+    await showBothNotes();
     // To the left they come back inside.
     await selectAll(page, 2);
     await page.keyboard.press("ArrowLeft");
