@@ -296,6 +296,13 @@ add_test(NAME "T-148 sample folders RPC integration (AC1 AC2 AC3)"
 set_tests_properties("T-148 sample folders RPC integration (AC1 AC2 AC3)" PROPERTIES TIMEOUT 120)
 # T-099: app.getMcpInfo (engine URL, MCP server lookup); T-100: --smoke-test=mcp-info check.
 target_sources(vibe-tests PRIVATE unit/McpInfoTests.cpp)
+# T-221: the two kinds of the desktop app, engine errors for the page's console, the WebView2 patch of both channels.
+target_sources(vibe-tests PRIVATE unit/AppChannelTests.cpp unit/EngineLogForwarderTests.cpp)
+set_source_files_properties(unit/AppChannelTests.cpp PROPERTIES COMPILE_DEFINITIONS
+                            "VIBE_EXPECTED_CHANNEL=\"${VIBE_CHANNEL}\"")
+add_test(NAME "T-221 AC2 WebView2 patch: DevTools only in staging"
+         COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewDevToolsPatch.cmake")
 # T-040: device chain commands with the built-in synth and the scanned test VST3 plugins (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)
 # T-049: the master channel (volume, pan, device chain; trackId "master").

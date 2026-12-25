@@ -739,7 +739,7 @@ bool PlaybackController::waitForAudioThread (const std::function<bool()>& done, 
     if (waitedMs != nullptr)
         *waitedMs = waited;
     if (!ok)
-        juce::Logger::writeToLog (juce::String ("Vibe DAW: record start: the audio thread did not ") + what +
+        juce::Logger::writeToLog (juce::String ("Vibe DAW: warning: record start: the audio thread did not ") + what +
                                   " within " + juce::String (maxAudioThreadWaitMs) + " ms");
     return ok;
 }

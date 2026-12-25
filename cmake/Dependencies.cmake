@@ -220,6 +220,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   unset(_vibe_je_messaging)
 endif()
 
+# Local patch (T-221): DevTools in the staging app only, see cmake/WebViewDevTools.cmake. Written for both channels on
+# every platform, so that the configure step fails anywhere when JUCE's code no longer matches and the test
+# "T-221 AC2 WebView2 patch" can compare them; only the Windows app compiles the copy of its channel.
+include("${CMAKE_CURRENT_LIST_DIR}/WebViewDevTools.cmake")
+file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_gui_extra" _vibe_jge_module_dir)
+file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" _vibe_jge_patched_dir)
+foreach(_channel staging production)
+  vibe_write_webview2_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_windows.cpp" ${_channel}
+                            "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_windows.cpp")
+endforeach()
+if(WIN32 AND VIBE_BUILD_APP)
+  file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_windows.cpp"
+       "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_windows.cpp" ONLY_IF_DIFFERENT)
+  vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
+                         native/juce_WebBrowserComponent_windows.cpp)
+endif()
+unset(_vibe_jge_module_dir)
+unset(_vibe_jge_patched_dir)
+
 vibe_fetch_git_commit(tracktion_engine https://github.com/Tracktion/tracktion_engine.git
                       ${VIBE_TRACKTION_COMMIT} tracktion_engine_SOURCE_DIR)
 

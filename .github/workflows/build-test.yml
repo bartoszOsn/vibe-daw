@@ -185,10 +185,8 @@ jobs:
           echo "VIBE_APP=$app" >> "$GITHUB_ENV"
 
       # T-012 AC3: the desktop app as a downloadable artifact for manual testing (README "Desktop app").
-      # Windows: a folder with "Vibe DAW.exe", libmp3lame.dll (LGPL, T-092), the bundled UI (ui/), third-party notices
-      # (licenses/, incl. LAME-*.txt and ASIO-SDK-*.txt, T-117) and the GPLv3 LICENSE. The Debug build links the C runtime statically
-      # (CMAKE_MSVC_RUNTIME_LIBRARY, /MTd; libmp3lame.dll too) and WebView2LoaderStatic.lib, so no VC++ redistributable
-      # or other DLL is needed; WebView2 Runtime ships with Windows 10/11. Debug symbols (.pdb) are left out to keep the download small.
+      # Windows: scripts/ci/stage_windows_app.sh, which also checks that the folder is complete (T-092, T-100 AC3, T-117 AC2).
+      # The optimised app for the PM's tests is made by staging-app.yml (T-221).
       # macOS: the unsigned .app bundle, zipped with ditto first because upload-artifact drops the executable bit.
       - name: Stage desktop app artifact (T-012 AC3)
         if: runner.os != 'Linux'
@@ -198,12 +196,7 @@ jobs:
           stage="$RUNNER_TEMP/VibeDAW"
           rm -rf "$stage" && mkdir -p "$stage"
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "$artefacts/Vibe DAW.exe" "$stage/"
-            cp -R "$artefacts/ui" "$stage/ui"
-            cp -R "$artefacts/mcp-server" "$stage/mcp-server"
-            cp -R "$artefacts/licenses" "$stage/licenses"
-            cp "$artefacts/libmp3lame.dll" "$stage/"
-            cp LICENSE "$stage/LICENSE.txt"
+            scripts/ci/stage_windows_app.sh "$artefacts" "$stage"
           else
             ditto -c -k --keepParent "$artefacts/Vibe DAW.app" "$stage/Vibe DAW.app.zip"
             cp LICENSE "$stage/LICENSE.txt"
@@ -212,38 +205,25 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then stage="$(cygpath -m "$stage")"; fi
           echo "VIBE_APP_STAGE=$stage" >> "$GITHUB_ENV"
 
-      # T-100 AC3: the staged artifact contains the self-contained MCP server at the path app.getMcpInfo looks for
-      # (Windows: mcp-server/dist/main.js next to the exe; macOS: Contents/Resources/mcp-server/dist/main.js inside
-      # the zipped .app), and the staged copy runs with plain node outside the repository (no node_modules).
+      # T-100 AC3: the zipped .app contains the self-contained MCP server at the path app.getMcpInfo looks for
+      # (Contents/Resources/mcp-server/dist/main.js), and the copy runs with plain node outside the repository (no
+      # node_modules). Windows: checked by stage_windows_app.sh.
       - name: Check MCP server bundle in the desktop app artifact (T-100 AC3)
-        if: runner.os != 'Linux'
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            entry="$VIBE_APP_STAGE/mcp-server/dist/main.js"
-            find "$VIBE_APP_STAGE" -type f | sort
-            ls -l "$entry" "$VIBE_APP_STAGE/mcp-server/dist/THIRD_PARTY_LICENSES.txt"
-            # T-092: libmp3lame next to the exe and its licence files in licenses/.
-            ls -l "$VIBE_APP_STAGE/libmp3lame.dll" "$VIBE_APP_STAGE/licenses/LAME-COPYING.txt" \
-                  "$VIBE_APP_STAGE/licenses/LAME-LICENSE.txt" "$VIBE_APP_STAGE/licenses/LAME-SOURCE.txt"
-            # T-117 AC2: the ASIO SDK licence, the GPLv3 text and the SDK notice in licenses/ (docs/THIRD_PARTY.md).
-            ls -l "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" "$VIBE_APP_STAGE/licenses/ASIO-SDK-GPL-3.0.txt" \
-                  "$VIBE_APP_STAGE/licenses/ASIO-SDK-SOURCE.txt"
-            cmp "$VIBE_APP_STAGE/licenses/ASIO-SDK-LICENSE.txt" third_party/asiosdk/LICENSE.txt
-          else
-            unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
-            # T-092: libmp3lame and its licence files inside the bundle.
-            listing="$(unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip")"
-            for f in Frameworks/libmp3lame.0.dylib Resources/licenses/LAME-COPYING.txt Resources/licenses/LAME-LICENSE.txt \
-                     Resources/licenses/LAME-SOURCE.txt; do
-              echo "$listing" | grep -F "Contents/$f" || { echo "::error::missing Contents/$f in the app bundle"; exit 1; }
-            done
-            check="$RUNNER_TEMP/VibeDAW-check"
-            rm -rf "$check" && mkdir -p "$check"
-            ditto -x -k "$VIBE_APP_STAGE/Vibe DAW.app.zip" "$check"
-            entry="$check/Vibe DAW.app/Contents/Resources/mcp-server/dist/main.js"
-            ls -l "$entry"
-          fi
+          unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip" | grep -E 'Contents/Resources/(mcp-server/|ui/index.html)'
+          # T-092: libmp3lame and its licence files inside the bundle.
+          listing="$(unzip -l "$VIBE_APP_STAGE/Vibe DAW.app.zip")"
+          for f in Frameworks/libmp3lame.0.dylib Resources/licenses/LAME-COPYING.txt Resources/licenses/LAME-LICENSE.txt \
+                   Resources/licenses/LAME-SOURCE.txt; do
+            echo "$listing" | grep -F "Contents/$f" || { echo "::error::missing Contents/$f in the app bundle"; exit 1; }
+          done
+          check="$RUNNER_TEMP/VibeDAW-check"
+          rm -rf "$check" && mkdir -p "$check"
+          ditto -x -k "$VIBE_APP_STAGE/Vibe DAW.app.zip" "$check"
+          entry="$check/Vibe DAW.app/Contents/Resources/mcp-server/dist/main.js"
+          ls -l "$entry"
           sandbox="$RUNNER_TEMP/mcp-bundle-check"
           rm -rf "$sandbox" && mkdir -p "$sandbox"
           cp "$entry" "$sandbox/main.js"

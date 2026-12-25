@@ -18,6 +18,7 @@ differs.
 | RPC/MCP integration | `pnpm --filter mcp-server test` |
 | UI (Playwright) | `pnpm --filter ui test:e2e` (screenshots in `ui/test-results/`) |
 | Type check | `pnpm -r typecheck` |
+| Desktop app, staging or production (T-221) | Windows: `cmake --preset windows-ninja-staging && cmake --build --preset windows-ninja-staging` (or `-production`). Linux: `cmake --preset linux-release -DVIBE_BUILD_APP=ON -DVIBE_BUILD_TESTS=OFF -DVIBE_CHANNEL=staging`, then `xvfb-run "<app>" --smoke-test=devtools`; README "Desktop app" |
 | Backlog + hooks | `python3 scripts/backlog.py validate && scripts/hooks/selftest.sh` |
 
 ## Rules

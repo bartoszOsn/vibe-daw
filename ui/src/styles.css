@@ -1590,6 +1590,11 @@ button:disabled {
   color: var(--color-text-faint);
 }
 
+.context-menu-note:disabled {
+  color: var(--color-text);
+  opacity: 1;
+}
+
 .context-menu-shortcut {
   font-family: inherit;
   font-size: var(--font-size-sm);
