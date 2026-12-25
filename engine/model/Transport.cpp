@@ -303,6 +303,9 @@ void applyLoopToPlayHead (tracktion::Edit& edit)
         // of the play head into the stored one.
         playHead.setLoopRange (looping, range, false);
         playHead.setPosition (tracktion::toSamples (transport.getPosition(), sampleRate));
+        // The timer reads the audible position, which has the old place until the next audio block. Setting the stored
+        // position changes nothing, but the timer then leaves it alone for 200 ms.
+        transport.setPosition (transport.getPosition());
         return;
     }
 
