@@ -326,6 +326,8 @@ target_sources(vibe-tests PRIVATE unit/SamplerEditTests.cpp)
 target_sources(vibe-tests PRIVATE unit/PluginEditorTests.cpp)
 # T-059: analysis render targets (a track, a set of tracks, the master) on a copy of the Edit.
 target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
+# T-206: renders, exports and analyses with a latent plugin.
+target_sources(vibe-tests PRIVATE unit/LatentRenderTests.cpp)
 # T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
 # T-064: text description of analysis results (rules, determinism, length, schema sync).

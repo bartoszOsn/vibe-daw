@@ -578,6 +578,26 @@ string(PREPEND _vibe_te_context
        "namespace vibe { bool shouldBrakePlayHead (tracktion::Engine&, bool playHeadRuns) noexcept; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditPlaybackContext.cpp" "${_vibe_te_context}")
 
+# Local patch (T-206), same technique: offline renders are complete when a plugin has latency. NodeRenderContext renders
+# the latency on top of the range and drops that many samples at the start. Three faults, all only with latency:
+# - the block in which the latency ends is passed on as a view with an offset, but writeAudioBlock ignored the offset: with
+#   latency L and block size B the first B - (L mod B) samples of the file came from too early, mostly silence;
+# - that offset was counted from the end of the block, which is wrong if the whole range ends in the same block;
+# - the latency was added to the range in seconds, so rounding errors changed the length of a range that ends half way
+#   between two samples (one bar at 128 BPM and 44.1 kHz) by one sample.
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_NodeRenderContext.cpp" _vibe_te_render)
+# Single-line matches: a checkout with CRLF line endings (Windows) patches the same way.
+vibe_replace_exactly_once(tracktion_NodeRenderContext.cpp _vibe_te_render
+                          "juce::AudioBuffer<float> buffer (block.data.channels, numOutputChans, blockSizeSamples);"
+                          "auto buffer = toAudioBuffer (block); // Vibe DAW patch (T-206), see cmake/Dependencies.cmake")
+vibe_replace_exactly_once(tracktion_NodeRenderContext.cpp _vibe_te_render
+                          "blockOffset = destView.getNumFrames() - blockSize;"
+                          "blockOffset = numToDrop; // Vibe DAW patch (T-206)")
+vibe_replace_exactly_once(tracktion_NodeRenderContext.cpp _vibe_te_render
+                          "samplesToWrite = tracktion::toSamples ((r.time.getLength() + r.endAllowance), r.sampleRateForAudio);"
+                          "samplesToWrite = tracktion::toSamples ((originalParams.time.getLength() + r.endAllowance), r.sampleRateForAudio) + numLatencySamplesToDrop; // Vibe DAW patch (T-206)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_NodeRenderContext.cpp" "${_vibe_te_render}")
+
 # Local patch (T-137): whether an instrument layer plays depends on its own mute, the solo of the layers next to it and
 # on whether its track plays. Tracktion's solo would silence all other tracks.
 file(READ "${_vibe_te_module_dir}/model/tracks/tracktion_AudioTrack.cpp" _vibe_te_track)
@@ -596,6 +616,7 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp
+                       playback/graph/tracktion_NodeRenderContext.cpp
                        playback/tracktion_EditPlaybackContext.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_1.cpp
                        model/automation/tracktion_AutomatableParameter.cpp)
@@ -624,7 +645,7 @@ vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.c
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder context
                      builder_call node_h node_cpp graph_dir player warp_code
-                     parameter automation
+                     parameter automation render
                      layer_code track)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
