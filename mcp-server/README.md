@@ -102,8 +102,11 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 - When the server is asked to stop (stdin EOF, SIGINT/SIGTERM/SIGHUP), it shuts the engine down cleanly (unsaved work
   gets a last recovery copy) and exits only after the engine has. An engine that is still running after 10 s is killed.
   A fatal error of the server stops the engine too.
+  Closing a terminal (SIGHUP to server and engine) is a clean shutdown too.
 - If the server is killed (`SIGKILL`, crash), the engine still stops: it runs with `--exit-on-stdin-eof`
-  and its stdin is a pipe held only by the server, so the OS closes it when the server dies.
+  and its stdin is a pipe held only by the server, so the OS closes it when the server dies. The engine then shuts down
+  cleanly on its own. Not on Windows: there the system ends the engine together with the server, without a last recovery
+  copy. That includes an MCP client that ends the server before the engine has finished (the MCP SDK waits 2 s).
 - If the engine crashes, the next tool call returns `engine_exited` (the unsaved project is lost) and starts a
   new engine with an empty project in the same call; the call after that works normally. A call that was in
   flight when the engine died also gets `engine_exited`, and then the next call restarts without an error.
@@ -135,16 +138,30 @@ tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `
   schema = the command's params JSON Schema (with `$ref`s resolved). Queries (`mutates: false`) carry
   `readOnlyHint: true`.
 - Descriptions in the schema name other commands (`notes.list`); the server writes the tool names (`list_notes`). Names in
-  double quotes are values, such as the `method` of a `batch_edit` entry, and stay.
+  double quotes are values, such as the label of an undo step, and stay.
 - Output schemas are not listed (T-192): they were 80 % of the list, and Claude Code and Codex do not pass them to the
   model. `structuredContent` is returned all the same.
 - `describe_tool` is the only tool that is not an engine command: the server answers it itself. `{tool}` returns one
   tool in full (with the command's `details` and its result schema), `{type}` one type such as `Clip`.
 - The size of the list is limited by `test/toolList.test.ts`; see "Text for agents" in `schema/README.md`.
-- Results: the engine result as pretty-printed JSON text content plus the same object as `structuredContent`.
+- Results: the result as JSON text content (without indentation) plus the same object as `structuredContent`. It is the
+  engine's result, except for the tools under "Shorter results".
 - Errors from the engine (invalid params, `track_not_found`, ...) are tool results with `isError: true` and
   text `{"error": {"code", "message", "data"?}}` where `code` is the engine's `error.data.code`.
 - `null` for an optional argument is treated as absent (removed before forwarding; the engine does the same).
+
+### Shorter results (T-208)
+
+Results stay in an agent's context, so the server leaves out what a call did not ask for (`src/shortResults.ts`,
+`src/batchEdit.ts`). The engine's results do not change, and the descriptions say what is missing.
+
+- Tools that change tracks, their mixer settings or sends return each track with `clipCount` instead of `clips` (type
+  `TrackWithoutClips`). Not `duplicate_track`: the ids of its clips are new.
+- `get_project` and `list_tracks` take `trackIds` (only these tracks; an unknown id is an error) and `clips: false`
+  (`clipCount` instead of the clips). Without arguments they return everything.
+- `batch_edit` takes tool names as well as command names as `method`, with the arguments of the tool. `results: "ids"`
+  reduces the result of each command to ids: of all it created and of the object it changed or removed. The default,
+  `"full"`, is what each tool returns by itself.
 
 ### Analysis tools: spectrogram as image content (T-066)
 

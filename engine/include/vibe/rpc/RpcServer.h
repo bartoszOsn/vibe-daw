@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/audio/PlaybackBrake.h"
 #include "vibe/audio/TransportButtons.h"
 #include "vibe/commands/CommandDispatcher.h"
 
@@ -104,6 +105,15 @@ struct RpcServerOptions
     end as soon as it disconnects.
     A command that needs the tempo of an audio file waits in the same way until it is detected (T-133,
     CommandDispatcher::shouldWaitForTempo()); after the limit it fails with still_detecting.
+
+    Long commands (T-207, docs/decisions/T-207.md): edit.batch between its commands, and the import of a file while it
+    is copied, let other work in every CommandContext::interludeInterval. Meters, live data and the window go on, and
+    reading requests, transport.stop, transport.pause and the buttons for them are served
+    (CommandDispatcher::duringCommand). Everything else waits in the queue, in order; a client's reads wait behind its
+    own waiting changes. A stop that the message thread cannot serve in time, because a single step takes long, is
+    carried out by the audio thread first (audio::PlaybackBrake). While recording, a stop waits for the end of the
+    command. After an edit.batch the same requests are served once more between its response, the project snapshot and
+    project.changed, which take long in a large project.
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer
@@ -134,7 +144,7 @@ public:
     void submitLocalCommand (std::string_view method, const nlohmann::json& params);
 
     /** T-190: queues the press of a transport button. Message thread. */
-    void submitTransportButton (audio::TransportButton button);
+    void submitTransportButton (audio::TransportButton button, audio::PlaybackBrake::Token stop = {});
 
     /** Number of project.changed notifications broadcast so far (= the latest `version`). */
     [[nodiscard]] std::uint64_t projectVersion() const noexcept { return version; }
@@ -168,10 +178,15 @@ private:
         bool disconnected = false;
         /** T-190: not a message: a transport button of a MIDI keyboard. */
         std::optional<audio::TransportButton> button = {};
+        audio::PlaybackBrake::Token stop = {};   ///< T-207: of a transport.stop, transport.pause or button that stops
         std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
         bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
         /** T-132: set when first needed (then nullopt inside: no live note); message thread only. */
         std::optional<std::optional<LiveNoteRequest>> liveNote = std::nullopt;
+        std::optional<std::string> method = std::nullopt; ///< T-207: methodOf(); message thread only
+        /** T-207: a stop or pause that ran early, during a command, ahead of a request to play. It runs again in its
+            place if playback runs then, so that the last request wins. Already answered. */
+        std::optional<std::string> repeat = std::nullopt;
     };
 
     void handleAsyncUpdate() override;
@@ -183,6 +198,16 @@ private:
     /** Takes the first request that may run now; nullopt if there is none. `held`: clients whose next request waits,
         during one processQueue(). */
     std::optional<PendingRequest> takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held);
+    /** Removes and returns the request at `index` of the queue. */
+    PendingRequest removeRequest (std::size_t index);
+    /** T-207: the command name in the message; empty if there is none. Reads the message only once. */
+    static const std::string& methodOf (PendingRequest& request);
+    /** T-207: runs the requests that may run while a command is interrupted, for a short while. */
+    void serveDuringCommand();
+    /** T-207: CommandContext::Interlude: serveDuringCommand(), then the message loop for a moment. */
+    bool runInterlude();
+    /** T-207: runs a stop or pause without a response, and tells all clients. */
+    void runStop (const std::string& command, bool duringCommand);
     /** T-132: what the request does with a live note, if anything. Reads the message only once. */
     static const std::optional<LiveNoteRequest>& liveNoteOf (PendingRequest& request);
     /** T-132: true if the request renders warped clips and should wait for their stretched audio, or (T-133) for the
@@ -200,8 +225,11 @@ private:
     void sendMeters();
     /** T-127: live data tick. */
     void sendLiveData();
+    /** The command of a transport button. `stops`: playback ran when it was pressed (T-207). If the brake was
+        quicker than the command, a play/pause button does not start playback again. */
+    std::optional<std::string_view> commandFor (audio::TransportButton button, bool stops);
     /** T-190: runs the command of a transport button and broadcasts the result. */
-    void runTransportButton (audio::TransportButton button);
+    void runTransportButton (audio::TransportButton button, bool stops);
     void updateButtonLights();
     /** Broadcasts one project.changed per command whose gesture the engine closed (T-101). */
     void broadcastClosedGestures (const std::vector<std::string>& causes);
@@ -224,7 +252,13 @@ private:
 
     bool requestsWait = false; // T-132: for stretched audio, T-133: for a tempo; message thread only
     bool processing = false;   // message thread only
-    std::uint64_t version = 0; // message thread only
+    bool interrupted = false;  // T-207: in runInterlude(); message thread only
+    bool serving = false;      // T-207: in serveDuringCommand(); message thread only
+    /** T-207: a client read details of the project while the running command was interrupted; if the command fails,
+        that may be wrong, and nothing else would tell. */
+    bool detailsRead = false;
+    std::shared_ptr<audio::PlaybackBrake> brake; // T-207; set by start(), before the network threads run
+    std::uint64_t version = 0;                   // message thread only
     juce::TimedCallback liveTimer{[this] { sendLiveData(); }};
 };
 } // namespace vibe::rpc

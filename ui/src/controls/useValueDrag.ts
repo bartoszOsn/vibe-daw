@@ -5,6 +5,8 @@
 // A value whose pointer is at its start position is exactly the start value, never a rounded one: a sideways drag of a
 // point leaves its other value alone, and a drag back to the start changes nothing.
 // A control that is disabled during the drag (connection lost) gives the drag up and shows the engine's values.
+// The element can disappear during the drag while the owner of the value lives on (T-165): the drag then ends as with a
+// release, so that the owner does not keep showing the preview.
 import type { Gesture } from "@vibe-daw/schema";
 import {
   type PointerEvent as ReactPointerEvent,
@@ -96,12 +98,19 @@ export function useAxesDrag(
   });
   // Unmounted while the button is down (e.g. the mixer hidden with Ctrl+Alt+M, or an agent deleted the track):
   // the started gestures end now with the last values (one undo step, as AutomationRow does), so they do not stay
-  // open, and swallow the undo shortcuts, until the engine closes them after its idle timeout.
+  // open, and swallow the undo shortcuts, until the engine closes them after its idle timeout. Every value is committed
+  // or its preview ended, because what shows it may still be there (T-165).
   useEffect(
     () => () => {
       const state = drag.current;
+      if (state === null) return;
       drag.current = null;
-      if (state !== null) abandon(state.values);
+      const ends = endGestures(state.values);
+      state.values.forEach(({ value }, index) => {
+        const [axis, end] = [latest.current[index], ends[index]];
+        if (end === undefined) axis?.preview(null);
+        else axis?.commit(value, end);
+      });
     },
     [],
   );

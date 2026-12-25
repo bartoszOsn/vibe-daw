@@ -10,6 +10,7 @@
 #include "vibe/model/Tracks.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -341,7 +342,12 @@ TEST_CASE ("T-124 a copy has the command values of parameters while automation p
     const std::string parameter =
         f.run ("device.listParameters", {{"deviceId", gain}}).at ("parameters").at (0).at ("id");
     f.run ("device.setParameter", {{"deviceId", gain}, {"parameterId", parameter}, {"normalized", 0.25}});
-    f.automate (id, "device:" + gain + ":" + parameter, 0.9, 0.9);
+    const auto target = "device:" + gain + ":" + parameter;
+    if (GENERATE (false, true))
+        f.automate (id, target, 0.9, 0.9);
+    else // Tracktion treats a curve with a single point differently
+        f.run ("automation.setPoints",
+               {{"trackId", id}, {"target", target}, {"points", {{{"beat", 0}, {"value", 0.9}}}}});
     f.run ("transport.play");
     pumpMessageLoop (300);
 
@@ -352,6 +358,14 @@ TEST_CASE ("T-124 a copy has the command values of parameters while automation p
         const auto value = f.run ("device.getParameter", {{"deviceId", device}, {"parameterId", parameter}});
         CHECK (std::abs (value.at ("parameter").at ("normalized").get<double>() - 0.25) < 1.0e-4);
     }
+    const auto pointsOf = [&f, &parameter] (const std::string& track, const std::string& device)
+    {
+        return f.run ("automation.get", {{"trackId", track}, {"target", "device:" + device + ":" + parameter}})
+            .at ("lane")
+            .at ("points");
+    };
+    CHECK (pointsOf (id, gain).at (0).at ("value") == 0.9);
+    CHECK (pointsOf (copy.at ("id"), copied) == pointsOf (id, gain));
     f.run ("transport.stop");
 }
 

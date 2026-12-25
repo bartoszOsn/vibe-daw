@@ -1,6 +1,6 @@
 {
   "name": "project.changed",
-  "description": "Sent by the engine to every connected client after a command that mutates project state succeeded (whoever sent it: UI, MCP or a script).",
+  "description": "Sent by the engine to every connected client after a command that mutates project state succeeded (whoever sent it: UI, MCP or a script). Also after an edit.batch that failed and was rolled back, if a client read details of tracks, clips or devices while it ran: what it read may be from the batch.",
   "params": {
     "type": "object",
     "properties": {
@@ -14,7 +14,7 @@
         "minimum": 1
       },
       "project": {
-        "description": "Snapshot of the project after the change (same as the project.get result); absent if no project is open.",
+        "description": "Snapshot of the project after the change (same as the project.get result; the state before the batch for a transport.stop or transport.pause that runs during an edit.batch); absent if no project is open.",
         "$ref": "../types/Project.json"
       },
       "reason": {

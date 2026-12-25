@@ -1,5 +1,7 @@
-// Select mode: a drag over empty space selects the notes inside the rectangle; a click clears the selection.
+// Select mode: a drag over empty space selects the notes inside the rectangle; a click clears the selection and
+// is where Ctrl+V pastes (T-173).
 import { notesInBox, sameIds } from "../noteEditing";
+import { pressedCell } from "./drawTool";
 import { type EditContext, type GridPress, type PointerGesture, beatPitchAt, dragDetector } from "./gesture";
 
 export function startBoxSelect(context: EditContext, press: GridPress): PointerGesture {
@@ -39,7 +41,10 @@ export function startBoxSelect(context: EditContext, press: GridPress): PointerG
     },
     end(now, commit) {
       now.setBox(null);
-      if (!dragged && commit) now.setSelected(new Set(base));
+      if (dragged || !commit) return;
+      now.setSelected(new Set(base));
+      const cell = press.additive ? null : pressedCell(now, press);
+      if (cell !== null) now.clipboard.setPasteBeat(cell.start);
     },
   };
 }

@@ -93,17 +93,25 @@ struct JsonRpcOutcome
     bool projectChanged = false;
 };
 
+/** T-207: when a request runs. */
+enum class Turn
+{
+    own,           ///< between commands (CommandDispatcher::dispatch)
+    duringCommand, ///< while another command is interrupted (CommandDispatcher::dispatchDuringCommand)
+};
+
 /** Parses one JSON-RPC message, runs the command and builds the response. Never throws.
     `access` is the sending connection's access level (T-024): on a read connection mutating commands fail
     with `permission_denied` (-32012). Message thread only (calls CommandDispatcher::dispatch). */
 [[nodiscard]] JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
-                                                   commands::AccessLevel access = commands::AccessLevel::full) noexcept;
+                                                   commands::AccessLevel access = commands::AccessLevel::full,
+                                                   Turn turn = Turn::own) noexcept;
 
 /**
     Builds the `project.changed` notification (schema/notifications/project.changed.json) after `cause`
     changed the project: `version`, `reason` if the engine changed it on its own (T-110) and, if a project is open,
-    the `project.get` snapshot. Never throws; returns an empty string only if serialization fails. Message thread
-    only.
+    the `project.get` snapshot (during a command: the one from before it, T-207). Never throws; returns an empty string
+    only if serialization fails. Message thread only.
 */
 [[nodiscard]] std::string
 makeProjectChangedNotification (commands::CommandDispatcher& dispatcher, std::string_view cause, std::uint64_t version,

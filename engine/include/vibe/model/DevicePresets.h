@@ -31,6 +31,8 @@ namespace vibe::model
     state (program number + state chunk, as Tracktion's flush/restore use them) from before and after the load; undo
     and redo apply them to the live plugin, which is looked up by device id each time (so it also works after
     undoing a removal). No tree change is recorded.
+    Automated parameters (T-211): the preset sets their command values, as built-in presets do, and undo restores the
+    old ones; the automation goes on playing its values.
 
     Message thread only.
 */

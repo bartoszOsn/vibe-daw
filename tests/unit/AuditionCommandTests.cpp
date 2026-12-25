@@ -214,6 +214,23 @@ TEST_CASE (
     CHECK (vibe::schema::toString (high.spectrum.bands[strongestBand (high.spectrum)].name) == "mid");
 }
 
+TEST_CASE ("T-173 a muted note does not sound in an audition", "[analysis][audition][commands]")
+{
+    Fixture fixture;
+    const auto listen = [&fixture] (bool muted)
+    {
+        const json low{{"pitch", 45}, {"start", 0}, {"length", 2}, {"velocity", 40}};
+        const json high{{"pitch", 81}, {"start", 0}, {"length", 2}, {"velocity", 127}, {"muted", muted}};
+        return fixture.audition ({{"pluginId", fixture.testSynth}, {"phrase", json::array ({low, high})}});
+    };
+    const auto mid = bandOf (noteFrequency (81));
+    // Unmuted the A5 is the loudest; muted only the A2 is left.
+    CHECK (strongestBand (listen (false).spectrum) == mid);
+    const auto muted = listen (true);
+    CHECK (strongestBand (muted.spectrum) == bandOf (noteFrequency (45)));
+    CHECK (muted.spectrum.bands[mid].relativeDb < -40.0);
+}
+
 TEST_CASE ("T-065 AC2 auditioning VibeTestGain at -12 dB is 12 +- 0.2 LU below the reference signal",
            "[analysis][audition][commands]")
 {

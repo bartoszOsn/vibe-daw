@@ -1,8 +1,23 @@
 // Shared by the specs that edit notes in the piano roll: opening a clip, positions in the note area, drags.
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { Note, NoteInput } from "@vibe-daw/schema";
 import type { EngineClient } from "../src/engine/rpcClient";
 import { expect, openUi } from "./fixtures";
+
+const uiDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** A picture of the piano roll in test-results; with VIBE_UPDATE_SCREENSHOTS=1 also in the task's report folder. */
+export async function saveScreenshot(page: Page, task: string, name: string): Promise<void> {
+  const path = resolve(uiDir, "test-results", `${task}-${name}.png`);
+  await page.getByTestId("pianoroll").screenshot({ path });
+  if (process.env.VIBE_UPDATE_SCREENSHOTS !== "1") return;
+  const reportDir = resolve(uiDir, "../docs/reports", task);
+  mkdirSync(reportDir, { recursive: true });
+  copyFileSync(path, resolve(reportDir, `${name}.png`));
+}
 
 export interface Box {
   x: number;
@@ -91,6 +106,27 @@ export async function listNotes(agent: EngineClient, clipId: string): Promise<re
 /** Notes reduced to the fields an edit changes, sorted like notes.list. */
 export function shape(notes: readonly Note[]): Omit<Note, "muted">[] {
   return notes.map(({ id, pitch, start, length, velocity }) => ({ id, pitch, start, length, velocity }));
+}
+
+export type Span = [pitch: number, start: number, length: number];
+
+export const spans = async (agent: EngineClient, clipId: string): Promise<Span[]> =>
+  (await listNotes(agent, clipId)).map(({ pitch, start, length }) => [pitch, start, length]);
+export const expectSpans = (agent: EngineClient, clipId: string, expected: Span[]): Promise<void> =>
+  expect.poll(() => spans(agent, clipId)).toEqual(expected);
+export const selectedIds = (page: Page): Promise<(string | null)[]> =>
+  page
+    .locator('[data-testid="pianoroll-note"][data-selected="true"]')
+    .evaluateAll((notes) => notes.map((note) => note.getAttribute("data-note-id")));
+/** Number of undo steps, counted by undoing all of them and doing them again. */
+export async function undoSteps(agent: EngineClient): Promise<number> {
+  let steps = 0;
+  while ((await agent.call("edit.getHistory", {})).canUndo) {
+    await agent.call("edit.undo", {});
+    steps += 1;
+  }
+  for (let step = 0; step < steps; step++) await agent.call("edit.redo", {});
+  return steps;
 }
 
 export const editor = (page: Page): Locator => page.getByRole("group", { name: "Note editor" });

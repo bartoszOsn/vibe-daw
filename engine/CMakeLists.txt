@@ -64,6 +64,8 @@ target_sources(vibe_engine_lib PRIVATE model/ClipLoops.cpp)
 # interface shared with the patched Tracktion graph builder.
 target_sources(vibe_engine_lib PRIVATE audio/TimeStretch.cpp model/StretchedAudio.cpp model/ClipWarp.cpp)
 target_include_directories(vibe_engine_lib PRIVATE "${PROJECT_SOURCE_DIR}/cmake/patches")
+# Patched copy of a Tracktion header (engine/model/DeviceParameters.cpp).
+target_include_directories(vibe_engine_lib PRIVATE "${CMAKE_BINARY_DIR}/_vibe_patched")
 target_link_libraries(vibe_engine_lib PRIVATE vibe::rubberband)
 # T-133: tempo and beats of audio files (analysis.detectTempo, default of clip.setWarp), found on a worker thread.
 target_sources(vibe_engine_lib PRIVATE analysis/OnsetEnvelope.cpp analysis/TempoDetection.cpp model/TempoDetections.cpp)
@@ -117,6 +119,7 @@ target_sources(vibe_engine_lib PRIVATE recovery/Autosave.cpp commands/RecoveryCo
 target_sources(vibe_engine_lib PRIVATE audio/TestAudioInput.cpp audio/TestDevices.cpp commands/TestDeviceCommands.cpp)
 # T-190: transport buttons of MIDI keyboards.
 target_sources(vibe_engine_lib PRIVATE audio/TransportButtons.cpp audio/MidiControllers.cpp commands/TransportButtonCommands.cpp)
+target_sources(vibe_engine_lib PRIVATE audio/PlaybackBrake.cpp) # T-207
 # T-070: audio and MIDI device settings commands.
 target_sources(vibe_engine_lib PRIVATE audio/AudioDeviceSettings.cpp commands/AudioDeviceCommands.cpp)
 

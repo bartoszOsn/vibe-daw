@@ -17,6 +17,9 @@ export interface ParameterDisplay {
   normalized: number;
   value: number | undefined;
   text: string;
+  /** Set until the engine has answered a change: only the engine turns a plain value into a position and back, so the
+      other one of the two is still that from before the change (T-165). */
+  outdated?: "normalized" | "value";
 }
 
 /** Number of discrete positions (>= 2), or null for a continuous parameter. */
@@ -66,17 +69,21 @@ export function refusedText(
   parameter: Pick<DeviceParameter, "name" | "text" | "unit" | "minValue" | "maxValue">,
   typed: string,
   reason: unknown,
+  /** Whether to say what can be typed; not for a value that was chosen in another way. */
+  withHint = true,
 ): string {
   if (!(reason instanceof RpcError) || reason.engineCode !== "invalid_params") {
     return `Could not set ${parameter.name}: ${reason instanceof Error ? reason.message : String(reason)}`;
   }
+  const refused = `${parameter.name} cannot be set to \u201c${typed.trim()}\u201d.`;
+  if (!withHint) return refused;
   const { minValue, maxValue } = parameter;
   const unit = parameter.unit === "" ? "" : ` ${parameter.unit}`;
   const hint =
     minValue !== undefined && maxValue !== undefined
       ? `Type a number from ${plainNumber(minValue)} to ${plainNumber(maxValue)}${unit}.`
       : `Type a value as the device shows it, for example ${parameter.text}.`;
-  return `${parameter.name} cannot be set to \u201c${typed.trim()}\u201d. ${hint}`;
+  return `${refused} ${hint}`;
 }
 
 /** Hz per unit of the shown value: from its text (a plugin may mix "440 Hz" and "1.20 kHz"), else from the label. */

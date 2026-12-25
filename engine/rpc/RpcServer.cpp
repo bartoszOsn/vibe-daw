@@ -3,6 +3,7 @@
 #include "WebSocketTransport.h"
 #include "vibe/EngineHost.h"
 #include "vibe/audio/MidiControllers.h"
+#include "vibe/audio/PlaybackBrake.h"
 #include "vibe/commands/TransportButtonCommands.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Transport.h"
@@ -20,6 +21,27 @@ namespace
 constexpr const char* loopbackHost = "127.0.0.1";
 /** Client id of submitLocalCommand requests; WebSocket clients are numbered from 1. */
 constexpr std::uint64_t localClient = 0;
+/** T-207: serveDuringCommand() leaves further requests for the next interlude after this time, so that a client that
+    asks without pause cannot bring the running command to a halt. */
+constexpr std::chrono::milliseconds maxServingTime{10};
+
+bool isStop (std::string_view method) noexcept
+{
+    return method == schema::commands::TransportStop::name || method == schema::commands::TransportPause::name;
+}
+
+/** T-207: whether the message is a transport.stop or transport.pause. Network thread: parses only short messages. */
+bool looksLikeStop (const std::string& message)
+{
+    constexpr std::size_t longest = 512;
+    if (message.size() > longest || message.find ("transport.") == std::string::npos)
+        return false;
+    const auto request = nlohmann::json::parse (message, nullptr, /*allow_exceptions*/ false);
+    if (!request.is_object() || request.value ("jsonrpc", nlohmann::json()) != "2.0")
+        return false;
+    const auto method = request.find ("method");
+    return method != request.end() && method->is_string() && isStop (method->get_ref<const std::string&>());
+}
 } // namespace
 
 RpcServer::RpcServer (commands::CommandDispatcher& dispatcherToUse, RpcServerOptions optionsToUse)
@@ -42,6 +64,7 @@ std::optional<std::string> RpcServer::start()
     if (transport != nullptr)
         return std::string ("RPC server already started");
 
+    brake = playbackBrake (dispatcher.context().engine()); // T-207
     auto newTransport = std::make_unique<WebSocketTransport> (
         loopbackHost, options.port, TransportLimits{options.maxIncomingMessageBytes, options.maxOutgoingQueueBytes},
         WebSocketTransport::Callbacks{[this] (ClientId client, commands::AccessLevel access, std::string message)
@@ -64,7 +87,9 @@ std::optional<std::string> RpcServer::start()
     transport = std::move (newTransport);
     dispatcher.context().setRpcPort (transport->port()); // app.getMcpInfo (T-099)
     if (auto* controllers = midiControllers (dispatcher.context().engine()))
-        controllers->setButtonHandler ([this] (audio::TransportButton button) { submitTransportButton (button); });
+        controllers->setButtonHandler ([this] (audio::TransportButton button, audio::PlaybackBrake::Token stop)
+                                       { submitTransportButton (button, std::move (stop)); });
+    dispatcher.context().setInterlude ([this] { return runInterlude(); }); // T-207
     startTimer (std::max (1, options.meterIntervalMilliseconds));
     return std::nullopt;
 }
@@ -81,6 +106,7 @@ void RpcServer::stop()
     if (transport != nullptr)
     {
         dispatcher.context().setRpcPort (0);
+        dispatcher.context().setInterlude ({});
         if (auto* controllers = midiControllers (dispatcher.context().engine()))
             controllers->setButtonHandler ({});
     }
@@ -105,6 +131,10 @@ std::size_t RpcServer::clientCount() const
 
 bool RpcServer::enqueue (std::uint64_t client, commands::AccessLevel access, std::string message)
 {
+    // T-207: from now on, so that it counts also if the message thread is busy.
+    audio::PlaybackBrake::Token stop;
+    if (access == commands::AccessLevel::full && looksLikeStop (message))
+        stop = audio::PlaybackBrake::Token (brake);
     {
         const std::lock_guard lock (queueMutex);
         auto& totals = pendingTotals[client];
@@ -119,6 +149,7 @@ bool RpcServer::enqueue (std::uint64_t client, commands::AccessLevel access, std
         ++totals.count;
         totals.bytes += message.size();
         queue.push_back (PendingRequest{client, access, std::move (message)});
+        queue.back().stop = std::move (stop);
     }
     triggerAsyncUpdate();
     return true;
@@ -137,12 +168,13 @@ void RpcServer::submitLocalCommand (std::string_view method, const nlohmann::jso
     triggerAsyncUpdate();
 }
 
-void RpcServer::submitTransportButton (audio::TransportButton button)
+void RpcServer::submitTransportButton (audio::TransportButton button, audio::PlaybackBrake::Token stop)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     {
         const std::lock_guard lock (queueMutex);
         queue.push_back (PendingRequest{localClient, commands::AccessLevel::full, {}, false, button});
+        queue.back().stop = std::move (stop);
     }
     triggerAsyncUpdate();
 }
@@ -162,7 +194,9 @@ void RpcServer::timerCallback()
     // live.getData listens: then the meters go on.
     if (processing)
     {
-        if (isListening())
+        if (interrupted) // T-207
+            updateButtonLights();
+        if (interrupted || isListening())
             sendMeters();
         return;
     }
@@ -323,19 +357,185 @@ std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<st
             continue;
         }
 
-        const std::lock_guard lock (queueMutex);
-        const auto position = queue.begin() + static_cast<std::ptrdiff_t> (index);
-        auto request = std::move (*position);
-        queue.erase (position);
-        if (const auto totals = pendingTotals.find (request.client);
-            !request.disconnected && totals != pendingTotals.end())
-        {
-            totals->second.bytes -= request.message.size();
-            if (--totals->second.count == 0)
-                pendingTotals.erase (totals);
-        }
-        return request;
+        return removeRequest (index);
     }
+}
+
+RpcServer::PendingRequest RpcServer::removeRequest (std::size_t index)
+{
+    const std::lock_guard lock (queueMutex);
+    const auto position = queue.begin() + static_cast<std::ptrdiff_t> (index);
+    auto request = std::move (*position);
+    queue.erase (position);
+    if (const auto totals = pendingTotals.find (request.client); !request.disconnected && totals != pendingTotals.end())
+    {
+        totals->second.bytes -= request.message.size();
+        if (--totals->second.count == 0)
+            pendingTotals.erase (totals);
+    }
+    return request;
+}
+
+const std::string& RpcServer::methodOf (PendingRequest& request)
+{
+    if (!request.method)
+    {
+        request.method.emplace();
+        const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
+        if (message.is_object() && message.contains ("method") && message["method"].is_string())
+            request.method = message["method"].get<std::string>();
+    }
+    return *request.method;
+}
+
+bool RpcServer::runInterlude()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    // Only for commands that this server runs. A recording that was just started waits for the message loop; it must
+    // not start in the middle of a command.
+    auto* const project = dispatcher.context().project();
+    if (!processing || interrupted || (project != nullptr && project->recorder().isStartPending()))
+        return true;
+
+    const juce::ScopedValueSetter<bool> scope (interrupted, true, false);
+    const auto noAutosave = dispatcher.holdAutosave();
+    // The running command's caller; the requests served here have their own.
+    auto& context = dispatcher.context();
+    const auto caller = context.caller();
+    const auto expected = context.expectedProjectGeneration();
+    context.setExpectedProjectGeneration (std::nullopt);
+    serveDuringCommand();
+    const bool goOn = juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+    context.setCaller (caller);
+    context.setExpectedProjectGeneration (expected);
+    return goOn && transport != nullptr;
+}
+
+void RpcServer::serveDuringCommand()
+{
+    if (serving || transport == nullptr)
+        return;
+    const juce::ScopedValueSetter<bool> scope (serving, true, false);
+
+    namespace sc = schema::commands;
+    using commands::DuringCommand;
+    auto& context = dispatcher.context();
+    auto* const project = context.project();
+    const bool recording = project != nullptr && project->recorder().isActive();
+    std::set<std::uint64_t> changing;            // clients with a waiting change: their reads stay behind it
+    std::set<std::uint64_t> behindRender;        // T-132: clients whose render waits for stretched audio
+    std::map<std::uint64_t, WaitingNotes> notes; // live notes whose start waits, by client
+    bool playWaits = false;                      // a request to play or record waits
+    const auto started = std::chrono::steady_clock::now();
+
+    for (std::size_t index = 0; std::chrono::steady_clock::now() - started < maxServingTime;)
+    {
+        PendingRequest* candidate = nullptr;
+        {
+            const std::lock_guard lock (queueMutex);
+            if (index >= queue.size())
+                return;
+            candidate = &queue[index]; // stays valid, see takeNextRequest()
+        }
+        const auto client = candidate->client;
+
+        if (candidate->disconnected)
+        {
+            // As in takeNextRequest(): what can be heard ends now, the rest when it is its turn.
+            dispatcher.releaseLiveNotesOf (client);
+            dispatcher.releaseLiveWatchesOf (client);
+            ++index;
+            continue;
+        }
+
+        if (candidate->repeat)
+        {
+            ++index;
+            continue;
+        }
+
+        const auto button = candidate->button;
+        std::string method;
+        if (button)
+            method = commandFor (*button, static_cast<bool> (candidate->stop)).value_or ("");
+        else
+            method = methodOf (*candidate);
+
+        const auto kind = commands::CommandDispatcher::duringCommand (method);
+        bool now = kind == DuringCommand::live || (kind == DuringCommand::read && changing.count (client) == 0);
+        if (candidate->wait)
+            behindRender.insert (client); // T-132
+        if (behindRender.count (client) > 0)
+            now = false;
+        if (isStop (method) && recording)
+            now = false; // finishing the take changes the project
+        if (const auto& note = liveNoteOf (*candidate); note && !button)
+        {
+            if (!note->ends)
+                notes[client].insert (note->key);
+            else
+                now = notes[client].count (note->key) == 0;
+        }
+
+        if (!now)
+        {
+            if (!button && !isStop (method) && dispatcher.isMutating (method))
+                changing.insert (client);
+            playWaits = playWaits || method == sc::TransportPlay::name || method == sc::TransportRecord::name;
+            ++index;
+            continue;
+        }
+
+        if (kind == DuringCommand::read && method != sc::ProjectGet::name && method != sc::TrackList::name)
+            detailsRead = true;
+
+        if (!isStop (method))
+        {
+            const auto request = removeRequest (index);
+            context.setCaller (request.client);
+            auto outcome = handleJsonRpcMessage (request.message, dispatcher, request.access, Turn::duringCommand);
+            if (outcome.response)
+                transport->send (request.client, std::move (*outcome.response));
+            continue;
+        }
+
+        if (button)
+        {
+            runStop (method, true);
+        }
+        else
+        {
+            context.setCaller (client);
+            auto outcome =
+                handleJsonRpcMessage (candidate->message, dispatcher, candidate->access, Turn::duringCommand);
+            if (outcome.response)
+                transport->send (client, std::move (*outcome.response));
+            if (outcome.projectChanged)
+                if (auto notification = makeProjectChangedNotification (dispatcher, method, ++version);
+                    !notification.empty())
+                    transport->broadcast (std::move (notification));
+        }
+        if (playWaits)
+        {
+            candidate->repeat = method;
+            candidate->stop.release();
+            ++index;
+        }
+        else
+        {
+            (void)removeRequest (index);
+        }
+    }
+}
+
+void RpcServer::runStop (const std::string& command, bool duringCommand)
+{
+    const auto result = duringCommand ? dispatcher.dispatchDuringCommand (command, nullptr, commands::AccessLevel::full)
+                                      : dispatcher.dispatch (command);
+    if (!result.ok() || transport == nullptr)
+        return;
+    if (auto notification = makeProjectChangedNotification (dispatcher, command, ++version); !notification.empty())
+        transport->broadcast (std::move (notification));
 }
 
 void RpcServer::processQueue()
@@ -344,8 +544,13 @@ void RpcServer::processQueue()
 
     // Re-entered from a nested dispatch loop (a command such as an offline render is still running):
     // leave the queue alone; the outer call continues with it once that command has finished.
+    // A command that is interrupted (T-207) lets some of it run now.
     if (processing)
+    {
+        if (interrupted)
+            serveDuringCommand();
         return;
+    }
 
     processing = true;
     std::map<std::uint64_t, WaitingNotes> held;
@@ -367,9 +572,15 @@ void RpcServer::processQueue()
             continue;
         }
 
-        if (request->button)
+        if (request->repeat || request->button)
         {
-            runTransportButton (*request->button);
+            if (request->button && !request->repeat)
+                runTransportButton (*request->button, static_cast<bool> (request->stop));
+            else if (auto* project = dispatcher.context().project();
+                     project != nullptr &&
+                     (project->playback().isPlayRequested() || model::isActuallyPlaying (project->edit()) ||
+                      project->recorder().isActive()))
+                runStop (*request->repeat, false); // also a start that is pending, and a take: a stop during one waits
             if (transport == nullptr)
                 break;
             updateLiveWatches();
@@ -381,6 +592,7 @@ void RpcServer::processQueue()
         context.setCaller (request->client); // T-101: gesture ids are per client
         if (request->wait)
             context.setExpectedProjectGeneration (request->wait->projectGeneration); // T-132
+        detailsRead = false;
         auto outcome = [&]
         {
             // T-132: the wait was in the queue; one inside the command would hold up every client.
@@ -400,8 +612,22 @@ void RpcServer::processQueue()
         if (outcome.response.has_value())
             transport->send (request->client, std::move (*outcome.response));
 
-        if (outcome.projectChanged)
+        // T-207: a batch that failed changed nothing in the end, but clients may have read details in between.
+        const bool isBatch = outcome.method == schema::commands::EditBatch::name;
+        if (outcome.projectChanged || (detailsRead && isBatch))
         {
+            // In a large project the graph (built before the response), the snapshot and its text take long together:
+            // others are served in between.
+            if (isBatch)
+            {
+                if (runInterlude())
+                {
+                    (void)dispatcher.projectSnapshot(); // kept for the notification
+                    (void)runInterlude();
+                }
+                if (transport == nullptr)
+                    break;
+            }
             ++version;
             if (auto notification = makeProjectChangedNotification (dispatcher, outcome.method, version);
                 !notification.empty())
@@ -438,7 +664,7 @@ void RpcServer::sendLiveData()
     JUCE_ASSERT_MESSAGE_THREAD;
 
     // As in timerCallback(): not while a command's nested dispatch loop runs, except live.getData's.
-    if (transport == nullptr || (processing && !isListening()))
+    if (transport == nullptr || (processing && !interrupted && !isListening()))
         return;
     if (!processing)
         updateLiveWatches(); // the engine may have changed the project on its own
@@ -459,9 +685,17 @@ void RpcServer::sendLiveData()
         });
 }
 
-void RpcServer::runTransportButton (audio::TransportButton button)
+std::optional<std::string_view> RpcServer::commandFor (audio::TransportButton button, bool stops)
 {
-    const auto command = commands::commandForTransportButton (dispatcher, button);
+    if (stops && button == audio::TransportButton::playPause && dispatcher.context().project() != nullptr &&
+        brake->isEngaged())
+        return schema::commands::TransportPause::name;
+    return commands::commandForTransportButton (dispatcher, button);
+}
+
+void RpcServer::runTransportButton (audio::TransportButton button, bool stops)
+{
+    const auto command = commandFor (button, stops);
     if (!command)
         return;
 

@@ -8,7 +8,7 @@
       "type": "number"
     },
     "spectrum": {
-      "description": "Level at each of the frequencies returned by live.watch or live.getData, over about the last 0.17 s. The left and right channels are averaged by power. A sine wave shows its peak level: 0 for full scale on both channels.",
+      "description": "Level at each of the frequencies returned by live.getData, over about the last 0.17 s. The left and right channels are averaged by power. A sine wave shows its peak level: 0 for full scale on both channels.",
       "type": "array",
       "items": { "type": "number" }
     }

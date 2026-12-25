@@ -105,7 +105,7 @@ catch_discover_tests(vibe-schema-tests TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVE
 # Process-level tests of the vibe-engine executable.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# T-006 AC1: `vibe-engine --headless` stays alive without audio device/display, exits 0 on SIGTERM/SIGINT.
+# T-006 AC1: `vibe-engine --headless` stays alive without audio device/display, exits 0 on SIGTERM/SIGINT/SIGHUP (T-210).
 add_test(NAME "T-006 AC1 vibe-engine --headless stays alive and exits cleanly"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_headless.py"
                  $<TARGET_FILE:vibe-engine>)
@@ -148,6 +148,8 @@ set_tests_properties("T-089 AC1 project.render over RPC matches renderToWav" PRO
 target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 # T-028: edit.batch
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
+# T-207: everybody else during a long batch
+target_sources(vibe-tests PRIVATE unit/BatchResponsivenessTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-137: layers of an instrument (prototype)
 target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
@@ -165,6 +167,8 @@ set_tests_properties("T-132 quitting during renders and stale stretched audio (R
 # T-122: track groups; fixtures/mvp is a project saved by the MVP engine (before T-122) with its project.get.
 target_sources(vibe-tests PRIVATE unit/TrackGroupTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TrackDuplicateTests.cpp)
+# T-211: values played by automation in copies, saved projects, versions and presets.
+target_sources(vibe-tests PRIVATE unit/PlayedValueTests.cpp)
 target_compile_definitions(vibe-tests PRIVATE VIBE_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # T-123: reads from audio files that are not open yet.

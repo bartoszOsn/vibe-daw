@@ -1,0 +1,54 @@
+/* Panels with a time axis (T-165): delay, reverb, chorus. */
+.time-panel {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  gap: var(--space-4);
+}
+
+.time-panel-drawing {
+  display: grid;
+  grid-template-rows: auto minmax(110px, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.time-panel-caption {
+  display: flex;
+  gap: var(--space-5);
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.time-panel-caption strong {
+  color: var(--color-text-strong);
+  font-weight: var(--font-weight-bold);
+}
+
+.curve-key::before {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  margin-right: var(--space-2);
+  background: var(--color-accent);
+  content: "";
+  vertical-align: middle;
+}
+
+.curve-key[data-second="true"]::before {
+  background: var(--color-text-strong);
+}
+
+/* A number without effect at the moment, e.g. the delay's time while the note value counts. */
+.device-parameter[data-unused="true"] {
+  opacity: 0.45;
+}
+
+.device-parameter[data-unused="true"]:hover,
+.device-parameter[data-unused="true"]:focus-within {
+  opacity: 0.8;
+}

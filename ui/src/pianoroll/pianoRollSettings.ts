@@ -1,15 +1,18 @@
 // Piano roll settings remembered between sessions. View-only UI state like the panel layout
 // (layout/layoutState.ts), so it is kept in localStorage and not in the project.
 import { useCallback, useState } from "react";
+import { type GridChoice, gridOptions } from "./noteGrid";
 
 export interface PianoRollSettings {
   /** The headphones switch: piano keys, drawn and moved notes sound. */
   notePreview: boolean;
+  /** The grid list. */
+  grid: GridChoice;
 }
 
 export const PIANO_ROLL_STORAGE_KEY = "vibe-daw.pianoRoll.v1";
 
-export const defaultPianoRollSettings: PianoRollSettings = { notePreview: true };
+export const defaultPianoRollSettings: PianoRollSettings = { notePreview: true, grid: "adaptive" };
 
 /** Parses stored JSON; anything missing or invalid falls back to the default value of that field. */
 export function parsePianoRollSettings(json: string | null): PianoRollSettings {
@@ -24,6 +27,8 @@ export function parsePianoRollSettings(json: string | null): PianoRollSettings {
   return {
     notePreview:
       typeof stored.notePreview === "boolean" ? stored.notePreview : defaultPianoRollSettings.notePreview,
+    grid:
+      gridOptions.find((option) => option.choice === stored.grid)?.choice ?? defaultPianoRollSettings.grid,
   };
 }
 

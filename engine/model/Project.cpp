@@ -63,13 +63,8 @@ std::unique_ptr<Project> Project::createEmpty (tracktion::Engine& engine, const 
     return project;
 }
 
-void Project::settlePendingChanges()
+void Project::sortLikeTracktion()
 {
-    JUCE_ASSERT_MESSAGE_THREAD
-
-    if (trackEdit->isLoading())
-        return;
-
     // TrackList::newObjectAdded() triggers an AsyncUpdater whose handleAsyncUpdate() runs exactly this with
     // the Edit's UndoManager. Running it now records the moves (if any) in the current command's
     // transaction; the deferred call then finds the children sorted and records nothing.
@@ -78,6 +73,28 @@ void Project::settlePendingChanges()
     // ClipOwner::ClipList re-sorts a track's clips (by start) from an AsyncUpdater after a clip is added,
     // moved or resized; do it now so the moves belong to this command.
     sortClipsLikeTracktion (*trackEdit, &trackEdit->getUndoManager());
+}
+
+void Project::settleBetweenBatchCommands()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    if (trackEdit->isLoading())
+        return;
+    sortLikeTracktion();
+    loadPendingSamplerSounds (*trackEdit); // also spreads reading the files over the batch
+    if (curveWatcher->takeChanged())
+        refreshAutomation (*trackEdit);
+}
+
+void Project::settlePendingChanges()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+
+    if (trackEdit->isLoading())
+        return;
+
+    sortLikeTracktion();
 
     // Tracktion re-evaluates which tracks mute and solo silence from an AsyncUpdater after tracks are added, removed
     // or grouped (T-122); do it now, so playback and renders follow the command at once. Records nothing.
@@ -93,6 +110,7 @@ void Project::settlePendingChanges()
     // T-077: Tracktion rebuilds automation streams from a timer after a curve changes (e.g. a tempo change remaps
     // points); build them now, so playback and renders follow the command at once. Records nothing.
     refreshAutomation (*trackEdit);
+    (void)curveWatcher->takeChanged();
 
     // T-071: Tracktion's input assignments follow undo/redo and other track changes. Records nothing.
     if (inputSync != nullptr)
@@ -122,6 +140,37 @@ void Project::PluginOrderWatcher::valueTreeChildOrderChanged (juce::ValueTree& p
         edit.restartPlayback();
 }
 
+Project::CurveWatcher::CurveWatcher (tracktion::Edit& editToWatch)
+    : state (editToWatch.state)
+{
+    state.addListener (this);
+}
+
+Project::CurveWatcher::~CurveWatcher()
+{
+    state.removeListener (this);
+}
+
+void Project::CurveWatcher::note (juce::ValueTree tree)
+{
+    for (; !changed && tree.isValid(); tree = tree.getParent())
+        changed = tree.hasType (tracktion::IDs::AUTOMATIONCURVE);
+}
+
+void Project::CurveWatcher::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree& child)
+{
+    // A track or device can bring curves along.
+    if (tracktion::TrackList::isTrack (child) || child.hasType (tracktion::IDs::PLUGIN) ||
+        child.hasType (tracktion::IDs::AUTOMATIONCURVE))
+        changed = true;
+    note (parent);
+}
+
+void Project::CurveWatcher::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree& child, int)
+{
+    valueTreeChildAdded (parent, child);
+}
+
 Project::StagingFolder::StagingFolder()
     : path (vibe::temporaryDirectory().getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
 {
@@ -139,6 +188,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
     , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))
     , pluginOrderWatcher (std::make_unique<PluginOrderWatcher> (*trackEdit))
+    , curveWatcher (std::make_unique<CurveWatcher> (*trackEdit))
     , masterVolumeSync (std::make_unique<MasterVolumeSync> (*trackEdit))
     , sendLevelSync (std::make_unique<SendLevelSync> (*trackEdit))
     , heldNotes (std::make_unique<LiveNotes> (*trackEdit))
@@ -178,6 +228,18 @@ juce::File Project::audioRoot() const
     return projectFolder != juce::File{} ? projectFolder : stagingFolder.path;
 }
 
+std::optional<juce::File> Project::existingAudioFolder() const
+{
+    const auto folder = audioRoot().getChildFile (projectFiles::audioFolderName);
+    if (folder.isDirectory())
+        return folder;
+    if (projectFolder != juce::File{} && !projectFolder.isDirectory())
+        return std::nullopt;
+    if (folder.createDirectory().failed())
+        return std::nullopt;
+    return folder;
+}
+
 void Project::pointEditAt (const juce::File& root)
 {
     // Tracktion's default filePathResolver resolves a relative clip source path as a sibling of this file.
@@ -215,6 +277,8 @@ schema::Project Project::snapshot() const
         result.path = projectFolder.getFullPathName().toStdString();
         result.name = projectFolder.getFileNameWithoutExtension().toStdString();
     }
+    if (const auto folder = existingAudioFolder())
+        result.audioFolder = folder->getFullPathName().toStdString();
 
     return result;
 }

@@ -6,6 +6,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -79,11 +80,15 @@ struct StoredAudioFile
     AudioFileInfo info;       ///< of the stored copy
 };
 
+/** Runs the work given to it and returns when it is done. */
+using WorkRunner = std::function<void (const std::function<void()>& work)>;
+
 /** Copies `source` into the project's store (see above) unless an identical file is already there. The copy is
     written to a temporary file in the store, hashed and probed, then renamed to its final name, so the stored
-    bytes are exactly the ones that were hashed and a failure leaves no file behind. */
-[[nodiscard]] std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project,
-                                                                              const juce::File& source);
+    bytes are exactly the ones that were hashed and a failure leaves no file behind. `runFileWork` (T-207) may do the
+    copying and hashing on another thread; without it that happens here. */
+[[nodiscard]] std::variant<StoredAudioFile, AudioFileFailure>
+storeAudioFile (Project& project, const juce::File& source, const WorkRunner& runFileWork = {});
 
 /** T-073: moves a file recorded into `<audioRoot>/audio/` (Recording.h) into the project's store under its store name,
     without copying when it can (a rename within the store folder). A file recorded in another folder (the project was
