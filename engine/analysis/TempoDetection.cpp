@@ -28,6 +28,9 @@ constexpr std::size_t clearBeats = 4;    ///< fewer beats make the detection les
 constexpr double clearPeriodicity = 0.8; ///< an autocorrelation at the beat below this makes it less certain
 constexpr double clearMargin = 0.16;     ///< a rival tempo closer than this makes the detection less certain
 constexpr double nearMargin = 0.3;       ///< a rival tempo closer than this is an alternative
+constexpr double shortBeats = 16.5;      ///< a file of at most this many beats is probably a loop
+constexpr double wholeBeats = 0.1;       ///< then its length is this close to a whole number of beats
+constexpr double notWholeFactor = 0.4;   ///< otherwise the confidence times this, which is never reliable
 constexpr double unevenShare = 0.06;     ///< a beat distance this far from its neighbours' is uneven
 constexpr double steadySeconds = 0.02;   ///< all beats this close to a grid: a steady recording
 constexpr double roundingSeconds = 0.01; ///< nobody hears a beat move this far
@@ -452,6 +455,10 @@ TempoDetection detectTempo (const OnsetEnvelope& envelope, const std::atomic<boo
                         std::min (1.0, path.margin / clearMargin) * std::min (1.0, usual / clearOnsetDb) *
                         std::min (1.0, static_cast<double> (count - 1) / static_cast<double> (clearBeats - 1)) *
                         tempo.evenShare * tempo.evenShare;
+    // Short syncopated loops fit 2/3 or 4/3 of their tempo about as well, but are no whole number of those beats long.
+    if (const auto length = envelope.lengthSeconds * result.bpm / 60.0;
+        length <= shortBeats && std::abs (length - std::round (length)) > wholeBeats)
+        result.confidence *= notWholeFactor;
     result.alternatives = alternativesTo (result, path);
     return result;
 }

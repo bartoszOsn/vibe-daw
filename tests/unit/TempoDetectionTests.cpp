@@ -107,7 +107,8 @@ std::vector<NamedPattern> knownPatterns()
              withHats ({{0, k}, {0.5, k}, {2.5, k}, {1, s}, {1.75, s}, {2.25, s}, {3, s}, {3.75, s}}, 0.5)}};
 }
 
-/** Patterns that no constant was chosen with. Do not tune the detection to them: write others if it must be tuned. */
+/** The scale of the confidence (clearPeriodicity) was changed when the results of these were known, so they are no
+    independent check of it; newPatterns() are. */
 std::vector<NamedPattern> otherPatterns()
 {
     const auto k = Drum::kick, s = Drum::snare;
@@ -118,6 +119,23 @@ std::vector<NamedPattern> otherPatterns()
             {"disco", withHats ({{0, k}, {1, k}, {2, k}, {3, k}, {1, s}, {3, s}, {0.5, Drum::openHat}}, 0.25)},
             {"trap", withHats ({{0, k}, {1.75, k}, {2.5, k}, {2, s}}, 0.25)},
             {"clicks", withHats ({}, 1.0)}};
+}
+
+/** Syncopated patterns, written after the scale of the confidence was chosen and before their results were known. Do
+    not tune the detection to them: write others if it must be tuned. */
+std::vector<NamedPattern> newPatterns()
+{
+    const auto k = Drum::kick, s = Drum::snare, o = Drum::openHat;
+    return {
+        {"tresillo", withHats ({{0, k}, {1.5, k}, {3, k}, {1, s}, {3, s}}, 0.5)},
+        {"son clave", withHats ({{0, k}, {2, k}, {0, s}, {0.75, s}, {1.5, s}, {2.5, s}, {3, s}}, 0.5)},
+        {"baiao", withHats ({{0, k}, {0.75, k}, {2, k}, {2.75, k}, {1, s}, {3, s}}, 0.25)},
+        {"new jack", withHats ({{0, k}, {1.75, k}, {2.5, k}, {1, s}, {3, s}, {3.67, s}}, 1.0 / 3.0)},
+        {"ballad", withHats ({{0, k}, {1.5, k}, {2, s}}, 0.5)},
+        {"off-beat", {{0, k}, {2, k}, {0.5, o}, {1.5, o}, {2.5, o}, {3.5, o}, {1, s}, {3, s}}},
+        {"footwork", withHats ({{0, k}, {0.75, k}, {1.5, k}, {2.25, k}, {3, k}, {3, s}}, 0.5)},
+        {"bare syncopated", {{0, k}, {0.75, k}, {1.5, k}, {2.5, k}, {1, s}, {3, s}}},
+    };
 }
 
 class Drummer
@@ -253,12 +271,13 @@ struct Score
     int reliable = 0;   ///< with a confidence from reliableConfidence on
     std::string broken; ///< reliable ones whose tempo is neither bpm nor an alternative
 };
-Score scoreOf (const std::vector<NamedPattern>& patterns, const std::vector<double>& tempos)
+Score scoreOf (const std::vector<NamedPattern>& patterns, const std::vector<double>& tempos,
+               const std::vector<int>& lengths = {2, 4})
 {
     Score score;
     for (const auto& [name, pattern] : patterns)
         for (const auto bpm : tempos)
-            for (const auto bars : {2, 4})
+            for (const auto bars : lengths)
             {
                 const auto found = detect (drumLoop (pattern, bpm, bars));
                 const bool right = isTempo (found.bpm, bpm);
@@ -362,6 +381,32 @@ TEST_CASE ("T-133 AC2 a reliable tempo from 60 to 180 BPM is right, or its half 
     CHECK (other.right >= other.loops / 2);
     CHECK (other.listed >= other.loops * 3 / 4);
     CHECK (other.reliable >= other.loops / 2);
+}
+
+TEST_CASE ("T-133 AC2 a reliable tempo of a short syncopated loop is right, or its half or double is", "[tempo]")
+{
+    const std::vector<double> tempos{66.4, 81.7, 94.3, 108.9, 121.6, 137.2, 153.8, 169.5, 171.0};
+    const auto bar = scoreOf (newPatterns(), tempos, {1});
+    CAPTURE (bar.loops, bar.right, bar.reliable);
+    CHECK (bar.broken == "");
+    CHECK (bar.reliable >= bar.loops / 4); // not by giving up on single bars
+    const auto more = scoreOf (newPatterns(), tempos, {2, 4});
+    CAPTURE (more.loops, more.right, more.reliable);
+    CHECK (more.broken == "");
+    CHECK (more.reliable >= more.loops / 2);
+    CHECK (scoreOf (knownPatterns(), tempos, {1}).broken == "");
+    CHECK (scoreOf (otherPatterns(), tempos, {1}).broken == "");
+}
+
+TEST_CASE ("T-133 AC2 a short file that is not cut to whole beats is not reliable", "[tempo]")
+{
+    auto loop = drumLoop (rock(), 120.0, 2);
+    const auto cut = detect (loop);
+    CHECK (cut.confidence >= vibe::analysis::reliableConfidence);
+    loop.setSize (1, loop.getNumSamples() + 10000, true, true); // 0.42 beats of silence
+    const auto tail = detect (loop);
+    CHECK (tail.bpm == Approx (cut.bpm));
+    CHECK (tail.confidence < vibe::analysis::reliableConfidence);
 }
 
 TEST_CASE ("T-133 AC2 simple loops at the ends of the range have their tempo among the results", "[tempo]")
@@ -536,7 +581,7 @@ TEST_CASE ("T-133 clip.setWarp names the detected tempo if the clip gets too lon
     CHECK (result.error().data.at ("clipId") == next.at ("clip").at ("id"));
     CHECK (result.error().data.at ("detectedBpm") == 150.0);
     CHECK (result.error().data.at ("newLength").get<double>() == Approx (8.0));
-    CHECK (result.error().message.find ("150") != std::string::npos);
+    CHECK (result.error().message.find (" is 150.0 BPM, which makes the clip 8.0 beats long") != std::string::npos);
 
     const auto given = f.dispatcher.dispatch ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 150}});
     REQUIRE_FALSE (given.ok());

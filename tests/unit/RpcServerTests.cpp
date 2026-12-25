@@ -1247,7 +1247,8 @@ TEST_CASE ("T-133 a batch may warp clips of many files, and of missing ones", "[
         s.start();
         s.succeeds (*s.agent, 1, "edit.batch", {{"commands", commands}});
         CHECK (s.detections == count);
-        for (const auto& clip : s.run ("project.get")["tracks"][0]["clips"])
+        const auto project = s.run ("project.get"); // named: the loop would not keep it alive
+        for (const auto& clip : project["tracks"][0]["clips"])
             if (clip["id"] != s.clip)
                 CHECK (clip["warp"]["sourceBpm"] == 77.0);
     }
@@ -1268,7 +1269,8 @@ TEST_CASE ("T-133 a batch may warp clips of many files, and of missing ones", "[
                        {{"method", "clip.setWarp"}, {"params", {{"clipId", copy}, {"enabled", true}}}}};
         s.succeeds (*s.agent, 1, "edit.batch", {{"commands", two}});
         CHECK (s.detections == 1);
-        for (const auto& found : s.run ("project.get")["tracks"][0]["clips"])
+        const auto project = s.run ("project.get"); // named: the loop would not keep it alive
+        for (const auto& found : project["tracks"][0]["clips"])
             if (found["id"] == clips[0] || found["id"] == copy)
                 CHECK (found["warp"]["sourceBpm"] == 90.0); // the project's
         // A new request tries again.

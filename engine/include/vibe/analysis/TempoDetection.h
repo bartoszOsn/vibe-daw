@@ -25,7 +25,8 @@ struct TempoDetection
         changes it. May be half or double of what a musician would say: a rhythm does not always tell. */
     double bpm = 0.0;
     /** 0..1: how clearly the recording has an even beat. From reliableConfidence on, bpm or its half or its double is
-        the tempo; the confidence does not say which of them (see alternatives). */
+        the tempo; the confidence does not say which of them (see alternatives). Short recordings are only reliable if
+        they are a whole number of beats long, as loops are. */
     double confidence = 0.0;
     /** Half and double of bpm, as far as they are in the detected range, and another tempo if it fits almost as well as
         bpm. The best first. */

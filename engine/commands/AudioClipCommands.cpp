@@ -322,12 +322,13 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
                     if (!detected)
                         throw;
                     // The caller did not ask for this tempo and could not know why the clip gets longer.
-                    failure.data["detectedBpm"] = roundTo (*sourceBpm, 1000.0);
+                    const nlohmann::json bpm = roundTo (*sourceBpm, 1000.0);
+                    failure.data["detectedBpm"] = bpm;
                     failure.data["newLength"] = length;
                     throw CommandFailure (failure.code,
                                           std::string (failure.what()) + ". The tempo detected in the file is " +
-                                              std::to_string (roundTo (*sourceBpm, 1000.0)) +
-                                              " BPM, which makes the clip " + std::to_string (length) +
+                                              bpm.dump() + " BPM, which makes the clip " +
+                                              nlohmann::json (roundTo (length, 1000.0)).dump() +
                                               " beats long: make room for it, or pass another sourceBpm",
                                           failure.data);
                 }
