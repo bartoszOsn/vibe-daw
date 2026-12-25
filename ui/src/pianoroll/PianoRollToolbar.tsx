@@ -58,7 +58,7 @@ export function NoteTools({
       <button
         type="button"
         aria-pressed={mode === "draw"}
-        title="Draw mode: click adds a note of the grid length (B)"
+        title="Draw mode (B): click adds a note, drag sets its length (Alt: no snap)"
         data-testid="pianoroll-draw"
         onClick={() => setMode(mode === "draw" ? "select" : "draw")}
       >

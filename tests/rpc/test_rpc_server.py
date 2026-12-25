@@ -34,6 +34,21 @@ MAX_OUTGOING_QUEUE_BYTES = 8 * MIB
 KERNEL_BUFFER_ALLOWANCE = 16 * MIB  # loopback send + receive buffers (Linux autotuning: up to ~10 MiB)
 
 
+def isolated_env(home: str) -> dict[str, str]:
+    """The environment of an engine that keeps its settings, recovery copies and temp files in `home`."""
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
+    env["APPDATA"] = os.path.join(home, "AppData")
+    # T-086: recovery copies go to the local app data folder on Windows.
+    env["LOCALAPPDATA"] = os.path.join(home, "AppData", "Local")
+    # T-018: the engine's temp files also stay in this per-process folder.
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        env[name] = home
+    env.pop("DISPLAY", None)
+    return env
+
+
 class Engine:
     """A running `vibe-engine --headless --port 0`; the port is read from its VIBE_RPC_PORT line."""
 
@@ -42,16 +57,6 @@ class Engine:
         # fresh temporary one is created and removed by stop().
         self._home = tempfile.TemporaryDirectory(prefix="vibe-rpc-") if home is None else None
         self.home = home if home is not None else self._home.name  # type: ignore[union-attr]
-        env = dict(os.environ)
-        env["HOME"] = self.home
-        env["XDG_CONFIG_HOME"] = os.path.join(self.home, ".config")
-        env["APPDATA"] = os.path.join(self.home, "AppData")
-        # T-086: recovery copies go to the local app data folder on Windows.
-        env["LOCALAPPDATA"] = os.path.join(self.home, "AppData", "Local")
-        # T-018: the engine's temp files also stay in this per-process folder.
-        for name in ("TMPDIR", "TMP", "TEMP"):
-            env[name] = self.home
-        env.pop("DISPLAY", None)
         # With --exit-on-stdin-eof the engine gets a stdin pipe of its own (as from the MCP server, spawnedEngine.ts):
         # close_stdin() is then the clean shutdown request on every platform.
         args = [ENGINE_EXE, "--headless", "--port", "0", *(extra_args or [])]
@@ -60,7 +65,7 @@ class Engine:
             stdin=subprocess.PIPE if "--exit-on-stdin-eof" in args else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            env=env,
+            env=isolated_env(self.home),
             text=True,
         )
         self.output: list[str] = []

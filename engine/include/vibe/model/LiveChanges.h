@@ -3,6 +3,9 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <functional>
+#include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace vibe::model
@@ -48,15 +51,38 @@ struct StoredValue
 void writeStoredValue (tracktion::Edit& edit, const StoredValue& value, const juce::var& newValue,
                        juce::UndoManager* undoManager);
 
-/** Records one undo step of a finished gesture. Called once, inside an open undo transaction. */
-using GestureUndoRecorder = std::function<void()>;
+/**
+    The values whose change is already recorded while the steps of several gestures are recorded together (T-197).
+    Gestures that are open on the same value start from different values, but the value has only one change: from the
+    start of the gesture that started first to now. So the recorders run oldest start first, and each records only the
+    values no recorder before it has claimed. A value is claimed also if it is back at that first start: then there is
+    nothing to record, although it differs from the start of a later gesture.
+*/
+class GestureRecording final
+{
+public:
+    /** True if the property `property` of `tree` was not claimed yet; it is then. */
+    [[nodiscard]] bool claim (const juce::ValueTree& tree, const juce::Identifier& property);
+
+    /** The same for something that is not one property (an automation curve, a parameter of a hosted plugin). */
+    [[nodiscard]] bool claim (const std::string& key);
+
+private:
+    std::vector<std::pair<juce::ValueTree, juce::Identifier>> properties;
+    std::set<std::string> keys;
+};
+
+/** Records the undo actions of a finished or split gesture for the values it can claim. Called once, inside an open
+   undo transaction. */
+using GestureUndoRecorder = std::function<void (GestureRecording&)>;
 
 /**
     Notes the current values of `values` (the start of a gesture) and returns the function that records the
     gesture's undo step later: one undo action per value that then differs from its start (readStoredValue), which
-    writes the start value back on undo and the value it had when recorded on redo (writeStoredValue). Values whose tree
-   is no longer part of `edit` (e.g. the track was deleted meanwhile) are skipped. Nothing is changed when the actions
-   are recorded (the properties already hold the final values).
+    writes the start value back on undo and the value it had when recorded on redo (writeStoredValue). Values that
+   another gesture recorded first (GestureRecording) and values whose tree is no longer part of `edit` (e.g. the track
+   was deleted meanwhile) are skipped. Nothing is changed when the actions are recorded (the properties already hold the
+   final values).
 */
 [[nodiscard]] GestureUndoRecorder storedValuesUndoRecorder (tracktion::Edit& edit, std::vector<StoredValue> values);
 

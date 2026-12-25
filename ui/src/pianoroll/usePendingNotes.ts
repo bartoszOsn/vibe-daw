@@ -1,17 +1,24 @@
-// Edits still in flight (T-031). Sent notes.update edits stay in a pending list and are re-applied on top of
+// Edits still in flight (T-031). Added notes (T-172) are kept the same way, but separately (`addedNotes`): they
+// have no id until the engine answers, so they are only shown and cannot be edited yet.
+// Sent notes.update edits stay in a pending list and are re-applied on top of
 // every notes.list reply until a reply arrives whose request was sent after the edit's command completed
 // (editSequence.ts); only then does the engine's state contain the edit for sure. So consecutive edits (fast
 // arrow keys, a drag right after a key press) always start from the confirmed notes plus the edits still in
 // flight, and the notes never jump back. A failed command drops its pending edit.
-import type { Note, NoteUpdate } from "@vibe-daw/schema";
+import type { Note, NoteInput, NoteUpdate } from "@vibe-daw/schema";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nextEditSequence } from "./editSequence";
 import { applyUpdates } from "./noteEditing";
 
-/** A sent notes.update that the shown notes may not contain yet. */
-interface PendingEdit {
+/** What a sent notes.update or notes.add changes. */
+interface NoteChange {
+  updates?: readonly NoteUpdate[];
+  added?: readonly NoteInput[];
+}
+
+/** A sent command that the shown notes may not contain yet. */
+interface PendingEdit extends NoteChange {
   key: number;
-  updates: NoteUpdate[];
   /** Edit sequence number taken when the command completed; null while it is in flight. */
   resolvedAt: number | null;
 }
@@ -31,17 +38,28 @@ function withPending(
   requestedAt: number,
 ): readonly Note[] {
   let result = notes;
-  for (const edit of unconfirmed(edits, requestedAt)) result = applyUpdates(result, edit.updates);
+  for (const edit of unconfirmed(edits, requestedAt)) {
+    if (edit.updates !== undefined) result = applyUpdates(result, edit.updates);
+  }
   return result;
+}
+
+/** The sent new notes that a notes.list reply requested at `requestedAt` may not contain yet. */
+function addedIn(edits: readonly PendingEdit[], requestedAt: number): readonly NoteInput[] {
+  return unconfirmed(edits, requestedAt).flatMap((edit) => edit.added ?? []);
 }
 
 export interface PendingNotes {
   /** The engine's notes with the pending edits applied, for rendering. */
   baseNotes: readonly Note[];
+  /** Sent new notes that the engine's notes do not contain yet, for rendering. */
+  addedNotes: readonly NoteInput[];
   /** The same at this moment, also between an edit and the next render: what the next edit starts from. */
   currentNotes: () => readonly Note[];
-  /** Applies `updates` to the notes until the engine's notes contain them; `sent` is their command. */
-  addPending: (updates: NoteUpdate[], sent: Promise<unknown>) => void;
+  /** `addedNotes` at this moment, also between an edit and the next render. */
+  currentAddedNotes: () => readonly NoteInput[];
+  /** Shows a change until the engine's notes contain it; `sent` is its command. */
+  addPending: (change: NoteChange, sent: Promise<unknown>) => void;
 }
 
 /** `notesRequestedAt`: edit sequence number taken when the request for `engineNotes` was sent. */
@@ -68,6 +86,8 @@ export function usePendingNotes(engineNotes: readonly Note[], notesRequestedAt: 
     [engineNotes, pending, notesRequestedAt],
   );
 
+  const addedNotes = useMemo(() => addedIn(pending, notesRequestedAt), [pending, notesRequestedAt]);
+
   const latest = useRef({ engineNotes, notesRequestedAt });
   useLayoutEffect(() => {
     latest.current = { engineNotes, notesRequestedAt };
@@ -78,11 +98,16 @@ export function usePendingNotes(engineNotes: readonly Note[], notesRequestedAt: 
     [],
   );
 
+  const currentAddedNotes = useCallback(
+    (): readonly NoteInput[] => addedIn(pendingRef.current, latest.current.notesRequestedAt),
+    [],
+  );
+
   const addPending = useCallback(
-    (updates: NoteUpdate[], sent: Promise<unknown>) => {
+    (change: NoteChange, sent: Promise<unknown>) => {
       editKey.current += 1;
       const key = editKey.current;
-      updatePending((edits) => [...edits, { key, updates, resolvedAt: null }]);
+      updatePending((edits) => [...edits, { ...change, key, resolvedAt: null }]);
       sent.then(
         () => {
           const resolvedAt = nextEditSequence();
@@ -94,5 +119,5 @@ export function usePendingNotes(engineNotes: readonly Note[], notesRequestedAt: 
     [updatePending],
   );
 
-  return { baseNotes, currentNotes, addPending };
+  return { baseNotes, addedNotes, currentNotes, currentAddedNotes, addPending };
 }
