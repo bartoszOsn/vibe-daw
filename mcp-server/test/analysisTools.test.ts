@@ -80,7 +80,7 @@ describe("T-066 analysis tool names and schemas", () => {
       expect(variants[1]?.["properties"]).toMatchObject({ width: { maximum: 1024 }, height: { maximum: 1024 } });
     }
     // Other tools keep the command's params schema unchanged.
-    expect(toolNamed("get_project").inputSchema).toEqual(commandRegistry["project.get"].paramsSchema);
+    expect(toolNamed("get_transport").inputSchema).toEqual(commandRegistry["transport.get"].paramsSchema);
   });
 
   it("T-066 the MCP spectrogram argument maps to the engine's request with base64", () => {
@@ -142,9 +142,9 @@ describe("T-066 analysis tool results", () => {
     expect(last?.type === "text" ? last.text : "").toContain("not attached");
   });
 
-  it("T-066 other tools keep the plain JSON text result", async () => {
+  it("T-066 other tools keep the JSON text result", async () => {
     const engine: CommandTransport = { request: () => Promise.resolve({ tracks: [] }) };
     const result = await callTool(engine, toolNamed("list_tracks"), {});
-    expect(result.content).toEqual([{ type: "text", text: JSON.stringify({ tracks: [] }, null, 2) }]);
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify({ tracks: [] }) }]);
   });
 });

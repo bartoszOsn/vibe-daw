@@ -55,6 +55,9 @@ tool** or **240 KB in total**. Some clients cut a longer description without tel
 - Name other commands by their command name (`notes.list`): the MCP server writes the tool name (`list_notes`) instead.
   A name in double quotes (`"notes.list"`) is a value and stays. Write no shorthand such as `edit.undo/redo` or `clip.*`
   (only `edit.batch` does, because its entries take command names).
+- The MCP server shortens some results (T-208, `mcp-server/src/shortResults.ts`): a new command that returns a changed
+  `Track` belongs into `COMMANDS_WITHOUT_CLIPS` there (a test asks for the decision). `batch_edit` has its own description,
+  in `mcp-server/src/batchEdit.ts`: update it when `edit.batch` accepts other commands.
 - Do not list the result fields in the description: a line "Returns {clip: Clip}." is generated from `result`. The result
   schema itself is not in the tool list, an agent looks up its types with `describe_tool`. So explain in the
   `description` only what an agent has to know about the result without asking.

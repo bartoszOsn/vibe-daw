@@ -204,7 +204,7 @@ int main()
         self.assertEqual(model.commands[0].params_schema["properties"]["kind"]["enum"], ["a", "b"])
         self.assertEqual(model.type_docs["Kind"]["enum"], ["a", "b", "c"])
         self.assertIn("std::optional<Kind> kind;", gen.generate_cpp_header(model))
-        for values in ([], ["d"], "a"):
+        for values in ([], ["d"], "a", ["a", "a"]):  # repeated value: T-208
             self.ws.add("commands/x.y.json", command("x.y", params=params(values)))
             with self.assertRaisesRegex(gen.SchemaError, "enum next to"):
                 self.ws.parse()

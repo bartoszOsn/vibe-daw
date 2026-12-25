@@ -18,7 +18,9 @@ import {
   SPECTROGRAM_IMAGE_NOTE,
   spectrogramImageInputSchema,
 } from "../src/analysisTools.js";
+import { BATCH_COMMAND, BATCH_DESCRIPTION, batchInputSchema } from "../src/batchEdit.js";
 import { EngineClient } from "../src/engineClient.js";
+import { trackFilterInputSchema } from "../src/shortResults.js";
 import { schemaWithToolNames, toolNameForCommand, withToolNames } from "../src/tools.js";
 import { readWav } from "./wav.js";
 import {
@@ -114,10 +116,13 @@ describe("MCP server against a headless engine", () => {
 
     const after = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
     expect(after.tracks).toHaveLength(before.tracks.length + 1);
-    expect(after.tracks).toContainEqual(created.track);
+    // T-208: create_track returns clipCount instead of the (empty) clips.
+    const { clipCount, ...rest } = created.track as Track & { clipCount: number };
+    expect(clipCount).toBe(0);
+    expect(after.tracks).toContainEqual({ ...rest, clips: [] });
 
     const project = (await call(mcp(), "get_project")) as { tracks: Track[] };
-    expect(project.tracks).toContainEqual(created.track);
+    expect(project.tracks).toContainEqual({ ...rest, clips: [] });
   });
 
   it("T-050 the mixer.getMeters tool reports a meter per track and the master", async () => {
@@ -368,10 +373,21 @@ describe("MCP server against a headless engine", () => {
         );
         continue;
       }
+      if (command?.name === BATCH_COMMAND) {
+        // T-208: batch_edit takes tool names, so it has its own description and two more input differences.
+        expect(tool.description?.startsWith(`${BATCH_DESCRIPTION}\n\nReturns `)).toBe(true);
+        expect(tool.inputSchema).toEqual(
+          schemaWithToolNames(batchInputSchema(command.paramsSchema as JsonSchema & { type: "object" })),
+        );
+        continue;
+      }
       expect(tool.description?.startsWith(`${withToolNames(command?.description ?? "")}\n\nReturns `), tool.name).toBe(
         true,
       );
-      expect(tool.inputSchema).toEqual(schemaWithToolNames(command?.paramsSchema));
+      // T-208: get_project and list_tracks can be limited to some tracks and leave out clips.
+      const filtered = ["project.get", "track.list"].includes(command?.name ?? "");
+      const params = command?.paramsSchema as JsonSchema & { type: "object" };
+      expect(tool.inputSchema).toEqual(schemaWithToolNames(filtered ? trackFilterInputSchema(params) : params));
       expect(tool.inputSchema.type).toBe("object");
     }
   });
