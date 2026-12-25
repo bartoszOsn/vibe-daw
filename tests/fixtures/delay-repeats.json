@@ -1,0 +1,472 @@
+{
+ "cases": [
+  {
+   "bpm": 90.0,
+   "parameters": {
+    "feedback": 35,
+    "mix": 30,
+    "noteValue": 3,
+    "sync": 0.0,
+    "time": 1.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -3.098,
+    1.0,
+    -10.458,
+    2.0,
+    -19.576
+   ]
+  },
+  {
+   "bpm": 90.0,
+   "parameters": {
+    "feedback": 35,
+    "mix": 30,
+    "noteValue": 3,
+    "sync": 0.0,
+    "time": 37.3
+   },
+   "timesAndLevels": [
+    0.0,
+    -3.098,
+    37.3,
+    -10.458,
+    74.6,
+    -19.576
+   ]
+  },
+  {
+   "bpm": 90.0,
+   "parameters": {
+    "feedback": 35,
+    "mix": 30,
+    "noteValue": 3,
+    "sync": 0.0,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -3.098,
+    250.0,
+    -10.458,
+    500.0,
+    -19.576
+   ]
+  },
+  {
+   "bpm": 90.0,
+   "parameters": {
+    "feedback": 35,
+    "mix": 30,
+    "noteValue": 3,
+    "sync": 0.0,
+    "time": 2000.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -3.098,
+    2000.0,
+    -10.458,
+    4000.0,
+    -19.576
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 0,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    1751.825,
+    -1.938,
+    3503.65,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 1,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    2627.737,
+    -1.938,
+    5255.474,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 2,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    1167.883,
+    -1.938,
+    2335.766,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 3,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    875.912,
+    -1.938,
+    1751.825,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 4,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    1313.869,
+    -1.938,
+    2627.737,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 5,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    583.942,
+    -1.938,
+    1167.883,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 6,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    437.956,
+    -1.938,
+    875.912,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 7,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    656.934,
+    -1.938,
+    1313.869,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 8,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    291.971,
+    -1.938,
+    583.942,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 9,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    218.978,
+    -1.938,
+    437.956,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 10,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    328.467,
+    -1.938,
+    656.934,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 11,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    145.985,
+    -1.938,
+    291.971,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 12,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    109.489,
+    -1.938,
+    218.978,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 13,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    164.234,
+    -1.938,
+    328.467,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 14,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    72.993,
+    -1.938,
+    145.985,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 15,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    54.745,
+    -1.938,
+    109.489,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 16,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    82.117,
+    -1.938,
+    164.234,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 137.0,
+   "parameters": {
+    "feedback": 95,
+    "mix": 80,
+    "noteValue": 17,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -13.979,
+    36.496,
+    -1.938,
+    72.993,
+    -2.384
+   ]
+  },
+  {
+   "bpm": 60.0,
+   "parameters": {
+    "feedback": 50,
+    "mix": 50,
+    "noteValue": 9,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -6.021,
+    500.0,
+    -6.021,
+    1000.0,
+    -12.041
+   ]
+  },
+  {
+   "bpm": 90.0,
+   "parameters": {
+    "feedback": 50,
+    "mix": 50,
+    "noteValue": 9,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -6.021,
+    333.333,
+    -6.021,
+    666.667,
+    -12.041
+   ]
+  },
+  {
+   "bpm": 120.0,
+   "parameters": {
+    "feedback": 50,
+    "mix": 50,
+    "noteValue": 9,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -6.021,
+    250.0,
+    -6.021,
+    500.0,
+    -12.041
+   ]
+  },
+  {
+   "bpm": 240.0,
+   "parameters": {
+    "feedback": 50,
+    "mix": 50,
+    "noteValue": 9,
+    "sync": 1,
+    "time": 250.0
+   },
+   "timesAndLevels": [
+    0.0,
+    -6.021,
+    125.0,
+    -6.021,
+    250.0,
+    -12.041
+   ]
+  }
+ ]
+}

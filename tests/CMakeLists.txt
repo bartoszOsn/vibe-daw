@@ -105,7 +105,7 @@ catch_discover_tests(vibe-schema-tests TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVE
 # Process-level tests of the vibe-engine executable.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# T-006 AC1: `vibe-engine --headless` stays alive without audio device/display, exits 0 on SIGTERM/SIGINT.
+# T-006 AC1: `vibe-engine --headless` stays alive without audio device/display, exits 0 on SIGTERM/SIGINT/SIGHUP (T-210).
 add_test(NAME "T-006 AC1 vibe-engine --headless stays alive and exits cleanly"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_headless.py"
                  $<TARGET_FILE:vibe-engine>)

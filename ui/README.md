@@ -67,6 +67,9 @@ drawings of its own) are the examples. A new panel is one module that exports a
   `receive` and `draw` (`SpectrumDrawing`).
 - The number of a frequency parameter comes with the piano keyboard (`controls/FrequencyPicker`, T-162): `ParameterInput`, or a
   `ValueSlider` or `ValueKnob` with the `numberProps` of the parameter, shows it without further code. Leave about 80 px.
+- A graph over time (T-165) uses `TimePanel`, `timeAxis` and `useAxisLength`: the axis is as long as its content needs and rests
+  during a drag. `reach` of a point's parameter lets the drag go on outside such a graph. `GraphStems` draws single events.
+- `PanelNumbers` dims a number that has no effect at the moment (`unused`).
 - Parameters missing in `parameterIds` appear as the generic list below the panel.
 - A curve computed in the UI needs a proof against the engine, such as `tests/unit/EqResponseTests.cpp` with
   `test/eqResponse.test.ts`; `tests/support/DeviceMeasurement.h` does the measuring.

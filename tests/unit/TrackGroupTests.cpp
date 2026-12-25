@@ -467,6 +467,7 @@ TEST_CASE ("T-122 AC4 a project saved by the MVP opens unchanged", "[tracks][gro
     {
         CHECK (project.at ("dirty") == false);
         project.erase ("path");
+        project.erase ("audioFolder");
         project.erase ("dirty");
         return project;
     };

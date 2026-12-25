@@ -301,6 +301,8 @@ class Parser:
                     v not in target.values for v in values
                 ):
                     raise SchemaError(f"{where}: enum next to $ref must list values of the referenced enum")
+                if len(set(values)) != len(values):
+                    raise SchemaError(f"{where}: enum next to $ref must not repeat a value")
             return target
 
         name = node.get("title", name_hint)
