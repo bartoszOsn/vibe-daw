@@ -2,11 +2,13 @@
 
 #include "DeviceCommandSupport.h"
 #include "GestureSupport.h"
+#include "vibe/audio/Sidechain.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/DeviceParameters.h"
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/Tracks.h"
 #include "vibe/plugins/PluginCatalogue.h"
 
@@ -196,6 +198,58 @@ void registerSetBypass (CommandDispatcher& dispatcher)
             return schema::DeviceSetBypassResult{reported (*location.plugin)};
         });
 }
+
+/** The source for a sidechain of the device: exists and makes no feedback loop. */
+tracktion::Track& requireSidechainSource (tracktion::Edit& edit, const model::DeviceLocation& device,
+                                          const std::string& sourceId)
+{
+    constexpr auto path = "params.sourceTrackId";
+    if (model::isMasterId (sourceId))
+        throw invalidParam (path,
+                            "the master cannot be a source: it gets the signal of every track, so this would be a "
+                            "feedback loop");
+    auto* source = model::findSidechainSource (edit, sourceId);
+    if (source == nullptr)
+        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + sourceId + "\"",
+                              nlohmann::json{{"trackId", sourceId}});
+    if (source == device.track)
+        throw invalidParam (path,
+                            "the device is on this track itself; choose another track, or null to make the device "
+                            "react to its own track");
+    if (model::signalReaches (device.track, source))
+        throw invalidParam (path, "\"" + source->getName().toStdString() +
+                                      "\" gets the signal of the device's track (as its group, through a send or "
+                                      "through another sidechain), so this would be a feedback loop");
+    return *source;
+}
+
+void registerSetSidechain (CommandDispatcher& dispatcher)
+{
+    dispatcher.registerHandler<sc::DeviceSetSidechain> (
+        [] (CommandContext& context, const schema::DeviceSetSidechainParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            const auto location = requireDevice (edit, params.deviceId);
+            if (!params.sourceTrackId)
+                throw invalidParam ("params.sourceTrackId",
+                                    "is missing: give the id of a track to listen to, or null to remove the sidechain");
+            tracktion::Track* source = nullptr;
+            if (const auto& sourceId = *params.sourceTrackId)
+            {
+                if (!canTakeSidechain (*location.plugin))
+                    throw CommandFailure (
+                        ErrorCode::notSupported,
+                        "Device \"" + location.plugin->getName().toStdString() +
+                            "\" has no sidechain input (project.get shows supportsSidechain on devices "
+                            "that have one, e.g. the built-in \"compressor\")",
+                        nlohmann::json{{"reason", "no_sidechain_input"}, {"deviceId", params.deviceId}});
+                source = &requireSidechainSource (edit, location, *sourceId);
+            }
+            model::setSidechainSource (*location.plugin, source);
+            return schema::DeviceSetSidechainResult{reported (*location.plugin)};
+        });
+}
+
 schema::DeviceParameter requireParameter (tracktion::Plugin& plugin, const std::string& parameterId)
 {
     return device_support::requireParameter (plugin, parameterId, "params.parameterId");
@@ -279,6 +333,7 @@ void registerDeviceCommands (CommandDispatcher& dispatcher)
     registerRemove (dispatcher);
     registerMove (dispatcher);
     registerSetBypass (dispatcher);
+    registerSetSidechain (dispatcher);
     registerListParameters (dispatcher);
     registerGetParameter (dispatcher);
     registerSetParameter (dispatcher);

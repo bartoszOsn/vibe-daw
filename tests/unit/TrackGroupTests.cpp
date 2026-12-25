@@ -458,8 +458,12 @@ TEST_CASE ("T-122 AC4 a project saved by the MVP opens unchanged", "[tracks][gro
 {
     Fixture f;
     const juce::File fixtures (juce::String::fromUTF8 (VIBE_FIXTURES_DIR));
-    const auto saved =
+    auto saved =
         json::parse (fixtures.getChildFile ("mvp").getChildFile ("project.get.json").loadFileAsString().toStdString());
+    // T-136: devices say since then whether they have a sidechain input; here that is the compressor on the master.
+    auto& compressor = saved.at ("master").at ("devices").at (0);
+    REQUIRE (compressor.at ("pluginId") == "compressor");
+    compressor["supportsSidechain"] = true;
     const auto folder = f.testEngine.tempDir().file ("Mvp.vibe"); // a copy: opening must not touch the fixture
     REQUIRE (fixtures.getChildFile ("mvp").getChildFile ("Mvp.vibe").copyDirectoryTo (folder));
 

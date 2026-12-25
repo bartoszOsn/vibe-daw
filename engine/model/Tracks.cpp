@@ -7,6 +7,7 @@
 #include "vibe/model/Devices.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sends.h"
+#include "vibe/model/Sidechain.h"
 #include "vibe/model/TrackColours.h"
 #include "vibe/model/TrackInputs.h"
 
@@ -336,6 +337,7 @@ void deleteTrack (tracktion::Edit& edit, tracktion::Track& track)
     for (auto* deleted : trackWithContents (track))
     {
         prepareToRemovePlugins (*deleted);
+        removeSidechainsFrom (edit, *deleted); // T-136
         // T-048: a deleted return track takes the sends to it along (in the same undo step).
         if (auto* audioTrack = dynamic_cast<tracktion::AudioTrack*> (deleted))
             if (const auto bus = returnBusNumber (*audioTrack); bus >= 0)
@@ -384,6 +386,7 @@ void ungroupTracks (tracktion::Edit& edit, tracktion::FolderTrack& group)
         members.emplace_back (track);
 
     prepareToRemovePlugins (group);
+    removeSidechainsFrom (edit, group); // T-136
 
     auto* undoManager = &edit.getUndoManager();
     auto parent = group.state.getParent();

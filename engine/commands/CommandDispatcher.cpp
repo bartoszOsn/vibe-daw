@@ -468,7 +468,9 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",
                                            nlohmann::json{{"path", "params"}});
 
-        return run (it->second, params.is_null() ? nlohmann::json::object() : params);
+        auto result = run (it->second, params.is_null() ? nlohmann::json::object() : params);
+        logInternalError (it->first, result);
+        return result;
     }
     catch (...)
     {

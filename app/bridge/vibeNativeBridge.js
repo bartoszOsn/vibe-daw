@@ -7,10 +7,14 @@
 //   chooseProjectSaveLocation(suggested)  -> Promise<string | null>  native save dialog (<name>.vibe)
 //   chooseExportLocation(suggested, fmt)  -> Promise<string | null>  native save dialog for Export Audio (T-085);
 //                                            fmt "wav" or "mp3", the path always ends in .wav / .mp3
+//   appInfo                               -> { version: string, channel: "production" | "staging" } (T-221)
+//   openDevTools()                        -> Promise<boolean>  only in a staging app that can open them (T-221)
 //   onFilesDropped(listener)              -> unsubscribe function; listener({ paths, x?, y? }) for files dropped
 //                                            from the operating system on the window (absolute paths)
 // The dialogs only return paths: the UI then sends the engine command (clip.importAudio, project.open,
 // project.save, export.audio) over the WebSocket JSON-RPC bridge, like every other state change.
+//
+// The staging app also sends the engine's warnings and errors, which go to the page's console (T-221).
 //
 // Native functions use JUCE's low-level protocol (juce_gui_extra/native/javascript/index.js): emit
 // "__juce__invoke" { name, params, resultId } and wait for "__juce__complete" { promiseId, result }.
@@ -104,8 +108,34 @@
     });
   });
 
-  var bridge = Object.freeze({
+  // T-221: set by the app just before this script (vibe/app/NativeBridge.h, appInfoScript).
+  var appInfo = window.__vibeAppInfo || {};
+  var isStaging = appInfo.channel === "staging";
+
+  function clockTime(milliseconds) {
+    var time = new Date(milliseconds);
+    return time.toTimeString().slice(0, 8) + "." + ("00" + time.getMilliseconds()).slice(-3);
+  }
+
+  if (isStaging) {
+    backend.addEventListener("vibeEngineLog", function (payload) {
+      var log = fromAppJson(payload);
+      if (!log || !Array.isArray(log.entries)) return;
+      log.entries.forEach(function (entry) {
+        var again = entry.repeats > 0 ? " (and " + entry.repeats + " more times)" : "";
+        var line = "[engine] " + clockTime(entry.time) + " " + entry.text + again;
+        if (entry.level === "warning") console.warn(line);
+        else console.error(line);
+      });
+      if (log.dropped > 0) console.warn("[engine] " + log.dropped + " more messages left out: too many at once");
+    });
+    // The app keeps what happened before.
+    backend.emitEvent("vibeEngineLogReady", {});
+  }
+
+  var bridge = {
     version: 1,
+    appInfo: Object.freeze({ version: String(appInfo.version), channel: isStaging ? "staging" : "production" }),
     ping: function (nonce) {
       return invoke("vibeNative_ping", [nonce === undefined ? "" : String(nonce)]);
     },
@@ -130,7 +160,13 @@
         dropListeners.delete(listener);
       };
     },
-  });
+  };
+  if (isStaging && appInfo.devTools === true)
+    bridge.openDevTools = function () {
+      return invoke("vibeNative_openDevTools", []).then(function (opened) {
+        return opened === true;
+      });
+    };
 
-  Object.defineProperty(window, "vibeNative", { value: bridge, enumerable: true });
+  Object.defineProperty(window, "vibeNative", { value: Object.freeze(bridge), enumerable: true });
 })();

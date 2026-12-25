@@ -66,6 +66,15 @@ else()
 endif()
 option(VIBE_BUILD_APP "Build the desktop app (app/)" ${_vibe_build_app_default})
 
+# T-221: the kind of the desktop app. production is for users and has no DevTools; staging, for the PM's tests, opens
+# them from the Help menu (Windows) and shows engine errors in their console. The default is the safe one; the presets
+# for debug builds choose staging.
+set(VIBE_CHANNEL "production" CACHE STRING "Kind of the desktop app: production or staging")
+set_property(CACHE VIBE_CHANNEL PROPERTY STRINGS production staging)
+if(NOT VIBE_CHANNEL MATCHES "^(production|staging)$")
+  message(FATAL_ERROR "VIBE_CHANNEL must be production or staging, not '${VIBE_CHANNEL}'")
+endif()
+
 # Shared libraries we build (libmp3lame, third_party/lame) sit next to the executables in <build>/bin. Build RPATHs
 # are relative ($ORIGIN) where the platform supports it, so a copied bin/ folder still finds them.
 set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)

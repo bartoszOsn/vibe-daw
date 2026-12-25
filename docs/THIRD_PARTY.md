@@ -51,7 +51,7 @@ version script on Linux, `-exported_symbols_list` on macOS, a `.def` file on Win
    - `LAME-LICENSE.txt` — LAME's own usage notes (`LICENSE` from the tarball),
    - `LAME-SOURCE.txt` — version, source URL and SHA-256 of the exact tarball, that the sources are unmodified,
      and where the build scripts are (generated from `third_party/lame/LAME-SOURCE.txt.in`).
-   The Windows CI artifact (`VibeDAW-windows-debug`) contains `libmp3lame.dll` and `licenses/LAME-*.txt`; the macOS
+   The Windows CI artifacts (`VibeDAW-windows-*`) contain `libmp3lame.dll` and `licenses/LAME-*.txt`; the macOS
    artifact's zipped `.app` contains both inside the bundle. The Catch2 test `T-092 AC3 the LAME licence text and
    source pointer are in licenses/ next to the binaries` checks the build tree.
 4. *No modifications.* We do not patch LAME. If we ever do, the patch must live in this repository (applied to a
@@ -99,8 +99,7 @@ unmodified SDK headers with `ASIOInt32` declared as `long` again (same size and 
 nor the SDK files are patched.
 
 **Licence text travels with the binary.** The Windows desktop app gets, in `licenses/` next to `Vibe DAW.exe`
-(`app/CMakeLists.txt`, also in the `VibeDAW-windows-debug` CI artifact, checked by the "Check MCP server bundle in the
-desktop app artifact" step):
+(`app/CMakeLists.txt`, also in the `VibeDAW-windows-*` CI artifacts, checked by `scripts/ci/stage_windows_app.sh`):
 - `ASIO-SDK-LICENSE.txt` — the SDK's `LICENSE.txt` (dual-licence terms),
 - `ASIO-SDK-GPL-3.0.txt` — the GPLv3 text (the option we use; the same text as Vibe DAW's `LICENSE.txt`),
 - `ASIO-SDK-SOURCE.txt` — version, URL, SHA-256, the files used, the GPLv3 choice and the trademark note

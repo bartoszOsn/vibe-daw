@@ -8,6 +8,8 @@
 // Plugin editor windows (T-044, vibe/app/PluginEditorWindows.h) are opened by device.openEditor from any client;
 // parameter changes made in them are queued as device.setParameter commands on the RPC server (one undo step per
 // gesture, broadcast as project.changed).
+// Two kinds of the app (T-221, vibe/app/AppChannel.h): only the staging app can open DevTools and sends the engine's
+// warnings and errors to the page's console.
 // Payloads on both channels are ASCII JSON strings (T-096, vibe/app/WebViewJson.h): JUCE's Linux WebView backend
 // cannot pass non-ASCII bytes between the app and its WebKit helper process.
 //
@@ -15,10 +17,14 @@
 // https://juce.backend on Windows, juce://juce.backend elsewhere), which the engine's Origin policy accepts
 // (vibe/rpc/ConnectionPolicy.h).
 
+#include "DevTools.h"
 #include "vibe/EngineHost.h"
 #include "vibe/EngineInfo.h"
+#include "vibe/app/AppChannel.h"
 #include "vibe/app/AppOptions.h"
 #include "vibe/app/AudioOutputCheck.h"
+#include "vibe/app/DevToolsCheck.h"
+#include "vibe/app/EngineLogForwarder.h"
 #include "vibe/app/McpInfoCheck.h"
 #include "vibe/app/NativeBridge.h"
 #include "vibe/app/PluginEditorWindows.h"
@@ -41,6 +47,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <thread>
 
 namespace vibe::app
 {
@@ -274,7 +281,7 @@ class VibeApplication final : public juce::JUCEApplication, private juce::Timer
 {
 public:
     const juce::String getApplicationName() override { return "Vibe DAW"; }
-    const juce::String getApplicationVersion() override { return juce::String (vibe::versionString()); }
+    const juce::String getApplicationVersion() override { return juce::String (displayVersion (buildChannel())); }
     bool moreThanOneInstanceAllowed() override { return true; }
 
     void initialise (const juce::String&) override
@@ -306,7 +313,9 @@ public:
         if (options.showHelp || options.showVersion)
         {
             if (options.showVersion)
-                std::cout << "Vibe DAW " << vibe::versionString() << "\n" << vibe::dependencyVersions() << "\n";
+                std::cout << "Vibe DAW " << displayVersion (buildChannel()) << "\n"
+                          << "Channel: " << channelName (buildChannel()) << "\n"
+                          << vibe::dependencyVersions() << "\n";
             if (options.showHelp)
                 std::cout << appUsage();
             finish (0);
@@ -321,6 +330,19 @@ public:
             startTimer (options.smokeTestTimeoutSeconds * 1000);
             log ("smoke test started (timeout " + juce::String (options.smokeTestTimeoutSeconds) + " s)");
         }
+
+        if (buildChannel() == Channel::staging)
+        {
+            engineLog = std::make_unique<EngineLogForwarder> (
+                [this] (const juce::var& payload)
+                {
+                    if (browser != nullptr)
+                        browser->emitEventIfBrowserIsVisible (bridge::engineLogEvent, encodeForWebView (payload));
+                });
+            engineLog->install();
+        }
+        if (options.smokeTest && options.smokeTestKind == SmokeTestKind::devTools)
+            logFromAnotherThread ("*** ERROR: smoke test: before the page");
 
         if (!startEngine())
             return;
@@ -358,6 +380,7 @@ public:
         server.reset();
         dispatcher.reset();
         host.reset();
+        engineLog.reset();
         if (scratchDirectory != juce::File())
             scratchDirectory.deleteRecursively();
     }
@@ -433,11 +456,19 @@ private:
         if (const auto& restoreError = host->audioDeviceRestoreError(); !restoreError.empty())
             log (juce::String (restoreError) + "; using the default audio device instead");
         const auto& reason = host->audioDeviceFallbackReason();
+        if (!reason.empty() && engineLog != nullptr)
+            engineLog->add (EngineLogEntry::Level::warning,
+                            "no system audio output, nothing is audible: " + juce::String (reason));
         if (!reason.empty())
             log ("no system audio output, falling back to the null device (nothing is audible): " +
                  juce::String (reason));
         if (!host->audioDeviceError().empty())
+        {
             std::cerr << "VibeDAW: error: no audio device could be opened: " << host->audioDeviceError() << std::endl;
+            if (engineLog != nullptr)
+                engineLog->add (EngineLogEntry::Level::error,
+                                "no audio device could be opened: " + juce::String (host->audioDeviceError()));
+        }
 
         if (auto* device = host->engine().getDeviceManager().deviceManager.getCurrentAudioDevice())
             log ("audio device: '" + device->getName() + "' (" + device->getTypeName() + ", " +
@@ -504,13 +535,15 @@ private:
                 .withEventListener (shellEventId,
                                     [this] (const juce::var& event) { handleShellEvent (decodeFromWebView (event)); })
                 // T-035: the desktop bridge, window.vibeNative (vibe/app/NativeBridge.h).
+                .withUserScript (appInfoScript (buildChannel(), canOpenDevTools()))
                 .withUserScript (juce::String (juce::CharPointer_UTF8 (nativeBridgeScript())))
                 .withNativeFunction (bridge::pingFunction,
                                      [] (const juce::Array<juce::var>& args, Completion complete)
                                      {
                                          const auto nonce = argumentString (args, 0);
                                          log ("bridge ping received");
-                                         complete (encodeForWebView (makePingReply (nonce, vibe::versionString())));
+                                         complete (
+                                             encodeForWebView (makePingReply (nonce, displayVersion (buildChannel()))));
                                      })
                 .withNativeFunction (bridge::chooseAudioFileFunction,
                                      [this] (const juce::Array<juce::var>&, Completion complete)
@@ -574,6 +607,20 @@ private:
                             return missingUiResource();
                         return toBrowserResource (loadUiResource (directory, path));
                     });
+
+        if (options.smokeTest && options.smokeTestKind == SmokeTestKind::devTools)
+            browserOptions = browserOptions.withUserScript (devToolsProbeSetupScript());
+        if (buildChannel() == Channel::staging)
+            browserOptions = browserOptions
+                                 .withEventListener (bridge::engineLogReadyEvent,
+                                                     [this] (const juce::var&)
+                                                     {
+                                                         if (engineLog != nullptr)
+                                                             engineLog->pageLoaded();
+                                                     })
+                                 .withNativeFunction (bridge::openDevToolsFunction,
+                                                      [] (const juce::Array<juce::var>&, Completion complete)
+                                                      { complete (encodeForWebView (openDevTools())); });
 
 #if JUCE_WINDOWS
         configureWebView2Environment();
@@ -647,6 +694,124 @@ private:
             return;
         }
         log ("smoke test: " + juce::String (check.message));
+        log ("smoke test passed");
+        finish (0);
+    }
+
+    /** Logs as the engine's own threads do. */
+    static void logFromAnotherThread (const juce::String& line)
+    {
+        std::thread ([&line] { juce::Logger::writeToLog (line); }).join();
+    }
+
+    /** --smoke-test=devtools (T-221), after the UI has loaded. */
+    void startDevToolsSmokeTest()
+    {
+        probeDevTools (
+            [this] (const DevToolsProbe& probe)
+            {
+                log ("smoke test: " + juce::String (channelName (buildChannel())) + " app " + probe.version +
+                     ", engine lines in the console: " + probe.engineLines.joinIntoString (" | "));
+                if (const auto problem = devToolsProblem (probe, buildChannel(), canOpenDevTools(), devToolsSetting()))
+                {
+                    fail ("smoke test: " + juce::String (*problem));
+                    return;
+                }
+                if (buildChannel() == Channel::staging &&
+                    !probe.engineLines.joinIntoString ("\n").contains ("smoke test: before the page"))
+                {
+                    fail ("smoke test: the engine error from before the page loaded is not in the console");
+                    return;
+                }
+                logFromAnotherThread ("*** ERROR: smoke test: after the page");
+                smokeStepStart = juce::Time::getMillisecondCounter();
+                // Production: after this time nothing may have arrived.
+                afterSmokeDelay (buildChannel() == Channel::staging ? 50 : 1000, [this] { checkLateEngineError(); });
+            });
+    }
+
+    /** Evaluates devToolsProbeScript() in the page. */
+    void probeDevTools (std::function<void (const DevToolsProbe&)> next)
+    {
+        if (browser == nullptr)
+        {
+            fail ("smoke test: no WebView");
+            return;
+        }
+        browser->evaluateJavascript (
+            devToolsProbeScript(),
+            [this, next = std::move (next)] (juce::WebBrowserComponent::EvaluationResult result)
+            {
+                const auto* value = result.getResult();
+                const auto probe = value != nullptr ? parseDevToolsProbe (*value) : std::nullopt;
+                if (probe.has_value())
+                    next (*probe);
+                else
+                    fail ("smoke test: the page cannot be read");
+            });
+    }
+
+    /** An engine error is in the console of the staging app within a second, and never in that of the production app.
+     */
+    void checkLateEngineError()
+    {
+        probeDevTools (
+            [this] (const DevToolsProbe& probe)
+            {
+                const auto waited = juce::String (juce::Time::getMillisecondCounter() - smokeStepStart) + " ms";
+                const auto arrived = probe.engineLines.joinIntoString ("\n").contains ("smoke test: after the page");
+                if (buildChannel() == Channel::production)
+                {
+                    if (!probe.engineLines.isEmpty())
+                    {
+                        fail ("smoke test: an engine error is in the console of the production app");
+                        return;
+                    }
+                    log ("smoke test: no DevTools and no engine errors in the page");
+                    log ("smoke test passed");
+                    finish (0);
+                    return;
+                }
+                if (arrived)
+                {
+                    log ("smoke test: engine error in the console after " + waited);
+                    openDevToolsInSmokeTest();
+                    return;
+                }
+                if (juce::Time::getMillisecondCounter() - smokeStepStart > 1000)
+                {
+                    fail ("smoke test: an engine error is not in the console after " + waited);
+                    return;
+                }
+                afterSmokeDelay (50, [this] { checkLateEngineError(); });
+            });
+    }
+
+    /** Opens DevTools as the menu does. */
+    void openDevToolsInSmokeTest()
+    {
+        if (!canOpenDevTools())
+        {
+            log ("smoke test: DevTools cannot be opened by the app on this system");
+            log ("smoke test passed");
+            finish (0);
+            return;
+        }
+        browser->evaluateJavascript ("void window.vibeNative.openDevTools();", {});
+        smokeStepStart = juce::Time::getMillisecondCounter();
+        waitForDevToolsWindow();
+    }
+
+    /** Until the window is there; the timeout of the smoke test ends a wait without success. */
+    void waitForDevToolsWindow()
+    {
+        if (!devToolsWindowShown())
+        {
+            afterSmokeDelay (200, [this] { waitForDevToolsWindow(); });
+            return;
+        }
+        log ("smoke test: DevTools window open after " +
+             juce::String (juce::Time::getMillisecondCounter() - smokeStepStart) + " ms");
         log ("smoke test passed");
         finish (0);
     }
@@ -1032,6 +1197,11 @@ private:
             finishMcpInfoSmokeTest();
             return;
         }
+        if (options.smokeTestKind == SmokeTestKind::devTools)
+        {
+            startDevToolsSmokeTest();
+            return;
+        }
         log ("smoke test passed");
         finish (0);
     }
@@ -1081,6 +1251,7 @@ private:
     std::string smokeParameterId;      // --smoke-test=plugin-editor
     float smokeParameterBefore = 0.0f; // --smoke-test=plugin-editor
     float smokeParameterAfter = 0.0f;  // --smoke-test=plugin-editor
+    juce::uint32 smokeStepStart = 0;   // --smoke-test=devtools
     bool projectLoadedForSmokeTest = false;
     bool projectTitleReceived = false;
     bool smokeTestContinued = false;
@@ -1088,6 +1259,8 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool fileChooserOpen = false;
 
+    /** Staging only (T-221). Destroyed after the engine, whose shutdown may still log. */
+    std::unique_ptr<EngineLogForwarder> engineLog;
     std::unique_ptr<EngineHost> host;
     std::unique_ptr<commands::CommandDispatcher> dispatcher;
     std::unique_ptr<rpc::RpcServer> server;
