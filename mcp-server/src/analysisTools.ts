@@ -76,7 +76,7 @@ export function spectrogramImageParams(args: Record<string, unknown>): Record<st
 /** The MCP tool result of an analysis command: description text, statistics JSON text and the spectrogram image. */
 export function spectrogramImageResult(result: unknown): CallToolResult {
   const object = record(result);
-  if (!object) return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+  if (!object) return { content: [{ type: "text", text: JSON.stringify(result) }] };
 
   const structured: Record<string, unknown> = { ...object };
   const spectrogram = record(object["spectrogram"]);
@@ -90,7 +90,7 @@ export function spectrogramImageResult(result: unknown): CallToolResult {
 
   const content: CallToolResult["content"] = [];
   if (typeof description === "string") content.push({ type: "text", text: description });
-  content.push({ type: "text", text: JSON.stringify(typeof description === "string" ? stats : structured, null, 2) });
+  content.push({ type: "text", text: JSON.stringify(typeof description === "string" ? stats : structured) });
   if (base64 !== undefined) {
     const byteSize = Buffer.byteLength(base64, "base64");
     if (byteSize <= MAX_SPECTROGRAM_IMAGE_BYTES) {

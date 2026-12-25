@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation/types.js";
+import { ENGINE_KILLED_LOG } from "../src/spawnedEngine.js";
 import { buildTools } from "../src/tools.js";
 
 export const mcpServerDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -248,15 +249,31 @@ export interface RawMcpServer {
   /** Sends a request and resolves with the response object (matched by id). */
   request(method: string, params?: unknown): Promise<Record<string, unknown>>;
   notify(method: string, params?: unknown): void;
-  /** Ends stdin and waits for the server and its engine to exit. */
-  close(): Promise<void>;
+  /**
+   * Ends stdin and waits for the server and its engine to exit. Fails if the engine did not stop by itself and the
+   * server had to kill it (T-210), unless the test is about that.
+   */
+  close(options?: { engineKilled?: boolean }): Promise<void>;
 }
 
-export function startRawMcp(args: string[]): RawMcpServer {
+/** `ownProcessGroup`: server and engine form a process group of their own (id: the server's pid), like in a terminal. */
+export function startRawMcp(args: string[], options: { ownProcessGroup?: boolean } = {}): RawMcpServer {
   const home = mkdtempSync(join(tmpdir(), "vibe-mcp-raw-"));
   const child = spawn(process.execPath, [serverEntry, ...args], {
     env: isolatedEnv(home),
-    stdio: ["pipe", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: options.ownProcessGroup === true,
+  });
+  let log = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    process.stderr.write(chunk);
+    log += chunk;
+  });
+  // "close", not "exit": then all of stderr has arrived.
+  const closed = new Promise<void>((done) => {
+    child.once("close", () => {
+      done();
+    });
   });
   const stdoutLines: string[] = [];
   const waiting = new Map<number, (response: Record<string, unknown>) => void>();
@@ -293,18 +310,17 @@ export function startRawMcp(args: string[]): RawMcpServer {
     notify: (method, params) => {
       send({ method, ...(params === undefined ? {} : { params }) });
     },
-    close: async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        const engines = spawnedEngines(child.pid);
-        await new Promise<void>((done) => {
-          child.once("exit", () => {
-            done();
-          });
-          stdin.end();
-        });
-        await enginesGone(engines);
-      }
+    close: async ({ engineKilled = false } = {}) => {
+      const engines = child.exitCode === null && child.signalCode === null ? spawnedEngines(child.pid) : [];
+      stdin.end();
+      await closed;
+      await enginesGone(engines);
       rmSync(home, { recursive: true, force: true });
+      if (log.includes(ENGINE_KILLED_LOG) !== engineKilled) {
+        throw new Error(
+          engineKilled ? "the server did not have to kill its engine" : "the engine hung: the server had to kill it",
+        );
+      }
     },
   };
 }

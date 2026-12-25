@@ -1,6 +1,7 @@
 // T-162: the piano keyboard of every frequency control. AC1 a chosen note sets its frequency in the engine and only the
 // frequency is shown; AC2 the octave it opens on, the keyboard, Escape. Also the notes out of range, VST3 plugins, the
-// window's edges and everything that closes the popup. Every result is checked in the engine.
+// window's edges and everything that closes the popup. Every result is checked in the engine. T-165: a second Enter at the
+// moment of the engine's answer, and an agent's changes while the popup is open.
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -265,7 +266,8 @@ test("T-162 a refused note says why in the popup, and Escape then sends nothing"
   await mark(agent, trackId, "before");
   await opener(page, "Filter Cutoff").click();
   await key(page, "A4").click();
-  await expect(popup(page).getByRole("alert")).toContainText("Cutoff cannot be set to \u201c440 Hz\u201d");
+  // Without "Type a number ...": nothing was typed (T-165).
+  await expect(popup(page).getByRole("alert")).toHaveText("Cutoff cannot be set to \u201c440 Hz\u201d.");
   await screenshot(page, "refused.png");
   await page.keyboard.press("ArrowLeft");
   await expect(popup(page).getByRole("alert")).toHaveCount(0);
@@ -397,4 +399,133 @@ test("T-162 a click outside, a tab change, scrolling, a removed device and a los
   await agent.call("device.remove", { deviceId });
   await expect(popup(page)).toHaveCount(0);
   await expect(page.locator(".statusbar-error")).toHaveCount(0);
+});
+
+/** Presses Enter in the page right after its code has handled the answer to the next device.setParameter, before React
+    renders the new value. A test cannot hit that moment from outside. */
+async function enterOnAnswer(page: Page): Promise<{ arm: () => Promise<void> }> {
+  await page.addInitScript(() => {
+    const state = window as unknown as { enterArmed?: boolean };
+    const ids = new Set<unknown>();
+    const send = WebSocket.prototype.send;
+    const watched = new WeakSet<WebSocket>();
+    WebSocket.prototype.send = function (this: WebSocket, data: string) {
+      if (!watched.has(this)) {
+        watched.add(this);
+        // Registered after the page's own listener, so it runs after that and everything it has started.
+        this.addEventListener("message", ({ data: answer }) => {
+          const { id } = JSON.parse(String(answer)) as { id?: unknown };
+          if (id === undefined || !ids.delete(id) || state.enterArmed !== true) return;
+          state.enterArmed = false;
+          document.activeElement?.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+          );
+        });
+      }
+      const { id, method } = JSON.parse(data) as { id: unknown; method: string };
+      if (method === "device.setParameter") ids.add(id);
+      send.call(this, data);
+    };
+  });
+  return {
+    arm: () => page.evaluate(() => void ((window as unknown as { enterArmed?: boolean }).enterArmed = true)),
+  };
+}
+
+test("T-165 a second Enter at the moment of the engine's answer closes the popup and sets nothing again", async ({
+  page,
+  agent,
+}) => {
+  const { arm } = await enterOnAnswer(page);
+  const { trackId, parameter, set } = await open(page, agent, "filter");
+  await set("cutoff", 300);
+  await mark(agent, trackId, "before");
+  await opener(page, "Filter Cutoff").click();
+  await page.keyboard.press("Home");
+  await arm();
+  await page.keyboard.press("Enter");
+  await expect(popup(page)).toHaveCount(0);
+  expect((await parameter("cutoff")).value).toBe(20.6);
+  await agent.call("edit.undo", {});
+  expect(await newestStep(agent)).toBe("before");
+});
+
+test("T-165 Escape restores only what was chosen in the popup, not over an agent's newer change", async ({
+  page,
+  agent,
+}) => {
+  const { trackId, parameter, set } = await open(page, agent, "filter");
+  const cutoff = async () => (await parameter("cutoff")).value;
+  const show = () => opener(page, "Filter Cutoff").click();
+  const escape = async (): Promise<void> => {
+    await page.keyboard.press("Escape");
+    await expect(popup(page)).toHaveCount(0);
+  };
+  const slider = page.getByRole("slider", { name: "Filter Cutoff", exact: true });
+
+  // The agent's change stays and gets no undo step on top.
+  await set("cutoff", 300);
+  await show();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(key(page, "E0")).toHaveAttribute("aria-pressed", "true");
+  await set("cutoff", 2000);
+  await mark(agent, trackId, "agent");
+  await escape();
+  expect(await cutoff()).toBe(2000);
+  expect(await newestStep(agent)).toBe("agent");
+
+  // A choice after it: Escape goes back to the agent's value.
+  await show();
+  await page.keyboard.press("Enter");
+  await expect.poll(cutoff).toBe(1975.53);
+  await set("cutoff", 500);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect.poll(cutoff).toBe(20.6);
+  await escape();
+  await expect.poll(cutoff).toBe(500);
+
+  // The choice was undone, then the agent changed the value: nothing of the popup is left to restore.
+  await expect(slider).toHaveAttribute("aria-valuetext", /^500/);
+  await show();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect.poll(cutoff).toBe(20.6);
+  await page.keyboard.press("Control+z");
+  await expect.poll(cutoff).toBe(500);
+  await set("cutoff", 2000);
+  await escape();
+  expect(await cutoff()).toBe(2000);
+
+  // Undone to an earlier choice of the same popup: Escape still goes back to the start.
+  await show();
+  for (const [press, hz] of [
+    ["Home", 20.6],
+    ["ArrowRight", 21.83],
+  ] as const) {
+    await page.keyboard.press(press);
+    await page.keyboard.press("Enter");
+    await expect.poll(cutoff).toBe(hz);
+  }
+  await page.keyboard.press("Control+z");
+  await expect(slider).toHaveAttribute("aria-valuetext", /^20\.6/);
+  await escape();
+  await expect.poll(cutoff).toBe(2000);
+});
+
+test("T-165 the popup closes when an agent's new devices push its control out of sight", async ({
+  page,
+  agent,
+}) => {
+  const { trackId, parameter } = await open(page, agent, "filter");
+  await opener(page, "Filter Cutoff").click();
+  await key(page, "A5").click();
+  await expect.poll(async () => (await parameter("cutoff")).value).toBe(880);
+  for (let i = 0; i < 3; i += 1) {
+    await agent.call("device.addEffect", { trackId, pluginId: "eq", index: 0 });
+  }
+  await expect(opener(page, "Filter Cutoff")).not.toBeInViewport();
+  await expect(popup(page)).toHaveCount(0);
+  expect((await parameter("cutoff")).value).toBe(880);
 });

@@ -195,7 +195,11 @@ test("T-054 built-in devices list their parameters; Edit is hidden for built-ins
   await page.getByTestId(`track-header-${track.id}`).click();
   const chain = page.getByRole("region", { name: "Lead devices" });
   const reverbList = chain.getByRole("group", { name: "Reverb parameters" });
-  await expect(reverbList.getByRole("slider")).toHaveCount(reverbParameters.length);
+  // Its panel (T-165) shows them all, and two points in the graph.
+  await expect(reverbList.locator(".device-parameter").getByRole("slider")).toHaveCount(
+    reverbParameters.length,
+  );
+  await expect(reverbList.getByRole("slider")).toHaveCount(reverbParameters.length + 2);
   for (const parameter of reverbParameters) {
     await expect(
       reverbList.getByRole("slider", { name: `Reverb ${parameter.name}`, exact: true }),

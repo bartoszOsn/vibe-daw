@@ -50,11 +50,13 @@ std::string pathOf (const juce::File& file)
     return file.getFullPathName().toStdString();
 }
 
-/** project.get without `dirty` (the recovered state is dirty by definition). */
+/** project.get without `dirty` (the recovered state is dirty by definition) and `audioFolder` (a never-saved project
+   has a new temporary folder after the restore). */
 json state (CommandDispatcher& dispatcher)
 {
     auto snapshot = call (dispatcher, "project.get");
     snapshot.erase ("dirty");
+    snapshot.erase ("audioFolder");
     return snapshot;
 }
 
