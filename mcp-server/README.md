@@ -99,7 +99,9 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 
 ### Spawned engine lifetime (`--spawn-engine`)
 
-- The engine is stopped when the server exits (stdin EOF, SIGINT/SIGTERM/SIGHUP, fatal error).
+- When the server is asked to stop (stdin EOF, SIGINT/SIGTERM/SIGHUP), it shuts the engine down cleanly (unsaved work
+  gets a last recovery copy) and exits only after the engine has. An engine that is still running after 10 s is killed.
+  A fatal error of the server stops the engine too.
 - If the server is killed (`SIGKILL`, crash), the engine still stops: it runs with `--exit-on-stdin-eof`
   and its stdin is a pipe held only by the server, so the OS closes it when the server dies.
 - If the engine crashes, the next tool call returns `engine_exited` (the unsaved project is lost) and starts a
