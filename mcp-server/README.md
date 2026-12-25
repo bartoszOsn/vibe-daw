@@ -99,7 +99,9 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 
 ### Spawned engine lifetime (`--spawn-engine`)
 
-- The engine is stopped when the server exits (stdin EOF, SIGINT/SIGTERM/SIGHUP, fatal error).
+- When the server is asked to stop (stdin EOF, SIGINT/SIGTERM/SIGHUP), it shuts the engine down cleanly (unsaved work
+  gets a last recovery copy) and exits only after the engine has. An engine that is still running after 10 s is killed.
+  A fatal error of the server stops the engine too.
 - If the server is killed (`SIGKILL`, crash), the engine still stops: it runs with `--exit-on-stdin-eof`
   and its stdin is a pipe held only by the server, so the OS closes it when the server dies.
 - If the engine crashes, the next tool call returns `engine_exited` (the unsaved project is lost) and starts a
@@ -128,9 +130,16 @@ tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `
 `set_midi_input_controller` (T-190); the sample folder tools (T-148) are `get_sample_folders`, `add_sample_folder`,
 `remove_sample_folder` and `list_sample_subfolders`.
 
-- Description = command `description`; input schema = the command's params JSON Schema (with `$ref`s
-  resolved); output schema = the result schema when it is an object. Queries (`mutates: false`) carry
+- Description = command `description` plus a generated line with the result fields ("Returns {clip: Clip}."); input
+  schema = the command's params JSON Schema (with `$ref`s resolved). Queries (`mutates: false`) carry
   `readOnlyHint: true`.
+- Descriptions in the schema name other commands (`notes.list`); the server writes the tool names (`list_notes`). Names in
+  double quotes are values, such as the `method` of a `batch_edit` entry, and stay.
+- Output schemas are not listed (T-192): they were 80 % of the list, and Claude Code and Codex do not pass them to the
+  model. `structuredContent` is returned all the same.
+- `describe_tool` is the only tool that is not an engine command: the server answers it itself. `{tool}` returns one
+  tool in full (with the command's `details` and its result schema), `{type}` one type such as `Clip`.
+- The size of the list is limited by `test/toolList.test.ts`; see "Text for agents" in `schema/README.md`.
 - Results: the engine result as pretty-printed JSON text content plus the same object as `structuredContent`.
 - Errors from the engine (invalid params, `track_not_found`, ...) are tool results with `isError: true` and
   text `{"error": {"code", "message", "data"?}}` where `code` is the engine's `error.data.code`.

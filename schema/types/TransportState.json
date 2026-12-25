@@ -1,6 +1,6 @@
 {
   "title": "TransportState",
-  "description": "State of the transport (playback): play state, playhead position, tempo, time signature, loop, metronome, the recording in progress and the audio output it plays through. Returned by transport.get and every transport.* command.",
+  "description": "State of the transport (playback): play state, playhead position, tempo, time signature, loop, metronome, the recording in progress and the audio output it plays through. Returned by transport.get and every transport command.",
   "type": "object",
   "properties": {
     "playing": {
