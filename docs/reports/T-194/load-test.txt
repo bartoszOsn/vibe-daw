@@ -1,0 +1,70 @@
+# 6 burners (sh busy loops, nice 0); nice -n 19 ctest --preset linux-debug -R 'T-122 grouping and ungrouping|T-189 AC3 Stop and Pause|T-072 AC1' --repeat until-fail:20
+burners 5994 5995 5996 5997 5998 5999
+ 14:47:01 up 20:06,  0 user,  load average: 4.04, 1.50, 1.32
+Test project /home/user/vibe-daw/.worktrees/T-194/build/linux-debug
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   39.83 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   34.61 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   34.32 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   34.77 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   35.32 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   36.47 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   34.96 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   34.17 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   38.94 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   34.46 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.45 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.45 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   39.98 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.26 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.46 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.77 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.36 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   35.63 sec
+    Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   37.43 sec
+1/3 Test #813: T-072 AC1 real-time headless playback with the metronome on produces clicks at beat times within 1 ms on the master tap ...   Passed   33.23 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   46.52 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   46.74 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   47.00 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   45.53 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   42.96 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   44.66 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   46.30 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   48.06 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   43.27 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   39.92 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   39.69 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   38.76 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   43.58 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   46.52 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   47.16 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   43.94 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   41.33 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   45.72 sec
+    Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   44.52 sec
+2/3 Test #827: T-189 AC3 Stop and Pause during a recording with count-in keep the full take; Stop returns to the take start ..............   Passed   49.03 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   43.73 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   25.75 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   34.61 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   48.17 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.94 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   49.06 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.91 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   46.00 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   44.19 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   46.69 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   49.17 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   39.32 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   46.08 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   48.49 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.50 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.94 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.60 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   49.09 sec
+    Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.56 sec
+3/3 Test #854: T-122 grouping and ungrouping the recorded tracks does not end or damage an audio and a MIDI take .........................   Passed   47.64 sec
+
+100% tests passed, 0 tests failed out of 3
+
+Total Test time (real) = 2526.46 sec
+ctest 0
+ 15:29:10 up 20:48,  0 user,  load average: 8.13, 8.18, 7.66
