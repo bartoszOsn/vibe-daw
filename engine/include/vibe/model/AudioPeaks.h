@@ -98,7 +98,8 @@ struct ClipPeaks
 [[nodiscard]] std::int64_t peakPointCount (double lengthBeats, double pointsPerBeat);
 
 /** Peaks of `clip` (offset, length and gain as the clip plays) from `summary`, `points` buckets of
-    1/pointsPerBeat beats, the last one cut at the clip end. Values are rounded to 1e-6. */
+    1/pointsPerBeat beats, the last one cut at the clip end. A looped clip has the peaks of all its repeats (T-120).
+    Values are rounded to 1e-6. */
 [[nodiscard]] ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
                                    std::int64_t points);
 

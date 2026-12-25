@@ -268,10 +268,56 @@ TEST_CASE ("T-219 AC2 clip.getPeaks with loopOnly gives one whole pass of the lo
     f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 3}, {"loopLength", 2.5}});
     f.run ("clip.setGain", {{"clipId", id}, {"gainDb", -20}});
     checkLevels (loopPeaks (1), {0.04, 0.0, 0.0});
+}
 
-    // The whole clip is still refused (T-120).
+TEST_CASE ("T-120 AC2 clip.getPeaks of a looped clip covers the whole clip", "[commands][audio][peaks][clip-loop]")
+{
+    Fixture f;
+    const auto clip = f.import (f.writeSource ("steps.wav", steps())); // levels 0.1, 0.2, 0.3, 0.4, a beat each
+    const auto id = clip.at ("id");
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 1}, {"loopLength", 2}}); // 0.2, 0.3
+    f.run ("clip.resize", {{"clipId", id}, {"length", 7.5}});
+    f.run ("clip.setStart", {{"clipId", id}, {"start", 1}}); // starts at the loop start, 6.5 beats long
+    const auto check = [&] (double pointsPerBeat, const std::vector<double>& lows, const std::vector<double>& highs)
+    {
+        const auto result = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", pointsPerBeat}});
+        CHECK (result.at ("points").get<std::size_t>() == highs.size());
+        const auto minima = numbers (result.at ("channels").at (0).at ("min"));
+        const auto maxima = numbers (result.at ("channels").at (0).at ("max"));
+        REQUIRE (maxima.size() == highs.size());
+        REQUIRE (minima.size() == highs.size());
+        for (std::size_t i = 0; i < highs.size(); ++i)
+        {
+            INFO ("bucket " << i << " at " << pointsPerBeat << " points per beat");
+            CHECK (std::abs (minima[i] - lows[i]) < 1.0e-3);
+            CHECK (std::abs (maxima[i] - highs[i]) < 1.0e-3);
+        }
+    };
+
+    check (1, {0.2, 0.3, 0.2, 0.3, 0.2, 0.3, 0.2}, {0.2, 0.3, 0.2, 0.3, 0.2, 0.3, 0.2});
+    // Buckets of 2/3 beats: the second and the last but one of each pass cover a boundary inside the loop.
+    check (1.5, {0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 0.2}, {0.2, 0.3, 0.3, 0.2, 0.3, 0.3, 0.2, 0.3, 0.3, 0.2});
+    // Buckets longer than the loop, and one point for everything.
+    check (0.25, {0.2, 0.2}, {0.3, 0.3});
+    check (0.1, {0.2}, {0.3});
+
+    // Starting in the middle of the loop, buckets run over the end of a repeat.
+    f.run ("clip.setStart", {{"clipId", id}, {"start", 2.5}}); // 1.5 beats into the loop, 5 beats long
+    check (1, {0.2, 0.2, 0.2, 0.2, 0.2}, {0.3, 0.3, 0.3, 0.3, 0.3});
+    check (2, {0.3, 0.2, 0.2, 0.3, 0.3, 0.2, 0.2, 0.3, 0.3, 0.2}, {0.3, 0.2, 0.2, 0.3, 0.3, 0.2, 0.2, 0.3, 0.3, 0.2});
+
+    // The part of the loop after the end of the file is silent in every repeat.
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 3}, {"loopLength", 2}});
+    f.run ("clip.setOffset", {{"clipId", id}, {"offset", 3}});
+    check (1, {0.4, 0.0, 0.4, 0.0, 0.4}, {0.4, 0.0, 0.4, 0.0, 0.4});
+
+    // Fades are not in the peaks; the limit counts the points of the whole clip.
+    f.run ("clip.setFades", {{"clipId", id}, {"fadeIn", 2}});
+    check (1, {0.4, 0.0, 0.4, 0.0, 0.4}, {0.4, 0.0, 0.4, 0.0, 0.4});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 70000}});
     expectError (f.dispatcher, "clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 1}}, ErrorCode::invalidParams,
-                 "params.clipId");
+                 "params.pointsPerBeat");
+    CHECK (f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 0.5}}).at ("points") == 35000);
 }
 
 TEST_CASE ("T-023 AC2 peaks respect clip offset", "[commands][audio][peaks]")

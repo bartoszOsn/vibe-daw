@@ -118,6 +118,18 @@ double playedNotesEnd (tracktion::MidiClip& clip)
     return roundBeats (span.end - span.start);
 }
 
+double noteGridOrigin (tracktion::MidiClip& clip)
+{
+    const auto clipStart = roundBeats (clipSpan (clip).start);
+    const auto loop = clipLoop (clip);
+    if (!loop)
+        return clipStart;
+    auto repeatStart = clipStart - loop->offset;
+    if (repeatStart < -clipOverlapTolerance)
+        repeatStart += loop->length; // offset < length, so this one begins in the song
+    return repeatStart - loop->start;
+}
+
 void setClipLoop (tracktion::Clip& clip, double startBeats, double lengthBeats)
 {
     const auto offset = wrapIntoLoop (contentAtClipStart (clip) - startBeats, lengthBeats);

@@ -3,7 +3,9 @@
 // AC2: notes.update on one note changes every repeat in the render.
 // AC3: clip.setLoop, resize, setStart, move and duplicate on looped clips undo exactly and survive save/open and a
 //      tempo change.
-// Also: switching the loop off, validation, commands without support for looped clips yet, version.diff.
+// Also: switching the loop off, validation, version.diff.
+// T-120 (docs/decisions/T-120.md): split (AC1), fades (AC2), version.diff (AC3), setOffset and quantize of looped
+// clips, and the cost of many repeats.
 
 #include "support/AudioFixtures.h"
 #include "support/GoldenCompare.h"
@@ -16,9 +18,13 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <iostream>
+#include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 extern "C" int vibeTracktionExactLoopsPatched();
@@ -181,9 +187,11 @@ struct Fixture
     int undoSteps() { return dispatcher.context().project()->undoManager().getUndoDescriptions().size(); }
 
     /** Offline render (48 kHz, 32-bit float) of the first `beats` beats. */
-    juce::AudioBuffer<float> render (double beats)
+    juce::AudioBuffer<float> render (double beats) { return render (0, beats); }
+
+    juce::AudioBuffer<float> render (double from, double to)
     {
-        const auto seconds = beats * 60.0 / run ("transport.get").at ("tempoBpm").get<double>();
+        const auto beat = 60.0 / run ("transport.get").at ("tempoBpm").get<double>();
         vibe::RenderOptions options;
         options.sampleRate = renderRate;
         options.blockSize = 512;
@@ -191,7 +199,8 @@ struct Fixture
         const auto file = testEngine.tempDir().file ("render.wav");
         const auto result = vibe::renderToWav (
             *dispatcher.context().project(),
-            {tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (seconds)}, file, options);
+            {tracktion::TimePosition::fromSeconds (from * beat), tracktion::TimePosition::fromSeconds (to * beat)},
+            file, options);
         INFO (result.error);
         REQUIRE (result.ok);
         return readFile (file);
@@ -625,21 +634,6 @@ TEST_CASE ("T-119 clip.setLoop validation and no-ops", "[clip-loop]")
              "params.notes[0].start");
 }
 
-TEST_CASE ("T-119 commands without support for looped clips refuse them and change nothing", "[clip-loop]")
-{
-    Fixture f;
-    const auto midi = f.midiClip (0, 4, json::array ({note (60, 0.1, 1)}));
-    const auto audio = f.audioClip (0, noise (48000));
-    f.setLoop (midi);
-    f.setLoop (audio);
-
-    f.fails ("clip.split", {{"clipId", midi}, {"beat", 1}}, "params.clipId");
-    f.fails ("clip.split", {{"clipId", audio}, {"beat", 1}}, "params.clipId");
-    f.fails ("clip.setOffset", {{"clipId", audio}, {"offset", 1}}, "params.clipId");
-    f.fails ("clip.getPeaks", {{"clipId", audio}, {"pointsPerBeat", 4}}, "params.clipId");
-    f.fails ("notes.quantize", {{"clipId", midi}, {"grid", 1}}, "params.clipId");
-}
-
 TEST_CASE ("T-119 version.diff lists a changed loop", "[clip-loop][versions][diff]")
 {
     Fixture f;
@@ -653,4 +647,324 @@ TEST_CASE ("T-119 version.diff lists a changed loop", "[clip-loop][versions][dif
     CHECK (changes[0].at ("property") == "loop");
     CHECK (changes[0].at ("fromText") == "off");
     CHECK (changes[0].at ("toText") == "beats 0 to 4");
+}
+
+//======================================================================================================================
+TEST_CASE ("T-120 AC1 splitting a looped audio clip leaves the render unchanged", "[clip-loop][split]")
+{
+    // At 133 BPM the loop has 86616.54 samples, so both parts must count the repeats from the same place.
+    const auto tempo = GENERATE (120.0, 133.0);
+    const auto start = GENERATE (0.0, 1.3);
+    CAPTURE (tempo, start);
+    Fixture f;
+    f.run ("transport.setTempo", {{"tempoBpm", tempo}});
+    const auto id = f.audioClip (start, noise (static_cast<int> (std::ceil (6.0 * 60.0 / tempo * renderRate))));
+    f.setLoop (id, {{"loopStart", 0.7}, {"loopLength", 4}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 30}});
+    const auto offset = f.clip (id).at ("loop").at ("offset").get<double>();
+    const auto whole = f.render (33);
+    REQUIRE (whole.getMagnitude (0, whole.getNumSamples()) > 0.1f);
+
+    // The start of a repeat, the middle of one, and near its edges.
+    const auto repeat = start - offset + 12.0;
+    for (const auto beat : {repeat, repeat + 1.7, repeat + 0.001, repeat + 3.999})
+    {
+        CAPTURE (beat);
+        const auto result = f.undoable ("clip.split", {{"clipId", id}, {"beat", beat}});
+        const auto first = result.at ("first"), second = result.at ("second");
+        CHECK (first.at ("loop") == json{{"start", 0.7}, {"length", 4.0}, {"offset", offset}});
+        CHECK (second.at ("loop").at ("start") == 0.7);
+        CHECK (second.at ("loop").at ("length") == 4.0);
+        CHECK (second.at ("loop").at ("offset").get<double>() == Approx (beat - repeat).margin (1.0e-8));
+        CHECK (second.at ("offset").get<double>() == Approx (0.7 + beat - repeat).margin (1.0e-8));
+        CHECK (second.at ("length").get<double>() == Approx (start + 30.0 - beat).margin (1.0e-8));
+        CHECK (largestDifference (whole, f.render (33)) < 1.0e-4f);
+        f.run ("edit.undo");
+    }
+
+    // Parts of parts, also after save and open.
+    auto second = f.run ("clip.split", {{"clipId", id}, {"beat", repeat + 1.7}}).at ("second").at ("id");
+    f.run ("clip.split", {{"clipId", second}, {"beat", repeat + 6.31}});
+    f.run ("clip.split", {{"clipId", id}, {"beat", repeat - 5.05}});
+    f.saveAndOpen();
+    CHECK (largestDifference (whole, f.render (33)) < 1.0e-4f);
+}
+
+TEST_CASE ("T-120 AC1 splitting a looped MIDI clip leaves the render unchanged", "[clip-loop][split]")
+{
+    const auto [tempo, bar] = GENERATE (std::pair{240.0, 4.0}, std::pair{233.0, 3.7});
+    CAPTURE (tempo, bar);
+    Fixture f;
+    f.run ("transport.setTempo", {{"tempoBpm", tempo}});
+    const auto id =
+        f.midiClip (0, bar, json::array ({note (60, 0, 1), note (64, 1.3, 0.5), note (60, 2.5, bar - 2.5)}));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 6 * bar}});
+    const auto whole = f.render (6 * bar + 1);
+    REQUIRE (whole.getMagnitude (0, whole.getNumSamples()) > 0.05f);
+
+    // The start of a repeat, between two notes, and at the start of a note inside a repeat.
+    for (const auto beat : {2 * bar, 2 * bar + 1.1, 3 * bar + 1.3})
+    {
+        CAPTURE (beat);
+        const auto result = f.undoable ("clip.split", {{"clipId", id}, {"beat", beat}});
+        const auto first = result.at ("first"), second = result.at ("second");
+        CHECK (first.at ("id") == id);
+        CHECK (first.at ("noteCount") == 3);
+        CHECK (second.at ("noteCount") == 3); // both parts keep all notes of the loop
+        CHECK (first.at ("loop") == json{{"start", 0.0}, {"length", bar}, {"offset", 0.0}});
+        CHECK (second.at ("loop").at ("length") == bar);
+        CHECK (second.at ("loop").at ("offset").get<double>() == Approx (std::fmod (beat, bar)).margin (1.0e-8));
+        CHECK (f.notes (second.at ("id").get<std::string>()) == f.notes (id));
+        CHECK (largestDifference (whole, f.render (6 * bar + 1)) < 1.0e-4f);
+        f.run ("edit.undo");
+    }
+
+    auto second = f.run ("clip.split", {{"clipId", id}, {"beat", 2 * bar + 1.1}}).at ("second").at ("id");
+    f.run ("clip.split", {{"clipId", second}, {"beat", 4 * bar}});
+    f.saveAndOpen();
+    CHECK (largestDifference (whole, f.render (6 * bar + 1)) < 1.0e-4f);
+}
+
+TEST_CASE ("T-120 a note that sounds at the split of a looped clip starts again there", "[clip-loop][split]")
+{
+    Fixture f;
+    f.run ("transport.setTempo", {{"tempoBpm", 240}});
+    const auto id = f.midiClip (0, 4, json::array ({note (60, 0, 2)}));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 8}});
+    f.run ("clip.split", {{"clipId", id}, {"beat", 5}});
+    const auto split = f.render (8);
+
+    f.run ("edit.undo");
+    f.run ("clip.delete", {{"clipId", id}});
+    f.midiClip (0, 8, json::array ({note (60, 0, 2), note (60, 4, 1), note (60, 5, 1)}));
+    CHECK (largestDifference (split, f.render (8)) < 1.0e-4f);
+}
+
+TEST_CASE ("T-120 AC1 clip.split of a looped clip refuses positions outside the clip", "[clip-loop][split]")
+{
+    Fixture f;
+    const auto id = f.midiClip (2, 4, json::array ({note (60, 0, 1)}));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 10}});
+    for (const auto beat : {1.0, 2.0, 12.0, 13.0})
+        f.fails ("clip.split", {{"clipId", id}, {"beat", beat}}, "params.beat");
+}
+
+TEST_CASE ("T-120 AC2 fades apply to the looped clip, not to each repeat", "[clip-loop][fades]")
+{
+    Fixture f;
+    // A level of 0.5 for 1 beat (24000 samples), looped over 8 beats.
+    juce::AudioBuffer<float> level (1, 24000);
+    std::fill_n (level.getWritePointer (0), 24000, 0.5f);
+    const auto id = f.audioClip (0, level);
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 8}});
+    // The fades are longer than a repeat.
+    f.undoable ("clip.setFades", {{"clipId", id}, {"fadeIn", 2}, {"fadeOut", 3}});
+
+    const auto check = [&]
+    {
+        const auto rendered = f.render (8);
+        float largest = 0.0f;
+        for (int i = 0; i < 8 * 24000; ++i)
+        {
+            const auto beat = i / 24000.0;
+            const auto gain = std::min ({1.0, beat / 2.0, (8.0 - beat) / 3.0});
+            largest = std::max (largest, std::abs (rendered.getSample (0, i) - static_cast<float> (0.5 * gain)));
+        }
+        CHECK (largest < 1.0e-3f);
+    };
+    check();
+
+    // Split where no fade is: each part keeps its own fade and there is none at the cut.
+    const auto parts = f.run ("clip.split", {{"clipId", id}, {"beat", 3.4}});
+    CHECK (parts.at ("first").at ("fadeIn") == 2.0);
+    CHECK (parts.at ("first").at ("fadeOut") == 0.0);
+    CHECK (parts.at ("second").at ("fadeIn") == 0.0);
+    CHECK (parts.at ("second").at ("fadeOut") == 3.0);
+    check();
+}
+
+TEST_CASE ("T-120 AC3 version.diff reports a changed loop", "[clip-loop][versions][diff]")
+{
+    const bool audio = GENERATE (false, true);
+    CAPTURE (audio);
+    Fixture f;
+    const auto id = audio ? f.audioClip (0, noise (96000)) : f.midiClip (0, 4, json::array ({note (60, 0, 1)}));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 16}});
+    f.run ("project.save", {{"path", f.testEngine.tempDir().file ("diff.vibe").getFullPathName().toStdString()}});
+
+    /** The change of property "loop" since now that `change` makes; the project is then as before. */
+    const auto loopChange = [&] (const std::string& name, std::string_view method, const json& params)
+    {
+        const auto from = f.run ("version.save", {{"name", name}}).at ("version").at ("id");
+        f.run (method, params);
+        const auto changes = f.run ("version.diff", {{"from", from}, {"to", "current"}}).at ("changes");
+        f.run ("edit.undo");
+        for (const auto& change : changes)
+            if (change.value ("property", "") == "loop")
+            {
+                CHECK (change.at ("kind") == "clipChanged");
+                CHECK (change.at ("clipId") == id);
+                return change.at ("fromText").get<std::string>() + " -> " + change.at ("toText").get<std::string>();
+            }
+        return std::string ("none");
+    };
+    const json loop{{"clipId", id}, {"enabled", true}};
+    auto length = loop, start = loop, off = loop;
+    length["loopLength"] = 2;
+    start["loopStart"] = 1;
+    off["enabled"] = false;
+    CHECK (loopChange ("a", "clip.setLoop", length) == "beats 0 to 4 -> beats 0 to 2");
+    CHECK (loopChange ("b", "clip.setLoop", start) == "beats 0 to 4 -> beats 1 to 5 (clip starts 3 beats into it)");
+    CHECK (loopChange ("c", "clip.setLoop", off) == "beats 0 to 4 -> off");
+    CHECK (loopChange ("d", "clip.setStart", {{"clipId", id}, {"start", 5.5}}) ==
+           "beats 0 to 4 -> beats 0 to 4 (clip starts 1.5 beats into it)");
+    CHECK (loopChange ("e", "clip.split", {{"clipId", id}, {"beat", 6}}) == "none"); // the first part loops as before
+    CHECK (loopChange ("f", "clip.resize", {{"clipId", id}, {"length", 9}}) == "none");
+}
+
+TEST_CASE ("T-120 clip.setOffset of a looped clip changes where in the loop it starts", "[clip-loop]")
+{
+    Fixture f;
+    const auto source = noise (96000); // 4 beats
+    const auto id = f.audioClip (0, source);
+    f.setLoop (id, {{"loopStart", 1}, {"loopLength", 2}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 9}});
+
+    const auto clip = f.undoable ("clip.setOffset", {{"clipId", id}, {"offset", 2.5}}).at ("clip");
+    CHECK (clip.at ("offset") == 2.5);
+    CHECK (clip.at ("loop") == json{{"start", 1.0}, {"length", 2.0}, {"offset", 1.5}});
+    CHECK (clip.at ("length") == 9.0);
+    const auto rendered = f.render (9);
+    float largest = 0.0f;
+    for (int i = 0; i < 9 * 24000; ++i)
+        largest = std::max (largest,
+                            std::abs (rendered.getSample (0, i) - source.getSample (0, 24000 + (i + 36000) % 48000)));
+    CHECK (largest < 1.0e-4f);
+
+    const auto steps = f.undoSteps();
+    f.run ("clip.setOffset", {{"clipId", id}, {"offset", 2.5}});
+    CHECK (f.undoSteps() == steps);
+    f.fails ("clip.setOffset", {{"clipId", id}, {"offset", 0.9}}, "params.offset");
+    f.fails ("clip.setOffset", {{"clipId", id}, {"offset", 3}}, "params.offset");
+    CHECK (f.run ("clip.setOffset", {{"clipId", id}, {"offset", 1}}).at ("clip").at ("loop").at ("offset") == 0.0);
+}
+
+TEST_CASE ("T-120 notes.quantize of a looped clip", "[clip-loop][quantize]")
+{
+    Fixture f;
+    const auto starts = [&] (const std::string& id)
+    {
+        std::map<std::string, double> result;
+        for (const auto& n : f.notes (id))
+            result[n.at ("id").get<std::string>()] = n.at ("start").get<double>();
+        return result;
+    };
+    using Starts = std::map<std::string, double>;
+
+    SECTION ("the notes that start in the loop snap to the song's grid; over the loop end they go to its start")
+    {
+        const auto id = f.midiClip (0, 12,
+                                    json::array ({note (60, 1.1, 1), note (60, 3.9, 0.5), note (62, 4.1, 0.5),
+                                                  note (64, 6.4, 0.5), note (65, 7.8, 1), note (67, 8.1, 1)}));
+        f.setLoop (id, {{"loopStart", 4}, {"loopLength", 4}});
+        const auto result = f.undoable ("notes.quantize", {{"clipId", id}, {"grid", 1}});
+        CHECK (result.at ("notes").size() == 3);
+        // n1, n2 and n6 are outside the loop: not touched, so none becomes audible. n5 would land on the loop end,
+        // where nobody would hear it; the next repeat starts there.
+        CHECK (starts (id) == Starts{{"n1", 1.1}, {"n2", 3.9}, {"n3", 4}, {"n4", 6}, {"n5", 4}, {"n6", 8.1}});
+        // Named notes are quantized wherever they are.
+        f.run ("notes.quantize", {{"clipId", id}, {"grid", 1}, {"noteIds", json::array ({"n1", "n6"})}});
+        CHECK (starts (id) == Starts{{"n1", 1}, {"n2", 3.9}, {"n3", 4}, {"n4", 6}, {"n5", 4}, {"n6", 8}});
+    }
+    SECTION ("half strength stays inside the loop")
+    {
+        const auto id = f.midiClip (0, 4, json::array ({note (60, 3.8, 0.2)}));
+        f.setLoop (id);
+        f.run ("notes.quantize", {{"clipId", id}, {"grid", 1}, {"strength", 0.5}});
+        CHECK (starts (id) == Starts{{"n1", 3.9}});
+    }
+    SECTION ("the grid is the one the first repeat is heard on")
+    {
+        // The clip starts 0.5 beats into the loop at beat 4.75, so the first repeat begins at 4.25: song beats 5, 6,
+        // ... are content beats 0.75, 1.75, ...
+        const auto id = f.midiClip (4.25, 4, json::array ({note (60, 0.1, 0.5), note (62, 1.6, 0.5)}));
+        f.setLoop (id);
+        f.run ("clip.setStart", {{"clipId", id}, {"start", 4.75}});
+        f.run ("notes.quantize", {{"clipId", id}, {"grid", 1}});
+        CHECK (starts (id) == Starts{{"n1", 0.0}, {"n2", 1.75}}); // n1: never before the loop start
+    }
+    SECTION ("every repeat plays the quantized notes")
+    {
+        f.run ("transport.setTempo", {{"tempoBpm", 240}});
+        const auto id = f.midiClip (0, 4, json::array ({note (60, 0.1, 0.5), note (64, 2.2, 0.5)}));
+        f.setLoop (id);
+        f.run ("clip.resize", {{"clipId", id}, {"length", 12}});
+        f.run ("notes.quantize", {{"clipId", id}, {"grid", 1}});
+        const auto looped = f.render (12);
+        f.run ("clip.delete", {{"clipId", id}});
+        auto straight = json::array();
+        for (int bar = 0; bar < 3; ++bar)
+        {
+            straight.push_back (note (60, 4 * bar, 0.5));
+            straight.push_back (note (64, 4 * bar + 2, 0.5));
+        }
+        f.midiClip (0, 12, straight);
+        CHECK (largestDifference (looped, f.render (12)) < 1.0e-4f);
+    }
+}
+
+TEST_CASE ("T-120 a render that starts in the middle of a repeat plays what is heard there", "[clip-loop]")
+{
+    Fixture f;
+    f.run ("transport.setTempo", {{"tempoBpm", 233}});
+    // From 2.2 to 3.7 a note sounds that began at 2; the one at 3 runs past the loop end.
+    const auto id = f.midiClip (1.5, 3.7, json::array ({note (60, 0, 1), note (64, 2, 1.7), note (67, 3, 2)}));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 13.6}});
+    f.run ("clip.setStart", {{"clipId", id}, {"start", 4}}); // both edges cut a note
+    const std::vector<double> places{0.0, 3.9, 4.0, 4.4, 5.1, 7.6, 8.9, 9.0, 13.2, 14.4, 14.8};
+    std::vector<juce::AudioBuffer<float>> looped;
+    for (const auto from : places)
+        looped.push_back (f.render (from, 16));
+
+    // The same written out: repeats begin at 1.5 + 3.7 k, the clip is [4, 15.1).
+    f.run ("clip.delete", {{"clipId", id}});
+    auto written = json::array();
+    for (int k = 0; k < 4; ++k)
+        for (const auto& [pitch, start, end] : {std::tuple{60, 0.0, 1.0}, {64, 2.0, 3.7}, {67, 3.0, 3.7}})
+        {
+            const auto from = std::max (4.0, 1.5 + 3.7 * k + start), to = std::min (15.1, 1.5 + 3.7 * k + end);
+            if (to - from > 0.001)
+                written.push_back (note (pitch, from - 4.0, to - from));
+        }
+    f.midiClip (4, 11.1, written);
+    for (std::size_t i = 0; i < places.size(); ++i)
+    {
+        CAPTURE (places[i]);
+        CHECK (looped[i].getMagnitude (0, looped[i].getNumSamples()) > 0.01f);
+        CHECK (largestDifference (looped[i], f.render (places[i], 16)) < 1.0e-4f);
+    }
+}
+
+TEST_CASE ("T-120 millions of repeats cost no more than a few", "[clip-loop][many-repeats]")
+{
+    // One note in the shortest loop over the longest project (48 hours): 5.5 million repeats. Written out for playback
+    // they took 33 s and 4.3 GB.
+    Fixture f;
+    const auto id = f.midiClip (0, 0.0625, json::array ({note (60, 0, 0.03)}));
+    f.setLoop (id);
+    const auto started = std::chrono::steady_clock::now();
+    f.run ("clip.resize", {{"clipId", id}, {"length", 345600}});
+    const auto atStart = f.render (0, 2);
+    const auto atEnd = f.render (345598, 345600);
+    const auto seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count();
+    std::cout << "T-120 many repeats: " << seconds << " s\n";
+    CHECK (seconds < 10.0);
+    CHECK (atStart.getMagnitude (0, atStart.getNumSamples()) > 0.05f);
+    CHECK (atEnd.getMagnitude (0, atEnd.getNumSamples()) > 0.05f);
 }

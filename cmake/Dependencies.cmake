@@ -460,7 +460,40 @@ string(PREPEND _vibe_te_builder
        "std::vector<std::pair<tracktion::AudioTrack*, std::unique_ptr<tracktion::graph::Node>>> "
        "makeLayerInputNodes (tracktion::Plugin&, const std::shared_ptr<tracktion::graph::Node>&); "
        "std::unique_ptr<tracktion::graph::Node> makeLayerMidiBypassNode (const std::shared_ptr<tracktion::graph::Node>&); }\n")
+
+# Local patch (T-120) of the same file: a looped MIDI clip plays from one copy of its notes (VibeLoopedMidiNode) instead of
+# a sequence with every repeat written out, which costs time and memory in proportion to the number of repeats
+# (ADR T-120-1). MidiNode asks about it when a clip's node changes its type, so switching a loop on or off while a note
+# sounds does not start that note again.
+set(_vibe_te_builder_call "// Use looped sequence in seconds time base")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "if (role != ClipRole::launcher && VibeRepeatedMidi::canPlay (clip)) // Vibe DAW patch (T-120), see cmake/Dependencies.cmake
+        return graph::makeNode<VibeLoopedMidiNode> (VibeRepeatedMidi (clip), channels,
+                                                    juce::Range<double> (clip.getEditTimeRange().getStart().inSeconds(),
+                                                                         clip.getEditTimeRange().getEnd().inSeconds()),
+                                                    clip.getLiveClipLevel(), params.processState, clip.itemID,
+                                                    [&trackMuteState]
+                                                    {
+                                                        return ! trackMuteState.shouldTrackBeAudible()
+                                                                && ! trackMuteState.shouldTrackMidiBeProcessed();
+                                                    });
+
+    ${_vibe_te_builder_call}")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_LoopedMidiNode.h" _vibe_te_midi_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_LoopedMidiNode.h")
+string(PREPEND _vibe_te_builder "${_vibe_te_midi_code}\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_MidiNode.cpp" _vibe_te_midi)
+# The copy is in another folder.
+vibe_replace_exactly_once(tracktion_MidiNode.cpp _vibe_te_midi "#include \"tracktion_MidiNodeHelpers.h\""
+                          "#include \"${_vibe_te_module_dir}/playback/graph/tracktion_MidiNodeHelpers.h\"
+namespace tracktion { inline namespace engine { bool vibeHasLoopedMidiNode (tracktion::graph::NodeGraph&, size_t nodeID); }} // Vibe DAW patch (T-120)")
+vibe_replace_exactly_once(tracktion_MidiNode.cpp _vibe_te_midi
+                          "(*info.nodeGraphToReplace, getNodeProperties().nodeID) == nullptr;"
+                          "(*info.nodeGraphToReplace, getNodeProperties().nodeID) == nullptr
+                                       && ! vibeHasLoopedMidiNode (*info.nodeGraphToReplace, getNodeProperties().nodeID); // Vibe DAW patch (T-120)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_MidiNode.cpp" "${_vibe_te_midi}")
 
 # Local patch (T-211): a hosted plugin that reports its values never overwrites the command value of an
 # automated parameter. Plugins report them after their state was set, on a preset change or whenever they like; Tracktion
@@ -546,6 +579,7 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp
+                       playback/graph/tracktion_MidiNode.cpp
                        playback/tracktion_EditPlaybackContext.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_1.cpp
                        model/automation/tracktion_AutomatableParameter.cpp)
@@ -574,6 +608,7 @@ vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.c
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder context
                      builder_call node_h node_cpp graph_dir player warp_code
+                     midi midi_code
                      parameter automation
                      layer_code track)
   unset(_vibe_te_${_vibe_te_var})

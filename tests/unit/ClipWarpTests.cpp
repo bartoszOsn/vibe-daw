@@ -35,6 +35,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -440,8 +441,9 @@ struct Fixture
         REQUIRE_FALSE (project().warpedAudio()->isStretching());
     }
 
-    /** Plays the first `seconds` of the song and returns the output, sample 0 = the start of the song. */
-    juce::AudioBuffer<float> play (double seconds)
+    /** Plays the first `seconds` of the song and returns the output, sample 0 = the start of the song. `duringPlayback`
+        runs once, about half a second after the start. */
+    juce::AudioBuffer<float> play (double seconds, const std::function<void()>& duringPlayback = {})
     {
         auto* device = testEngine.engineHost().nullAudioDevice();
         REQUIRE (device != nullptr);
@@ -452,6 +454,11 @@ struct Fixture
         SongTap tap (*playHead, static_cast<int> (seconds * renderRate));
         device->setOutputTap (&tap);
         run ("transport.play");
+        if (duringPlayback)
+        {
+            pumpMessageLoop (500);
+            duringPlayback();
+        }
         for (int i = 0; i < 1000 && !tap.isFull(); ++i)
             pumpMessageLoop (10);
         device->setOutputTap (nullptr);
@@ -840,6 +847,96 @@ TEST_CASE ("T-219 AC2 the loop peaks of a warped clip show the hits on the grid"
         CHECK (maxima[hit].get<double>() > 0.2);
         CHECK (maxima[hit - 2].get<double>() < 0.05);
     }
+}
+
+TEST_CASE ("T-120 AC1 splitting a looped warped clip leaves the render unchanged", "[clip-warp][clip-loop][split]")
+{
+    const auto tempo = GENERATE (90.0, 133.0);
+    CAPTURE (tempo);
+    Fixture f (tempo);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 1}, {"loopLength", 3}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 20}});
+    const auto whole = f.render (21);
+    REQUIRE (whole.getMagnitude (0, whole.getNumSamples()) > 0.1f);
+    const auto offset = f.clip (id).at ("loop").at ("offset").get<double>();
+
+    for (const auto beat : {9.0 - offset, 10.3, 13.77})
+    {
+        CAPTURE (beat);
+        const auto second = f.undoable ("clip.split", {{"clipId", id}, {"beat", beat}}).at ("second");
+        CHECK (second.at ("warp") == json{{"sourceBpm", sourceTempo}});
+        CHECK (second.at ("loop").at ("length") == 3.0);
+        CHECK (largestDifference (whole, f.render (21)) < 1.0e-4f);
+        f.run ("edit.undo");
+    }
+
+    // Splits and tempo changes together: both parts keep their place in the loop.
+    const auto second = f.run ("clip.split", {{"clipId", id}, {"beat", 10.3}}).at ("second");
+    f.setTempo (101);
+    CHECK (f.clip (second.at ("id")).at ("loop") == second.at ("loop"));
+    f.setTempo (tempo);
+    CHECK (f.clip (second.at ("id")) == second);
+}
+
+TEST_CASE ("T-120 AC2 the peaks of a looped warped clip show the hits of every repeat", "[clip-warp][peaks][clip-loop]")
+{
+    Fixture f (90.0);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 0}, {"loopLength", 2}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 6}});
+    const auto pass = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 16}, {"loopOnly", true}});
+    const auto all = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 16}});
+    REQUIRE (all.at ("points") == 96);
+    for (std::size_t i = 0; i < 96; ++i)
+        CHECK (all.at ("channels")[0].at ("max")[i] == pass.at ("channels")[0].at ("max")[i % 32]);
+}
+
+// Here because of the fixture, which plays in real time.
+TEST_CASE ("T-120 a looped MIDI clip plays in real time what it renders offline", "[clip-loop][playback]")
+{
+    // Switching the loop on or off during playback gives the clip another kind of node; the note that sounds must go
+    // on.
+    const std::string change = GENERATE ("none", "loop on", "loop off");
+    CAPTURE (change);
+    constexpr double seconds = 2.0;
+    juce::AudioBuffer<float> played, rendered;
+    bool startRepeated = true; // see "T-132 AC3 a warped clip plays in real time what it renders offline"
+    for (int attempt = 0; attempt < 5 && startRepeated; ++attempt)
+    {
+        Fixture f (240.0, vibe::AudioDeviceMode::nullRealtime);
+        const auto track = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+        f.run ("device.addInstrument", {{"trackId", track}});
+        const auto length = change == "none" ? 1.5 : 12.0;
+        const auto id = f.run ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", length}})
+                            .at ("clip")
+                            .at ("id")
+                            .get<std::string>();
+        const auto noteLength = change == "none" ? 0.7 : 12.0;
+        f.run (
+            "notes.add",
+            {{"clipId", id},
+             {"notes", json::array ({{{"pitch", 60}, {"start", 0.25}, {"length", noteLength}, {"velocity", 100}}})}});
+        if (change != "loop on")
+            f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}});
+        if (change == "none")
+            f.run ("clip.resize", {{"clipId", id}, {"length", 12}});
+        rendered = f.render (8);
+        pumpMessageLoop (300);
+        std::function<void()> switchLoop;
+        if (change != "none")
+            switchLoop = [&] { f.run ("clip.setLoop", {{"clipId", id}, {"enabled", change == "loop on"}}); };
+        played = f.play (seconds, switchLoop);
+        startRepeated = f.startRepeated;
+    }
+    REQUIRE_FALSE (startRepeated);
+    CHECK (rendered.getMagnitude (0, rendered.getNumSamples()) > 0.05f);
+    juce::AudioBuffer<float> expected (2, played.getNumSamples());
+    for (int ch = 0; ch < 2; ++ch)
+        expected.copyFrom (ch, 0, rendered, ch, 0, expected.getNumSamples());
+    CHECK (largestDifference (played, expected) < 1.0e-3f);
 }
 
 TEST_CASE ("T-132 version.diff lists a changed warp", "[clip-warp][versions][diff]")
