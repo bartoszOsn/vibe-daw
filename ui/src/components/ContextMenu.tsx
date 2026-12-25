@@ -7,6 +7,8 @@ export interface ContextMenuItem {
   /** Shortcut hint shown on the right, e.g. "Ctrl+T". */
   shortcut?: string;
   disabled?: boolean;
+  /** Text to read, e.g. the version: cannot be chosen, but is not greyed out like a disabled item. */
+  isNote?: boolean;
   onSelect: () => void;
 }
 
@@ -103,8 +105,8 @@ export function ContextMenu({
           key={item.label}
           type="button"
           role="menuitem"
-          className="context-menu-item"
-          disabled={item.disabled}
+          className={item.isNote === true ? "context-menu-item context-menu-note" : "context-menu-item"}
+          disabled={item.disabled === true || item.isNote === true}
           onClick={() => {
             onClose(false);
             item.onSelect();

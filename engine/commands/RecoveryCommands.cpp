@@ -118,7 +118,7 @@ void registerRecoveryCommands (CommandDispatcher& dispatcher)
             context.setProject (std::move (std::get<std::unique_ptr<model::Project>> (loaded)));
             // The entry now belongs to the restored project: its files stay until that is saved (or replaced).
             if (!context.autosave().adopt (entry, context.projectGeneration()))
-                juce::Logger::writeToLog ("Vibe DAW: recovery.restore: another engine took recovery entry " +
+                juce::Logger::writeToLog ("Vibe DAW: warning: recovery.restore: another engine took recovery entry " +
                                           juce::String (entry.id));
             else if (!entry.partialTakes.empty())
                 // T-108: the recovered takes' files are in the store now: a new crash must not lose them.

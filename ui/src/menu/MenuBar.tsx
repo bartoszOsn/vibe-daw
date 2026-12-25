@@ -1,14 +1,16 @@
 // App menu bar (T-034): File (New, Open…, Save, Save As…, Export Audio… from T-085), Edit (Undo, Redo with the names of the steps they
-// would undo or redo) and Options (Preferences…, T-076, as in Ableton Live on Windows). The menus reuse the context menu (WAI-ARIA menu pattern) opened below their button.
+// would undo or redo), Options (Preferences…, T-076, as in Ableton Live on Windows) and, in the desktop app only, Help
+// (the app's version and, in a staging app, Developer Tools, T-221). The menus reuse the context menu (WAI-ARIA menu pattern) opened below their button.
 // The bar itself is a navigation landmark with plain menu buttons (aria-haspopup), not a WAI-ARIA menubar:
-// Tab moves between File, Edit and Options, Enter/Space/ArrowDown open a menu.
+// Tab moves between the menu buttons, Enter/Space/ArrowDown open a menu.
 import type { EditGetHistoryResult } from "@vibe-daw/schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu";
+import { getVibeNative, type VibeNative } from "../shell/vibeNative";
 import "./menuBar.css";
 import { type ProjectCommands, shortcutLabel } from "./useProjectCommands";
 
-type MenuName = "File" | "Edit" | "Options";
+type MenuName = "File" | "Edit" | "Options" | "Help";
 
 interface OpenMenu {
   name: MenuName;
@@ -23,6 +25,22 @@ function stepLabel(action: "Undo" | "Redo", description: string | undefined): st
   return description === undefined ? action : `${action} ${description}`;
 }
 
+function helpItems(native: VibeNative | null): ContextMenuItem[] {
+  const version = { label: `Vibe DAW ${native?.appInfo?.version ?? ""}`, isNote: true, onSelect: () => {} };
+  if (native?.openDevTools === undefined) return [version];
+  return [
+    {
+      label: "Developer Tools",
+      onSelect: () => {
+        void native.openDevTools?.().then((opened) => {
+          if (!opened) console.error("Developer Tools could not be opened.");
+        });
+      },
+    },
+    version,
+  ];
+}
+
 function menuItems(
   open: OpenMenu,
   commands: ProjectCommands,
@@ -31,6 +49,7 @@ function menuItems(
   onExportAudio: () => void,
   onPreferences: () => void,
 ): ContextMenuItem[] {
+  if (open.name === "Help") return helpItems(getVibeNative());
   if (open.name === "Options") {
     return [
       {
@@ -123,6 +142,11 @@ export function MenuBar({
     setOpen({ name, x: bounds.left, y: bounds.bottom, history });
   };
 
+  const menus: readonly MenuName[] =
+    getVibeNative()?.appInfo === undefined
+      ? ["File", "Edit", "Options"]
+      : ["File", "Edit", "Options", "Help"];
+
   const openName = open?.name ?? null;
   // A layout effect, so this capturing listener is registered before the menu's own (a passive effect) and
   // still runs when the menu's listener closes the menu.
@@ -144,7 +168,7 @@ export function MenuBar({
 
   return (
     <nav className="menubar" aria-label="Application menu">
-      {(["File", "Edit", "Options"] as const).map((name) => (
+      {menus.map((name) => (
         <button
           key={name}
           ref={(element) => {

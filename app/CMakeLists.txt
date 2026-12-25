@@ -3,9 +3,15 @@
 # vibe_app_core: platform-independent shell logic (command line, serving the built UI to the WebView, initial
 # window bounds, the audio-output smoke check, plugin editor windows (T-044)). Built on every platform and
 # unit-tested by vibe-tests (tests/unit/AppCoreTests.cpp), also where the app is not built.
-add_library(vibe_app_core STATIC core/AppOptions.cpp core/AudioOutputCheck.cpp core/McpInfoCheck.cpp core/NativeBridge.cpp
-                                 core/PluginEditorWindows.cpp core/UiResources.cpp core/WebViewJson.cpp
-                                 core/WindowBounds.cpp)
+add_library(vibe_app_core STATIC core/AppChannel.cpp core/AppOptions.cpp core/AudioOutputCheck.cpp
+                                 core/DevToolsCheck.cpp core/EngineLogForwarder.cpp core/McpInfoCheck.cpp
+                                 core/NativeBridge.cpp core/PluginEditorWindows.cpp core/UiResources.cpp
+                                 core/WebViewJson.cpp core/WindowBounds.cpp)
+# T-221: only these files depend on the channel (and JUCE's WebView2 code, cmake/WebViewDevTools.cmake), so a build of the
+# other channel compiles little.
+string(COMPARE EQUAL "${VIBE_CHANNEL}" "staging" _vibe_is_staging)
+set_source_files_properties(core/AppChannel.cpp src/DevTools.cpp
+                            PROPERTIES COMPILE_DEFINITIONS "VIBE_CHANNEL_STAGING=${_vibe_is_staging}")
 add_library(vibe::app_core ALIAS vibe_app_core)
 target_include_directories(vibe_app_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
@@ -53,7 +59,7 @@ juce_add_gui_app(
   BUNDLE_ID "dev.vibedaw.VibeDAW"
   ICON_BIG "${_vibe_app_icon}"
   NEEDS_WEB_BROWSER TRUE)
-target_sources(VibeDAW PRIVATE src/Main.cpp)
+target_sources(VibeDAW PRIVATE src/Main.cpp src/DevTools.cpp)
 # JUCE modules (incl. juce_gui_extra with JUCE_WEB_BROWSER=1) are compiled into vibe::engine; do not link
 # juce:: module targets here, or they would be compiled a second time.
 target_link_libraries(VibeDAW PRIVATE vibe::app_core vibe::engine juce::juce_recommended_warning_flags)

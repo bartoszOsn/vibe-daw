@@ -1,0 +1,144 @@
+name: Staging app (Windows)
+
+# T-221: the optimised desktop app for the PM's tests, as the artifact VibeDAW-windows-staging. Called by ci.yml on
+# develop, every night, on manual dispatch, and on task branches and pull requests that change the app or its build; the
+# other runs do not wait for a second build. It compiles the app only, no tests, with its own small compiler cache.
+# The production app comes from the same build folder: only the few files that depend on VIBE_CHANNEL are compiled again.
+on:
+  workflow_call:
+    inputs:
+      production:
+        description: Also upload the production app
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  PRESET: windows-ninja-staging
+  CCACHE_NOHASHDIR: "true"
+
+jobs:
+  build:
+    name: Build and smoke test
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Ninja
+        run: python -m pip install ninja==1.13.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build UI and MCP server
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter ui build
+          pnpm --filter @vibe-daw/mcp-server build
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: windows-release
+          max-size: 300M
+          # Task branches read develop's cache; saving theirs would push others out of the 10 GB of the repository.
+          save: ${{ github.ref == 'refs/heads/develop' }}
+
+      # Saved by the build job of build-test.yml. Without it, configure fetches the sources.
+      - name: Locate CPM source cache
+        shell: bash
+        run: echo "CPM_SOURCE_CACHE=$(cygpath -m "$RUNNER_TEMP")/cpm" >> "$GITHUB_ENV"
+      - name: Restore CPM sources
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+
+      - name: Configure
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if cmake --preset "$PRESET"; then exit 0; fi
+            echo "::warning::Configure attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 30; fi
+          done
+          exit 1
+      - name: Build the staging app
+        run: cmake --build --preset ${{ env.PRESET }}
+      - name: Stage and check the staging app (T-221 AC1)
+        shell: bash
+        run: |
+          stage="$(cygpath -m "$RUNNER_TEMP")/VibeDAW-staging"
+          scripts/ci/stage_windows_app.sh "build/$PRESET/app/VibeDAW_artefacts/Release" "$stage"
+          echo "STAGING_APP=$stage" >> "$GITHUB_ENV"
+          version="$("$stage/Vibe DAW.exe" --version)"
+          echo "$version"
+          echo "$version" | grep -qE '^Vibe DAW [0-9.]+ \(staging\)' || { echo "::error::not a staging app"; exit 1; }
+      # Before the smoke tests, so that a failed one leaves the app to look at.
+      - name: Upload the staging app (T-221 AC1)
+        uses: actions/upload-artifact@v7
+        with:
+          name: VibeDAW-windows-staging
+          path: ${{ env.STAGING_APP }}
+          if-no-files-found: error
+          retention-days: 14
+
+      # The folder that the PM downloads, started as it is. Each test loads the UI and the project first.
+      - name: Smoke test, MCP server bundled with the app (T-100 AC2)
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$STAGING_APP/Vibe DAW.exe" --smoke-test=mcp-info --smoke-test-timeout 60
+      # Engine errors from before and after the page loaded are in its console; the WebView allows DevTools, and the
+      # function behind the menu entry opens their window.
+      - name: Smoke test, DevTools and engine errors in staging (T-221 AC2 AC3)
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$STAGING_APP/Vibe DAW.exe" --smoke-test=devtools --smoke-test-timeout 90
+      - name: Smoke test, audio output (T-091 AC1)
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$STAGING_APP/Vibe DAW.exe" --smoke-test=audio-output --smoke-test-timeout 60
+
+      # As the preset windows-ninja-production, in the folder that is already built.
+      - name: Build the production app
+        shell: bash
+        run: |
+          cmake --preset "$PRESET" -DVIBE_CHANNEL=production
+          cmake --build --preset "$PRESET"
+      - name: Stage and check the production app (T-221 AC1)
+        shell: bash
+        run: |
+          stage="$(cygpath -m "$RUNNER_TEMP")/VibeDAW-production"
+          scripts/ci/stage_windows_app.sh "build/$PRESET/app/VibeDAW_artefacts/Release" "$stage"
+          echo "PRODUCTION_APP=$stage" >> "$GITHUB_ENV"
+          version="$("$stage/Vibe DAW.exe" --version)"
+          echo "$version"
+          echo "$version" | grep -q '^Channel: production' || { echo "::error::not a production app"; exit 1; }
+      - name: Smoke test, no DevTools in production (T-221 AC2)
+        timeout-minutes: 5
+        shell: bash
+        run: timeout 180 "$PRODUCTION_APP/Vibe DAW.exe" --smoke-test=devtools --smoke-test-timeout 60
+      - name: Upload the production app
+        if: inputs.production
+        uses: actions/upload-artifact@v7
+        with:
+          name: VibeDAW-windows-production
+          path: ${{ env.PRODUCTION_APP }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: ccache statistics
+        if: always()
+        shell: bash
+        run: ccache --show-stats
