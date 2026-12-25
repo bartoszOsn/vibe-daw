@@ -26,7 +26,9 @@
 #include "TransportCommands.h"
 #include "VersionCommands.h"
 #include "vibe/model/ClipWarp.h"
+#include "vibe/model/ProjectFile.h"
 #include "vibe/model/Recording.h"
+#include "vibe/model/TempoDetections.h"
 #include "vibe/model/Transport.h"
 
 #include <algorithm>
@@ -152,6 +154,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "still_stretching";
     case ErrorCode::projectChanged: // T-132
         return "project_changed";
+    case ErrorCode::stillDetecting: // T-133
+        return "still_detecting";
     }
     return "internal_error";
 }
@@ -395,7 +399,7 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
             it->second.spec.project == ProjectRequirement::required)
             return CommandResult::failure (ErrorCode::projectChanged,
                                            std::string (method) +
-                                               " was not run: while it waited for a render of warped clips, another "
+                                               " was not run: while it waited for warped audio or a tempo, another "
                                                "client opened, created or switched to another project or version");
 
         if (!params.is_null() && !params.is_object())
@@ -811,6 +815,58 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
                 trackIds->push_back (id.get<std::string>());
     }
     return project->warpedAudio()->shouldWaitBeforeRender (trackIds, firstCheck);
+}
+
+namespace
+{
+/** T-133: adds the audio files whose tempo the command needs. Invalid params add nothing: the command reports them. */
+void addFilesToDetect (CommandContext& context, std::string_view method, const nlohmann::json& params, bool inBatch,
+                       std::vector<juce::File>& files)
+{
+    namespace sc = schema::commands;
+    if (!params.is_object())
+        return;
+    const auto text = [&params] (const char* name)
+    {
+        const auto found = params.find (name);
+        return found != params.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
+    if (method == sc::EditBatch::name)
+    {
+        if (const auto commands = params.find ("commands");
+            commands != params.end() && commands->is_array() && !inBatch)
+            for (const auto& command : *commands)
+                if (command.is_object() && command.contains ("method") && command["method"].is_string() &&
+                    command.contains ("params"))
+                    addFilesToDetect (context, command["method"].get<std::string>(), command["params"], true, files);
+        return;
+    }
+    const bool detects = method == sc::AnalysisDetectTempo::name;
+    if (!detects && method != sc::ClipSetWarp::name)
+        return;
+    if (const auto path = text ("filePath"); detects && !path.empty())
+    {
+        if (!model::absolutePathProblem (path))
+            files.emplace_back (juce::String::fromUTF8 (path.data(), static_cast<int> (path.size())));
+        return;
+    }
+    if (!detects && (!params.value ("enabled", nlohmann::json()).is_boolean() || !params["enabled"].get<bool>() ||
+                     !params.value ("sourceBpm", nlohmann::json()).is_null()))
+        return;
+    auto* const project = context.project();
+    auto* const clip = project != nullptr ? model::findAudioClip (project->edit(), text ("clipId")) : nullptr;
+    // An earlier command of a batch may switch the warp off, so there a warped clip counts, too.
+    if (clip != nullptr && (detects || inBatch || !model::warpSourceBpm (*clip)))
+        files.push_back (clip->getOriginalFile());
+}
+} // namespace
+
+model::TempoDetections::Hold CommandDispatcher::holdTemposFor (std::string_view method, const nlohmann::json& params)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    std::vector<juce::File> files;
+    addFilesToDetect (commandContext, method, params, false, files);
+    return commandContext.tempoDetections().hold (files);
 }
 
 std::vector<EngineChange> CommandDispatcher::takeEngineChanges()

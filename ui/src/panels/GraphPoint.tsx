@@ -221,7 +221,7 @@ export function GraphPoint({
       }
     };
   };
-  const onPointKey = useKeysInTurn(
+  const pointKeys = useKeysInTurn(
     controls.some(({ plain }) => plain.outdated),
     (event) => actionOf(event)?.(),
   );
@@ -229,7 +229,7 @@ export function GraphPoint({
     if (actionOf(event) === null) return;
     event.preventDefault();
     event.stopPropagation();
-    onPointKey(event);
+    pointKeys.onKey(event);
   };
 
   const positionOn = (axis: ValueScale, on: PointParameter | number): number => {
@@ -283,6 +283,7 @@ export function GraphPoint({
           restoreDefaults();
         }}
         onKeyDown={onKeyDown}
+        onBlur={pointKeys.onBlur}
       >
         <span className="graph-point-mark" aria-hidden="true">
           {mark}

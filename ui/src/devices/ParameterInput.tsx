@@ -2,12 +2,27 @@
 // slider with its number inside. Used by the generic parameter list and by the numbers of the graphical panels.
 import { ChoiceControl, ToggleControl } from "../controls/OptionControls";
 import { ValueSlider } from "../controls/ValueControl";
+import { narrowNumber } from "./parameterModel";
 import type { ParameterControl } from "./useParameterControl";
 
-export function ParameterInput({ control }: { control: ParameterControl }) {
+export function ParameterInput({
+  control,
+  hideUnit = false,
+}: {
+  control: ParameterControl;
+  /** For a narrow number whose unit stands next to it, e.g. over its column (T-167). The text field, the title and a
+      screen reader still give the full text. */
+  hideUnit?: boolean;
+}) {
   const { parameter, shown, defaultValue, change, restoreDefault, common, numberProps } = control;
   const { choices } = parameter;
-  if (choices === undefined || choices.length < 2) return <ValueSlider {...numberProps} />;
+  if (choices === undefined || choices.length < 2) {
+    return hideUnit ? (
+      <ValueSlider {...numberProps} numberText={narrowNumber(shown.text, parameter.unit)} />
+    ) : (
+      <ValueSlider {...numberProps} />
+    );
+  }
   const last = choices.length - 1;
   const selected = Math.round(shown.normalized * last);
   const title = `${parameter.name}: ${choices[selected] ?? ""}${defaultValue === null ? "" : ". Delete for the default"}`;

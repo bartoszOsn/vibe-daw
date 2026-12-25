@@ -11,6 +11,8 @@
 // or
 //      give up, copies kept while they play, exceptions on the worker thread. tests/rpc/test_warp.py covers quitting
 //      during a render and folders left by a crash; RpcServerTests.cpp other clients' commands during a wait.
+// T-133: the pitch of clips (clip.setPitch), which uses the same stretched copies. AC1: frequency within 5 cents and an
+//      unchanged length; AC3: undo and save/open.
 // With T-124: copies of tracks with warped clips.
 
 #include "support/AudioFixtures.h"
@@ -174,9 +176,10 @@ double cents (double frequency, double reference)
 /** `value` without the state of the stretched copies, which depends on time and is no property of the project. */
 json withoutWarpState (json value)
 {
-    if (value.is_object() && value.contains ("warp"))
-        for (const auto* name : {"state", "error"})
-            value["warp"].erase (name);
+    for (const auto* stretched : {"warp", "pitch"})
+        if (value.is_object() && value.contains (stretched))
+            for (const auto* name : {"state", "error"})
+                value[stretched].erase (name);
     if (value.is_structured())
         for (auto& item : value)
             item = withoutWarpState (item);
@@ -205,7 +208,7 @@ struct ControlledStretch
 
     vibe::model::StretchedAudioCache::TestHooks hooks()
     {
-        return {[this] (const juce::File& source, const juce::File& destination, double,
+        return {[this] (const juce::File& source, const juce::File& destination, const vibe::audio::StretchSettings&,
                         const std::atomic<bool>& cancel, std::atomic<std::int64_t>&)
                 {
                     ++calls;
@@ -1210,13 +1213,14 @@ TEST_CASE ("T-132 a duplicated track has the same warped clips and shares their 
     Fixture f (90);
     // The real stretching, but only once it is released.
     auto hooks = f.stretch.hooks();
-    hooks.stretch = [&control = f.stretch] (const juce::File& source, const juce::File& destination, double ratio,
+    hooks.stretch = [&control = f.stretch] (const juce::File& source, const juce::File& destination,
+                                            const vibe::audio::StretchSettings& settings,
                                             const std::atomic<bool>& cancel, std::atomic<std::int64_t>& samplesDone)
     {
         ++control.calls;
         while (!control.released && !cancel)
             juce::Thread::sleep (2);
-        return vibe::audio::stretchAudioFile (source, destination, ratio, cancel, samplesDone);
+        return vibe::audio::stretchAudioFile (source, destination, settings, cancel, samplesDone);
     };
     f.cache().setHooksForTests (hooks);
 
@@ -1392,7 +1396,7 @@ TEST_CASE ("T-132 stretching can be cancelled and leaves no file behind", "[clip
     REQUIRE (vibe::test::writeWav (source, drumLoop (4), renderRate, 24));
     const std::atomic<bool> cancel{true};
     std::atomic<std::int64_t> samplesDone{0};
-    const auto result = vibe::audio::stretchAudioFile (source, target, 1.5, cancel, samplesDone);
+    const auto result = vibe::audio::stretchAudioFile (source, target, {1.5}, cancel, samplesDone);
     CHECK_FALSE (result.ok);
     CHECK (result.cancelled);
     CHECK (target.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 0);
@@ -1541,8 +1545,9 @@ TEST_CASE ("T-132 renders of a clip whose stretch fails say why and write nothin
     INFO (method << " -> " << result.toJson().dump());
     REQUIRE_FALSE (result.ok());
     CHECK (result.error().code == code);
-    CHECK (result.error().message.find ("Cannot stretch the audio of a warped clip: Not enough disk space for a "
-                                        "stretched copy (30 MB needed)") != std::string::npos);
+    CHECK (
+        result.error().message.find ("Cannot make the audio of a warped or pitched clip: Not enough disk space for a "
+                                     "stretched copy (30 MB needed)") != std::string::npos);
     CHECK_FALSE (target.exists());
 }
 
@@ -1609,7 +1614,7 @@ TEST_CASE ("T-132 a render ends when the message loop quits", "[clip-warp][rende
     SECTION ("while it waits for a stretch")
     {
         f.setWarp (f.audioClip (0, drumLoop (8)), sourceTempo);
-        expected = "Cannot stretch the audio of a warped clip: The engine is shutting down";
+        expected = "Cannot make the audio of a warped or pitched clip: The engine is shutting down";
     }
     SECTION ("while it renders")
     {
@@ -1625,4 +1630,183 @@ TEST_CASE ("T-132 a render ends when the message loop quits", "[clip-warp][rende
     CHECK (result.error == expected);
     CHECK_FALSE (file.exists());
     CHECK (juce::Time::getMillisecondCounterHiRes() - start < 10000.0);
+}
+
+//======================================================================================================================
+TEST_CASE ("T-133 AC1 a pitched sine has the expected frequency and an unchanged length", "[clip-warp][clip-pitch]")
+{
+    const auto semitones = GENERATE (7, -12, 24, -24);
+    const bool warped = GENERATE (false, true);
+    CAPTURE (semitones, warped);
+    Fixture f (90);
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (4.0, 440.0, renderRate, 1));
+    if (warped)
+        f.setWarp (id, sourceTempo);
+    const auto before = f.clip (id);
+    const auto beats = before.at ("length").get<double>();
+    const auto seconds = beats * 60.0 / 90.0;
+
+    auto clip = f.run ("clip.setPitch", {{"clipId", id}, {"semitones", semitones}}).at ("clip");
+    CHECK (clip.at ("pitch") == json{{"semitones", semitones}, {"cents", 0.0}});
+    clip.erase ("pitch");
+    CHECK (clip == before); // length, offset and everything else
+
+    const auto rendered = f.render (beats + 1.0);
+    const auto expected = 440.0 * std::exp2 (semitones / 12.0);
+    const auto error = cents (frequencyOf (rendered, 0.5, seconds - 0.5), expected);
+    CAPTURE (error);
+    CHECK (std::abs (error) < 5.0);
+    const auto samples = [] (double at) { return static_cast<int> (at * renderRate); };
+    CHECK (rendered.getRMSLevel (0, samples (seconds - 0.2), samples (0.1)) ==
+           Approx (0.5 / std::sqrt (2.0)).epsilon (0.05));                                // it sounds to its end
+    CHECK (rendered.getMagnitude (0, samples (seconds + 0.01), samples (0.3)) < 1.0e-4f); // and not longer
+}
+
+TEST_CASE ("T-133 AC1 cents are added to the semitones", "[clip-warp][clip-pitch]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (4.0, 440.0, renderRate, 1));
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", -3}, {"cents", 37.5}});
+    const auto error = cents (frequencyOf (f.render (8), 0.5, 3.5), 440.0 * std::exp2 (-2.625 / 12.0));
+    CAPTURE (error);
+    CHECK (std::abs (error) < 2.0);
+}
+
+TEST_CASE ("T-133 AC1 the hits of a pitched drum loop stay in place", "[clip-warp][clip-pitch]")
+{
+    const auto semitones = GENERATE (5, -5);
+    const auto tempo = GENERATE (120.0, 100.0);
+    CAPTURE (semitones, tempo);
+    Fixture f (tempo);
+    const auto id = f.audioClip (4, drumLoop (16, renderRate, 2));
+    f.setWarp (id, sourceTempo); // plays the file itself at 120 BPM
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", semitones}});
+    const auto worst = worstHitErrorMs (f.render (20), 4, 16, tempo);
+    CAPTURE (worst);
+    CHECK (worst < toleranceMs);
+}
+
+TEST_CASE ("T-133 AC3 pitch undoes exactly and survives save and open", "[clip-warp][clip-pitch][project-file]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (2.0, 440.0, renderRate, 1));
+    const auto natural = f.clip (id);
+    CHECK_FALSE (natural.contains ("pitch"));
+    f.undoable ("clip.setPitch", {{"clipId", id}, {"semitones", 7}, {"cents", -12.5}});
+    f.undoable ("clip.setPitch", {{"clipId", id}, {"semitones", 0}});
+    CHECK (f.clip (id) == natural);
+    f.run ("edit.undo");
+
+    const auto before = f.clip (id);
+    CHECK (before.at ("pitch") == json{{"semitones", 7}, {"cents", -12.5}});
+    const auto rendered = f.render (4);
+    const auto folder = f.testEngine.tempDir().file ("pitch.vibe").getFullPathName().toStdString();
+    f.run ("project.save", {{"path", folder}});
+    f.run ("project.new");
+    f.run ("project.open", {{"path", folder}});
+    CHECK (f.clip (id) == before);
+    CHECK_FALSE (f.run ("project.get").at ("dirty").get<bool>());
+    CHECK (juce::exactlyEqual (largestDifference (f.render (4), rendered), 0.0f));
+}
+
+TEST_CASE ("T-133 a pitch gesture is one undo step and applies every value", "[clip-warp][clip-pitch][gestures]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (2.0, 440.0, renderRate, 1));
+    const auto before = f.snapshot();
+    const auto steps = f.undoSteps();
+    const auto drag = [&] (int semitones, const char* phase)
+    {
+        return f
+            .run ("clip.setPitch",
+                  {{"clipId", id}, {"semitones", semitones}, {"gesture", {{"id", "knob"}, {"phase", phase}}}})
+            .at ("clip")
+            .at ("pitch")
+            .at ("semitones")
+            .get<int>();
+    };
+    CHECK (drag (1, "begin") == 1);
+    CHECK (drag (5, "update") == 5);
+    CHECK (f.undoSteps() == steps);
+    CHECK (std::abs (cents (frequencyOf (f.render (4), 0.3, 1.7), 440.0 * std::exp2 (5.0 / 12.0))) < 5.0);
+    CHECK (drag (3, "end") == 3);
+    CHECK (f.undoSteps() == steps + 1);
+    f.run ("edit.undo");
+    CHECK (f.snapshot() == before);
+}
+
+TEST_CASE ("T-133 clip.setPitch validation and no-ops", "[clip-warp][clip-pitch]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (1.0, 440.0, renderRate, 1));
+    const auto midiTrack = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+    const auto midi = f.run ("clip.createMidi", {{"trackId", midiTrack}, {"start", 0}, {"length", 4}})
+                          .at ("clip")
+                          .at ("id")
+                          .get<std::string>();
+    f.fails ("clip.setPitch", {{"clipId", "nope"}, {"semitones", 1}}, "", ErrorCode::clipNotFound);
+    f.fails ("clip.setPitch", {{"clipId", midi}, {"semitones", 1}}, "params.clipId");
+    f.fails ("clip.setPitch", {{"clipId", id}, {"semitones", 25}}, "params.semitones");
+    f.fails ("clip.setPitch", {{"clipId", id}, {"semitones", 1.5}}, "params.semitones");
+    f.fails ("clip.setPitch", {{"clipId", id}, {"semitones", 1}, {"cents", 51}}, "params.cents");
+
+    const auto steps = f.undoSteps();
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", 0}}); // its own pitch already
+    CHECK (f.undoSteps() == steps);
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", 2}});
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", 2}, {"cents", 0}});
+    CHECK (f.undoSteps() == steps + 1);
+}
+
+TEST_CASE ("T-133 a pitched clip reports the state of its audio and plays meanwhile", "[clip-warp][clip-pitch][state]")
+{
+    Fixture f (sourceTempo, vibe::AudioDeviceMode::nullRealtime);
+    f.controlStretching();
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (3.0, 440.0, renderRate, 1));
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", 12}});
+    const auto state = [&]
+    {
+        const auto clip = f.dispatcher.dispatch ("project.get").value().at ("tracks")[0].at ("clips")[0];
+        return clip.at ("pitch").at ("state").get<std::string>();
+    };
+    CHECK (state() == "stretching");
+    pumpMessageLoop (300);
+    CHECK (std::abs (cents (frequencyOf (f.play (1.5), 0.2, 1.2), 440.0)) < 5.0); // the file itself
+    CHECK (f.announcedStateChanges() == 0);
+    f.stretch.released = true;
+    for (int i = 0; i < 500 && state() != "ready"; ++i)
+        pumpMessageLoop (10);
+    CHECK (state() == "ready");
+    CHECK (f.announcedStateChanges() == 1);
+}
+
+TEST_CASE ("T-133 split and duplicated clips keep the pitch and share its audio", "[clip-warp][clip-pitch]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, vibe::test::sineBuffer (2.0, 440.0, renderRate, 1));
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", 4}});
+    const auto whole = f.render (4);
+    f.run ("clip.split", {{"clipId", id}, {"beat", 2}});
+    f.run ("clip.duplicate", {{"clipId", id}, {"start", 8}});
+    const auto clips = f.run ("project.get").at ("tracks")[0].at ("clips");
+    REQUIRE (clips.size() == 3);
+    for (const auto& clip : clips)
+        CHECK (clip.at ("pitch").at ("semitones") == 4);
+    CHECK (largestDifference (f.render (4), whole) < 1.0e-4f);
+    CHECK (f.cache().completedCount() == 1);
+}
+
+TEST_CASE ("T-133 version.diff lists a changed pitch", "[clip-warp][clip-pitch][versions][diff]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, drumLoop (4));
+    f.run ("project.save", {{"path", f.testEngine.tempDir().file ("diff.vibe").getFullPathName().toStdString()}});
+    f.run ("version.save", {{"name", "before"}});
+    f.run ("clip.setPitch", {{"clipId", id}, {"semitones", 7}, {"cents", -12.5}});
+    const auto changes = f.run ("version.diff", {{"from", "v1"}, {"to", "current"}}).at ("changes");
+    REQUIRE (changes.size() == 1);
+    CHECK (changes[0].at ("kind") == "clipChanged");
+    CHECK (changes[0].at ("property") == "pitch");
+    CHECK (changes[0].at ("fromText") == "the file's own");
+    CHECK (changes[0].at ("toText") == "+7 semitones -12.5 cents");
 }

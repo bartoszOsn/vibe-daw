@@ -56,10 +56,12 @@ std::int64_t stretchedLength (std::int64_t sourceSamples, double timeRatio) noex
     return static_cast<std::int64_t> (std::llround (static_cast<double> (sourceSamples) * timeRatio));
 }
 
-StretchResult stretchAudioFile (const juce::File& source, const juce::File& destination, double timeRatio,
-                                const std::atomic<bool>& cancel, std::atomic<std::int64_t>& samplesDone)
+StretchResult stretchAudioFile (const juce::File& source, const juce::File& destination,
+                                const StretchSettings& settings, const std::atomic<bool>& cancel,
+                                std::atomic<std::int64_t>& samplesDone)
 {
-    if (!(timeRatio > 0.0) || !std::isfinite (timeRatio))
+    const auto timeRatio = settings.timeRatio;
+    if (!(timeRatio > 0.0) || !std::isfinite (timeRatio) || !std::isfinite (settings.semitones))
         return failure ("Invalid stretch ratio");
 
     juce::AudioFormatManager formats;
@@ -95,7 +97,8 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
     const auto tuningRate = std::clamp (reader->sampleRate, 8000.0, 192000.0);
     Stretcher stretcher (static_cast<size_t> (std::llround (tuningRate)), static_cast<size_t> (channels),
                          std::make_shared<SilentLogger>(),
-                         Stretcher::OptionProcessOffline | Stretcher::OptionEngineFiner, timeRatio);
+                         Stretcher::OptionProcessOffline | Stretcher::OptionEngineFiner, timeRatio,
+                         std::exp2 (settings.semitones / 12.0));
     stretcher.setExpectedInputDuration (static_cast<size_t> (sourceSamples));
     stretcher.setMaxProcessSize (static_cast<size_t> (blockSize));
 

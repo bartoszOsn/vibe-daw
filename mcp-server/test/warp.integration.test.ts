@@ -1,5 +1,5 @@
 // T-132: what an agent sees of audio warp through the real MCP server: the state of the stretched audio in get_project, and
-// a structured error instead of a long wait when it renders too early.
+// a structured error instead of a long wait when it renders too early. T-133: from a recording to a clip in tempo and key.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,3 +82,44 @@ it("T-132 an agent sees the state of warped clips and is told to wait before a r
   const project = await call<Project>("get_project");
   expect(project.tracks[0]?.clips[0]?.warp).toEqual({ sourceBpm: 100, state: "ready" });
 }, 120_000);
+
+it("T-133 an agent detects a tempo, warps with it and changes the pitch", async () => {
+  // 8 bars of clicks at 96 BPM, every other one lower.
+  const wav = join(folder, "clicks.wav");
+  const beat = 30000;
+  const click = (frame: number): number => {
+    const t = (frame % beat) / 48000;
+    const frequency = Math.floor(frame / beat) % 2 === 0 ? 1500 : 500;
+    return 0.6 * Math.exp(-60 * t) * Math.sin(2 * Math.PI * frequency * t);
+  };
+  writeFileSync(wav, pcm16Wav(32 * beat, 48000, [click, click]));
+
+  const found = await call<{
+    bpm: number;
+    confidence: number;
+    alternatives: { bpm: number; confidence: number }[];
+    beats: number[];
+  }>("detect_tempo", { filePath: wav });
+  expect(found.bpm).toBe(96);
+  expect(found.confidence).toBeGreaterThanOrEqual(0.5);
+  expect(found.alternatives.map((other) => other.bpm)).toContain(192);
+  expect(found.beats).toHaveLength(32);
+  found.beats.forEach((time, i) => {
+    expect(Math.abs(time - i * 0.625)).toBeLessThan(0.02);
+  });
+
+  await call("new_project", { tempoBpm: 120 });
+  const { track } = await call<{ track: { id: string } }>("create_track", { kind: "audio" });
+  const { clip } = await call<{ clip: Clip }>("import_audio_clip", { trackId: track.id, filePath: wav, start: 0 });
+  const warped = await call<{ clip: Clip }>("set_warp_clip", { clipId: clip.id, enabled: true });
+  expect(warped.clip.warp?.sourceBpm).toBe(96);
+  expect(warped.clip.length).toBeCloseTo(32, 6);
+  const pitched = await call<{ clip: Clip }>("set_pitch_clip", { clipId: clip.id, semitones: -5 });
+  expect(pitched.clip.pitch).toMatchObject({ semitones: -5, cents: 0 });
+  expect(pitched.clip.length).toBe(warped.clip.length);
+  await call("render_project", { path: join(folder, "pitched.wav"), start: 0, end: 4 });
+  expect((await call<Project>("get_project")).tracks[0]?.clips[0]?.pitch?.state).toBe("ready");
+
+  const refused = json(await tool("detect_tempo", {})) as { error: { code: string } };
+  expect(refused.error.code).toBe("invalid_params");
+}, 60_000);

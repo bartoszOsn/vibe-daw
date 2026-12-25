@@ -259,28 +259,52 @@ bool RpcServer::shouldHold (PendingRequest& request)
 {
     auto& context = dispatcher.context();
     auto* const project = context.project();
-    if (request.disconnected || request.button || project == nullptr || project->warpedAudio() == nullptr ||
-        !project->warpedAudio()->lacksCopies())
+    if (request.disconnected || request.button)
+        return false;
+    const bool lacksCopies =
+        project != nullptr && project->warpedAudio() != nullptr && project->warpedAudio()->lacksCopies();
+    // Without reading the JSON of every request twice.
+    const auto mentions = [&request] (std::string_view method)
+    { return request.message.find (method) != std::string::npos; };
+    const bool mayNeedTempo = // of the message or of a command in its batch
+        mentions (schema::commands::AnalysisDetectTempo::name) || mentions (schema::commands::ClipSetWarp::name);
+    if (!lacksCopies && !mayNeedTempo)
         return false;
 
     if (request.wait)
     {
-        if (request.wait->projectGeneration != context.projectGeneration())
-            return false; // a render fails now (project_changed)
         const auto* const cache = stretchedAudioCache (context.engine());
+        const auto limit =
+            cache != nullptr ? cache->waitLimitSeconds() : model::StretchedAudioCache::defaultWaitLimitSeconds;
         const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - request.wait->since;
-        if (cache == nullptr || waited.count() >= cache->waitLimitSeconds())
-            return false; // a render fails now unless its audio is ready (still_stretching)
+        if (waited.count() >= limit)
+            return false; // it fails now unless its audio is ready (still_stretching) or the tempo known
     }
 
-    const auto message = nlohmann::json::parse (request.message, nullptr, /*allow_exceptions*/ false);
-    if (!message.is_object() || !message.contains ("method") || !message["method"].is_string())
+    const auto& method = methodOf (request);
+    if (method.empty())
         return false;
-    const auto params = message.value ("params", nlohmann::json::object());
+    const auto params = nlohmann::json::parse (request.message).value ("params", nlohmann::json::object());
     if (!params.is_object())
         return false;
+
+    // It fails now (project_changed), unless it is only about a file.
+    const bool otherProject = request.wait && request.wait->projectGeneration != context.projectGeneration();
+    const bool needsProject = method != schema::commands::AnalysisDetectTempo::name || params.contains ("clipId");
+    if (otherProject && needsProject)
+        return false;
+
+    const bool mayRun = request.access != commands::AccessLevel::read || !dispatcher.isMutating (method);
+    if (mayNeedTempo && mayRun)
+    {
+        request.tempos = dispatcher.holdTemposFor (method, params);
+        if (!request.tempos.isFinished())
+            return true;
+    }
+    if (!lacksCopies)
+        return false;
     const bool firstCheck = !std::exchange (request.stretchesRetried, true);
-    return dispatcher.shouldWaitForStretching (message["method"].get<std::string>(), params, firstCheck);
+    return dispatcher.shouldWaitForStretching (method, params, firstCheck);
 }
 
 const std::optional<RpcServer::LiveNoteRequest>& RpcServer::liveNoteOf (PendingRequest& request)
@@ -576,6 +600,7 @@ void RpcServer::processQueue()
         {
             // T-132: the wait was in the queue; one inside the command would hold up every client.
             const model::StretchedAudioCache::ScopedNoWaiting noWaiting (stretchedAudioCache (context.engine()));
+            const model::TempoDetections::ScopedNoWaiting noDetecting (context.tempoDetections()); // T-133
             return handleJsonRpcMessage (request->message, dispatcher, request->access);
         }();
         context.setExpectedProjectGeneration (std::nullopt);

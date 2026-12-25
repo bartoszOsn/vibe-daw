@@ -1,7 +1,7 @@
 #pragma once
 
 // Measures what a built-in device does to a signal, by rendering the engine with and without it, and keeps the result
-// as a table in tests/fixtures (T-163 to T-165). The UI draws device curves with formulas of its own, and its unit
+// as a table in tests/fixtures (T-163 to T-167). The UI draws device curves with formulas of its own, and its unit
 // tests compare them with the same tables: so a change of the engine's sound fails in C++, and one of the drawn curve
 // there. VIBE_UPDATE_GOLDENS=1 writes the tables again.
 
@@ -25,7 +25,14 @@
 
 namespace vibe::test
 {
-/** A project with one audio track that plays a mono signal. */
+/** A note for an instrument, from the start of the project. */
+struct MeasuredNote
+{
+    int pitch = 60;
+    double seconds = 1.0;
+};
+
+/** A project with one track, which plays a mono signal for an effect, or a note at velocity 127 for an instrument. */
 class DeviceMeasurement final
 {
 public:
@@ -43,6 +50,21 @@ public:
               {{"trackId", track}, {"filePath", file.getFullPathName().toStdString()}, {"start", 0}});
     }
 
+    /** Renders `lengthSeconds`. */
+    DeviceMeasurement (const MeasuredNote& note, double lengthSeconds, double sampleRate)
+        : rate (sampleRate)
+        , seconds (lengthSeconds)
+        , addDevice ("device.addInstrument")
+    {
+        call ("project.new");
+        setTempo (60.0); // a beat is a second
+        track = call ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+        const auto clip =
+            call ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", std::ceil (lengthSeconds)}});
+        const nlohmann::json added{{"pitch", note.pitch}, {"start", 0}, {"length", note.seconds}, {"velocity", 127}};
+        call ("notes.add", {{"clipId", clip.at ("clip").at ("id")}, {"notes", nlohmann::json::array ({added})}});
+    }
+
     /** Left channel of the master without a device. */
     [[nodiscard]] std::vector<float> renderDry() { return render().front(); }
 
@@ -58,8 +80,7 @@ public:
     /** The same through a new device with `settings` (parameter id to value; the others keep their defaults). */
     [[nodiscard]] Wet renderThrough (const std::string& pluginId, const nlohmann::json& settings)
     {
-        const auto device =
-            call ("device.addEffect", {{"trackId", track}, {"pluginId", pluginId}}).at ("device").at ("id");
+        const auto device = call (addDevice, {{"trackId", track}, {"pluginId", pluginId}}).at ("device").at ("id");
         Wet wet;
         const auto listed = call ("device.listParameters", {{"deviceId", device}});
         for (const auto& parameter : listed.at ("parameters"))
@@ -114,6 +135,7 @@ private:
     commands::CommandDispatcher dispatcher{testEngine.engine()};
     double rate;
     double seconds;
+    std::string addDevice = "device.addEffect";
     std::string track;
 };
 
