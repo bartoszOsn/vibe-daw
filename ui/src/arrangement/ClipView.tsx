@@ -1,7 +1,8 @@
 import type { Clip, ClipLoop, Note } from "@vibe-daw/schema";
 import { type CSSProperties, memo, useContext, useMemo } from "react";
+import { LoopSign } from "../components/LoopSign";
 import { AudioClipBody } from "./AudioClipBody";
-import { LoopMarks, LoopRepeats, LoopSign } from "./LoopRepeats";
+import { LoopMarks, LoopRepeats } from "./LoopRepeats";
 import { notesInLoop } from "./clipRepeats";
 import type { ClipPeaks } from "./useClipPeaks";
 import { ClipEditingContext } from "./useClipEditing";
@@ -156,7 +157,7 @@ export const ClipView = memo(function ClipView({
       onPointerDown={editing === null ? undefined : (event) => editing.onClipPointerDown(event, clip)}
     >
       <div className="clip-title">
-        {clip.loop === undefined ? null : <LoopSign />}
+        <LoopSign clip={clip} testId="clip-loop-sign" />
         {clip.name}
       </div>
       <div className="clip-body">

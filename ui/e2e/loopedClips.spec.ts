@@ -154,6 +154,7 @@ test.describe("T-219 at two device pixels per CSS pixel", () => {
     expect(await starts(clip(bass.id), "clip-loop-mark")).toEqual([4, 8, 12, 16]);
     await expect(clip(bass.id).getByTestId("clip-notes")).toHaveAttribute("data-note-count", "4");
     await expect(clip(bass.id).getByTestId("clip-loop-sign")).toBeVisible();
+    await expect(clip(bass.id).getByTestId("clip-loop-sign")).toHaveText("5×");
     await expect(clip(bass.id)).toHaveAttribute("aria-label", "Bass (midi clip), looped");
     await expectPainted(page, bass.id, 0);
 

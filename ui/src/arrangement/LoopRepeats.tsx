@@ -103,12 +103,3 @@ export function LoopMarks({
     />
   ));
 }
-
-/** The sign in the title bar of a looped clip. */
-export function LoopSign() {
-  return (
-    <svg className="clip-loop-sign" viewBox="0 0 16 16" aria-hidden="true" data-testid="clip-loop-sign">
-      <path d="M11 1.5 14 4.5 11 7.5M14 4.5H5A3 3 0 0 0 2 7.5V8.5M5 14.5 2 11.5 5 8.5M2 11.5H11A3 3 0 0 0 14 8.5V7.5" />
-    </svg>
-  );
-}

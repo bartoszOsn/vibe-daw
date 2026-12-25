@@ -902,14 +902,11 @@ button:disabled {
   margin-left: -1px;
 }
 
-.clip-loop-sign {
-  width: 10px;
-  height: 10px;
+/* The sign of T-220 (LoopSign.css) in the colour of the title, as orange is hard to read on some clip colours. */
+.clip-title .loop-sign {
   margin-right: var(--space-1);
-  vertical-align: -1px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2px;
+  color: inherit;
+  vertical-align: top;
 }
 
 .clip-loop-mark {
