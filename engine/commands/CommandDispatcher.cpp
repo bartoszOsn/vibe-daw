@@ -855,8 +855,9 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
                 std::move (data));
         }
 
-        // Later commands must see the settled state, as they would between separate commands.
-        project.settlePendingChanges();
+        // Later commands must see the settled state, as they would between separate commands. What only serves playback
+        // is settled once, by runInTransaction() (T-207).
+        project.settleBetweenBatchCommands();
         result.results.push_back (subResult.value());
     }
 
