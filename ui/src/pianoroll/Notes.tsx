@@ -106,6 +106,7 @@ export function DraftNotes({
       data-pitch={note.pitch}
       data-start={note.start}
       data-length={note.length}
+      data-muted={note.muted ?? false}
     />
   ));
 }

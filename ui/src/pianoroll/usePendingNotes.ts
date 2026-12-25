@@ -1,6 +1,6 @@
 // Edits still in flight (T-031). Added notes (T-172) are kept the same way, but separately (`addedNotes`): they
 // have no id until the engine answers, so they are only shown and cannot be edited yet.
-// Sent notes.update edits stay in a pending list and are re-applied on top of
+// Sent notes.update and notes.remove edits stay in a pending list and are re-applied on top of
 // every notes.list reply until a reply arrives whose request was sent after the edit's command completed
 // (editSequence.ts); only then does the engine's state contain the edit for sure. So consecutive edits (fast
 // arrow keys, a drag right after a key press) always start from the confirmed notes plus the edits still in
@@ -10,10 +10,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { nextEditSequence } from "./editSequence";
 import { applyUpdates } from "./noteEditing";
 
-/** What a sent notes.update or notes.add changes. */
+/** What a sent notes.update, notes.add or notes.remove changes. */
 interface NoteChange {
   updates?: readonly NoteUpdate[];
   added?: readonly NoteInput[];
+  removed?: ReadonlySet<string>;
 }
 
 /** A sent command that the shown notes may not contain yet. */
@@ -39,7 +40,9 @@ function withPending(
 ): readonly Note[] {
   let result = notes;
   for (const edit of unconfirmed(edits, requestedAt)) {
-    if (edit.updates !== undefined) result = applyUpdates(result, edit.updates);
+    const { updates, removed } = edit;
+    if (updates !== undefined) result = applyUpdates(result, updates);
+    if (removed !== undefined) result = result.filter((note) => !removed.has(note.id));
   }
   return result;
 }
