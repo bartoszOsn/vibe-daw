@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Validate backlog
+      - name: Validate archived tasks and reports
         run: python3 scripts/backlog.py validate
       - name: Hook self-test
         run: scripts/hooks/selftest.sh

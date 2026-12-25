@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Stop: keep the orchestrator working while the backlog has ready or in-progress tasks.
+"""Stop: keep the orchestrator working while tasks are in progress, and make it check Notion for ready ones.
+
+Hooks cannot read Notion, where the tasks live. A task in progress is a worktree `.worktrees/T-NNN`; without one the
+hook blocks once, so the orchestrator checks the ready tasks before it stops.
 
 Active only for the orchestrator (agent_type == "orchestrator", or the marker file
 .claude/state/orchestrator-active exists). Never blocks other sessions.
 
 Escape hatches:
   - create .claude/STOP (the PM or a human can do this) -> orchestrator may stop;
-  - loop guard: if nothing changed (same HEAD + same backlog) for 3 consecutive stops, allow stopping.
+  - loop guard: if nothing changed (same HEAD + same worktrees) for 3 consecutive stops, allow stopping.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import sys
@@ -30,20 +32,14 @@ def main() -> None:
     if (root / ".claude" / "STOP").exists():
         sys.exit(0)
 
-    backlog_py = root / "scripts" / "backlog.py"
-    ready = subprocess.run([sys.executable, str(backlog_py), "ready"], cwd=root, capture_output=True, text=True).stdout.strip()
-    status = subprocess.run([sys.executable, str(backlog_py), "status"], cwd=root, capture_output=True, text=True).stdout.strip()
-    has_ready = ready and ready != "NO_READY_TASKS"
-    has_in_progress = "in_progress:" in status
-    if not has_ready and not has_in_progress:
-        sys.exit(0)  # nothing left to do: final report and stop are fine
+    in_progress = sorted(p.name for p in (root / ".worktrees").glob("T-*"))
 
     # Loop guard: detect repeated stops without any progress.
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
-    backlog_hash = hashlib.sha256(
-        b"".join(p.read_bytes() for p in sorted((root / "docs" / "backlog").glob("*.md")))
-    ).hexdigest()
-    fingerprint = f"{head}:{backlog_hash}"
+    heads = [
+        subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True).stdout.strip()
+        for path in [root, *(root / ".worktrees" / name for name in in_progress)]
+    ]
+    fingerprint = ":".join(heads + in_progress)
     state_dir.mkdir(parents=True, exist_ok=True)
     guard_file = state_dir / "stop-guard.json"
     guard = {"fingerprint": "", "count": 0}
@@ -55,20 +51,20 @@ def main() -> None:
     guard["count"] = guard["count"] + 1 if guard.get("fingerprint") == fingerprint else 1
     guard["fingerprint"] = fingerprint
     guard_file.write_text(json.dumps(guard))
-    if guard["count"] > MAX_IDLE_BLOCKS:
+    if guard["count"] > (MAX_IDLE_BLOCKS if in_progress else 1):
         print(
-            "Stop allowed by loop guard: no progress across several stops. "
+            "Stop allowed by loop guard: no progress since the last stop. "
             "Record the reason in docs/PROGRESS.md if you have not.",
             file=sys.stderr,
         )
         sys.exit(0)
 
+    work = f"Tasks in progress here: {', '.join(in_progress)}.\n" if in_progress else ""
     reason = (
-        "Do not stop: the backlog still has work. Continue the orchestration loop (skill `orchestrate`) "
-        "without asking the PM.\n"
-        f"Status: {status}\nReady tasks:\n{ready}\n"
-        "If you are truly blocked on every remaining task, mark them blocked/needs_decision with reasons "
-        "in docs/PROGRESS.md, commit, and then stop."
+        f"Do not stop yet. {work}Check the ready tasks in Notion (query in docs/BACKLOG.md). If there is a ready task "
+        "or one in progress, continue the orchestration loop (skill `orchestrate`) without asking the PM.\n"
+        "If nothing is left, or you are truly blocked on every remaining task, set the statuses in Notion, write the "
+        "reasons in docs/PROGRESS.md, commit, and then stop."
     )
     print(json.dumps({"decision": "block", "reason": reason}))
 

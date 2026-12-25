@@ -102,7 +102,7 @@ Development is driven by Claude Code agents:
 
 - `scripts/setup.sh` — one-time setup per clone (git hooks).
 - `scripts/run-orchestrator.sh` — starts the autonomous loop (`claude --agent orchestrator`).
-  It picks ready tasks from the backlog, delegates them to developer, tester and reviewer subagents,
+  It picks ready tasks from the backlog in Notion, delegates them to developer, tester and reviewer subagents,
   integrates verified work into `develop` and continues until nothing is ready.
 - `touch .claude/STOP` — lets the orchestrator stop gracefully.
 - `main` is updated only via pull requests from `develop` merged by the product manager.

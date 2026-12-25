@@ -1,6 +1,5 @@
 """T-191 AC2: `backlog.py ... | grep -q x` under `pipefail` must not fail because grep stops reading early."""
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -10,13 +9,13 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "backlog.py"
 TASK = """# T-001: One
-- Status: todo
+- Status: done
 - Depends: none
 - Attempts: 0/3
 - Milestone: P2
 - Description: text
 - Acceptance:
-  - [ ] AC1: text
+  - [x] AC1: text
 """
 
 
@@ -27,6 +26,9 @@ class ClosedReader(unittest.TestCase):
         self.task = self.root / "docs" / "backlog" / "T-001.md"
         self.task.parent.mkdir(parents=True)
         self.task.write_text(TASK, encoding="utf-8")
+        report = self.root / "docs" / "reports" / "T-001.md"
+        report.parent.mkdir(parents=True)
+        report.write_text("Review: APPROVE\nVerdict: PASS\n| AC1 | PASS | log |\n", encoding="utf-8")
 
     def run_with_closed_reader(self, *args, unbuffered):
         """Runs backlog.py with a stdout whose reader is already gone: the worst case of the race, every time."""
@@ -46,7 +48,7 @@ class ClosedReader(unittest.TestCase):
 
     def test_t191_ac2_success_stays_success(self):
         for unbuffered in (False, True):
-            for args in (["ready"], ["status"], ["validate"], ["show", "T-001"]):
+            for args in (["check-done", "T-001", "1"], ["validate"], ["show", "T-001"]):
                 with self.subTest(args=args, unbuffered=unbuffered):
                     result = self.run_with_closed_reader(*args, unbuffered=unbuffered)
                     self.assertEqual((result.returncode, result.stderr), (0, ""))
@@ -55,14 +57,9 @@ class ClosedReader(unittest.TestCase):
         for unbuffered in (False, True):
             result = self.run_with_closed_reader("show", "T-009", unbuffered=unbuffered)
             self.assertEqual((result.returncode, result.stderr), (1, "unknown task T-009\n"))
-            result = self.run_with_closed_reader("set", "T-001", "done", unbuffered=unbuffered)
+            result = self.run_with_closed_reader("check-done", "T-001", "2", unbuffered=unbuffered)
             self.assertEqual(result.returncode, 1)
             self.assertIn("REFUSED", result.stderr)
-
-    def test_t191_ac2_changes_are_saved(self):
-        result = self.run_with_closed_reader("claim", "T-001", "team-a", unbuffered=True)
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertTrue(re.search(r"^- Owner: team-a$", self.task.read_text(encoding="utf-8"), re.M))
 
     @unittest.skipIf(os.name == "nt", "needs a POSIX shell")
     def test_t210_closed_stdout_keeps_the_exit_code(self):

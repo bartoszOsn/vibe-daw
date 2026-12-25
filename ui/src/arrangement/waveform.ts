@@ -47,6 +47,29 @@ export function waveformPath(channel: PeakChannel, band: number): string {
   return parts.join("");
 }
 
+/** `peaks` without the points after the first `count`. */
+export function firstPoints<T extends { points: number; channels: readonly PeakChannel[] }>(
+  peaks: T,
+  count: number,
+): T {
+  if (peaks.points <= count) return peaks;
+  const channels = peaks.channels.map(({ min, max }) => ({
+    min: min.slice(0, count),
+    max: max.slice(0, count),
+  }));
+  return { ...peaks, points: count, channels };
+}
+
+/** `peaks` as two equal points per channel: the lowest and highest value of all points. */
+export function levelOnly<T extends { points: number; channels: readonly PeakChannel[] }>(peaks: T): T {
+  const channels = peaks.channels.map((channel) => {
+    const min = channel.min.reduce((low, value) => Math.min(low, value), 0);
+    const max = channel.max.reduce((high, value) => Math.max(high, value), 0);
+    return { min: [min, min], max: [max, max] };
+  });
+  return { ...peaks, points: 2, channels };
+}
+
 /** Largest absolute sample value in the peaks (0 = silence or nothing drawn). */
 export function peakAmplitude(channels: readonly PeakChannel[]): number {
   let peak = 0;
