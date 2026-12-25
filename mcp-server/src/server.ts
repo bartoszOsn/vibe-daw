@@ -16,18 +16,24 @@ import {
 import { spectrogramImageParams, spectrogramImageResult } from "./analysisTools.js";
 import { ArgumentError } from "./argumentError.js";
 import { BATCH_COMMAND, batchParams, batchResult } from "./batchEdit.js";
-import { EngineConnectionError, EngineExitedError, EngineRpcError, EngineTimeoutError } from "./engineClient.js";
+import {
+  EngineBusyError,
+  EngineConnectionError,
+  EngineExitedError,
+  EngineRpcError,
+  EngineTimeoutError,
+  type CallTimes,
+  type CommandTransport,
+} from "./engineClient.js";
 import { DESCRIBE_TOOL, describe } from "./describeTool.js";
+import { EngineQueue, type CallInfo, type QueueLimits } from "./engineQueue.js";
 import { filterTracks, shortResult, splitTrackFilter, TRACK_FILTER_COMMANDS } from "./shortResults.js";
 import { buildTools, type ToolDefinition } from "./tools.js";
 
 export const SERVER_NAME = "vibe-daw";
 export const SERVER_VERSION = "0.1.0";
 
-/** The part of EngineClient the server needs (lets tests substitute a fake). */
-export interface CommandTransport {
-  request(method: string, params: unknown): Promise<unknown>;
-}
+export type { CommandTransport } from "./engineClient.js";
 
 /** T-192: how to read the descriptions, and where the parts left out of the tool list are. */
 const NAMES_AND_TYPES =
@@ -38,11 +44,17 @@ const NAMES_AND_TYPES =
 const OVERVIEW =
   "Use get_project to see the current project (tempo, time signature, tracks); clips: false keeps it short.";
 
+/** T-209: what an agent that sends several calls at once has to know. */
+const ORDER =
+  " Analyses, auditions, renders and exports run one at a time and can take up to a minute each. One that waits also " +
+  "gets the changes sent after it, so wait for the results before you change what they measure.";
+
 const INSTRUCTIONS =
   "Controls the Vibe DAW music production app (Arrangement View). Every tool is one engine command; " +
   NAMES_AND_TYPES +
   "state-changing tools are undoable with undo_edit unless their description says otherwise. " +
-  OVERVIEW;
+  OVERVIEW +
+  ORDER;
 
 const READ_ONLY_INSTRUCTIONS =
   "Reads the Vibe DAW music production app (Arrangement View) in read-only mode: the user allowed " +
@@ -54,10 +66,19 @@ const READ_ONLY_INSTRUCTIONS =
 export interface McpServerOptions {
   /** T-024 `--read-only`: describes the server as read-only (the tool list is filtered by buildTools). */
   readOnly?: boolean;
+  /** Time limits of analyses, renders and exports (T-209), for tests. */
+  queueLimits?: Partial<QueueLimits>;
 }
 
 function errorResult(payload: Record<string, unknown>): CallToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: payload }) }] };
+}
+
+function timeResult(
+  code: string,
+  { message, data }: { message: string; data?: CallTimes | undefined },
+): CallToolResult {
+  return errorResult({ code, message, ...(data ? { data } : {}) });
 }
 
 /**
@@ -122,7 +143,8 @@ export async function callTool(
         message: error.message,
         data: { exitCode: error.exitCode, signal: error.signal },
       });
-    if (error instanceof EngineTimeoutError) return errorResult({ code: "engine_timeout", message: error.message });
+    if (error instanceof EngineTimeoutError) return timeResult("engine_timeout", error);
+    if (error instanceof EngineBusyError) return timeResult("engine_busy", error);
     if (error instanceof EngineConnectionError)
       return errorResult({ code: "engine_unavailable", message: error.message });
     throw error;
@@ -155,6 +177,7 @@ export function createMcpServer(
   // eslint-disable-next-line @typescript-eslint/no-deprecated -- low-level Server on purpose, see top of file
 ): Server {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const queue = new EngineQueue(engine, options.queueLimits);
   // eslint-disable-next-line @typescript-eslint/no-deprecated -- low-level Server on purpose, see top of file
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -163,12 +186,23 @@ export function createMcpServer(
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: listedTools(tools) }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (request.params.name === DESCRIBE_TOOL.name) return describe(tools, request.params.arguments);
     const tool = byName.get(request.params.name);
     // Unknown tool = protocol error (MCP spec, "Error Handling": JSON-RPC -32602).
     if (!tool) throw new McpError(ErrorCode.InvalidParams, `unknown tool: ${request.params.name}`);
-    return callTool(engine, tool, request.params.arguments);
+    const info: CallInfo = { tool: tool.name, mutates: !tool.annotations.readOnlyHint, signal: extra.signal };
+    const progressToken = extra._meta?.progressToken;
+    if (progressToken !== undefined) {
+      let progress = 0;
+      info.progress = (message) => {
+        const params = { progressToken, progress: ++progress, message };
+        // It fails only if the connection is closed, and then nobody waits for it.
+        extra.sendNotification({ method: "notifications/progress", params }).catch(() => undefined);
+      };
+    }
+    const queued: CommandTransport = { request: (command, params) => queue.request(command, params, info) };
+    return callTool(queued, tool, request.params.arguments);
   });
 
   return server;

@@ -3,8 +3,8 @@
 // stdout belongs to the MCP stdio transport; all diagnostics go to stderr.
 import { parseArgs } from "node:util";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { DEFAULT_ENGINE_URL, EngineClient, type EngineAccess } from "./engineClient.js";
-import { createMcpServer, type CommandTransport } from "./server.js";
+import { DEFAULT_ENGINE_URL, EngineClient, type CommandTransport, type EngineAccess } from "./engineClient.js";
+import { createMcpServer } from "./server.js";
 import { SpawnedEngine } from "./spawnedEngine.js";
 import { buildTools } from "./tools.js";
 

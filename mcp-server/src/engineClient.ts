@@ -63,11 +63,31 @@ export class EngineConnectionError extends Error {
   }
 }
 
+/** How long a call waited in this server and then ran in the engine (T-209). */
+export interface CallTimes {
+  waitedMs: number;
+  ranMs: number;
+}
+
 /** The engine accepted the request but did not answer within the request timeout. */
 export class EngineTimeoutError extends EngineConnectionError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly data?: CallTimes,
+  ) {
     super(message);
     this.name = "EngineTimeoutError";
+  }
+}
+
+/** The call was never sent, because the engine did not finish the one before it (T-209). */
+export class EngineBusyError extends EngineConnectionError {
+  constructor(
+    message: string,
+    readonly data: CallTimes,
+  ) {
+    super(message);
+    this.name = "EngineBusyError";
   }
 }
 
@@ -90,6 +110,18 @@ export class EngineExitedError extends EngineConnectionError {
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 55_000;
 
+export interface RequestOptions {
+  /** Wait for the answer without a limit; only a lost connection ends the request early (T-209). */
+  noTimeLimit?: boolean;
+  /** Called when the request has been handed to the connection. */
+  onSent?: () => void;
+}
+
+/** The part of EngineClient the server needs (lets tests substitute a fake). */
+export interface CommandTransport {
+  request(method: string, params: unknown, options?: RequestOptions): Promise<unknown>;
+}
+
 export interface EngineClientOptions {
   /** WebSocket URL of the engine, e.g. ws://127.0.0.1:7653. */
   url: string;
@@ -110,10 +142,10 @@ type NotificationListener = (method: string, params: unknown) => void;
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timer: NodeJS.Timeout;
+  timer: NodeJS.Timeout | undefined;
 }
 
-export class EngineClient {
+export class EngineClient implements CommandTransport {
   /** The URL actually connected to (includes `?access=read` for read access). */
   readonly url: string;
   readonly access: EngineAccess;
@@ -139,19 +171,21 @@ export class EngineClient {
   }
 
   /** Untyped call (method name and params checked only by the engine). */
-  async request(method: string, params: unknown): Promise<unknown> {
+  async request(method: string, params: unknown, options: RequestOptions = {}): Promise<unknown> {
     if (this.closed) throw new EngineConnectionError("engine client is closed");
     const socket = await this.connect();
     const id = this.nextId++;
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const onTimeout = (): void => {
         this.pending.delete(id);
         reject(new EngineTimeoutError(`engine did not answer ${method} within ${this.requestTimeoutMs} ms`));
-      }, this.requestTimeoutMs);
+      };
+      const timer = options.noTimeLimit === true ? undefined : setTimeout(onTimeout, this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }), (error) => {
         if (error) this.settle(id, undefined, new EngineConnectionError(`sending ${method} failed: ${error.message}`));
       });
+      options.onSent?.();
     });
   }
 

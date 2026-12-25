@@ -22,6 +22,10 @@ export const BATCH_DESCRIPTION =
   "Nothing can refer to an object created in the same batch, because its id is not known yet. " +
   "At most 256 commands (limit_exceeded). A batch that changes nothing (e.g. an empty list) adds no undo step. " +
   'Undoable: undo_edit reports the label (default "edit.batch") as its description.\n\n' +
+  "During a long batch playback goes on with the project as it was; stop_transport and pause_transport act at once " +
+  "(while recording: after the batch). Reads are answered: get_project, list_tracks and get_history_edit with the state " +
+  "before the batch, details such as list_notes with what it has done so far. So wait for its result before you read. " +
+  "Other calls wait for the end.\n\n" +
   'With many commands use results: "ids" (values the engine limited or rounded are not reported then). "full" can be ' +
   "very large for move_track, group_track and ungroup_track, which return all tracks each time (50 moves of 20 tracks: " +
   "hundreds of KB).";
@@ -91,37 +95,59 @@ const SYNONYMS: ReadonlyMap<string, string> = new Map([
   ["insert", "create"],
   ["new", "create"],
   ["delete", "remove"],
+  ["change", "update"],
+  ["edit", "update"],
+  ["modify", "update"],
+  ["unmute", "mute"],
+  ["unsolo", "solo"],
   ["colour", "color"],
   ["quantise", "quantize"],
 ]);
 
+/** Actions that have a tool of their own for some objects only: update_clip renames and mutes a clip. */
+const COVERED_BY_UPDATE: ReadonlySet<string> = new Set(["mute", "rename"]);
+
 /** The parts of a tool or command name: "mixer.setVolume" and "set_volume_mixer" both give mixer, set, volume. */
-function words(name: string): Set<string> {
+function words(name: string): string[] {
   const snake = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-  return new Set(
-    snake
-      .split(/[^a-z0-9]+/)
-      .filter((word) => word.length > 0)
-      .map((word) => word.replace(/s$/, ""))
-      .map((word) => SYNONYMS.get(word) ?? word),
-  );
+  return snake
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length > 0)
+    .map((word) => word.replace(/s$/, ""))
+    .map((word) => SYNONYMS.get(word) ?? word);
 }
 
-/** Up to three tools whose names share the most words with `name`. */
+/**
+ * Up to three tools that `name` may mean. A shared word counts more the fewer tools have it, so set_track_volume gives
+ * set_volume_mixer and not another set_..._track. Nothing if only the verb is shared, or a word that says too little.
+ */
 function similarTools(name: string, tools: readonly ToolDefinition[]): string[] {
-  const wanted = words(name);
-  const scored = tools.filter(isBatchable).map((tool) => {
-    const own = words(tool.name);
-    const shared = [...own].filter((word) => wanted.has(word)).length;
-    return { name: tool.name, shared, score: shared / (own.size + wanted.size - shared) };
-  });
-  const best = Math.max(0, ...scored.map(({ shared }) => shared));
-  if (best === 0) return [];
-  return scored
-    .filter(({ shared }) => shared === best)
-    .sort((a, b) => b.score - a.score)
+  const candidates = tools.filter(isBatchable).map((tool) => ({ name: tool.name, own: new Set(words(tool.name)) }));
+  const weight = (word: string): number =>
+    Math.log(1 + candidates.length / Math.max(1, candidates.filter(({ own }) => own.has(word)).length));
+  const total = (list: Iterable<string>): number => [...list].reduce((sum, word) => sum + weight(word), 0);
+
+  // The verb is the first word: of the name, or after the noun of a command name (track.setVolume).
+  const [verb = ""] = words(name.replace(/^(mcp__.*__|\w+\.)/, ""));
+  const verbs = new Set(tools.map((tool) => words(tool.name)[0]));
+  const wanted = new Set(words(name));
+  if (COVERED_BY_UPDATE.has(verb)) wanted.add("update");
+  const actions = new Set([...(verbs.has(verb) ? [verb] : []), "update"]);
+
+  const matches = candidates
+    .map(({ name: tool, own }) => {
+      const shared = [...own].filter((word) => wanted.has(word));
+      const score = total(shared);
+      return { tool, shared, score, fit: score / total(new Set([...own, ...wanted])) };
+    })
+    .filter(({ shared }) => shared.some((word) => !actions.has(word)));
+  const best = Math.max(0, ...matches.map(({ score }) => score));
+  const close = matches.filter(({ score }) => score >= best * 0.8);
+  if (close.filter(({ score }) => score === best).length > 3) return [];
+  return close
+    .sort((a, b) => b.score - a.score || b.fit - a.fit)
     .slice(0, 3)
-    .map((tool) => tool.name);
+    .map(({ tool }) => tool);
 }
 
 type Convert = (tool: ToolDefinition, args: Record<string, unknown>) => Record<string, unknown>;

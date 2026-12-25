@@ -89,13 +89,33 @@ cannot reach the engine returns a tool error with code `engine_unavailable`. All
 
 Tool error codes produced by the server itself (engine errors keep the engine's code, e.g. `track_not_found`):
 
-| Code                 | Meaning                                                                                        |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| `engine_unavailable` | The engine cannot be reached or the connection was lost.                                       |
-| `engine_timeout`     | The engine did not answer within 55 s (below the 60 s default request timeout of MCP clients). |
-| `engine_exited`      | `--spawn-engine` only: the spawned engine exited; `data` has `exitCode` and `signal`.          |
+| Code                 | Meaning                                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| `engine_unavailable` | The engine cannot be reached or the connection was lost.                                        |
+| `engine_timeout`     | The engine did not answer within 55 s (below the 60 s default request timeout of MCP clients).  |
+| `engine_busy`        | A queued call was never sent, because the engine did not finish the call before it (see below). |
+| `engine_exited`      | `--spawn-engine` only: the spawned engine exited; `data` has `exitCode` and `signal`.           |
 
 An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as the MCP spec requires.
+
+### Queue for analyses, renders and exports (T-209)
+
+`analyze_audio`, `audition_plugin`, `render_project` and `export_audio` go to the engine one after another, in the order
+in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once.
+
+- The 55 s limit of a queued call starts when it is sent. An `engine_timeout` says how long it waited before and how long
+  it ran (`data.waitedMs`, `data.ranMs`).
+- After a timeout or a cancellation the engine still works on the call, so the next one is sent when the engine has
+  answered. If the queue does not move for 5 minutes, the calls that wait fail with `engine_busy`.
+- A call that is cancelled while it waits is never sent. If the connection to the engine is lost, the waiting calls fail,
+  too: a restarted engine has an empty project.
+- A waiting call sees the changes sent before it starts. Its result then has a `note` that names them.
+- If the client sends a `progressToken`, it gets `notifications/progress` when the call starts to wait, when it starts to
+  run, and every 5 s.
+
+Limits of the clients: Claude Code allows a call about 28 hours, and 30 minutes without an answer or progress (stdio
+servers; `MCP_TOOL_TIMEOUT`, `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`). MCP SDK clients stop after 60 s by default, unless they set
+a longer `timeout` or `resetTimeoutOnProgress`; for those, waiting counts.
 
 ### Spawned engine lifetime (`--spawn-engine`)
 

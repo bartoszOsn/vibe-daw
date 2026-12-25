@@ -9,6 +9,7 @@
 // (T-070) and the sample folder tools (T-148), whose generated names read badly.
 import { SPECTROGRAM_IMAGE_COMMANDS, SPECTROGRAM_IMAGE_NOTE, spectrogramImageInputSchema } from "./analysisTools.js";
 import { BATCH_COMMAND, BATCH_DESCRIPTION, batchInputSchema } from "./batchEdit.js";
+import { queuedResultSchema } from "./engineQueue.js";
 import {
   COMMANDS_WITHOUT_CLIPS,
   shortResultSchema,
@@ -206,7 +207,9 @@ export function buildTools(
       annotations: { readOnlyHint: !info.mutates },
     };
     if (spectrogramImage) tool.spectrogramImage = true;
-    if (isObjectSchema(info.resultSchema)) tool.outputSchema = shortResultSchema(info.name, info.resultSchema);
+    if (isObjectSchema(info.resultSchema)) {
+      tool.outputSchema = queuedResultSchema(info.name, shortResultSchema(info.name, info.resultSchema));
+    }
     tools.push(tool);
   }
   return tools.sort((a, b) => a.name.localeCompare(b.name));
