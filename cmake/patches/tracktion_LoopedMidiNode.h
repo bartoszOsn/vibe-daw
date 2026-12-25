@@ -5,9 +5,16 @@
 // ValueTree, whenever the clip or the graph changes: one note in a 0.0625-beat loop over 48 hours took 33 s and 4.3 GB
 // (T-119 review). Here time and memory depend on the notes in the loop only.
 //
-// It behaves like Tracktion's MidiNode with the written-out notes: notes are cut at the loop end and at both edges of the
-// clip, a note that already sounds where the clip or the playback starts is started there, and note-offs come 0.1 ms
-// early. Times are seconds from the clip start at one tempo, like all loops of Vibe (docs/decisions/T-119.md).
+// Notes end at the loop end and at the clip end. A clip that starts in the middle of a repeat behaves as in Ableton Live
+// (ADR T-120-1): a note that began before the clip start is silent until the loop comes round to its start again.
+// Playback that starts inside the clip does start the notes that sound there, if they began in the clip.
+//
+// Otherwise it plays what Tracktion's MidiNode plays from the written-out notes, note-offs 0.1 ms early included. These
+// differences are deliberate, do not "correct" them:
+// - A block that begins up to 10 us after the clip start does not start the notes again (see process()).
+// - In the last sample of a transport loop a note-on is held back, but the note-offs after it are sent (see addEvents()).
+// - Every event is 10 ns late (see below).
+// Times are seconds from the clip start at one tempo, like all loops of Vibe (docs/decisions/T-119.md).
 //
 // The time of an event is a sum (repeat + place in the repeat) and can be a rounding step off, while notes often begin
 // exactly where a block does. So getEventTime() is the only place that calculates it, every decision (already sounding,
@@ -45,7 +52,11 @@ public:
         const auto endOfLast = std::min (length, end - (double) (numRepeats - 1) * length);
 
         const auto whole = createWholeRepeat (clip, secondsPerBeat);
-        first = cut (whole, offset, numRepeats == 1 ? endOfLast : length);
+        const auto endOfFirst = numRepeats == 1 ? endOfLast : length;
+        // As in splitMidiClip(): a note within 1e-6 beats of the clip start begins there.
+        const auto firstStart = offset - 1.0e-6 * secondsPerBeat;
+        first = cut (whole, offset, endOfFirst, [=] (double start) { return start >= firstStart; });
+        silencedInFirst = cut (whole, offset, endOfFirst, [=] (double start) { return start < firstStart; });
         middle = cut (whole, 0.0, length);
         last = numRepeats == 1 ? first : cut (whole, 0.0, endOfLast);
     }
@@ -64,6 +75,10 @@ public:
         return repeat <= 0 ? first : (repeat >= numRepeats - 1 ? last : middle);
     }
 
+    /** The rest of the notes that began before the clip start. They are not played. */
+    const juce::MidiMessageSequence& getSilencedInFirstRepeat() const   { return silencedInFirst; }
+    double getOffset() const                                            { return offset; }
+
     int64_t getRepeatAt (double time) const
     {
         return std::clamp ((int64_t) std::floor ((time + offset) / length), (int64_t) 0, numRepeats - 1);
@@ -75,7 +90,7 @@ private:
 
     double length = 1.0, offset = 0.0;
     int64_t numRepeats = 1;
-    juce::MidiMessageSequence first, middle, last; // times from the start of the repeat
+    juce::MidiMessageSequence first, silencedInFirst, middle, last; // times from the start of the repeat
 
     static void addNote (juce::MidiMessageSequence& sequence, const juce::MidiMessage& on, const juce::MidiMessage& off,
                          double start, double end)
@@ -135,13 +150,18 @@ private:
         return sequence;
     }
 
-    /** The notes of a whole repeat that sound between `from` and `to`, cut there. */
-    static juce::MidiMessageSequence cut (const juce::MidiMessageSequence& whole, double from, double to)
+    static bool anyStart (double)                       { return true; }
+
+    /** The notes of a whole repeat that sound between `from` and `to`, cut there; only those whose start is wanted. */
+    template <typename IsStartWanted = bool (*) (double)>
+    static juce::MidiMessageSequence cut (const juce::MidiMessageSequence& whole, double from, double to,
+                                          IsStartWanted&& isStartWanted = anyStart)
     {
         juce::MidiMessageSequence sequence;
 
         for (const auto* event : whole)
-            if (event->message.isNoteOn() && event->noteOffObject != nullptr)
+            if (event->message.isNoteOn() && event->noteOffObject != nullptr
+                 && isStartWanted (event->message.getTimeStamp()))
                 addNote (sequence, event->message, event->noteOffObject->message,
                          std::max (from, event->message.getTimeStamp()),
                          std::min (to - noteOffNudge, event->noteOffObject->message.getTimeStamp()));
@@ -179,8 +199,10 @@ public:
         if (info.nodeGraphToReplace != nullptr)
         {
             const auto nodeID = getNodeProperties().nodeID;
-            shouldCreateMessagesForTime = findNodeWithID<VibeLoopedMidiNode> (*info.nodeGraphToReplace, nodeID) == nullptr
+            const auto* replaced = findNodeWithID<VibeLoopedMidiNode> (*info.nodeGraphToReplace, nodeID);
+            shouldCreateMessagesForTime = replaced == nullptr
                                            && findNodeWithID<MidiNode> (*info.nodeGraphToReplace, nodeID) == nullptr;
+            shouldEndSilencedNotes = replaced == nullptr || replaced->repeats.getOffset() != repeats.getOffset();
         }
     }
 
@@ -213,7 +235,11 @@ public:
 
         wasMute = false;
 
-        // Not also in every block that starts just after the clip, like MidiNode: the block before has played those notes.
+        if (std::exchange (shouldEndSilencedNotes, false))
+            endSilencedNotes (pc.buffers.midi, localTime.getStart());
+
+        // MidiNode also does this in a block that begins up to 10 us after the clip start. The block before has then played
+        // the notes at the clip start already, and they would start twice.
         if (! getPlayHeadState().isContiguousWithPreviousBlock() || shouldCreateMessagesForTime)
         {
             startSoundingNotes (pc.buffers.midi, localTime.getStart());
@@ -235,7 +261,17 @@ private:
     const EditItemID editItemID;
     const std::function<bool()> shouldBeMutedDelegate;
     const MPESourceID midiSourceID = createUniqueMPESourceID();
-    bool wasMute = false, shouldCreateMessagesForTime = false;
+    bool wasMute = false, shouldCreateMessagesForTime = false, shouldEndSilencedNotes = false;
+
+    /** Ends the notes that an edit during playback (a split, a new clip start) has silenced while they sounded: neither
+        part of the clip has their note-off after `time`. */
+    void endSilencedNotes (MidiMessageArray& destination, double time)
+    {
+        if (repeats.getRepeatAt (time) == 0)
+            for (const auto* event : repeats.getSilencedInFirstRepeat())
+                if (event->message.isNoteOff() && repeats.getEventTime (0, event->message) >= time)
+                    destination.addMidiMessage (event->message, 0.0, midiSourceID);
+    }
 
     /** Starts the notes that began before `time` and go on after it, like MidiNodeHelpers::createMessagesForTime(). */
     void startSoundingNotes (MidiMessageArray& destination, double time)
@@ -299,7 +335,7 @@ private:
                     return;
 
                 if (message.isNoteOn() && time >= localTime.getEnd() - noteOnMargin)
-                    continue; // a note-off may follow
+                    continue; // MidiNode stops here, and loses a note-off that follows: that note would never end
 
                 auto m = message;
                 m.multiplyVelocity (gain);

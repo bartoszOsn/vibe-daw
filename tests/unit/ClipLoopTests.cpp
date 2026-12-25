@@ -136,9 +136,10 @@ struct Fixture
         return run ("track.create", {{"kind", kind}}).at ("track").at ("id").get<std::string>();
     }
 
-    std::string midiClip (double start, double length, const json& notes)
+    std::string midiClip (double start, double length, const json& notes, const std::string& track = {})
     {
-        const auto id = run ("clip.createMidi", {{"trackId", midiTrack}, {"start", start}, {"length", length}})
+        const auto id = run ("clip.createMidi",
+                             {{"trackId", track.empty() ? midiTrack : track}, {"start", start}, {"length", length}})
                             .at ("clip")
                             .at ("id")
                             .get<std::string>();
@@ -795,66 +796,180 @@ TEST_CASE ("T-120 a render that starts on a note in a later repeat plays it once
 
 TEST_CASE ("T-120 random looped MIDI clips render like their notes written out", "[clip-loop][random]")
 {
+    // Every render waits half a second before it starts, so few renders do the work of many: each song has three looped
+    // clips on the left and the same notes written out on the right. Those are in one clip from the start of the song:
+    // Tracktion's MidiNode starts notes twice in a block that begins just after a clip.
+    Fixture f;
+    f.pumpMs = 2;
+    f.run ("mixer.setPan", {{"trackId", f.midiTrack}, {"pan", -1}});
+    const auto writtenTrack = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    f.run ("device.addInstrument", {{"trackId", writtenTrack}});
+    f.run ("mixer.setPan", {{"trackId", writtenTrack}, {"pan", 1}});
+
     juce::Random random (120);
     const auto pick = [&] (const std::vector<double>& values)
     { return values[static_cast<std::size_t> (random.nextInt (static_cast<int> (values.size())))]; };
-    for (int round = 0; round < 30; ++round)
+    const std::vector<double> tempos{73, 90, 100, 110, 125, 133, 140, 144, 150, 174};
+    const std::vector<int> blockSizes{64, 100, 256, 480, 512, 1024};
+    for (std::size_t song = 0; song < tempos.size(); ++song)
     {
-        const auto tempo = pick ({73, 90, 100, 110, 125, 133, 140, 144, 150, 174});
-        const auto loopLength = pick ({1, 1.5, 2, 2.75, 3, 4});
-        const auto clipStart = 4.0 + 0.25 * random.nextInt (12);
-        const auto clipLength = 6.0 + 0.25 * random.nextInt (24);
-        const auto offset = 0.25 * random.nextInt (static_cast<int> (loopLength * 4));
-        const auto from = random.nextBool() ? 0.0 : clipStart + 0.25 * random.nextInt (20);
-        const auto blockSize = static_cast<int> (pick ({64, 100, 256, 480, 512, 1024}));
-        CAPTURE (round, tempo, loopLength, clipStart, clipLength, offset, from, blockSize);
+        const auto blockSize = blockSizes[song % blockSizes.size()];
+        CAPTURE (tempos[song], blockSize);
+        f.run ("transport.setTempo", {{"tempoBpm", tempos[song]}});
 
-        // A random choice of the sixteenths in the loop.
-        std::vector<int> places;
-        for (int i = 0; i < static_cast<int> (loopLength * 4); ++i)
-            if (i == 0 || random.nextInt (3) > 0)
-                places.push_back (i);
-        auto notes = json::array(), written = json::array();
-        for (const auto place : places)
+        std::vector<std::string> clips;
+        auto written = json::array();
+        std::string description;
+        double from = 0.0, end = 4.0;
+        for (int number = 0; number < 3; ++number)
         {
-            notes.push_back (note (48 + place, 0.25 * place, 0.2));
-            for (int repeat = 0; repeat * loopLength - offset < clipLength; ++repeat)
-                if (const auto start = repeat * loopLength - offset + 0.25 * place; start >= 0.0 && start < clipLength)
-                    written.push_back (note (48 + place, start, 0.2));
-        }
+            const auto loopLength = pick ({1, 1.5, 2, 2.75, 3, 4});
+            const auto clipStart = end + 0.25 * random.nextInt (4);
+            const auto clipLength = 6.0 + 0.25 * random.nextInt (24);
+            const auto offset = 0.25 * random.nextInt (static_cast<int> (loopLength * 4));
+            if (number == 0) // the render starts inside the first clip and before the others
+                from = clipStart + 0.25 * random.nextInt (20);
+            end = clipStart + clipLength;
+            description +=
+                json{{"start", clipStart}, {"length", clipLength}, {"loop", loopLength}, {"offset", offset}}.dump();
 
-        Fixture f;
-        f.pumpMs = 2;
-        f.run ("transport.setTempo", {{"tempoBpm", tempo}});
-        const auto id = f.midiClip (clipStart - offset, loopLength, notes);
-        f.setLoop (id);
-        f.run ("clip.resize", {{"clipId", id}, {"length", offset + clipLength}});
-        if (offset > 0.0)
-            f.run ("clip.setStart", {{"clipId", id}, {"start", clipStart}});
-        const auto end = clipStart + clipLength + 0.5;
-        const auto looped = f.render (from, end, blockSize);
-        f.run ("clip.delete", {{"clipId", id}});
-        f.midiClip (clipStart, clipLength, written);
-        const auto expected = f.render (from, end, blockSize);
-        CHECK (expected.getMagnitude (0, expected.getNumSamples()) > 0.05f);
-        CHECK (largestDifference (looped, expected) < 1.0e-4f);
+            // A random choice of the sixteenths in the loop; some notes are held over others and over the edges.
+            auto notes = json::array();
+            for (int place = 0; place < static_cast<int> (loopLength * 4); ++place)
+            {
+                if (place > 0 && random.nextInt (3) == 0)
+                    continue;
+                const auto length = random.nextInt (4) == 0 ? 0.95 : 0.2;
+                notes.push_back (note (48 + place, 0.25 * place, length));
+                for (int repeat = 0; repeat * loopLength - offset < clipLength; ++repeat)
+                    if (const auto start = repeat * loopLength - offset + 0.25 * place;
+                        start >= 0.0 && start < clipLength)
+                        written.push_back (note (48 + place, clipStart + start,
+                                                 std::min ({length, loopLength - 0.25 * place, clipLength - start})));
+            }
+            const auto id = f.midiClip (clipStart, loopLength, notes);
+            f.setLoop (id, {{"loopStart", 0}, {"loopLength", loopLength}});
+            f.run ("clip.resize", {{"clipId", id}, {"length", offset + clipLength}});
+            if (offset > 0.0)
+            {
+                f.run ("clip.setStart", {{"clipId", id}, {"start", clipStart + offset}});
+                f.run ("clip.move", {{"clipId", id}, {"start", clipStart}});
+            }
+            clips.push_back (id);
+        }
+        clips.push_back (f.midiClip (0, end, written, writtenTrack));
+        CAPTURE (from, description);
+        const auto rendered = f.render (from, end + 0.5, blockSize);
+        CHECK (rendered.getMagnitude (1, 0, rendered.getNumSamples()) > 0.05f);
+        float largest = 0.0f;
+        for (int i = 0; i < rendered.getNumSamples(); ++i)
+            largest = std::max (largest, std::abs (rendered.getSample (0, i) - rendered.getSample (1, i)));
+        CHECK (largest < 1.0e-4f);
+        for (const auto& id : clips)
+            f.run ("clip.delete", {{"clipId", id}});
     }
 }
 
-TEST_CASE ("T-120 a note that sounds at the split of a looped clip starts again there", "[clip-loop][split]")
+// As in Ableton Live (ADR T-120-1).
+TEST_CASE ("T-120 AC1 a note held across the cut ends there and is silent until the loop comes round to it",
+           "[clip-loop][split]")
 {
+    const bool trim = GENERATE (false, true); // the left edge moved into the notes instead
+    CAPTURE (trim);
+    constexpr double tempo = 125.0;
     Fixture f;
-    f.run ("transport.setTempo", {{"tempoBpm", 240}});
-    const auto id = f.midiClip (0, 4, json::array ({note (60, 0, 2)}));
-    f.setLoop (id);
-    f.run ("clip.resize", {{"clipId", id}, {"length", 8}});
-    f.run ("clip.split", {{"clipId", id}, {"beat", 5}});
-    const auto split = f.render (8);
+    f.pumpMs = 2;
+    f.run ("transport.setTempo", {{"tempoBpm", tempo}});
 
-    f.run ("edit.undo");
-    f.run ("clip.delete", {{"clipId", id}});
-    f.midiClip (0, 8, json::array ({note (60, 0, 2), note (60, 4, 1), note (60, 5, 1)}));
-    CHECK (largestDifference (split, f.render (8)) < 1.0e-4f);
+    // A 4-beat loop over 12 beats, cut at beat 5. Two notes sound there: 60 to beat 6, 67 to beat 7.5.
+    const auto held = json::array ({note (60, 0, 2), note (67, 0.5, 3)});
+    const auto others = json::array ({note (64, 1, 0.5), note (72, 1.5, 0.25), note (76, 3.5, 0.4)});
+    const auto cutLoop = [&] (const json& notes)
+    {
+        const auto id = f.midiClip (0, 4, notes);
+        f.setLoop (id);
+        f.run ("clip.resize", {{"clipId", id}, {"length", 12}});
+        if (trim)
+        {
+            f.run ("clip.setStart", {{"clipId", id}, {"start", 5}});
+            return std::vector{id};
+        }
+        const auto second = f.run ("clip.split", {{"clipId", id}, {"beat", 5}}).at ("second").at ("id");
+        CHECK (f.notes (second.get<std::string>()) == f.notes (id)); // it still has the held notes
+        return std::vector{id, second.get<std::string>()};
+    };
+    const auto remove = [&] (const std::vector<std::string>& clips)
+    {
+        for (const auto& id : clips)
+            f.run ("clip.delete", {{"clipId", id}});
+    };
+    const auto level = [&] (const juce::AudioBuffer<float>& buffer, double from, double to)
+    {
+        const auto sample = [&] (double beat) { return static_cast<int> (beat * 60.0 / tempo * renderRate); };
+        return buffer.getMagnitude (sample (from), sample (to) - sample (from));
+    };
+
+    // The held notes alone: silent in the first pass (after the release of the first part), sounding in the second.
+    const auto heldClips = cutLoop (held);
+    const auto alone = f.render (12);
+    if (!trim)
+        CHECK (level (alone, 4.5, 4.9) > 0.05f);
+    CHECK (level (alone, 7, 8) < 1.0e-4f);
+    CHECK (level (alone, 8, 8.5) > 0.05f);
+    remove (heldClips);
+
+    // With other notes, from the start and from places in the first and in the second pass.
+    auto notes = held;
+    notes.insert (notes.end(), others.begin(), others.end());
+    const auto clips = cutLoop (notes);
+    const std::vector<double> places{0, 5, 6.5, 8, 9};
+    std::vector<juce::AudioBuffer<float>> looped;
+    for (const auto from : places)
+        looped.push_back (f.render (from, 12.5));
+    remove (clips);
+
+    auto written = json::array();
+    for (const auto& n : notes)
+        for (int repeat = 0; repeat < 3; ++repeat)
+        {
+            const auto start = n.at ("start").get<double>() + 4 * repeat;
+            const auto end = start + n.at ("length").get<double>();
+            if (start >= 5.0)
+                written.push_back (note (n.at ("pitch"), start, end - start));
+            else if (!trim)
+                written.push_back (note (n.at ("pitch"), start, std::min (end, 5.0) - start));
+        }
+    f.midiClip (0, 12, written);
+    for (std::size_t i = 0; i < places.size(); ++i)
+    {
+        CAPTURE (places[i]);
+        const auto expected = f.render (places[i], 12.5);
+        CHECK (expected.getMagnitude (0, expected.getNumSamples()) > 0.05f);
+        CHECK (largestDifference (looped[i], expected) < 1.0e-4f);
+    }
+}
+
+// Tracktion's MidiNode starts such a note twice (written out, the level is 5 dB higher).
+TEST_CASE ("T-120 a block that begins just after a looped clip does not start its first note again", "[clip-loop]")
+{
+    Fixture f; // 120 BPM: 24000 samples per beat
+    const auto id = f.midiClip (0, 1, json::array ({note (60, 0, 0.5)}));
+    f.setLoop (id);
+    f.run ("clip.resize", {{"clipId", id}, {"length", 2}});
+    const auto expected = f.render (0, 0.4);
+    REQUIRE (expected.getMagnitude (0, expected.getNumSamples()) > 0.05f);
+
+    constexpr int blockEdge = 100 * 512; // sample
+    for (const auto secondsAfterClip : {0.0, 1.0e-6, 5.0e-6, 9.0e-6})
+    {
+        CAPTURE (secondsAfterClip);
+        f.run ("clip.move", {{"clipId", id}, {"start", 2.0 * (blockEdge / renderRate - secondsAfterClip)}});
+        const auto rendered = f.render (0, 3);
+        float largest = 0.0f;
+        for (int i = 0; i < expected.getNumSamples(); ++i)
+            largest = std::max (largest, std::abs (rendered.getSample (0, blockEdge + i) - expected.getSample (0, i)));
+        CHECK (largest < 1.0e-3f);
+    }
 }
 
 TEST_CASE ("T-120 AC1 clip.split of a looped clip refuses positions outside the clip", "[clip-loop][split]")
@@ -1041,7 +1156,7 @@ TEST_CASE ("T-120 a render that starts in the middle of a repeat plays what is h
     const auto id = f.midiClip (1.5, 3.7, json::array ({note (60, 0, 1), note (64, 2, 1.7), note (67, 3, 2)}));
     f.setLoop (id);
     f.run ("clip.resize", {{"clipId", id}, {"length", 13.6}});
-    f.run ("clip.setStart", {{"clipId", id}, {"start", 4}}); // both edges cut a note
+    f.run ("clip.setStart", {{"clipId", id}, {"start", 4}}); // both edges cut a note; the left one silences it
     const std::vector<double> places{0.0, 3.9, 4.0, 4.4, 5.1, 7.6, 8.9, 9.0, 13.2, 14.4, 14.8};
     std::vector<juce::AudioBuffer<float>> looped;
     for (const auto from : places)
@@ -1053,8 +1168,8 @@ TEST_CASE ("T-120 a render that starts in the middle of a repeat plays what is h
     for (int k = 0; k < 4; ++k)
         for (const auto& [pitch, start, end] : {std::tuple{60, 0.0, 1.0}, {64, 2.0, 3.7}, {67, 3.0, 3.7}})
         {
-            const auto from = std::max (4.0, 1.5 + 3.7 * k + start), to = std::min (15.1, 1.5 + 3.7 * k + end);
-            if (to - from > 0.001)
+            const auto from = 1.5 + 3.7 * k + start, to = std::min (15.1, 1.5 + 3.7 * k + end);
+            if (from >= 4.0 && to - from > 0.001)
                 written.push_back (note (pitch, from - 4.0, to - from));
         }
     f.midiClip (4, 11.1, written);
