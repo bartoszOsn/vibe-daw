@@ -1279,12 +1279,15 @@ TEST_CASE ("T-073 commands that would end a recording finish the take first as i
         CHECK (rig.clipsOf (track).empty());
     }
 
-    SECTION ("project.render")
+    SECTION ("project.render does not end the take (T-213)")
     {
         call (rig.dispatcher, "transport.record");
         REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
         call (rig.dispatcher, "project.render",
               {{"path", pathOf (rig.files.file ("render.wav"))}, {"start", 0.0}, {"end", 1.0}});
+        CHECK (rig.transport().at ("recording").at ("active") == true);
+        CHECK (rig.clipsOf (track).empty());
+        call (rig.dispatcher, "transport.stop");
         CHECK (rig.clipsOf (track).size() == 1);
         CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
     }
@@ -1478,26 +1481,11 @@ TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording]
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    for (const auto* name : {"audio.setDevice",
-                             "edit.redo",
-                             "edit.undo",
-                             "export.audio",
-                             "midi.setInputController",
-                             "midi.setInputEnabled",
-                             "plugins.scan",
-                             "project.new",
-                             "project.open",
-                             "project.render",
-                             "recovery.restore",
-                             "transport.pause",
-                             "transport.setLoop",
-                             "transport.setPosition",
-                             "transport.setTempo",
-                             "transport.setTimeSignature",
-                             "transport.stop",
-                             "version.setAB",
-                             "version.switch",
-                             "version.toggleAB"})
+    for (const auto* name :
+         {"audio.setDevice", "edit.redo", "edit.undo", "midi.setInputController", "midi.setInputEnabled",
+          "plugins.scan", "project.new", "project.open", "recovery.restore", "transport.pause", "transport.setLoop",
+          "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
+          "version.setAB", "version.switch", "version.toggleAB"})
         CHECK (dispatcher.hasHandler (name));
 }
 

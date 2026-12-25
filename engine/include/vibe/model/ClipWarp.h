@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,7 +89,9 @@ struct PendingStretch
 class WarpedAudioHold final
 {
 public:
-    explicit WarpedAudioHold (tracktion::Edit& edit);
+    /** `trackIds`: only the clips directly on these tracks (EditItemIDs). */
+    explicit WarpedAudioHold (tracktion::Edit& edit,
+                              const std::optional<std::set<juce::String>>& trackIds = std::nullopt);
     ~WarpedAudioHold();
     WarpedAudioHold (const WarpedAudioHold&) = delete;
     WarpedAudioHold& operator= (const WarpedAudioHold&) = delete;

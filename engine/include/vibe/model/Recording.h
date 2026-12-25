@@ -104,6 +104,8 @@ struct RecordStartFailure
     std::string message;
 };
 
+using WorkRunner = std::function<void (const std::function<void()>& work)>; // as in AudioFiles.h, which includes this
+
 /** File name (without the `_<n>.wav` Tracktion appends) of a recording in progress in `<audioRoot>/audio/`. */
 inline constexpr const char* recordingFilePrefix = "recording";
 
@@ -180,7 +182,7 @@ public:
 
     /** Stops the transport and turns the recorded files into clips (see the class comment). Changes the Edit through
         its UndoManager in the caller's transaction. Nothing if not recording. */
-    void finishTake();
+    void finishTake (const WorkRunner& runFileWork = {});
 
     /** transport.get `recording`. */
     [[nodiscard]] schema::RecordingState state() const;
@@ -266,10 +268,10 @@ private:
     void timerCallback() override;
 
     /** Converts the clips Tracktion inserted (see the class comment). */
-    void adoptRecordedClips();
+    void adoptRecordedClips (const WorkRunner& runFileWork = {});
     /** A take a device-list rebuild discarded: drops the clips Tracktion reported (removes any still in the Edit). */
     void discardRecordedClips();
-    void adoptAudioClip (tracktion::WaveAudioClip& clip);
+    void adoptAudioClip (tracktion::WaveAudioClip& clip, const WorkRunner& runFileWork);
     void adoptMidiClip (tracktion::MidiClip& clip);
     /** An empty MIDI clip for each MIDI take Tracktion made no clip of (no message recorded). */
     void addEmptyMidiTakes (const std::vector<tracktion::EditItemID>& tracksWithClips);

@@ -20,9 +20,10 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <future>
+#include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -149,17 +150,24 @@ BeatRange rangeFromParams (tracktion::Edit& edit, const schema::AnalysisAnalyzeP
     return range;
 }
 
-/** Runs `work` on a worker thread while the message thread keeps dispatching messages (a nested dispatch loop, as
-    renderToWav does), so the app stays responsive during long analyses (ADR-079: run the DSP off the message
-    thread). The RPC server does not start other commands meanwhile (it serialises commands, ADR-012). */
-template <typename Work>
-auto runOffMessageThread (Work&& work)
+/** Throws the failure of an analysis render. */
+void requireRendered (const analysis::AnalysisRenderResult& rendered)
 {
-    auto future = std::async (std::launch::async, std::forward<Work> (work));
-    while (future.wait_for (std::chrono::milliseconds (0)) != std::future_status::ready)
-        if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))
-            break; // the message loop has quit: get() waits for the work
-    return future.get();
+    switch (rendered.error)
+    {
+    case analysis::AnalysisRenderError::none:
+        return;
+    case analysis::AnalysisRenderError::invalidTarget:
+        throw invalidParam ("params.trackIds", rendered.message);
+    case analysis::AnalysisRenderError::invalidRange:
+    case analysis::AnalysisRenderError::invalidArgument:
+        throw invalidParam ("params", rendered.message);
+    case analysis::AnalysisRenderError::stretching:
+        failIfStretching (rendered.pendingStretch);
+        [[fallthrough]];
+    case analysis::AnalysisRenderError::renderFailed:
+        throw CommandFailure (ErrorCode::internalError, "The analysis render failed: " + rendered.message);
+    }
 }
 
 /** The analysis of one render: levels, spectrum and (optionally) the spectrogram PNG. Computed on worker threads. */
@@ -286,11 +294,24 @@ struct AuditionMeasurements
     std::optional<Measurements> reference;
     std::string drums; ///< describeDrumKit(), for the drum synth only
 };
+
+/** What the long part of an audition uses. Destroyed on the message thread. */
+struct AuditionSession
+{
+    AuditionSession (tracktion::Engine& engine, schema::TrackKind kind, const juce::File& scratchFolder)
+        : audition (engine, kind, scratchFolder)
+    {
+    }
+
+    analysis::AuditionEdit audition;
+    tracktion::Plugin::Ptr plugin;
+    juce::AudioBuffer<float> reference; ///< effects only: what the plugin gets
+};
 } // namespace
 
 void registerAnalysisCommands (CommandDispatcher& dispatcher)
 {
-    dispatcher.registerHandler<sc::AnalysisAnalyze> (
+    dispatcher.registerBackgroundHandler<sc::AnalysisAnalyze> (
         [] (CommandContext& context, const schema::AnalysisAnalyzeParams& params)
         {
             auto& project = context.requireProject();
@@ -311,46 +332,44 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             renderOptions.sampleRate = analyzeSampleRate;
             if (outputs.ensureFolder())
                 renderOptions.scratchFolder = outputs.folder();
-            const auto rendered = analysis::renderForAnalysis (project, target.render, window.renderStartBeat,
-                                                               window.renderEndBeat, renderOptions);
-            switch (rendered.error)
+            const auto render = std::make_shared<analysis::AnalysisRender> (
+                project, target.render, window.renderStartBeat, window.renderEndBeat, renderOptions,
+                [&context] { (void)context.letOthersRun(); });
+            if (render->problem())
+                requireRendered (*render->problem());
+
+            return [render, params, window, range, spectrogram, &outputs,
+                    ids = target.reportedIds] (const TaskControl& control)
             {
-            case analysis::AnalysisRenderError::none:
-                break;
-            case analysis::AnalysisRenderError::invalidTarget:
-                throw invalidParam ("params.trackIds", rendered.message);
-            case analysis::AnalysisRenderError::invalidRange:
-            case analysis::AnalysisRenderError::invalidArgument:
-                throw invalidParam ("params", rendered.message);
-            case analysis::AnalysisRenderError::stretching:
-                failIfStretching (rendered.pendingStretch);
-                [[fallthrough]];
-            case analysis::AnalysisRenderError::renderFailed:
-                throw CommandFailure (ErrorCode::internalError, "The analysis render failed: " + rendered.message);
-            }
-            if (window.offset + window.length > rendered.audio.getNumSamples() || window.length < 1)
-                throw CommandFailure (ErrorCode::internalError, "The analysis render is shorter than the range");
+                const auto rendered = render->run (control);
+                requireRendered (rendered);
+                if (window.offset + window.length > rendered.audio.getNumSamples() || window.length < 1)
+                    throw CommandFailure (ErrorCode::internalError, "The analysis render is shorter than the range");
 
-            const auto measured = runOffMessageThread (
-                [&] { return measure (rendered.audio, rendered.sampleRate, window, spectrogram); });
+                const auto measured = measure (rendered.audio, rendered.sampleRate, window, spectrogram);
 
-            schema::AnalysisAnalyzeResult result;
-            result.target = params.target.value_or (schema::AnalysisTargetKind::master);
-            result.trackIds = target.reportedIds;
-            result.start = range.start;
-            result.end = range.end;
-            result.durationSeconds = static_cast<double> (window.length) / rendered.sampleRate;
-            result.sampleRate = std::llround (rendered.sampleRate);
-            result.levels = toSchema (measured.levels);
-            result.spectrum = toSchema (measured.spectrum);
-            result.description = analysis::describeAnalysis (measured.levels, measured.spectrum);
+                schema::AnalysisAnalyzeResult result;
+                result.target = params.target.value_or (schema::AnalysisTargetKind::master);
+                result.trackIds = ids;
+                result.start = range.start;
+                result.end = range.end;
+                result.durationSeconds = static_cast<double> (window.length) / rendered.sampleRate;
+                result.sampleRate = std::llround (rendered.sampleRate);
+                result.levels = toSchema (measured.levels);
+                result.spectrum = toSchema (measured.spectrum);
+                result.description = analysis::describeAnalysis (measured.levels, measured.spectrum);
 
-            if (spectrogram)
-                result.spectrogram = writeSpectrogram (outputs, measured.png, *spectrogram, *params.spectrogram);
-            return result;
+                if (spectrogram)
+                    control.onMessageThread (
+                        [&] {
+                            result.spectrogram =
+                                writeSpectrogram (outputs, measured.png, *spectrogram, *params.spectrogram);
+                        });
+                return result;
+            };
         });
 
-    dispatcher.registerHandler<sc::AnalysisAudition> (
+    dispatcher.registerBackgroundHandler<sc::AnalysisAudition> (
         [] (CommandContext& context, const schema::AnalysisAuditionParams& params)
         {
             auto& engine = context.engine();
@@ -373,9 +392,11 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
 
             // A temporary Edit that belongs to no project (ADR-078 spirit: the project is only ever read, here not
             // even that).
-            analysis::AuditionEdit audition (engine, instrument ? schema::TrackKind::midi : schema::TrackKind::audio,
-                                             outputs.folder());
+            const auto session = std::make_shared<AuditionSession> (
+                engine, instrument ? schema::TrackKind::midi : schema::TrackKind::audio, outputs.folder());
+            auto& audition = session->audition;
             const auto plugin = device_support::createDevice (audition.edit(), entry);
+            session->plugin = plugin;
             audition.addDevice (plugin);
 
             std::optional<schema::DevicePreset> preset;
@@ -401,7 +422,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             model::storePluginStateOutsideUndo (*plugin);
 
             double contentSeconds = 0.0;
-            juce::AudioBuffer<float> reference;
+            auto& reference = session->reference;
             if (instrument)
             {
                 audition.setPhrase (notes);
@@ -421,64 +442,73 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             analysis::AnalysisRenderOptions renderOptions;
             renderOptions.sampleRate = analysis::auditionSampleRate;
             renderOptions.scratchFolder = outputs.folder();
-            const auto rendered = audition.render (contentSeconds + analysis::auditionTailSeconds, renderOptions);
-            if (!rendered.ok())
-                throw CommandFailure (ErrorCode::internalError, "The audition render failed: " + rendered.message);
-
-            const auto length = rendered.audio.getNumSamples();
-            const analysis::AnalysisWindow window{0.0, 0.0, 0, length};
             std::optional<analysis::SpectrogramOptions> spectrogram;
             if (params.spectrogram)
                 spectrogram = spectrogramOptions (*params.spectrogram, 0.0);
             // The drum synth's description also names every drum (T-145). Its values are read here, on the message
-            // thread: the worker must not touch the plugin or its Edit.
+            // thread.
             std::optional<audio::BuiltinDrumSynthPlugin::Values> drumValues;
             if (const auto* drums = dynamic_cast<const audio::BuiltinDrumSynthPlugin*> (plugin.get()))
                 drumValues = drums->setValues();
-            const auto measured = runOffMessageThread (
-                [&]
-                {
-                    AuditionMeasurements m{measure (rendered.audio, rendered.sampleRate, window, spectrogram), {}, {}};
-                    if (drumValues)
-                    {
-                        std::vector<std::vector<float>> hits;
-                        for (std::size_t drum = 0; drum < audio::numDrums; ++drum)
-                            hits.push_back (audio::BuiltinDrumSynthPlugin::renderHit (static_cast<audio::Drum> (drum),
-                                                                                      *drumValues));
-                        m.drums = analysis::describeDrumKit (hits, audio::BuiltinDrumSynthPlugin::renderHitSampleRate);
-                    }
-                    if (!instrument)
-                    {
-                        // The dry signal over the same length (the tail is silence), measured the same way.
-                        juce::AudioBuffer<float> dry (2, length);
-                        dry.clear();
-                        for (int ch = 0; ch < 2; ++ch)
-                            dry.copyFrom (ch, 0, reference, ch, 0, std::min (length, reference.getNumSamples()));
-                        m.reference = measure (dry, rendered.sampleRate, window, std::nullopt);
-                    }
-                    return m;
-                });
+            const auto seconds = contentSeconds + analysis::auditionTailSeconds;
 
-            schema::AnalysisAuditionResult result;
-            result.pluginId = entry.info.id;
-            result.category = entry.info.category;
-            result.preset = preset;
-            result.presets = model::devicePresets (*plugin, context.vst3PresetRoots());
-            result.parameters = model::deviceParameters (*plugin);
-            result.durationSeconds = static_cast<double> (length) / rendered.sampleRate;
-            result.sampleRate = std::llround (rendered.sampleRate);
-            result.levels = toSchema (measured.output.levels);
-            result.spectrum = toSchema (measured.output.spectrum);
-            result.description = analysis::describeAnalysis (measured.output.levels, measured.output.spectrum);
-            if (!measured.drums.empty())
-                result.description += " " + measured.drums;
-            if (measured.reference)
-                result.reference = schema::AuditionReference{
-                    toSchema (measured.reference->levels), toSchema (measured.reference->spectrum),
-                    analysis::describeAnalysis (measured.reference->levels, measured.reference->spectrum)};
-            if (spectrogram)
-                result.spectrogram = writeSpectrogram (outputs, measured.output.png, *spectrogram, *params.spectrogram);
-            return result;
+            return [session, params, preset, spectrogram, drumValues, renderOptions, seconds, instrument, &outputs,
+                    info = entry.info, presetRoots = context.vst3PresetRoots()] (const TaskControl& control)
+            {
+                const auto rendered = session->audition.render (seconds, renderOptions, control);
+                if (!rendered.ok())
+                    throw CommandFailure (ErrorCode::internalError, "The audition render failed: " + rendered.message);
+
+                const auto length = rendered.audio.getNumSamples();
+                const analysis::AnalysisWindow window{0.0, 0.0, 0, length};
+                AuditionMeasurements measured{
+                    measure (rendered.audio, rendered.sampleRate, window, spectrogram), {}, {}};
+                if (drumValues)
+                {
+                    std::vector<std::vector<float>> hits;
+                    for (std::size_t drum = 0; drum < audio::numDrums; ++drum)
+                        hits.push_back (
+                            audio::BuiltinDrumSynthPlugin::renderHit (static_cast<audio::Drum> (drum), *drumValues));
+                    measured.drums =
+                        analysis::describeDrumKit (hits, audio::BuiltinDrumSynthPlugin::renderHitSampleRate);
+                }
+                if (!instrument)
+                {
+                    // The dry signal over the same length (the tail is silence), measured the same way.
+                    const auto& reference = session->reference;
+                    juce::AudioBuffer<float> dry (2, length);
+                    dry.clear();
+                    for (int ch = 0; ch < 2; ++ch)
+                        dry.copyFrom (ch, 0, reference, ch, 0, std::min (length, reference.getNumSamples()));
+                    measured.reference = measure (dry, rendered.sampleRate, window, std::nullopt);
+                }
+
+                schema::AnalysisAuditionResult result;
+                result.pluginId = info.id;
+                result.category = info.category;
+                result.preset = preset;
+                result.durationSeconds = static_cast<double> (length) / rendered.sampleRate;
+                result.sampleRate = std::llround (rendered.sampleRate);
+                result.levels = toSchema (measured.output.levels);
+                result.spectrum = toSchema (measured.output.spectrum);
+                result.description = analysis::describeAnalysis (measured.output.levels, measured.output.spectrum);
+                if (!measured.drums.empty())
+                    result.description += " " + measured.drums;
+                if (measured.reference)
+                    result.reference = schema::AuditionReference{
+                        toSchema (measured.reference->levels), toSchema (measured.reference->spectrum),
+                        analysis::describeAnalysis (measured.reference->levels, measured.reference->spectrum)};
+                control.onMessageThread (
+                    [&]
+                    {
+                        result.presets = model::devicePresets (*session->plugin, presetRoots);
+                        result.parameters = model::deviceParameters (*session->plugin);
+                        if (spectrogram)
+                            result.spectrogram =
+                                writeSpectrogram (outputs, measured.output.png, *spectrogram, *params.spectrogram);
+                    });
+                return result;
+            };
         },
         ProjectRequirement::none);
 }

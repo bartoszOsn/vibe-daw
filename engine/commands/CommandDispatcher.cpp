@@ -324,6 +324,53 @@ bool CommandDispatcher::addHandler (CommandSpec spec, Handler handler)
     return inserted;
 }
 
+bool CommandDispatcher::addBackgroundHandler (
+    CommandSpec spec, std::function<LongPart (CommandContext&, const nlohmann::json& params)> prepare)
+{
+    const auto name = spec.name;
+    const bool added =
+        addHandler (std::move (spec),
+                    [this, prepare] (CommandContext& context, const nlohmann::json& params)
+                    {
+                        auto work = prepare (context, params);
+                        if (longPart != nullptr)
+                        {
+                            *longPart = std::move (work);
+                            return nlohmann::json();
+                        }
+                        nlohmann::json result;
+                        runWithMessageLoop ([&] (const TaskControl& control) { result = work (control); });
+                        return result;
+                    });
+    if (added)
+        handlers.find (name)->second.inBackground = true;
+    return added;
+}
+
+bool CommandDispatcher::runsInBackground (std::string_view method) const
+{
+    const auto it = handlers.find (method);
+    return it != handlers.end() && it->second.inBackground;
+}
+
+std::optional<CommandResult> CommandDispatcher::dispatchInBackground (std::string_view method,
+                                                                      const nlohmann::json& params, AccessLevel access,
+                                                                      GestureOwner owner,
+                                                                      std::function<void (CommandResult)> done)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    LongPart work;
+    {
+        const juce::ScopedValueSetter<LongPart*> scope (longPart, &work, nullptr);
+        if (auto result = dispatch (method, params, access); !result.ok() || work == nullptr)
+            return result;
+    }
+    jobs.start (
+        owner, [name = std::string (method), work = std::move (work)] (const TaskControl& control)
+        { return resultOf (name, [&] { return work (control); }, {}); }, std::move (done));
+    return std::nullopt;
+}
+
 bool CommandDispatcher::registerCustomCommand (CommandSpec spec, Handler handler)
 {
     if (schema::findCommand (spec.name) != nullptr)
@@ -750,7 +797,15 @@ bool CommandDispatcher::finishRecording()
     undoManager.beginNewTransaction (juce::String (std::string (schema::commands::TransportRecord::name)));
     try
     {
-        project->recorder().finishTake();
+        // T-213: a long file is hashed while others are served; they read the state before the take.
+        if (commandRunning && commandContext.hasInterlude())
+        {
+            keepCommittedState();
+            project->recorder().finishTake ([this] (const std::function<void()>& work)
+                                            { commandContext.runInBackground (work); });
+        }
+        else
+            project->recorder().finishTake();
         project->settlePendingChanges();
     }
     catch (const std::exception& error)
@@ -1059,7 +1114,12 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
 CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann::json& params,
                                              const std::function<void()>& rollBackOnFailure)
 {
-    const auto& spec = entry.spec;
+    return resultOf (entry.spec.name, [&] { return entry.handler (commandContext, params); }, rollBackOnFailure);
+}
+
+CommandResult CommandDispatcher::resultOf (const std::string& name, const std::function<nlohmann::json()>& run,
+                                           const std::function<void()>& rollBackOnFailure)
+{
     const auto rollBack = [&rollBackOnFailure]
     {
         if (rollBackOnFailure)
@@ -1068,7 +1128,7 @@ CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann:
 
     try
     {
-        return CommandResult::success (entry.handler (commandContext, params));
+        return CommandResult::success (run());
     }
     catch (const CommandFailure& failure)
     {
@@ -1088,12 +1148,12 @@ CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann:
     catch (const std::exception& error)
     {
         rollBack();
-        return CommandResult::failure (ErrorCode::internalError, std::string (spec.name) + " failed: " + error.what());
+        return CommandResult::failure (ErrorCode::internalError, name + " failed: " + error.what());
     }
     catch (...)
     {
         rollBack();
-        return CommandResult::failure (ErrorCode::internalError, std::string (spec.name) + " failed");
+        return CommandResult::failure (ErrorCode::internalError, name + " failed");
     }
 }
 } // namespace vibe::commands

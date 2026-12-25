@@ -478,6 +478,34 @@ string(PREPEND _vibe_te_context
        "namespace vibe { bool shouldBrakePlayHead (tracktion::Engine&, bool playHeadRuns) noexcept; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditPlaybackContext.cpp" "${_vibe_te_context}")
 
+# Local patch (T-213), same technique: while that brake holds the play head of a recording, Tracktion's timer must not end
+# the take, which would be in the middle of the command that runs; the waiting stop does it, as a step of its own.
+file(READ "${_vibe_te_module_dir}/playback/tracktion_TransportControl.cpp" _vibe_te_transport)
+string(REPLACE "\r\n" "\n" _vibe_te_transport "${_vibe_te_transport}")
+vibe_replace_exactly_once(tracktion_TransportControl.cpp _vibe_te_transport
+                          "        if (isRecording())\n        {\n            stop (false, false);\n            return;"
+                          "        if (isRecording())
+        {
+            if (! vibe::isPlayHeadBraked (engine)) // Vibe DAW patch (T-213)
+                stop (false, false);
+            return;")
+string(PREPEND _vibe_te_transport "namespace vibe { bool isPlayHeadBraked (tracktion::Engine&) noexcept; }\n")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_TransportControl.cpp" "${_vibe_te_transport}")
+
+# Local patch (T-213), same technique: renders run beside playback now, so the helper threads of their graphs must not
+# have the real-time priority of those that play (it would take the processor from them, and from the window).
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_NodeRenderContext.cpp" _vibe_te_render)
+string(REPLACE "\r\n" "\n" _vibe_te_render "${_vibe_te_render}")
+vibe_replace_exactly_once(tracktion_NodeRenderContext.cpp _vibe_te_render
+                          "    jassert (r.time.getLength() > 0.0s);\n"
+                          "    jassert (r.time.getLength() > 0.0s);
+    const vibe::ScopedRenderThreads vibeRenderThreads; // Vibe DAW patch (T-213)\n")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_RenderThreads.h" _vibe_te_render_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_RenderThreads.h")
+string(PREPEND _vibe_te_render "${_vibe_te_render_code}")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_NodeRenderContext.cpp" "${_vibe_te_render}")
+
 # Local patch (T-137): whether an instrument layer plays depends on its own mute, the solo of the layers next to it and
 # on whether its track plays. Tracktion's solo would silence all other tracks.
 file(READ "${_vibe_te_module_dir}/model/tracks/tracktion_AudioTrack.cpp" _vibe_te_track)
@@ -496,7 +524,9 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp
-                       playback/tracktion_EditPlaybackContext.cpp)
+                       playback/tracktion_EditPlaybackContext.cpp
+                       playback/tracktion_TransportControl.cpp
+                       playback/graph/tracktion_NodeRenderContext.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_2.cpp
                        model/tracks/tracktion_AudioTrack.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_audio_files.cpp
@@ -515,12 +545,27 @@ vibe_replace_exactly_once(tracktion_LockFreeMultiThreadedNodePlayer.cpp _vibe_te
                           "    if (lastGraphPosted == nullptr) createThreads(); // Vibe DAW patch (T-193)\n\n    sampleRate.store (")
 vibe_write_if_different("${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp"
                         "${_vibe_te_player}")
+# Local patch (T-213): the priority of a render's helper threads, see tracktion_NodeRenderContext.cpp above.
+file(READ "${_vibe_te_graph_dir}/utilities/tracktion_Threads.cpp" _vibe_te_threads)
+string(REPLACE "\r\n" "\n" _vibe_te_threads "${_vibe_te_threads}")
+vibe_replace_exactly_once(tracktion_Threads.cpp _vibe_te_threads
+                          "    return setThreadPriority (t.native_handle(), priority);"
+                          "    // Vibe DAW patch (T-213): 0 is the normal policy on POSIX systems, but idle on Windows
+   #ifdef _WIN32
+    constexpr int renderPriority = 3; // below normal
+   #else
+    constexpr int renderPriority = 0;
+   #endif
+    return setThreadPriority (t.native_handle(), vibe::ScopedRenderThreads::isActive() ? renderPriority : priority);")
+string(PREPEND _vibe_te_threads "${_vibe_te_render_code}")
+vibe_write_if_different("${CMAKE_BINARY_DIR}/_vibe_patched/tracktion_graph/tracktion_Threads.cpp" "${_vibe_te_threads}")
 vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.cpp
-                       tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp)
+                       tracktion_graph/tracktion_LockFreeMultiThreadedNodePlayer.cpp
+                       utilities/tracktion_Threads.cpp)
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder context
                      builder_call node_h node_cpp graph_dir player warp_code
-                     layer_code track)
+                     layer_code track transport render render_code threads)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)

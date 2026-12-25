@@ -199,9 +199,20 @@ void restoreWarpedClips (const std::vector<StoredWarpedClip>& clips)
 }
 
 //======================================================================================================================
-WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit)
+WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit, const std::optional<std::set<juce::String>>& trackIds)
 {
-    const auto requests = stretchRequests (edit);
+    const auto isMeant = [&trackIds] (tracktion::WaveAudioClip& clip)
+    {
+        const auto* const track = clip.getTrack();
+        return !trackIds || (track != nullptr && trackIds->count (track->itemID.toString()) > 0);
+    };
+    std::vector<StretchRequest> requests;
+    forEachAudioClip (edit,
+                      [&] (tracktion::WaveAudioClip& clip)
+                      {
+                          if (auto request = isMeant (clip) ? stretchRequest (clip) : std::nullopt)
+                              requests.push_back (std::move (*request));
+                      });
     if (requests.empty())
         return;
     auto* cache = stretchedAudioCache (edit.engine);
@@ -220,7 +231,7 @@ WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit)
         forEachAudioClip (edit,
                           [&] (tracktion::WaveAudioClip& clip)
                           {
-                              if (const auto request = stretchRequest (clip);
+                              if (const auto request = isMeant (clip) ? stretchRequest (clip) : std::nullopt;
                                   request && cache->status (*request).state != StretchStatus::State::ready)
                                   pendingStretch->clipIds.push_back (clip.itemID.toString().toStdString());
                           });

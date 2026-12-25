@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -602,6 +603,22 @@ struct WarpedServer
 };
 } // namespace
 
+namespace
+{
+/** T-213: requests behind a render run when it has begun, so the answer to the render with this id comes at some point
+    after them. Puts it where it was asked for; the others stay in the order in which they came. */
+std::vector<json> withRenderFirst (std::vector<json> responses, int renderId)
+{
+    const auto isRender = [renderId] (const json& response) { return response.at ("id") == renderId; };
+    const auto render = std::find_if (responses.begin(), responses.end(), isRender);
+    const auto behind = std::find_if (responses.begin(), responses.end(),
+                                      [&] (const json& response) { return response.at ("id") == renderId + 1; });
+    if (render != responses.end() && behind < render)
+        std::rotate (behind, render, std::next (render));
+    return responses;
+}
+} // namespace
+
 TEST_CASE ("T-132 a render that waits for stretched audio holds up only its own client", "[rpc][server][clip-warp]")
 {
     WarpedServer s;
@@ -614,9 +631,10 @@ TEST_CASE ("T-132 a render that waits for stretched audio holds up only its own 
 
     s.released = true;
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 2; }));
+    const auto responses = withRenderFirst (s.responses (*s.agent), 1);
     for (int i = 0; i < 2; ++i)
     {
-        const auto response = s.responses (*s.agent)[static_cast<std::size_t> (i)];
+        const auto& response = responses[static_cast<std::size_t> (i)];
         CHECK (response.at ("id") == i + 1);
         CHECK (response.contains ("result"));
     }
@@ -848,7 +866,7 @@ TEST_CASE ("T-132 a note ends at once although its own client's render waits", "
 
     s.released = true;
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 9; }));
-    const auto responses = s.responses (*s.agent);
+    const auto responses = withRenderFirst (s.responses (*s.agent), 3);
     for (std::size_t i = 3; i < responses.size(); ++i)
     {
         INFO (responses[i].dump());
@@ -1186,7 +1204,7 @@ TEST_CASE ("T-132 live data flows to every client while a render waits, and watc
 
     s.released = true;
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 4; }));
-    const auto responses = s.responses (*s.agent);
+    const auto responses = withRenderFirst (s.responses (*s.agent), 1);
     for (std::size_t i = 1; i < responses.size(); ++i)
     {
         INFO (responses[i].dump());

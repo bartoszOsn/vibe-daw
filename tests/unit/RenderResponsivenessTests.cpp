@@ -1,0 +1,602 @@
+// T-213: analyses, renders, exports, own reads during a batch, and stopping a recording.
+// AC1: while one runs, stop, pause and reads are answered within 100 ms, and playback has no gap.
+// AC2: edits meanwhile wait no longer than 200 ms; the result describes the project as it was at the start.
+// AC4: a client reads what it wrote, also when it asks while its batch runs.
+// AC5: a stop takes effect within 100 ms while the project records and another command runs; the take is kept.
+//
+// What must happen within a wall-clock time is tried up to three times: a loaded CI machine may delay the threads
+// once, but without the change no attempt succeeds.
+
+#include "../../cmake/patches/tracktion_RenderThreads.h"
+#include "support/AudioFixtures.h"
+#include "support/ResponsivenessRig.h"
+#include "support/TestEngine.h"
+#include "vibe/commands/BackgroundJobs.h"
+#include "vibe/model/AudioFiles.h"
+#include "vibe/model/ProjectFile.h"
+#include "vibe/model/Transport.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+using nlohmann::json;
+using vibe::commands::BackgroundJobs;
+using vibe::commands::CommandResult;
+using vibe::test::Clock;
+using vibe::test::entry;
+using vibe::test::Rig;
+using vibe::test::step;
+using vibe::test::worstBreak;
+
+namespace
+{
+double millisecondsBetween (Clock::time_point from, Clock::time_point to)
+{
+    return std::chrono::duration<double, std::milli> (to - from).count();
+}
+
+/** A long command with a path for its result if it writes one. */
+struct LongWork
+{
+    std::string method;
+    json params;
+};
+
+/** 80 s of the song: a second or more of work, also on a fast machine. */
+LongWork longWork (const Rig& rig, const std::string& method)
+{
+    json params{{"start", 0.0}, {"end", 160.0}};
+    if (method == "project.render" || method == "export.audio")
+        params["path"] = rig.files.file ("mix.wav").getFullPathName().toStdString();
+    if (method == "export.audio")
+        params["format"] = "wav";
+    if (method == "analysis.analyze")
+        params["spectrogram"] = json::object();
+    return {method, params};
+}
+
+/** Tracks with instruments and effects, so that a render takes a while. */
+void addTracks (Rig& rig, int count)
+{
+    auto commands = json::array();
+    for (int i = 0; i < count; ++i)
+    {
+        const auto track = rig.track ("midi");
+        const auto clip = rig.midiClip (track, 0.0);
+        auto notes = json::array();
+        for (int n = 0; n < 8; ++n)
+            notes.push_back ({{"pitch", 48 + n + i % 12}, {"start", n * 0.5}, {"length", 0.5}, {"velocity", 20}});
+        commands.push_back (entry ("notes.add", {{"clipId", clip}, {"notes", notes}}));
+        commands.push_back (entry ("mixer.setVolume", {{"trackId", track}, {"volumeDb", -60.0}}));
+    }
+    rig.run ("edit.batch", {{"commands", commands}});
+}
+
+/** The user sends one request after the other, each when the one before is answered. */
+struct Prober
+{
+    Prober (Rig& rigToUse, std::vector<std::pair<std::string, json>> requests)
+        : rig (rigToUse)
+        , list (std::move (requests))
+    {
+    }
+
+    void poll()
+    {
+        if (sent)
+        {
+            const auto response = rig.user->response (id);
+            if (!response)
+                return;
+            CHECK (response->content.contains ("result"));
+            const auto took = millisecondsBetween (*sent, response->time);
+            if (took > longest)
+            {
+                longest = took;
+                slowest = list[index % list.size()].first;
+            }
+            ++answers;
+            ++index;
+            sent.reset();
+        }
+        ++id;
+        sent = Clock::now();
+        rig.user->send (id, list[index % list.size()].first, list[index % list.size()].second);
+    }
+
+    Rig& rig;
+    std::vector<std::pair<std::string, json>> list;
+    std::size_t index = 0;
+    int id = 10000;
+    int answers = 0;
+    double longest = 0.0;
+    std::string slowest;
+    std::optional<Clock::time_point> sent;
+};
+
+/** The first channel. (The files differ in the time of day they contain.) */
+std::vector<float> samplesOf (const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    REQUIRE (reader != nullptr);
+    juce::AudioBuffer<float> audio (1, static_cast<int> (reader->lengthInSamples));
+    REQUIRE (reader->read (&audio, 0, audio.getNumSamples(), 0, true, false));
+    return {audio.getReadPointer (0), audio.getReadPointer (0) + audio.getNumSamples()};
+}
+
+bool isUnfinished (Rig& rig)
+{
+    return rig.dispatcher.backgroundJobs().size() > 0;
+}
+} // namespace
+
+TEST_CASE ("T-213 AC1 reads are answered within 100 ms during an analysis, a render and an export, without a gap",
+           "[analysis][render][rpc][testdevices]")
+{
+    const std::string method = GENERATE ("analysis.analyze", "project.render", "export.audio");
+    INFO (method);
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 8);
+
+    double longest = 1.0e9;
+    for (int attempt = 1; attempt <= 3 && longest > 100.0; ++attempt)
+    {
+        rig.play();
+        rig.listener.kept = 0;
+        rig.listener.keeping = true;
+        const auto work = longWork (rig, method);
+        const int id = attempt;
+        rig.agent->send (id, work.method, work.params);
+        Prober prober (rig, {{"transport.get", json::object()},
+                             {"project.get", json::object()},
+                             {"mixer.getMeters", json::object()},
+                             {"edit.getHistory", json::object()}});
+        REQUIRE (rig.pumpUntil (
+            [&]
+            {
+                prober.poll();
+                return rig.agent->response (id).has_value();
+            }));
+        rig.listener.keeping = false;
+        vibe::test::pumpMessageLoop (20);
+        INFO (rig.agent->response (id)->content.dump().substr (0, 500));
+        REQUIRE (rig.agent->response (id)->content.contains ("result"));
+        longest = prober.longest;
+        INFO ("attempt " << attempt << ": " << prober.answers << " answers, the slowest (" << prober.slowest
+                         << ") after " << prober.longest << " ms");
+        CHECK (prober.answers > 20);
+        CHECK (rig.playing());
+        CHECK (rig.listener.kept.load() > 24000);
+        CHECK (worstBreak (rig.listener) < 0.001);
+        rig.run ("transport.stop");
+        if (longest > 100.0)
+            WARN (method << ": the slowest answer (" << prober.slowest << ") took " << longest << " ms");
+    }
+    CHECK (longest <= 100.0);
+}
+
+TEST_CASE ("T-213 AC1 stop and pause are answered within 100 ms during an analysis, a render and an export",
+           "[analysis][render][rpc][transport][testdevices]")
+{
+    const std::string method = GENERATE ("analysis.analyze", "project.render", "export.audio");
+    const std::string stop = GENERATE ("transport.stop", "transport.pause");
+    INFO (method << ", " << stop);
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 8);
+
+    double took = 1.0e9;
+    double sound = 1.0e9;
+    for (int attempt = 1; attempt <= 3 && (took > 100.0 || sound > 100.0); ++attempt)
+    {
+        rig.play();
+        const auto work = longWork (rig, method);
+        rig.agent->send (attempt, work.method, work.params);
+        REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+        vibe::test::pumpMessageLoop (100);
+        REQUIRE_FALSE (rig.agent->response (attempt).has_value());
+
+        const auto sent = Clock::now();
+        const auto heard = rig.listener.loudMilliseconds();
+        rig.user->send (50 + attempt, stop);
+        REQUIRE (rig.pumpUntil ([&] { return rig.user->response (50 + attempt).has_value(); }));
+        took = millisecondsBetween (sent, rig.user->response (50 + attempt)->time);
+        CHECK_FALSE (rig.agent->response (attempt).has_value()); // it goes on
+        vibe::test::pumpMessageLoop (150);
+        sound = rig.listener.loudMilliseconds() - heard;
+        CHECK_FALSE (rig.playing());
+        REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (attempt).has_value(); }));
+        CHECK (rig.agent->response (attempt)->content.contains ("result"));
+    }
+    CHECK (took <= 100.0);
+    CHECK (sound <= 100.0);
+}
+
+TEST_CASE ("T-213 AC2 edits during an analysis wait at most 200 ms and are not in its result",
+           "[analysis][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 4);
+    const auto expected = rig.run ("analysis.analyze", {{"start", 0.0}, {"end", 60.0}});
+    const auto tracks = rig.run ("project.get").at ("tracks");
+    const auto sine = tracks.front().at ("id").get<std::string>();
+
+    double longest = 1.0e9;
+    for (int attempt = 1; attempt <= 3 && longest > 200.0; ++attempt)
+    {
+        rig.agent->send (attempt, "analysis.analyze", {{"start", 0.0}, {"end", 60.0}});
+        REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+        Prober prober (rig, {{"mixer.setVolume", {{"trackId", sine}, {"volumeDb", -20.0}}},
+                             {"track.create", {{"kind", "midi"}}},
+                             {"transport.setTempo", {{"tempoBpm", 97.0}}},
+                             {"edit.undo", json::object()},
+                             {"edit.undo", json::object()},
+                             {"edit.undo", json::object()}});
+        REQUIRE (rig.pumpUntil (
+            [&]
+            {
+                prober.poll();
+                return rig.agent->response (attempt).has_value();
+            }));
+        REQUIRE (rig.pumpUntil ([&] { return rig.user->response (prober.id).has_value(); }));
+        while (prober.index % 6 != 5) // put back what the last round changed
+        {
+            prober.poll();
+            REQUIRE (rig.pumpUntil ([&] { return rig.user->response (prober.id).has_value(); }));
+        }
+        CHECK (prober.answers >= 6);
+        longest = prober.longest;
+        INFO ("attempt " << attempt << ": the slowest edit (" << prober.slowest << ") took " << longest << " ms");
+        CHECK (rig.agent->response (attempt)->content.at ("result") == expected);
+        if (longest > 200.0)
+            WARN ("the slowest edit (" << prober.slowest << ") took " << longest << " ms");
+    }
+    CHECK (longest <= 200.0);
+}
+
+TEST_CASE ("T-213 AC2 an analysis gets on beside a client that never stops asking", "[analysis][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    // Three commands are always under way, so the server never runs out of requests.
+    const auto until = Clock::now() + std::chrono::seconds (8);
+    rig.user->setOnMessage (
+        [&] (const auto& message)
+        {
+            if (message.content.contains ("id") && Clock::now() < until)
+                rig.user->send (message.content.at ("id").template get<int>() + 3, "test.step", {{"milliseconds", 5}});
+        });
+    for (int id = 1; id <= 3; ++id)
+        rig.user->send (id, "test.step", {{"milliseconds", 5}});
+    rig.agent->send (1, "analysis.analyze", {{"start", 0.0}, {"end", 2.0}});
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (1).has_value() && Clock::now() > until; }));
+    rig.user->setOnMessage ({});
+    CHECK (rig.agent->response (1)->content.contains ("result"));
+    CHECK (rig.agent->response (1)->time < until);
+}
+
+TEST_CASE ("T-213 AC2 a render has the project of its start, also when that is closed meanwhile",
+           "[render][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine(); // in the audio folder of an unsaved project, which goes with it
+    addTracks (rig, 4);
+    const auto before = rig.files.file ("before.wav");
+    const auto during = rig.files.file ("during.wav");
+    const auto path = [] (const juce::File& file) { return file.getFullPathName().toStdString(); };
+    rig.run ("project.render", {{"path", path (before)}, {"start", 0.0}, {"end", 40.0}});
+
+    rig.agent->send (1, "project.render", {{"path", path (during)}, {"start", 0.0}, {"end", 40.0}});
+    REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+    rig.user->send (2, "project.new");
+    REQUIRE (rig.pumpUntil ([&] { return rig.user->response (2).has_value(); }));
+    CHECK (rig.user->response (2)->content.contains ("result"));
+    CHECK (isUnfinished (rig));
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (1).has_value(); }));
+    INFO (rig.agent->response (1)->content.dump());
+    REQUIRE (rig.agent->response (1)->content.contains ("result"));
+    const auto expected = samplesOf (before);
+    CHECK (std::any_of (expected.begin(), expected.end(), [] (float sample) { return std::abs (sample) > 0.1f; }));
+    const bool same = expected == samplesOf (during);
+    CHECK (same);
+}
+
+TEST_CASE ("T-213 AC2 several analyses at once each have the project of their start, in order",
+           "[analysis][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    const auto sine = rig.run ("project.get").at ("tracks").front().at ("id").get<std::string>();
+    // More than may be started at once.
+    const int count = static_cast<int> (BackgroundJobs::maxJobs) + 3;
+    for (int i = 0; i < count; ++i)
+    {
+        rig.agent->send (100 + i, "mixer.setVolume", {{"trackId", sine}, {"volumeDb", -2.0 * i}});
+        rig.agent->send (i + 1, "analysis.analyze", {{"start", 0.0}, {"end", 8.0}});
+    }
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (count).has_value(); }));
+    std::optional<Clock::time_point> last;
+    std::optional<double> loudest;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto response = rig.agent->response (i + 1);
+        REQUIRE (response.has_value());
+        INFO (response->content.dump().substr (0, 500));
+        REQUIRE (response->content.contains ("result"));
+        const double peak = response->content.at ("result").at ("levels").at ("samplePeakDb");
+        if (!loudest)
+            loudest = peak;
+        CHECK (peak == Catch::Approx (*loudest - 2.0 * i).margin (0.02));
+        CHECK ((!last || *last <= response->time));
+        last = response->time;
+    }
+}
+
+TEST_CASE ("T-213 AC1 a command that names the file of a render waits for it, others do not",
+           "[render][rpc][testdevices]")
+{
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 4);
+    const auto target = rig.track ("audio");
+    const auto path = rig.files.file ("bounce.wav").getFullPathName().toStdString();
+    rig.agent->send (1, "project.render", {{"path", path}, {"start", 0.0}, {"end", 60.0}});
+    rig.agent->send (2, "transport.get");
+    rig.agent->send (3, "clip.importAudio", {{"trackId", target}, {"filePath", path}, {"start", 0.0}});
+    rig.agent->send (4, "project.get");
+    REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+    rig.user->send (5, "project.get");
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (4).has_value(); }));
+    const auto messages = rig.agent->messages();
+    std::vector<int> order;
+    for (const auto& message : messages)
+        if (message.content.contains ("id"))
+            order.push_back (message.content.at ("id").get<int>());
+    CHECK (order == std::vector<int> ({2, 1, 3, 4}));
+    CHECK (rig.agent->response (3)->content.contains ("result"));
+    CHECK (rig.user->response (5)->time < rig.agent->response (1)->time);
+}
+
+TEST_CASE ("T-213 AC1 the analysis of a client that is gone and the render of an engine that quits are given up",
+           "[render][rpc][testdevices]")
+{
+    const bool quits = GENERATE (false, true);
+    INFO ((quits ? "the engine quits" : "the client is gone"));
+    Rig rig;
+    rig.addSine();
+    addTracks (rig, 8);
+    const auto folder = rig.files.path().getChildFile ("renders");
+    REQUIRE (folder.createDirectory().wasOk());
+    if (quits)
+        rig.agent->send (1, "project.render",
+                         {{"path", folder.getChildFile ("mix.wav").getFullPathName().toStdString()},
+                          {"start", 0.0},
+                          {"end", 2000.0}});
+    else
+        rig.agent->send (1, "analysis.analyze", {{"start", 0.0}, {"end", 600.0}});
+    REQUIRE (rig.pumpUntil ([&] { return isUnfinished (rig); }));
+    vibe::test::pumpMessageLoop (300);
+    REQUIRE (isUnfinished (rig));
+
+    const auto start = Clock::now();
+    if (quits)
+        rig.server.stop();
+    else
+    {
+        rig.agent.reset();
+        REQUIRE (rig.pumpUntil ([&] { return !isUnfinished (rig); }));
+    }
+    CHECK_FALSE (isUnfinished (rig));
+    CHECK (millisecondsBetween (start, Clock::now()) < 3000.0);
+    CHECK (folder.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0);
+    rig.run ("transport.get"); // still in order
+}
+
+TEST_CASE ("T-213 AC4 a client that asks during its own batch gets the state after it",
+           "[commands][batch][rpc][testdevices]")
+{
+    const bool whileRunning = GENERATE (false, true);
+    INFO ((whileRunning ? "asked while the batch runs" : "asked right after sending the batch"));
+    Rig rig;
+    const auto clip = rig.midiClip (rig.track ("midi"));
+    const auto tracksBefore = rig.run ("project.get").at ("tracks").size();
+
+    const auto ask = [&]
+    {
+        rig.agent->send (10, "project.get");
+        rig.agent->send (11, "notes.list", {{"clipId", clip}});
+        rig.agent->send (12, "transport.get");
+        rig.agent->send (13, "edit.getHistory");
+        rig.agent->send (14, "mixer.getMeters");
+    };
+    rig.onStep = [&] (int index)
+    {
+        if (index != 5)
+            return;
+        rig.user->send (20, "project.get");
+        rig.user->send (21, "transport.get");
+        if (whileRunning)
+            ask();
+    };
+    auto commands = json::array (
+        {entry ("track.create", {{"kind", "midi"}}), entry ("transport.setTempo", {{"tempoBpm", 88.0}}),
+         entry ("notes.add",
+                {{"clipId", clip},
+                 {"notes", json::array ({json{{"pitch", 60}, {"start", 0.0}, {"length", 1.0}, {"velocity", 90}}})}})});
+    for (int i = 0; i < 30; ++i)
+        commands.push_back (step (25));
+    commands.push_back (entry ("track.create", {{"kind", "midi"}}));
+    rig.sendBatch (commands);
+    if (!whileRunning)
+        ask();
+    REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (13) && rig.agent->response (14); }));
+
+    const auto batch = rig.agent->response (1);
+    REQUIRE (batch.has_value());
+    CHECK (batch->content.contains ("result"));
+    const auto result = [&] (int id) { return rig.agent->response (id)->content.at ("result"); };
+    CHECK (result (10).at ("tracks").size() == tracksBefore + 2);
+    CHECK (result (11).at ("notes").size() == 1U);
+    CHECK (result (12).at ("tempoBpm") == 88.0);
+    CHECK (result (13).at ("undoDescription") == "Agent's batch");
+    // Others are served meanwhile.
+    REQUIRE (rig.user->response (20).has_value());
+    CHECK (rig.user->response (20)->time < batch->time);
+    CHECK (rig.user->response (20)->content.at ("result").at ("tracks").size() == tracksBefore);
+    CHECK (rig.user->response (21)->time < batch->time);
+}
+
+TEST_CASE ("T-213 AC5 a stop ends a recording within 100 ms while another command runs, and the take is kept",
+           "[commands][batch][rpc][recording][testdevices]")
+{
+    const std::string stop = GENERATE ("transport.stop", "transport.pause");
+    INFO (stop);
+    Rig rig;
+    rig.addSine(); // heard during the recording
+    const auto clip = rig.midiClip (rig.track ("midi"));
+    const auto recorded = rig.track ("audio");
+    rig.run ("track.setInput", {{"trackId", recorded}, {"audioChannels", json::array ({"Test In 1"})}});
+    rig.run ("track.setMonitor", {{"trackId", recorded}, {"monitor", "off"}});
+    rig.run ("track.setArmed", {{"trackId", recorded}, {"armed", true}});
+
+    double sound = 1.0e9;
+    for (int attempt = 1; attempt <= 3 && sound > 100.0; ++attempt)
+    {
+        rig.run ("transport.setPosition", {{"position", 0.0}});
+        rig.run ("transport.record");
+        REQUIRE (rig.pumpUntil ([&] { return rig.position() > 1.0; }));
+        const auto undoBefore = rig.undoSteps();
+
+        double heard = 0.0;
+        double heardUntil = 0.0;
+        double positionAtStop = 0.0;
+        rig.onStep = [&] (int index)
+        {
+            if (index == 1)
+            {
+                heard = rig.listener.loudMilliseconds();
+                positionAtStop = vibe::model::playheadTime (rig.dispatcher.context().project()->edit()).inSeconds();
+                rig.user->send (attempt * 10, stop);
+            }
+            if (index == 2)
+            {
+                heardUntil = rig.listener.loudMilliseconds();
+                rig.user->send (attempt * 10 + 1, "transport.get");
+            }
+        };
+        rig.sendBatch (
+            json::array ({step (600), step (300),
+                          entry ("notes.add",
+                                 {{"clipId", clip},
+                                  {"notes", json::array ({json{
+                                                {"pitch", 60}, {"start", 0.0}, {"length", 1.0}, {"velocity", 90}}})}}),
+                          step (100)}),
+            attempt);
+        CHECK (rig.batchResponse (attempt).contains ("result"));
+        REQUIRE (rig.pumpUntil ([&] { return rig.user->response (attempt * 10).has_value(); }));
+        rig.onStep = {};
+        sound = heardUntil - heard;
+        CHECK (rig.user->response (attempt * 10)->content.contains ("result"));
+        CHECK_FALSE (rig.playing());
+
+        // Clients see it as over before it is a clip.
+        const auto state = rig.user->response (attempt * 10 + 1);
+        REQUIRE (state.has_value());
+        CHECK (state->time < rig.agent->response (attempt)->time);
+        if (sound <= 100.0)
+        {
+            CHECK_FALSE (state->content.at ("result").at ("playing").get<bool>());
+            CHECK_FALSE (state->content.at ("result").at ("recording").at ("active").get<bool>());
+        }
+
+        // The take: a step of its own on top of the batch, as long as was recorded until the stop.
+        CHECK (rig.undoSteps() == undoBefore + 2);
+        const auto project = rig.run ("project.get");
+        json take;
+        for (const auto& candidate : project.at ("tracks"))
+            if (candidate.at ("id") == recorded)
+                take = candidate.at ("clips");
+        INFO (take.dump());
+        REQUIRE (take.size() == 1U);
+        const double seconds = take.front().at ("length").get<double>() * 0.5; // 120 BPM
+        if (sound <= 100.0)
+        {
+            CHECK (seconds > positionAtStop - 0.05);
+            CHECK (seconds < positionAtStop + 0.15);
+        }
+        rig.run ("edit.undo");
+        rig.run ("edit.undo");
+    }
+    CHECK (sound <= 100.0);
+}
+
+TEST_CASE ("T-213 AC5 a recorded file is read by the thread that the caller gives", "[recording][audio]")
+{
+    vibe::test::TestEngine engine;
+    vibe::commands::CommandDispatcher dispatcher (engine.engine());
+    REQUIRE (dispatcher.dispatch ("project.new", json::object()).ok());
+    auto& project = *dispatcher.context().project();
+    const auto folder = project.audioRoot().getChildFile (vibe::model::projectFiles::audioFolderName);
+    REQUIRE (folder.createDirectory().wasOk());
+    const auto store = [&] (const vibe::model::WorkRunner& runner)
+    {
+        const auto recorded = folder.getChildFile ("recording_1.wav");
+        REQUIRE (vibe::test::writeSineWav (recorded, 1.0, 440.0));
+        const auto stored = vibe::model::storeRecordedAudioFile (project, recorded, runner);
+        CHECK_FALSE (recorded.exists());
+        REQUIRE (std::holds_alternative<vibe::model::StoredAudioFile> (stored));
+        return std::get<vibe::model::StoredAudioFile> (stored).file;
+    };
+    int calls = 0;
+    const auto inBackground = store (
+        [&] (const std::function<void()>& work)
+        {
+            ++calls;
+            std::async (std::launch::async, work).get();
+        });
+    CHECK (calls == 1);
+    CHECK (inBackground.existsAsFile());
+    CHECK (store ({}) == inBackground);
+}
+
+#if JUCE_LINUX
+TEST_CASE ("T-213 AC1 the helper threads of a render have no real-time priority", "[render][realtime]")
+{
+    const auto policyOfNewThread = []
+    {
+        std::promise<void> done;
+        std::thread thread ([wait = done.get_future()] { wait.wait(); });
+        (void)tracktion::graph::setThreadPriority (thread, 10); // refused to users without the right to it
+        int policy = -1;
+        sched_param parameters{};
+        const int failed = pthread_getschedparam (thread.native_handle(), &policy, &parameters);
+        done.set_value();
+        thread.join();
+        CHECK (failed == 0);
+        return policy;
+    };
+    const auto forPlayback = policyOfNewThread();
+    {
+        const vibe::ScopedRenderThreads render;
+        CHECK (policyOfNewThread() == SCHED_OTHER);
+    }
+    CHECK (policyOfNewThread() == forPlayback);
+}
+#endif

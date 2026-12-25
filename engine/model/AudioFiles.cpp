@@ -175,7 +175,8 @@ std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project
     return std::move (*stored);
 }
 
-std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project, const juce::File& recorded)
+std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project, const juce::File& recorded,
+                                                                        const WorkRunner& runFileWork)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
@@ -183,7 +184,7 @@ std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project&
     if (recorded.getParentDirectory() != folder)
     {
         // Recorded before the store moved (first save during the take): copy it into the new store.
-        auto stored = storeAudioFile (project, recorded);
+        auto stored = storeAudioFile (project, recorded, runFileWork);
         if (std::holds_alternative<StoredAudioFile> (stored))
             recorded.deleteFile();
         return stored;
@@ -194,7 +195,12 @@ std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project&
         return *problem;
     const auto info = std::get<AudioFileInfo> (probed);
 
-    const auto hash = sha256Hex (recorded);
+    std::optional<juce::String> hash;
+    const auto readFile = [&] { hash = sha256Hex (recorded); };
+    if (runFileWork)
+        runFileWork (readFile); // T-213
+    else
+        readFile();
     if (!hash)
         return audioFailure (AudioFileError::ioError, "Cannot read the recorded audio file", recorded);
 
