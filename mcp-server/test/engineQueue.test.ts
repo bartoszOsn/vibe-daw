@@ -25,6 +25,8 @@ class SlowEngine {
   /** Methods in the order of arrival, with the param `start` of renders. */
   readonly received: string[] = [];
   renderMs = 100;
+  /** How long project.open takes; it fails for the path "missing". */
+  openMs = 0;
   hangs = false;
   /** The open project, changed by project.open; results name the one they were made of. */
   private project = "A";
@@ -58,8 +60,13 @@ class SlowEngine {
     const ms = !QUEUED_COMMANDS.has(method) ? 0 : typeof start === "number" ? start : this.renderMs;
     this.busy = this.busy.then(async () => {
       if (this.hangs) await new Promise(() => undefined);
+      await delay(method === "project.open" ? this.openMs : ms);
+      if (method === "project.open" && params["path"] === "missing") {
+        const error = { code: -32000, message: "no such project", data: { code: "not_found" } };
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id, error }));
+        return;
+      }
       if (method === "project.open") this.project = String(params["path"]);
-      await delay(ms);
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { method, start, project: this.project } }));
     });
   }
@@ -311,22 +318,116 @@ describe("T-209 commands that replace the project", () => {
     expect(fake.received).toEqual(["analysis.analyze"]);
   });
 
-  it("T-209 a cancelled project change no longer holds up what was sent after it", async () => {
+  /** The calls behind a project change that did not take place: ended, and never sent. */
+  async function expectNotSent(calls: Promise<CallToolResult>[], reason: string): Promise<void> {
+    for (const result of await Promise.all(calls)) {
+      const error = errorOf(result);
+      expect(error).toMatchObject({ code: "not_sent", data: { ranMs: 0 } });
+      expect(error.message).toContain(`was not sent, because open_project before it ${reason}`);
+    }
+  }
+
+  it("T-209 a project change that is cancelled while it waits ends every call sent after it", async () => {
     const { fake, call } = await setup({});
     const cancel = new AbortController();
-    const first = call("analyze_audio", { start: 300 });
-    const second = call("analyze_audio", { start: 1 });
+    const before = [call("analyze_audio", { start: 200 }), call("analyze_audio", { start: 1 })];
     const opened = call("open_project", { path: "B" }, { signal: cancel.signal });
-    const volume = call("set_volume_mixer", { trackId: "t", volumeDb: -6 });
+    const behind = [
+      call("set_volume_mixer", { trackId: "t", volumeDb: -6 }),
+      call("export_audio", { path: "/song-B.wav" }),
+      call("get_project"),
+    ];
     await arrived(fake, 1);
     await delay(50);
-    expect(fake.received).toEqual(["analysis.analyze 300"]);
     cancel.abort();
     await expect(opened).rejects.toThrow();
-    await Promise.all([first, volume]);
-    expect(fake.received.slice(0, 2)).toEqual(["analysis.analyze 300", "mixer.setVolume"]);
-    // Now the change overtook the second analysis after all.
-    expect((await second).structuredContent?.["note"]).toContain("set_volume_mixer");
+    await expectNotSent(behind, "was cancelled");
+    // What is sent now knows that the change is off; what was sent before it is not affected.
+    expect(projectOf(await call("get_project"))).toBe("A");
+    for (const result of await Promise.all(before)) expect(projectOf(result)).toBe("A");
+    expect(fake.received).toEqual(["analysis.analyze 200", "project.get", "analysis.analyze 1"]);
+  });
+
+  it("T-209 a client that cancels all its calls one by one changes nothing", async () => {
+    const { fake, call } = await setup({});
+    const requests: [string, Record<string, unknown>][] = [
+      ["analyze_audio", { start: 150 }],
+      ["open_project", { path: "B" }],
+      ["delete_track", { trackId: "t" }],
+      ["export_audio", { path: "/song-B.wav", start: 1 }],
+      ["save_project", {}],
+    ];
+    const calls = requests.map(([name, args]) => {
+      const cancel = new AbortController();
+      return { cancel, result: call(name, args, { signal: cancel.signal }).catch(() => "cancelled") };
+    });
+    await arrived(fake, 1);
+    for (const { cancel } of calls) {
+      cancel.abort();
+      await delay(5); // the cancellations are separate messages
+    }
+    await Promise.all(calls.map(({ result }) => result));
+    await delay(250);
+    expect(fake.received).toEqual(["analysis.analyze 150"]);
+    expect(projectOf(await call("get_project"))).toBe("A");
+  });
+
+  it("T-209 a project change that is cancelled while it runs ends the calls after it, and later ones wait for it", async () => {
+    const { fake, call } = await setup({});
+    fake.openMs = 200;
+    const cancel = new AbortController();
+    const opened = call("open_project", { path: "B" }, { signal: cancel.signal });
+    const behind = [call("set_volume_mixer", { trackId: "t", volumeDb: -6 }), call("analyze_audio")];
+    await arrived(fake, 1);
+    cancel.abort();
+    await expect(opened).rejects.toThrow();
+    await expectNotSent(behind, "was cancelled");
+    // The engine opens it all the same.
+    const later = call("get_project");
+    await delay(50);
+    expect(fake.received).toEqual(["project.open"]);
+    expect(projectOf(await later)).toBe("B");
+  });
+
+  it("T-209 a project change that fails ends every call sent after it", async () => {
+    const { fake, call } = await setup({});
+    const [first, opened, ...behind] = [
+      call("analyze_audio", { start: 50 }),
+      call("open_project", { path: "missing" }),
+      call("delete_track", { trackId: "t" }),
+      call("export_audio", { path: "/song-B.wav" }),
+      call("open_project", { path: "C" }),
+      call("get_project"),
+    ];
+    expect(errorOf(await opened)).toMatchObject({ code: "not_found" });
+    await expectNotSent(behind, "failed (no such project)");
+    expect(projectOf(await first)).toBe("A");
+    expect(fake.received).toEqual(["analysis.analyze 50", "project.open"]);
+    expect(projectOf(await call("analyze_audio"))).toBe("A");
+  });
+
+  it("T-209 a project change that times out ends every call sent after it, and the next one works", async () => {
+    const { fake, call } = await setup({}, 200);
+    fake.openMs = 350;
+    const opened = call("open_project", { path: "B" });
+    const behind = [call("delete_track", { trackId: "t" }), call("export_audio", { path: "/song-B.wav" })];
+    expect(errorOf(await opened)).toMatchObject({ code: "engine_timeout" });
+    expect(errorOf(await opened).message).toContain("may still carry it out");
+    await expectNotSent(behind, "timed out");
+    expect(fake.received).toEqual(["project.open"]);
+    expect(projectOf(await call("analyze_audio"))).toBe("B");
+  });
+
+  it("T-209 the time the engine needs to open a project does not count for the render after it", async () => {
+    const { fake, call } = await setup({ runMs: 300, progressMs: 100 });
+    fake.openMs = 500;
+    const messages: string[] = [];
+    const onprogress = ({ message = "" }: { message?: string | undefined }): unknown => messages.push(message);
+    const opened = call("open_project", { path: "B" });
+    const analysis = await call("analyze_audio", { start: 20 }, { onprogress });
+    expect(projectOf(analysis)).toBe("B");
+    expect(projectOf(await opened)).toBe("B");
+    expect(messages[0]).toMatch(/^analyze_audio is waiting \(.* s\), 1 ahead; the engine is busy with open_project/);
   });
 
   it("T-209 a lost connection fails the project change and what waits behind it", async () => {

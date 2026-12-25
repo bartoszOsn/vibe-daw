@@ -91,6 +91,17 @@ export class EngineBusyError extends EngineConnectionError {
   }
 }
 
+/** The call was never sent, because the project change it was sent after did not take place (T-209). */
+export class NotSentError extends EngineConnectionError {
+  constructor(
+    message: string,
+    readonly data: CallTimes,
+  ) {
+    super(message);
+    this.name = "NotSentError";
+  }
+}
+
 /** The engine process started by this MCP server (--spawn-engine) has exited. */
 export class EngineExitedError extends EngineConnectionError {
   readonly exitCode: number | null;

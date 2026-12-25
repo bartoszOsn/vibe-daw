@@ -147,6 +147,19 @@ describe("T-209 parallel analyses with a real engine", () => {
     expect(project?.["tracks"], "what is read after the change is of the new project").toEqual([]);
   });
 
+  it("T-209 when a project cannot be opened, the calls sent after it do not run on the old one", async () => {
+    const call = await session({});
+    const [, opened, ...behind] = await Promise.all([
+      analyze(call, 16),
+      call("open_project", { path: join(folder, "missing.vibe") }),
+      call("delete_track", { trackId }),
+      call("export_audio", { format: "wav", start: 0, end: 1, path: join(folder, "missing.wav") }),
+    ]);
+    expect(opened.isError).toBe(true);
+    for (const result of behind) expect(errorOf(result).code).toBe("not_sent");
+    expect(JSON.stringify((await call("get_project")).structuredContent)).toContain(trackId);
+  });
+
   it("T-209 AC2 a call that times out reports it, and the next one works without a restart", async () => {
     const measure = await session({});
     const [long, short] = [await durationOf(measure, 96, 1), await durationOf(measure, 1)];
@@ -212,6 +225,52 @@ describe("T-209 the server process with calls in the queue", () => {
       await waitForExit(enginePid, 1_000);
     } finally {
       await server.close();
+    }
+  });
+
+  it("T-209 a client that cancels all its calls one by one does not change the project it wanted to leave", async () => {
+    const { server, enginePid } = await start();
+    const folder = mkdtempSync(join(tmpdir(), "vibe-t209-cancel-"));
+    const call = async (name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
+      const result = (await server.request("tools/call", { name, arguments: args }))["result"] as CallToolResult;
+      expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
+      return result.structuredContent ?? {};
+    };
+    try {
+      const [songA, songB] = [join(folder, "A.vibe"), join(folder, "B.vibe")];
+      await call("save_project", { path: songB });
+      const { id: trackId } = (await call("create_track", { kind: "midi" }))["track"] as { id: string };
+      await call("save_project", { path: songA });
+
+      // The engine stands still, so the project change waits for the analysis until all are cancelled.
+      process.kill(enginePid, "SIGSTOP");
+      const requests: [string, Record<string, unknown>][] = [
+        ["analyze_audio", { start: 0, end: 1 }],
+        ["open_project", { path: songB }],
+        ["delete_track", { trackId }],
+        ["save_project", {}],
+      ];
+      const ids = requests.map(([name, args]) => {
+        server.request("tools/call", { name, arguments: args }).catch(() => undefined); // may never be answered
+        return server.lastId();
+      });
+      // Each cancellation is read on its own, after the calls: the server answers this one without the engine.
+      const allRead = (): Promise<unknown> => call("describe_tool", { type: "Clip" });
+      await allRead();
+      for (const requestId of ids) {
+        server.notify("notifications/cancelled", { requestId });
+        await allRead();
+      }
+      process.kill(enginePid, "SIGCONT");
+
+      expect(JSON.stringify((await call("get_project"))["tracks"])).toContain(trackId);
+      await call("open_project", { path: songA });
+      const saved = JSON.stringify((await call("get_project"))["tracks"]);
+      expect(saved, "project A was saved by a cancelled call").toContain(trackId);
+    } finally {
+      process.kill(enginePid, "SIGCONT");
+      await server.close();
+      rmSync(folder, { recursive: true, force: true });
     }
   });
 

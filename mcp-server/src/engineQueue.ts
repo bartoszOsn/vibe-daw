@@ -7,8 +7,8 @@
 //
 // All other calls go to the engine at once, also while calls wait here. A call that waited therefore sees the changes
 // sent in the meantime; its result says so (`note`). The exception are the commands that replace the project: they wait
-// for the calls sent before them, and the calls sent after them wait, too. So nothing runs on a project it was not meant
-// for. See docs/decisions/T-209.md.
+// for the renders sent before them, and the calls sent after them wait for their answer. If the project is not replaced,
+// those calls end without being sent. So nothing runs on a project it was not meant for. See docs/decisions/T-209.md.
 import { commandRegistry, type JsonSchema } from "@vibe-daw/schema";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -16,6 +16,7 @@ import {
   EngineConnectionError,
   EngineExitedError,
   EngineTimeoutError,
+  NotSentError,
   type CommandTransport,
 } from "./engineClient.js";
 import { asObject } from "./shortResults.js";
@@ -120,7 +121,10 @@ function changesNote({ changes }: Call): string {
 export class EngineQueue {
   /** In the order in which the client sent them. */
   private readonly waiting: Call[] = [];
-  /** The render the engine works on. It stays here after a timeout or a cancellation, until the engine answers. */
+  /**
+   * The render or project change the engine works on. It stays here after a cancellation until the engine answers, a
+   * render also after a timeout.
+   */
   private running: Call | undefined;
   /** The engine has worked on `running` for longer than stuckMs. */
   private stuck = false;
@@ -145,9 +149,13 @@ export class EngineQueue {
       const cancel = (): void => {
         const index = this.waiting.indexOf(call);
         if (index >= 0) this.waiting.splice(index, 1);
-        // Nobody gets this error: the client has given up. A render that was sent keeps the engine busy.
+        // Nobody gets this error: the client has given up. A call that was sent keeps the engine busy.
         call.finish({ error: new EngineConnectionError(`${call.tool} was cancelled`) });
-        this.advance(); // it may have held up others
+        if (!PROJECT_COMMANDS.has(command)) return;
+        // Do not release the calls behind it: they were meant for the other project, and the client may be about to
+        // cancel them, too, one message after the other.
+        if (index >= 0) this.failBehindChange(call, "was cancelled", index);
+        else if (this.running === call) this.failBehindChange(call, "was cancelled");
       };
       const call: Call = {
         ...info,
@@ -188,13 +196,15 @@ export class EngineQueue {
 
   /**
    * Sends what may go now: the next render if none runs, a command that replaces the project if nothing is before it, and
-   * any other one unless such a command is before it.
+   * any other one unless such a command is before it and not yet answered.
    */
   private advance(): void {
+    if (this.running && PROJECT_COMMANDS.has(this.running.command)) return;
     let index = 0; // the calls before it are renders that stay
     for (let call = this.waiting[index]; call; call = this.waiting[index]) {
       const isRender = QUEUED_COMMANDS.has(call.command);
-      if (this.running && PROJECT_COMMANDS.has(call.command)) return;
+      const changesProject = PROJECT_COMMANDS.has(call.command);
+      if (this.running && changesProject) return;
       if (this.running && isRender) {
         ++index;
         continue;
@@ -202,6 +212,9 @@ export class EngineQueue {
       this.waiting.splice(index, 1);
       if (isRender) {
         this.startRender(call);
+      } else if (changesProject) {
+        void this.changeProject(call);
+        return;
       } else {
         if (AUDIBLE_COMMANDS.has(call.command))
           for (const overtaken of this.waiting.slice(0, index)) overtaken.changes.add(call.tool);
@@ -210,12 +223,25 @@ export class EngineQueue {
     }
   }
 
-  private async sendAtOnce(call: Call): Promise<void> {
+  /** Sends a command that replaces the project. The calls behind it follow when it has succeeded. */
+  private async changeProject(call: Call): Promise<void> {
+    this.running = call;
+    const error = await this.sendAtOnce(call);
+    this.running = undefined;
+    if (error instanceof EngineTimeoutError) this.failBehindChange(call, "timed out");
+    else if (error instanceof EngineConnectionError) this.failWaiting(call, error);
+    else if (error) this.failBehindChange(call, `failed (${error.message})`);
+    this.advance();
+  }
+
+  /** Returns the error of the call, if it failed. */
+  private async sendAtOnce(call: Call): Promise<Error | undefined> {
     const { command, params, mutates } = call;
     const before = this.running;
     this.started(call);
     try {
       call.finish({ result: await this.engine.request(command, params) });
+      return undefined;
     } catch (thrown) {
       let error = thrown instanceof Error ? thrown : new Error(String(thrown));
       if (error instanceof EngineTimeoutError) {
@@ -228,6 +254,7 @@ export class EngineQueue {
         error = new EngineTimeoutError(message, error.data);
       }
       call.finish({ error });
+      return error;
     }
   }
 
@@ -283,6 +310,17 @@ export class EngineQueue {
           ? new EngineExitedError(message, cause.exitCode, cause.signal)
           : new EngineConnectionError(message);
       call.finish({ error });
+    }
+  }
+
+  /** Ends the calls from `from` on, which were sent after `change`: the project they were meant for is not open. */
+  private failBehindChange(change: Call, reason: string, from = 0): void {
+    const now = Date.now();
+    for (const call of this.waiting.splice(from)) {
+      const message =
+        `${call.tool} was not sent, because ${change.tool} before it ${reason}. Nothing was done. Check which project ` +
+        "or version is open before you repeat it.";
+      call.finish({ error: new NotSentError(message, { waitedMs: now - call.queuedAt, ranMs: 0 }) });
     }
   }
 

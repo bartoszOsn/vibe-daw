@@ -22,6 +22,7 @@ import {
   EngineExitedError,
   EngineRpcError,
   EngineTimeoutError,
+  NotSentError,
   type CallTimes,
   type CommandTransport,
 } from "./engineClient.js";
@@ -48,7 +49,7 @@ const OVERVIEW =
 const ORDER =
   " Analyses, auditions, renders and exports run one at a time and can take up to a minute each. One that waits also " +
   "gets the changes sent after it, so wait for the results before you change what they measure. A call that opens " +
-  "another project or version waits for those sent before it, and what you send after it waits, too.";
+  "another project or version waits for those sent before it. What you send after it waits for its answer, and is not sent if it fails (not_sent).";
 
 const INSTRUCTIONS =
   "Controls the Vibe DAW music production app (Arrangement View). Every tool is one engine command; " +
@@ -147,6 +148,7 @@ export async function callTool(
       });
     if (error instanceof EngineTimeoutError) return timeResult("engine_timeout", error);
     if (error instanceof EngineBusyError) return timeResult("engine_busy", error);
+    if (error instanceof NotSentError) return timeResult("not_sent", error);
     if (error instanceof EngineConnectionError)
       return errorResult({ code: "engine_unavailable", message: error.message });
     throw error;
