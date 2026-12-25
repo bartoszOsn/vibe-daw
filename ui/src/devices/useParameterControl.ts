@@ -9,6 +9,7 @@
 // up at once.
 import type { Device, DeviceParameter, Gesture } from "@vibe-daw/schema";
 import { useRef } from "react";
+import type { FrequencyChoice } from "../controls/FrequencyPicker";
 import { normalizeNumberText } from "../controls/numberText";
 import type { ValueControlProps } from "../controls/ValueControl";
 import type { GestureSender } from "../engine/liveGesture";
@@ -16,6 +17,7 @@ import { type EngineClient, isTargetGone } from "../engine/rpcClient";
 import { usePendingValue } from "../mixer/useMixer";
 import {
   defaultOf,
+  frequencyInHz,
   type ParameterClock,
   type ParameterDisplay,
   parameterPageStep,
@@ -172,6 +174,32 @@ export function useParameterControl({
     }
   };
 
+  // The type, not the unit alone, tells a pitch from a rate: a chorus at 0.5 Hz is "continuous" (T-126).
+  const frequency: FrequencyChoice | undefined =
+    parameter.type !== "frequency"
+      ? undefined
+      : {
+          ...frequencyInHz(shown, parameter),
+          pick: async (hz) => {
+            const text = `${String(hz)} Hz`;
+            try {
+              // A plugin may have no plain value (T-126); as a text the engine checks what the plugin made of it.
+              const answer = await call(device.kind === "vst3" ? { text } : { value: hz });
+              commit(answer, Promise.resolve(answer));
+              return { value: answer.normalized };
+            } catch (reason: unknown) {
+              return { refusal: refusedText(parameter, text, reason) };
+            }
+          },
+          restorePoint: () => {
+            const start = shown;
+            return () => {
+              const { normalized, value } = start;
+              commit(start, send(device.kind === "vst3" || value === undefined ? { normalized } : { value }));
+            };
+          },
+        };
+
   const snap = (normalized: number): number => snapNormalized(normalized, parameter);
   const common = {
     label: `${device.name} ${parameter.name}`,
@@ -209,6 +237,7 @@ export function useParameterControl({
       live: canEdit ? (normalized, gesture) => sendLive({ normalized }, gesture) : undefined,
       onText,
       onRefused: onError,
+      frequency,
     },
     plain: {
       preview: (value) => showPreview(value === null ? null : { value }),
