@@ -17,11 +17,12 @@
 
 namespace vibe::model
 {
-/** A stretched copy of an audio file: `source` made `timeRatio` times as long at the same pitch. */
+/** A stretched copy of an audio file: `source` made `timeRatio` times as long and `semitones` higher. */
 struct StretchRequest
 {
     juce::File source;
     double timeRatio = 1.0;
+    double semitones = 0.0; ///< T-133
 };
 
 /** Whether the stretched copy of a request exists. */
@@ -46,7 +47,8 @@ struct StretchWait
 };
 
 /**
-    The engine's stretched copies of audio files (T-132, docs/decisions/T-132.md). Warped clips play these files.
+    The engine's stretched copies of audio files (T-132, docs/decisions/T-132.md). Warped clips and clips with another
+    pitch (T-133) play these files.
 
     Users of copies (one per open project, plus offline renders) register the complete set they need with setWanted();
     missing copies are made on low priority worker threads and stretchedAudioChanged() is called when one is finished
@@ -146,9 +148,9 @@ public:
         bool previous;
     };
 
-    using StretchFunction =
-        std::function<audio::StretchResult (const juce::File& source, const juce::File& destination, double timeRatio,
-                                            const std::atomic<bool>& cancel, std::atomic<std::int64_t>& samplesDone)>;
+    using StretchFunction = std::function<audio::StretchResult (
+        const juce::File& source, const juce::File& destination, const audio::StretchSettings& settings,
+        const std::atomic<bool>& cancel, std::atomic<std::int64_t>& samplesDone)>;
     /** Tests only: replacements for the stretching (called on worker threads) and for the free disk space. */
     struct TestHooks
     {
@@ -167,7 +169,7 @@ private:
     struct Job
     {
         juce::File source, destination;
-        double timeRatio = 1.0;
+        audio::StretchSettings settings;
         StretchFunction stretch;
         std::int64_t sourceSamples = 0;
         double work = 0.0; ///< samples of all channels, of the source or the copy (the longer one)

@@ -47,6 +47,7 @@ namespace vibe::rpc
     | -32016 | dispatcher `ab_not_set` (T-080, version.toggleAB without a pair)      |
     | -32017 | dispatcher `still_stretching` (T-132, warped audio is not ready)       |
     | -32018 | dispatcher `project_changed` (T-132, while the request waited)        |
+    | -32019 | dispatcher `still_detecting` (T-133, the tempo of a file)             |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */
@@ -75,6 +76,7 @@ inline constexpr int versionNotFound = -32015;  // T-079
 inline constexpr int abNotSet = -32016;         // T-080
 inline constexpr int stillStretching = -32017;  // T-132
 inline constexpr int projectChanged = -32018;   // T-132
+inline constexpr int stillDetecting = -32019;   // T-133
 } // namespace errorCodes
 
 /** JSON-RPC error code of a dispatcher error code (see table above). */

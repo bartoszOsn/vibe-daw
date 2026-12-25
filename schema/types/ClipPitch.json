@@ -1,0 +1,29 @@
+{
+  "title": "ClipPitch",
+  "description": "How much higher or lower than its file an audio clip sounds, at the same length.",
+  "type": "object",
+  "properties": {
+    "semitones": {
+      "description": "Whole semitones, negative = lower.",
+      "type": "integer",
+      "minimum": -24,
+      "maximum": 24
+    },
+    "cents": {
+      "description": "Hundredths of a semitone on top of semitones.",
+      "type": "number",
+      "minimum": -50,
+      "maximum": 50
+    },
+    "state": {
+      "$ref": "ClipWarpState.json",
+      "description": "Not saved and not part of undo. The same as warp.state if the clip is warped too. A change is announced with project.changed."
+    },
+    "error": {
+      "description": "Only with state \"failed\": the reason. It is tried again as for a warped clip (ClipWarp).",
+      "type": "string"
+    }
+  },
+  "required": ["semitones", "cents", "state"],
+  "additionalProperties": false
+}

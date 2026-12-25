@@ -41,8 +41,9 @@ std::string projectJson (CommandDispatcher& dispatcher)
     if (project.contains ("tracks"))
         for (auto& track : project.at ("tracks"))
             for (auto& clip : track.at ("clips"))
-                if (clip.contains ("warp"))
-                    clip.at ("warp").erase ("state");
+                for (const auto* stretched : {"warp", "pitch"})
+                    if (clip.contains (stretched))
+                        clip.at (stretched).erase ("state");
     auto text = project.dump();
     if (project.contains ("tracks"))
         for (const auto& track : project.at ("tracks"))
@@ -314,6 +315,16 @@ std::vector<UndoCase> undoCases()
          {
              auto setup = audioClipSetup();
              setup.push_back ({"clip.setWarp", {{"clipId", "$clip0"}, {"enabled", true}, {"sourceBpm", 90}}});
+             return setup;
+         }()},
+        // T-133: pitch, changed and back to the file's own.
+        {"clip.setPitch", {{"clipId", "$clip0"}, {"semitones", 7}, {"cents", -20}}, audioClipSetup()},
+        {"clip.setPitch",
+         {{"clipId", "$clip0"}, {"semitones", 0}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.setPitch", {{"clipId", "$clip0"}, {"semitones", -12}}});
              return setup;
          }()},
         // T-017: devices.

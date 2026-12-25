@@ -124,6 +124,8 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"deviceId", ids.drumSynth}, {"drum", "kick"}};
     if (method == "analysis.audition")
         return json{{"pluginId", "synth"}};
+    if (method == "analysis.detectTempo") // T-133
+        return json{{"clipId", ids.audioClip}};
     if (method == "automation.listTargets") // T-077
         return json{{"trackId", "master"}};
     if (method == "automation.get")
@@ -150,6 +152,7 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     const std::set<std::string> queries{
         "analysis.analyze",
         "analysis.audition",
+        "analysis.detectTempo",
         "app.getMcpInfo",
         "audio.getDevices",
         "automation.get",

@@ -43,10 +43,13 @@ enum class ErrorCode
     abNotSet, ///< "ab_not_set": version.toggleAB without an A/B pair (version.setAB first)
 
     // T-132: audio warp.
-    stillStretching, ///< "still_stretching": a render needs warped audio that is not ready (data.clipIds,
+    stillStretching, ///< "still_stretching": a render needs warped or pitched audio that is not ready (data.clipIds,
                      ///< data.estimatedSeconds)
-    projectChanged,  ///< "project_changed": while the request waited for warped audio, or behind a render that did,
-                     ///< another client opened, created or switched to another project or version
+    projectChanged,  ///< "project_changed": while the request waited for warped audio or a tempo, or behind one that
+                     ///< did, another client opened, created or switched to another project or version
+
+    // T-133: tempo detection.
+    stillDetecting, ///< "still_detecting": the tempo of a long file is not known yet (data.path)
 };
 
 /** Wire name of an error code, e.g. "unknown_command". */

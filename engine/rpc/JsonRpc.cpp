@@ -157,6 +157,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::stillStretching;
     case commands::ErrorCode::projectChanged: // T-132
         return errorCodes::projectChanged;
+    case commands::ErrorCode::stillDetecting: // T-133
+        return errorCodes::stillDetecting;
     }
     return errorCodes::internalError;
 }

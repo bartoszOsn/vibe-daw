@@ -26,6 +26,7 @@ const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "analysis.analyze": "analyze_audio", // generated: analyze_analysis
   "analysis.audition": "audition_plugin", // generated: audition_analysis
+  "analysis.detectTempo": "detect_tempo", // generated: detect_tempo_analysis (T-133)
   "export.audio": "export_audio", // generated: audio_export (T-083)
   "version.diff": "diff_versions", // generated: diff_version (T-081)
   "recovery.list": "list_recoveries", // generated: list_recoverys (T-086)
