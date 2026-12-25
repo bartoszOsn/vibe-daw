@@ -257,6 +257,11 @@ std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project)
     undoManager.beginNewTransaction();
     const RevertFlush revert{undoManager};
     edit.flushState();
+    // T-211: Tracktion's flush leaves out a command value that equals the value played at this moment, although the
+    // plugin's chunk may still hold another one.
+    for (auto* plugin : tracktion::getAllPlugins (edit, true))
+        if (dynamic_cast<tracktion::ExternalPlugin*> (plugin) != nullptr)
+            writeCommandValues (*plugin, plugin->state, &undoManager);
     auto xml = edit.state.createXml();
     if (xml != nullptr)
         stripRuntimeInputState (*xml); // T-071: arm state and Tracktion's input assignments are not saved

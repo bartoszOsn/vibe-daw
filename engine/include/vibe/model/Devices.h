@@ -130,16 +130,23 @@ struct DeviceLocation
     (which Tracktion would do from its IDs::layout listener). Message thread only. */
 void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin);
 
-/** For a hosted plugin: stores its bus layout (storeBusLayoutOutsideUndo), current program and state chunk in its
-    state without undo actions, so the tree holds the plugin's state as it is now. Plugin state changes outside
-    commands (the plugin's own UI, preparing for playback), so it is persisted without undo actions. Other plugins
-    are left alone. Message thread only. */
+/** For a hosted plugin: stores its bus layout (storeBusLayoutOutsideUndo), current program, state chunk and command
+    values (writeCommandValues) in its state without undo actions, so the tree holds the plugin's state as it is now.
+   Plugin state changes outside commands (the plugin's own UI, preparing for playback), so it is persisted without undo
+   actions. Other plugins are left alone. Message thread only. */
 void storePluginStateOutsideUndo (tracktion::Plugin& plugin);
 
-/** For a hosted plugin: writes its current bus layout, program and state chunk into `target` (a PLUGIN ValueTree,
-    e.g. the plugin's node in a copy of the Edit's state) without undo actions, as storePluginStateOutsideUndo writes
-    them into the plugin's own state. Other plugins are left alone (their state lives in their tree). Message thread
-    only. */
+/** Writes the command values of the plugin's parameters into `target` (its PLUGIN ValueTree or a copy of it) where they
+    may differ from the values in the rest of its state, in the format of Tracktion's
+    AutomatableEditItem::saveChangedParametersToState(), which restores them when the plugin is created. Unlike
+    Tracktion this always includes the automated parameters of a hosted plugin (T-211): its state chunk can still hold
+    a value played before, even if the value played now is the command value. Message thread only. */
+void writeCommandValues (tracktion::Plugin& plugin, juce::ValueTree target, juce::UndoManager* undoManager);
+
+/** For a hosted plugin: writes its current bus layout, program, state chunk and command values (writeCommandValues)
+    into `target` (a PLUGIN ValueTree, e.g. the plugin's node in a copy of the Edit's state) without undo actions, as
+    storePluginStateOutsideUndo writes them into the plugin's own state. Other plugins are left alone (their state lives
+   in their tree). Message thread only. */
 void writeCurrentPluginState (tracktion::Plugin& plugin, juce::ValueTree target);
 
 /** Inserts `plugin` into a device chain (a track's or the master's plugin list) so that it becomes device

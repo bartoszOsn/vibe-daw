@@ -304,12 +304,31 @@ void storeBusLayoutOutsideUndo (tracktion::Plugin& plugin)
         writeBusLayout (*instance, plugin.state);
 }
 
+void writeCommandValues (tracktion::Plugin& plugin, juce::ValueTree target, juce::UndoManager* undoManager)
+{
+    const auto hosted = dynamic_cast<tracktion::ExternalPlugin*> (&plugin) != nullptr;
+    juce::MemoryOutputStream stream;
+    for (const auto* parameter : plugin.getAutomatableParameters())
+        if ((hosted && parameter->hasAutomationPoints()) ||
+            !juce::exactlyEqual (parameter->getCurrentValue(), parameter->getCurrentExplicitValue()))
+        {
+            stream.writeString (parameter->paramID);
+            stream.writeFloat (parameter->getCurrentExplicitValue());
+        }
+    stream.flush();
+    if (stream.getDataSize() > 0)
+        target.setProperty (tracktion::IDs::parameters, stream.getMemoryBlock(), undoManager);
+    else
+        target.removeProperty (tracktion::IDs::parameters, undoManager);
+}
+
 void writeCurrentPluginState (tracktion::Plugin& plugin, juce::ValueTree target)
 {
     if (auto* instance = hostedInstanceOf (plugin))
     {
         writeBusLayout (*instance, target);
         writeProgramAndChunk (*instance, target);
+        writeCommandValues (plugin, target, nullptr);
     }
 }
 
