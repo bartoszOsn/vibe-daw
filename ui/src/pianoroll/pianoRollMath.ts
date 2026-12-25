@@ -5,6 +5,7 @@
 // MIDI 127 = G9. Sharps only (C#, not Db).
 import type { Clip, Note, TimeSignature } from "@vibe-daw/schema";
 import { beatsPerBar, clampZoom } from "../arrangement/timeline";
+import { contentOrigin, notesRange } from "./noteRange";
 
 export const PITCH_COUNT = 128;
 export const TOP_PITCH = PITCH_COUNT - 1;
@@ -42,18 +43,34 @@ export function pitchTop(pitch: number, rowHeight: number): number {
 }
 
 export interface BeatRange {
-  /** First shown song beat: the bar line at or before the clip start. */
+  /** First shown song beat: the bar line at or before the content. */
   start: number;
-  /** End of the clip content in song beats (clip end or the last note end, whichever is later), rounded up to a bar line. */
+  /** End of the content in song beats, rounded up to a bar line. */
   end: number;
 }
 
-/** Song beats the piano roll shows for a clip: whole bars around the clip and all its notes. */
-export function clipBeatRange(clip: Clip, notes: readonly Note[], signature: TimeSignature): BeatRange {
+/**
+ * Song beats the piano roll shows for a clip: whole bars around the clip and all its notes. For a looped clip whole
+ * bars around the loop, with `withOutside` also around the notes that lie outside it.
+ */
+export function clipBeatRange(
+  clip: Clip,
+  notes: readonly Note[],
+  signature: TimeSignature,
+  withOutside = false,
+): BeatRange {
   const bar = beatsPerBar(signature);
-  let end = clip.start + clip.length;
-  for (const note of notes) end = Math.max(end, clip.start + note.start + note.length);
-  const start = Math.floor(clip.start / bar + 1e-9) * bar;
+  const origin = contentOrigin(clip);
+  let { start: first, end } = notesRange(clip);
+  if (clip.loop === undefined || withOutside) {
+    for (const note of notes) {
+      first = Math.min(first, note.start);
+      end = Math.max(end, note.start + note.length);
+    }
+  }
+  first += origin;
+  end += origin;
+  const start = Math.floor(first / bar + 1e-9) * bar;
   return { start, end: Math.max(start + bar, Math.ceil(end / bar - 1e-9) * bar) };
 }
 
@@ -110,6 +127,6 @@ export function initialScrollLeft(
 ): number {
   if (notes.length === 0) return 0;
   const first = notes.reduce((earliest, note) => Math.min(earliest, note.start), Infinity);
-  const firstX = (clip.start + first - range.start) * pixelsPerBeat;
+  const firstX = (contentOrigin(clip) + first - range.start) * pixelsPerBeat;
   return firstX < viewWidth * 0.75 ? 0 : Math.max(0, Math.round(firstX - pixelsPerBeat));
 }
