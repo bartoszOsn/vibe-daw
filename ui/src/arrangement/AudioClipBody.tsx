@@ -12,7 +12,7 @@
 // final value stays shown until a snapshot newer than the engine's answer arrives (or the command fails;
 // usePendingValue with the mixer's SnapshotClock), so the handle does not jump back in between. The project
 // itself only changes through project.changed.
-import type { Clip, Gesture } from "@vibe-daw/schema";
+import type { Clip, ClipLoop, Gesture } from "@vibe-daw/schema";
 import {
   type PointerEvent as ReactPointerEvent,
   useContext,
@@ -24,13 +24,16 @@ import {
 } from "react";
 import { LiveGesture } from "../engine/liveGesture";
 import { useMixerContext, usePendingValue } from "../mixer/useMixer";
+import { LoopRepeats } from "./LoopRepeats";
 import type { ClipPeaks } from "./useClipPeaks";
 import { ClipEditingContext } from "./useClipEditing";
 import {
   clampFade,
   draggedGain,
+  firstPoints,
   formatGain,
   gainLineFraction,
+  levelOnly,
   peakAmplitude,
   waveformPath,
 } from "./waveform";
@@ -48,16 +51,33 @@ const MIN_HANDLES_WIDTH_PX = 48;
 /** Fade handles stay clear of the clip's edge resize zones (T-028), which span the full clip height. */
 const HANDLE_INSET = "var(--size-clip-resize-handle)";
 
-function Waveform({ peaks, clipLength, gainDb }: { peaks: ClipPeaks; clipLength: number; gainDb: number }) {
+/** One envelope path per channel, x in buckets. */
+function ChannelPaths({ peaks, gainDb }: { peaks: ClipPeaks; gainDb: number }) {
   const paths = useMemo(
     () => peaks.channels.map((channel, band) => waveformPath(channel, band)),
     [peaks.channels],
   );
-  const amplitude = useMemo(() => peakAmplitude(peaks.channels), [peaks.channels]);
-  const bands = Math.max(1, peaks.channels.length);
   // Peaks include the gain they were fetched with; a newer gain (dragged, or not fetched yet) is previewed
   // by scaling each channel around its centre line.
   const scale = 10 ** ((gainDb - peaks.gainDb) / 20);
+  return paths.map((d, band) => {
+    const centre = String(band + 0.5);
+    return (
+      <path
+        key={band}
+        className="clip-waveform-path"
+        d={d}
+        transform={
+          scale === 1 ? undefined : `translate(0 ${centre}) scale(1 ${String(scale)}) translate(0 -${centre})`
+        }
+      />
+    );
+  });
+}
+
+function Waveform({ peaks, clipLength, gainDb }: { peaks: ClipPeaks; clipLength: number; gainDb: number }) {
+  const amplitude = useMemo(() => peakAmplitude(peaks.channels), [peaks.channels]);
+  const bands = Math.max(1, peaks.channels.length);
   // The last bucket may reach past the clip end, and older peaks (a resize in flight) may be shorter or
   // longer than the clip: size the drawing by the beats it covers.
   const coveredBeats = peaks.points / peaks.pointsPerBeat;
@@ -74,22 +94,57 @@ function Waveform({ peaks, clipLength, gainDb }: { peaks: ClipPeaks; clipLength:
       data-channels={peaks.channels.length}
       data-peak={amplitude}
     >
-      {paths.map((d, band) => {
-        const centre = String(band + 0.5);
-        return (
-          <path
-            key={band}
-            className="clip-waveform-path"
-            d={d}
-            transform={
-              scale === 1
-                ? undefined
-                : `translate(0 ${centre}) scale(1 ${String(scale)}) translate(0 -${centre})`
-            }
-          />
-        );
-      })}
+      <ChannelPaths peaks={peaks} gainDb={gainDb} />
     </svg>
+  );
+}
+
+/** The waveform of a looped clip in every repeat (T-219); `peaks` cover one pass of the loop. */
+function LoopedWaveform({
+  clip,
+  loop,
+  peaks,
+  gainDb,
+  pixelsPerBeat,
+}: {
+  clip: Clip;
+  loop: ClipLoop;
+  peaks: ClipPeaks;
+  gainDb: number;
+  pixelsPerBeat: number;
+}) {
+  const amplitude = useMemo(() => peakAmplitude(peaks.channels), [peaks.channels]);
+  // Peaks of a longer loop (the new ones are on their way) must not run into the next repeat.
+  const shown = useMemo(
+    () => firstPoints(peaks, Math.ceil(loop.length * peaks.pointsPerBeat)),
+    [peaks, loop.length],
+  );
+  const level = useMemo(() => levelOnly(shown), [shown]);
+  return (
+    <LoopRepeats
+      clip={clip}
+      loop={loop}
+      pixelsPerBeat={pixelsPerBeat}
+      rows={Math.max(1, peaks.channels.length)}
+      className="clip-waveform clip-repeats"
+      data-testid="clip-waveform"
+      data-points={peaks.points}
+      data-points-per-beat={peaks.pointsPerBeat}
+      data-channels={peaks.channels.length}
+      data-peak={amplitude}
+      pass={(dense) =>
+        dense ? (
+          // Too narrow for a waveform: a band as high as the loudest part. Its two points span the whole pass.
+          <g transform={`scale(${String(loop.length)} 1) translate(-0.5 0)`}>
+            <ChannelPaths peaks={level} gainDb={gainDb} />
+          </g>
+        ) : (
+          <g transform={`scale(${String(1 / peaks.pointsPerBeat)} 1)`}>
+            <ChannelPaths peaks={shown} gainDb={gainDb} />
+          </g>
+        )
+      }
+    />
   );
 }
 
@@ -347,6 +402,14 @@ export function AudioClipBody({
     >
       {peaks === undefined ? (
         <span className="clip-audio-placeholder">Audio</span>
+      ) : clip.loop !== undefined ? (
+        <LoopedWaveform
+          clip={clip}
+          loop={clip.loop}
+          peaks={peaks}
+          gainDb={shown.gainDb}
+          pixelsPerBeat={pixelsPerBeat}
+        />
       ) : (
         <Waveform peaks={peaks} clipLength={clip.length} gainDb={shown.gainDb} />
       )}
