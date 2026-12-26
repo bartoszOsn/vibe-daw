@@ -4,6 +4,8 @@
 - test_quit_*: the engine ends soon after a quit request while a render runs, a render waits for stretched audio, or audio
   is stretched. A render used to wait forever once the message loop had quit.
 - test_quit_during_a_join (T-121): the same for clip.join, which renders inside its command.
+- test_abandoned_join_files (T-121): the file a killed engine was rendering a join into is deleted at the next start
+  (unsaved project) or when its project is opened, that of a running engine is not.
 - test_stale_folders: stretched copies left by a killed engine are deleted by the next one, those of a running engine
   are not.
 
@@ -120,6 +122,52 @@ class WarpProcessTest(unittest.TestCase):
             time.sleep(0.02)
         time.sleep(0.5)
         self.assert_quits(engine)
+        self.assertEqual(list(self.home.rglob("join-*.wav")), [])
+
+    def test_abandoned_join_files(self) -> None:  # T-121
+        source = self.home / "source.wav"
+        write_wav(source, 5)
+        saved = self.home / "song.vibe"
+
+        def joining(folder: Path | None) -> tuple[Engine, WebSocketClient, Path]:
+            engine, client = self.start()
+            before = set(self.home.rglob("join-*.wav"))
+            if folder is not None and folder.exists():
+                call(client, "project.open", {"path": str(folder)})
+                clips = [clip["id"] for clip in call(client, "project.get")["tracks"][0]["clips"]]
+            else:
+                track = call(client, "track.create", {"kind": "audio"})["track"]["id"]
+                clips = [call(client, "clip.importAudio",
+                              {"trackId": track, "filePath": str(source), "start": start})["clip"]["id"]
+                         for start in (0, 3400)]
+                if folder is not None:
+                    call(client, "project.save", {"path": str(folder)})
+            client.send_json({"jsonrpc": "2.0", "id": 900, "method": "clip.join", "params": {"clipIds": clips}})
+            deadline = time.monotonic() + 30
+            while not (new := set(self.home.rglob("join-*.wav")) - before):
+                self.assertLess(time.monotonic(), deadline, "the join has not started")
+                time.sleep(0.02)
+            return engine, client, new.pop()
+
+        def kill(engine: Engine) -> None:
+            engine.proc.kill()
+            engine.proc.wait(timeout=30)
+
+        crashed, _, unsaved_file = joining(None)
+        kill(crashed)
+        crashed, _, saved_file = joining(saved)
+        self.assertFalse(unsaved_file.exists(), "the next engine deletes the file of an unsaved project")
+        self.assertEqual(saved_file.parent, saved / "audio")
+        kill(crashed)
+        self.assertTrue(saved_file.exists())
+
+        running, _, live_file = joining(saved)
+        self.assertFalse(saved_file.exists(), "deleted when its project is opened")
+        third, client = self.start()
+        call(client, "project.open", {"path": str(saved)})
+        self.assertTrue(live_file.exists(), "the file of a running engine stays")
+        self.assert_quits(third)
+        self.assert_quits(running)
         self.assertEqual(list(self.home.rglob("join-*.wav")), [])
 
     def test_stale_folders(self) -> None:

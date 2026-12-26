@@ -386,7 +386,7 @@ vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_CrashTracer.cpp" "${_
 # rounds the loop to whole samples and repeats that, so a loop whose length is not a whole number of samples (one bar
 # at 128 BPM and 44.1 kHz is 82687.5) drifts away from the beat by up to half a sample per repeat: milliseconds in a
 # long clip. Patched, repeat n starts at the file sample nearest to n * length: exactly where a separate copy of the
-# clip would if the file rate equals the render rate, otherwise at most about one sample from it, without drift.
+# clip would.
 # The patch also fixes a FLAC loop that reaches past the file end (ADR T-119-3). Clips without a loop take the
 # unpatched path. The code is in cmake/patches/tracktion_ExactLoopReading.h,
 # pasted into the class AudioFileCacheReader of playback/graph/tracktion_WaveNode.cpp.
@@ -409,6 +409,7 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "const juce::Audi
 # Local patch (T-123): the resampler never uses a sample that was not read. After blocks of another size it can need more
 # file samples than readResampling() reads for a block of a few samples (the end of a transport loop); it then took
 # whatever the scratch buffer held after them. Now the last sample read is repeated there, and at least one is read.
+# Since T-121 only clips with a warp map of Tracktion use this resampler.
 vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
                           "AudioScratchBuffer fileData ((int) numChannels, numSourceFramesToRead);"
                           "const int numFramesRead = std::max (1, numSourceFramesToRead), numFramesHeld = 8; // Vibe DAW patch (T-123)
@@ -434,22 +435,32 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
     }
 
     auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,")
-# Local patch (T-121): a clip that starts exactly between two samples (every odd beat at 96 BPM and 44.1 kHz) plays without
-# jumps. Each block calculates its place in the file anew and rounds it to a whole sample; there the rounding error
-# decided, so one block took the sample before and the next one the sample after: a click. 10 ns make it always the later.
+# Local patch (T-121): a file whose sample rate is not that of the device or render plays from its exact place in every
+# block. Unpatched, the place and the speed are rounded once per block, which is audible as noise (-28 dB for a 1 kHz sine
+# of 44.1 kHz on a 48 kHz device) and makes every render depend on where its blocks begin. The new resampler is in
+# cmake/patches/tracktion_ExactResampling.h, pasted behind the class it replaces. Clips with a warp map of Tracktion
+# (Vibe has none, docs/decisions/T-121.md) keep the old one: their reader restarts the time stretcher at every jump, also
+# one of the few samples that the new resampler reads again in each block.
+# A clip's file is also placed on whole samples of the song, counted at the rate of the file, once per clip instead of
+# once per block: at every device rate a joined clip then plays the same samples as its parts. That includes a clip that
+# starts exactly between two samples (every odd beat at 96 BPM and 44.1 kHz), where the rounding error decided in each
+# block: an audible click.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_ExactResampling.h" _vibe_te_resampling_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_ExactResampling.h")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave "class HighQualityResamplerReader final  : public ResamplerReader"
+                          "${_vibe_te_resampling_code}
+class HighQualityResamplerReader final  : public ResamplerReader")
 vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
-                          "setPosition (toSamples (t, getSampleRate()));
-    }
-
-    void setLoopRange (TimeRange loopRange)
-    {
-        exactLoop.set"
-                          "setPosition (toSamples (t + TimeDuration::fromSeconds (1.0e-8), getSampleRate())); // Vibe DAW patch (T-121)
-    }
-
-    void setLoopRange (TimeRange loopRange)
-    {
-        exactLoop.set")
+                          "if (resamplingQuality == ResamplingQuality::lagrange)"
+                          "if (resamplingQuality == ResamplingQuality::lagrange && ! warpMap) // Vibe DAW patch (T-121)
+        resamplerAudioReader    = std::make_unique<ExactResamplerReader> (std::move (loopReader), outputSampleRate);
+    else if (resamplingQuality == ResamplingQuality::lagrange)")
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "(std::move (timeRangeReader), editPositionTime, offsetTime, speedRatio);"
+                          "(std::move (timeRangeReader), editPositionTime,
+                                                                              ExactResamplerReader::alignedOffset (offsetTime, editPositionTime.getStart(), audioFile.getInfo().sampleRate, speedRatio), // Vibe DAW patch (T-121)
+                                                                              speedRatio);")
 # Marker for tests (tests/unit/ClipLoopTests.cpp): the patched reader is the one compiled in.
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")

@@ -3,7 +3,9 @@
 #include <memory>
 #include <vector>
 
-#if !JUCE_WINDOWS
+#if JUCE_WINDOWS
+#include <process.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -41,6 +43,15 @@ juce::File userApplicationDataDirectory()
         return appData;
 #endif
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+}
+
+juce::int64 currentProcessId()
+{
+#if JUCE_WINDOWS
+    return _getpid();
+#else
+    return getpid();
+#endif
 }
 
 #if !JUCE_WINDOWS

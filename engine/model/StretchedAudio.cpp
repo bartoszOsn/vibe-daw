@@ -9,12 +9,6 @@
 #include <exception>
 #include <utility>
 
-#if JUCE_WINDOWS
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
-
 namespace vibe::model
 {
 namespace
@@ -49,12 +43,7 @@ constexpr const char* folderPrefix = "vibe-stretched-";
 /** The start of the names of this process's folders. */
 juce::String ownFolderPrefix()
 {
-#if JUCE_WINDOWS
-    const auto processId = _getpid();
-#else
-    const auto processId = getpid();
-#endif
-    return folderPrefix + juce::String (static_cast<juce::int64> (processId)) + "-";
+    return folderPrefix + juce::String (currentProcessId()) + "-";
 }
 
 /** Deletes the folders of engines that crashed. A running engine holds the lock named after its folder, from before the

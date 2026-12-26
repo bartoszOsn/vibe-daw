@@ -143,6 +143,9 @@ public:
         if it cannot be created, or if the project folder itself is gone: a query never brings that back. */
     [[nodiscard]] std::optional<juce::File> existingAudioFolder() const;
 
+    /** The start of the names of staging folders. */
+    static constexpr const char* stagingFolderPrefix = "vibe-unsaved-";
+
     /** T-086: this project's private staging folder (audioRoot() while it has no folder; may not exist yet). */
     [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder->path; }
 

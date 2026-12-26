@@ -1,8 +1,11 @@
 #include "vibe/model/ClipJoin.h"
 
+#include "vibe/Paths.h"
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/Project.h"
+#include "vibe/model/ProjectFile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -182,12 +185,18 @@ bool haveSameSettings (const juce::ValueTree& a, const juce::ValueTree& b)
     static const std::set<juce::Identifier> ofThePlace{IDs::id,     IDs::name,    IDs::colour, IDs::start,
                                                        IDs::length, IDs::offset,  IDs::fadeIn, IDs::fadeOut,
                                                        IDs::sync,   IDs::groupID, IDs::linkID};
+    // Not stored until it is changed for the first time. For any other property a missing one counts as different.
+    static const std::set<juce::Identifier> zeroIfMissing{IDs::mute, IDs::gain};
     const auto matches = [] (const juce::ValueTree& one, const juce::ValueTree& other)
     {
         for (int i = 0; i < one.getNumProperties(); ++i)
         {
             const auto property = one.getPropertyName (i);
-            if (ofThePlace.count (property) == 0 && one.getProperty (property) != other.getProperty (property, 0))
+            if (ofThePlace.count (property) != 0)
+                continue;
+            if (!other.hasProperty (property) && zeroIfMissing.count (property) == 0)
+                return false;
+            if (one.getProperty (property) != other.getProperty (property, 0))
                 return false;
         }
         return true;
@@ -199,7 +208,45 @@ bool haveSameSettings (const juce::ValueTree& a, const juce::ValueTree& b)
             return false;
     return true;
 }
+
+constexpr const char* renderFilePrefix = "join-";
+
+juce::String ownRenderFilePrefix()
+{
+    return renderFilePrefix + juce::String (vibe::currentProcessId()) + "-";
+}
 } // namespace
+
+JoinRenderFile::JoinRenderFile (const juce::File& audioFolder)
+    : file (audioFolder.getChildFile (ownRenderFilePrefix() + juce::Uuid().toString() + ".wav"))
+    , lock (std::make_unique<juce::InterProcessLock> (file.getFileName()))
+{
+    lock->enter (0);
+}
+
+JoinRenderFile::~JoinRenderFile()
+{
+    file.deleteFile();
+    lock.reset();
+    vibe::deleteLockFile (file.getFileName());
+}
+
+void deleteAbandonedJoinFiles (const juce::File& audioFolder)
+{
+    const auto own = ownRenderFilePrefix();
+    for (const auto& file :
+         audioFolder.findChildFiles (juce::File::findFiles, false, juce::String (renderFilePrefix) + "*.wav"))
+        // Probing a lock of this process would release it (POSIX). False: in use, or that cannot be told; it stays.
+        if (!file.getFileName().startsWith (own))
+            juce::ignoreUnused (vibe::runWithAbandonedLock (file.getFileName(), [&file] { file.deleteFile(); }));
+}
+
+void deleteAbandonedJoinFilesOfUnsavedProjects()
+{
+    for (const auto& folder : vibe::temporaryDirectory().findChildFiles (
+             juce::File::findDirectories, false, juce::String (Project::stagingFolderPrefix) + "*"))
+        deleteAbandonedJoinFiles (folder.getChildFile (projectFiles::audioFolderName));
+}
 
 std::vector<tracktion::Clip::Ptr> inSongOrder (std::vector<tracktion::Clip::Ptr> clips)
 {

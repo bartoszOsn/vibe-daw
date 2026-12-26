@@ -167,14 +167,14 @@ std::pair<model::StoredAudioFile, RenderPart> renderClips (CommandContext& conte
     }
 
     const auto folder = project.audioRoot().getChildFile ("audio");
-    const auto file = folder.getChildFile ("join-" + juce::Uuid().toString() + ".wav");
     if (const auto created = folder.createDirectory(); created.failed())
         throw ioFailure (created.getErrorMessage().toStdString(), folder);
     if (const auto needed = part.length() * 2 * static_cast<std::int64_t> (sizeof (float));
         folder.getBytesFreeOnVolume() < needed + needed / 10)
         throw ioFailure ("there is not enough free disk space for " + std::to_string (needed / 1000000 + 1) + " MB",
                          folder);
-    const juce::ScopeGuard deleteFile{[&] { file.deleteFile(); }}; // the store has moved it by then
+    const model::JoinRenderFile rendered (folder);
+    const auto& file = rendered.file;
 
     {
         const auto edit = editWith (heard);

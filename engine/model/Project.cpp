@@ -174,7 +174,7 @@ void Project::CurveWatcher::valueTreeChildRemoved (juce::ValueTree& parent, juce
 
 Project::StagingFolder::StagingFolder (tracktion::Engine& engineToUse)
     : engine (engineToUse)
-    , path (vibe::temporaryDirectory().getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
+    , path (vibe::temporaryDirectory().getChildFile (stagingFolderPrefix + juce::Uuid().toString()))
 {
 }
 

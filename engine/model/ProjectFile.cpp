@@ -3,6 +3,7 @@
 #include "vibe/model/AudioClipEdits.h"
 
 #include "vibe/model/AudioFiles.h"
+#include "vibe/model/ClipJoin.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Master.h"
@@ -339,6 +340,7 @@ std::variant<std::unique_ptr<Project>, ProjectFileFailure> openProject (tracktio
         return failure (ProjectFileError::invalidProject,
                         "Corrupt project: missing Edit file " + std::string (projectFiles::editFileName), editFile);
 
+    deleteAbandonedJoinFiles (folder.getChildFile (projectFiles::audioFolderName)); // T-121
     return loadProjectFromEditFile (engine, editFile, folder);
 }
 

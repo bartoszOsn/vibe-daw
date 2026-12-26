@@ -23,6 +23,9 @@ namespace vibe
     folder (T-103). On Linux JUCE already honours HOME and XDG_CONFIG_HOME. */
 [[nodiscard]] juce::File userApplicationDataDirectory();
 
+/** The number of this process, for the names of temporary files and their locks. */
+[[nodiscard]] juce::int64 currentProcessId();
+
 /** Deletes the file that juce::InterProcessLock creates for the lock `name` on POSIX (it never deletes it itself).
     Call only after releasing the lock. Windows uses a named mutex (no file). */
 void deleteLockFile (const juce::String& name);

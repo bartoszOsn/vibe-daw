@@ -317,8 +317,11 @@ TEST_CASE ("T-119 AC1 a seamless audio loop has no click at the repeats", "[clip
     f.run ("clip.resize", {{"clipId", id}, {"length", 16}});
     const auto looped = f.render (16);
 
+    // The same sine, also before and after the clip: the resampler looks two samples across its edges.
     f.run ("clip.delete", {{"clipId", id}});
-    f.audioClip (0, vibe::test::sineBuffer (8.0, 440.0, fileRate, 1), fileRate);
+    const auto sine = f.audioClip (0, vibe::test::sineBuffer (9.0, 440.0, fileRate, 1), fileRate);
+    f.run ("clip.setOffset", {{"clipId", sine}, {"offset", 1}});
+    f.run ("clip.resize", {{"clipId", sine}, {"length", 16}});
     const auto uninterrupted = f.render (16);
     CHECK (uninterrupted.getMagnitude (0, uninterrupted.getNumSamples()) > 0.4f);
     CHECK (largestDifference (looped, uninterrupted) < 1.0e-4f);
@@ -327,8 +330,8 @@ TEST_CASE ("T-119 AC1 a seamless audio loop has no click at the repeats", "[clip
 TEST_CASE ("T-119 AC1 a resampled audio loop does not drift away from copies", "[clip-loop]")
 {
     // One bar at 128 BPM has 82687.5 samples at 44.1 kHz. Repeating a rounded loop would be 15 samples off at the last
-    // repeat. Copies restart the resampler at each join and the loop does not, so the two differ by up to about one
-    // sample, and by more next to the joins: only the inside of each bar is compared, and the difference may not grow.
+    // repeat. At the joins the resampler looks two samples across the edge, at other samples in the two cases: only the
+    // inside of each bar is compared.
     constexpr int repeats = 32;
     constexpr double fileRate = 44100.0;
     Fixture f;
@@ -355,12 +358,12 @@ TEST_CASE ("T-119 AC1 a resampled audio loop does not drift away from copies", "
     };
     REQUIRE (copies.getNumSamples() >= repeats * bar);
     CHECK (copies.getMagnitude (31 * bar + margin, bar - 2 * margin) > 0.4f);
-    // One sample of the file is a difference of at most 0.031 here. Measured: at most 0.034 in every repeat; without
-    // the Tracktion patch it grows by about 0.016 per repeat, to about 0.48.
+    // One sample of the file is a difference of at most 0.031 here; without the Tracktion patch of T-119 it grows by
+    // about 0.016 per repeat. Before the exact resampler (T-121) it was up to 0.034 in every repeat.
     for (int repeat = 0; repeat < repeats; ++repeat)
     {
         CAPTURE (repeat);
-        CHECK (difference (repeat) < 0.045f);
+        CHECK (difference (repeat) < 1.0e-4f);
     }
 }
 

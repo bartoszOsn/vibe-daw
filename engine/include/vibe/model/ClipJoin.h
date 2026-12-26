@@ -4,6 +4,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -47,6 +48,29 @@ tracktion::Clip::Ptr replaceWithMidiClip (const std::vector<tracktion::Clip::Ptr
 /** Replaces seamless audio clips with one that plays the same file over the whole range. nullptr if Tracktion refused.
  */
 tracktion::Clip::Ptr replaceWithLongerClip (const std::vector<tracktion::Clip::Ptr>& clips);
+
+/** The name of a file in a project's audio folder that a join renders into; the file is deleted with this object unless
+    the store has moved it. A juce::InterProcessLock with the file's name is held meanwhile, so that other engines can
+    tell a file in use from one that a crashed engine left (deleteAbandonedJoinFiles()). */
+class JoinRenderFile final
+{
+public:
+    explicit JoinRenderFile (const juce::File& audioFolder);
+    ~JoinRenderFile();
+    JoinRenderFile (const JoinRenderFile&) = delete;
+    JoinRenderFile& operator= (const JoinRenderFile&) = delete;
+
+    const juce::File file;
+
+private:
+    std::unique_ptr<juce::InterProcessLock> lock;
+};
+
+/** Deletes what crashed engines left of their joins in the audio folder of a project (when it is opened). */
+void deleteAbandonedJoinFiles (const juce::File& audioFolder);
+
+/** The same for all projects that were never saved (at the start of the engine). */
+void deleteAbandonedJoinFilesOfUnsavedProjects();
 
 /** Replaces audio clips with one that plays `stored`, whose first `offset` lies before the joined range. If one of the
     clips is warped, so is the new one: the tempo of its file is the project's now. nullptr if Tracktion refused. */

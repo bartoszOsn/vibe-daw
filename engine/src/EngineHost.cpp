@@ -18,6 +18,7 @@
 #include "vibe/audio/SignalTap.h"
 #include "vibe/audio/TestDevices.h"
 #include "vibe/audio/TrackFader.h"
+#include "vibe/model/ClipJoin.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/Metronome.h"
 #include "vibe/model/StretchedAudio.h"
@@ -369,6 +370,7 @@ EngineHost::EngineHost (EngineHostOptions options)
 
     stretchedAudio = std::make_unique<model::StretchedAudioCache> (*trackEngine); // T-132
     deleter = std::make_unique<FolderDeleter>();                                  // T-215
+    model::deleteAbandonedJoinFilesOfUnsavedProjects();                           // T-121
     if (auto* ownBehaviour = dynamic_cast<VibeEngineBehaviour*> (&trackEngine->getEngineBehaviour()))
     {
         ownBehaviour->stretchedAudio = stretchedAudio.get();

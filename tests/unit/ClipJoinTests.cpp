@@ -18,6 +18,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -408,19 +409,70 @@ TEST_CASE ("T-121 a clip that starts exactly between two samples plays its file 
     const auto source = noise (10, 5.0, 44100, 1);
     f.audioClip (1, 0, source, 44100);
     const auto rendered = f.render (9, 44100);
-    // 24-bit file; the first sample after the clip start is number 27563
+    // 24-bit file; the first sample after the clip start is number 27563 and plays the first one of the file
     float largest = 0.0f;
     for (int i = 27563; i < 27563 + source.getNumSamples() - 1; ++i)
-        largest = juce::jmax (largest, std::abs (rendered.getSample (0, i) - source.getSample (0, i - 27562)));
+        largest = juce::jmax (largest, std::abs (rendered.getSample (0, i) - source.getSample (0, i - 27563)));
     CHECK (largest < 1.0e-4f);
 }
 
-TEST_CASE ("T-121 AC2 joining files of different sample rates keeps the sound", "[clip-join]")
+TEST_CASE ("T-121 AC2 joining clips of any sample rates leaves the render unchanged", "[clip-join]")
 {
+    // The clips begin off the audio block grid and, at 133 BPM, between two samples. The join renders at the highest
+    // rate of the files.
+    struct Rates
+    {
+        double first, second, render;
+    };
+    const auto rates = GENERATE (Rates{48000, 48000, 48000}, Rates{44100, 44100, 48000}, Rates{48000, 48000, 44100},
+                                 Rates{44100, 48000, 48000}, Rates{44100, 44100, 96000}, Rates{96000, 96000, 44100},
+                                 Rates{48000, 96000, 96000}, Rates{48000, 96000, 48000});
+    const auto tempo = GENERATE (120.0, 133.0);
+    CAPTURE (rates.first, rates.second, rates.render, tempo);
     Fixture f;
-    const auto a = f.audioClip (0, 2, sine (440, 2, 44100), 44100);
-    const auto b = f.audioClip (3, 2, sine (300, 2, 48000), 48000);
-    CHECK (f.changeByJoining ({a, b}, 6) < 1.0e-3f); // the first file is resampled at another place
+    f.tempo (tempo);
+    const auto a = f.audioClip (1.3, 3, noise (1, 1.7, rates.first, 1), rates.first);
+    f.run ("clip.setOffset", {{"clipId", a}, {"offset", 0.21}});
+    const auto b = f.audioClip (6.17, 2, noise (2, 1.3, rates.second, 2), rates.second);
+    f.run ("clip.setGain", {{"clipId", b}, {"gainDb", -4}});
+    const auto before = f.render (10, rates.render);
+    CHECK (before.getMagnitude (0, before.getNumSamples()) > 0.1f);
+    f.join ({a, b});
+    const auto after = f.render (10, rates.render);
+    REQUIRE (after.getNumSamples() == before.getNumSamples());
+
+    // Where a clip is cut off in the middle of its sound, the resampler looks two samples of the file across the cut:
+    // before the join at the rest of the file, after it at silence. This happens only when the joined file is
+    // resampled.
+    const auto fileRate = juce::jmax (rates.first, rates.second);
+    const auto margin = juce::exactlyEqual (fileRate, rates.render) ? 0.0 : 2.0 * rates.render / fileRate + 1.0;
+    const auto isAtCut = [&] (int sample)
+    {
+        return margin > 0.0 &&
+               std::ranges::any_of (std::array{1.3, 4.3, 6.17, 8.17}, [&] (double beat)
+                                    { return std::abs (sample - beat * 60.0 / tempo * rates.render) <= margin; });
+    };
+    float largest = 0.0f;
+    for (int ch = 0; ch < before.getNumChannels(); ++ch)
+        for (int i = 0; i < before.getNumSamples(); ++i)
+            if (!isAtCut (i))
+                largest = std::max (largest, std::abs (before.getSample (ch, i) - after.getSample (ch, i)));
+    CHECK (largest < 1.0e-4f);
+}
+
+TEST_CASE ("T-121 AC2 files of two sample rates, joined and rendered at the lower one, keep the sound", "[clip-join]")
+{
+    // The first file is resampled twice then, which only treble shows (docs/decisions/T-121.md).
+    Fixture f;
+    auto quiet = sine (440, 1.5, 44100), quiet2 = sine (300, 1.5, 48000);
+    for (auto* buffer : {&quiet, &quiet2}) // no cuts
+    {
+        buffer->applyGainRamp (0, 9000, 0.0f, 1.0f);
+        buffer->applyGainRamp (buffer->getNumSamples() - 9000, 9000, 1.0f, 0.0f);
+    }
+    const auto a = f.audioClip (1.3, 0, quiet, 44100);
+    const auto b = f.audioClip (6.17, 0, quiet2, 48000);
+    CHECK (f.changeByJoining ({a, b}, 10, 44100) < 1.0e-4f);
 }
 
 TEST_CASE ("T-121 AC2 parts of one recording become one clip of the same file again", "[clip-join]")
@@ -451,6 +503,25 @@ TEST_CASE ("T-121 AC2 parts of one recording become one clip of the same file ag
             f.run ("clip.setGain", {{"clipId", second}, {"gainDb", -9}});
         else
             f.run ("clip.setFades", {{"clipId", second}, {"fadeIn", 0.1}});
+        CHECK (f.changeByJoining ({id, second, third}, 11) < 1.0e-4f);
+        CHECK (f.storedFiles() == files + 1);
+    }
+    SECTION ("a setting changed and changed back")
+    {
+        f.run ("clip.setGain", {{"clipId", second}, {"gainDb", -9}});
+        f.run ("clip.setGain", {{"clipId", second}, {"gainDb", -3}});
+        f.run ("clip.update", {{"clipId", third}, {"muted", true}});
+        f.run ("clip.update", {{"clipId", third}, {"muted", false}});
+        CHECK (f.changeByJoining ({id, second, third}, 11) < 1.0e-4f);
+        CHECK (f.storedFiles() == files);
+    }
+    SECTION ("a property that only one part has, although its value is 0: rendered")
+    {
+        auto& edit = f.dispatcher.context().project()->edit();
+        for (auto* const track : tracktion::getAudioTracks (edit))
+            for (auto* const clip : track->getClips())
+                if (clip->itemID.toString().toStdString() == second)
+                    clip->state.setProperty ("vibeFutureSetting", 0, nullptr);
         CHECK (f.changeByJoining ({id, second, third}, 11) < 1.0e-4f);
         CHECK (f.storedFiles() == files + 1);
     }
@@ -739,4 +810,58 @@ TEST_CASE ("T-121 a join waits for audio that is still being stretched without h
     INFO (response.dump());
     CHECK (response.contains ("result"));
     CHECK (rig.run ("project.get").at ("tracks").at (0).at ("clips").size() == 1);
+}
+
+TEST_CASE ("T-121 a join during a recording, or right after it was requested, leaves the take alone",
+           "[clip-join][recording][testdevices]")
+{
+    vibe::test::Rig rig;
+    const auto track = rig.track ("audio");
+    const auto file = rig.files.file ("short.wav");
+    REQUIRE (vibe::test::writeSineWav (file, 1.0, 300.0));
+    auto ids = json::array();
+    for (const double start : {0.0, 240.0}) // 2 minutes
+        ids.push_back (
+            rig.run ("clip.importAudio",
+                     {{"trackId", track}, {"filePath", file.getFullPathName().toStdString()}, {"start", start}})
+                .at ("clip")
+                .at ("id"));
+    const auto recorded = rig.track ("audio");
+    rig.run ("track.setInput", {{"trackId", recorded}, {"audioChannels", json::array ({"Test In 1"})}});
+    rig.run ("track.setArmed", {{"trackId", recorded}, {"armed", true}});
+    const auto steps = rig.undoSteps();
+
+    const bool atOnce = GENERATE (false, true);
+    CAPTURE (atOnce);
+    if (atOnce)
+    {
+        // The take starts from a later message, usually after the join has begun; the order is not guaranteed.
+        rig.agent->send (1, "transport.record");
+        rig.agent->send (2, "clip.join", {{"clipIds", ids}});
+    }
+    else
+    {
+        rig.run ("transport.record");
+        REQUIRE (rig.pumpUntil ([&] { return rig.position() > 0.5; }));
+        rig.agent->send (2, "clip.join", {{"clipIds", ids}});
+    }
+    const auto response = rig.batchResponse (2);
+    INFO (response.dump());
+    REQUIRE (response.contains ("result"));
+    CHECK (rig.run ("transport.get").at ("recording").at ("active").get<bool>());
+    const auto position = rig.position();
+    REQUIRE (rig.pumpUntil ([&] { return rig.position() > position + 1.0; })); // it goes on
+    const auto end = rig.position();
+    rig.run ("transport.stop");
+
+    const auto project = rig.run ("project.get");
+    CHECK (project.at ("tracks").at (0).at ("clips") == json::array ({response.at ("result").at ("clip")}));
+    const auto takes = project.at ("tracks").at (1).at ("clips");
+    REQUIRE (takes.size() == 1);
+    CHECK (takes.at (0).at ("length").get<double>() > end - 0.2);
+    CHECK (rig.undoSteps() == steps + 2); // the join and the take
+    rig.run ("edit.undo");
+    CHECK (rig.run ("project.get").at ("tracks").at (1).at ("clips").empty());
+    rig.run ("edit.undo");
+    CHECK (rig.run ("project.get").at ("tracks").at (0).at ("clips").size() == 2);
 }
