@@ -1,0 +1,62 @@
+{
+  "title": "MaskingFinding",
+  "description": "Two tracks that hide each other in one frequency band.",
+  "type": "object",
+  "properties": {
+    "hiddenTrackId": {
+      "description": "The quieter one of the two in this band. If levelDifferenceDb is about 0, both hide each other.",
+      "type": "string"
+    },
+    "maskingTrackId": { "description": "The louder one.", "type": "string" },
+    "lowHz": {
+      "description": "Lower edge of the band in Hz.",
+      "type": "number"
+    },
+    "highHz": {
+      "description": "Upper edge of the band in Hz.",
+      "type": "number"
+    },
+    "ranges": {
+      "description": "Where in the song, in whole bars (cut off at the compared range), ascending.",
+      "type": "array",
+      "items": {
+        "title": "MaskingRange",
+        "type": "object",
+        "properties": {
+          "start": { "description": "Start in beats.", "type": "number" },
+          "end": { "description": "End in beats.", "type": "number" }
+        },
+        "required": ["start", "end"],
+        "additionalProperties": false
+      }
+    },
+    "strength": {
+      "description": "0.5 (partly hidden) to 1 (same level all the time while both sound in this band).",
+      "type": "number"
+    },
+    "levelDifferenceDb": {
+      "description": "How much louder the masking track is in this band, in dB, 0 or more.",
+      "type": "number"
+    },
+    "hiddenShare": {
+      "description": "How much of the sound of the hidden track lies in this band, 0.2 to 1. The higher, the more it matters.",
+      "type": "number"
+    },
+    "description": {
+      "description": "The finding in plain English with the cuts that end it.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "hiddenTrackId",
+    "maskingTrackId",
+    "lowHz",
+    "highHz",
+    "ranges",
+    "strength",
+    "levelDifferenceDb",
+    "hiddenShare",
+    "description"
+  ],
+  "additionalProperties": false
+}

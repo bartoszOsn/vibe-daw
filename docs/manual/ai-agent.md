@@ -65,6 +65,7 @@ These functions exist, but have no buttons yet:
 | Load samples into the [Sampler](instruments.md#sampler) | "Build a kit from this folder." |
 | Search your sample folders | "Find a short clap in my samples." |
 | Analyse the sound | "How loud is the song, and is the bass too strong?" |
+| Find tracks that hide each other | "Which tracks fight with the bass, and where?" |
 | Export single tracks | "Export every track as its own WAV file." |
 | Automate the master | "Fade out over the last four bars." |
 

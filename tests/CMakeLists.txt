@@ -345,6 +345,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
 target_sources(vibe-tests PRIVATE unit/LatentRenderTests.cpp)
 # T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
+# T-150: analysis.masking (tracks that hide each other).
+target_sources(vibe-tests PRIVATE unit/MaskingTests.cpp)
 # T-064: text description of analysis results (rules, determinism, length, schema sync).
 target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 # T-065: analysis.audition (a plugin or preset alone in a temporary edit; reference phrase and signal).
