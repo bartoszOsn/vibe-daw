@@ -67,6 +67,10 @@ export function DrumPads({
           onPointerDown={(event) => {
             if (event.button === 0) press(drum);
           }}
+          // One hit per press: a held Enter would click again and again.
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && event.repeat) event.preventDefault();
+          }}
           // Only from the keyboard or a screen reader; a click of the mouse has a count.
           onClick={(event) => {
             if (event.detail === 0) press(drum);

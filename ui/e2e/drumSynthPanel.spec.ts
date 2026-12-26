@@ -344,6 +344,147 @@ test("T-169 AC2 loading a kit changes all pads in one undo step", async ({ page,
   expect(await parameters()).toEqual(kit);
 });
 
+/** Opens the number field of a drum's decay and types into it. */
+async function typeDecay(page: Page, { device }: { device: Locator }, drum: DrumDefinition, text: string) {
+  const name = `Drum Synth ${drum.name} Decay`;
+  await device.getByRole("slider", { name, exact: true }).locator(".value-number").click();
+  const field = page.getByRole("textbox", { name: `${name} value`, exact: true });
+  await expect(field).toBeFocused();
+  await page.keyboard.type(text);
+  return field;
+}
+
+test("T-169 finding 1: a typed value is applied, or refused with a message, when another pad is pressed", async ({
+  page,
+  agent,
+}) => {
+  const panel = await openPanel(page, agent);
+  const { trackId, pad, value } = panel;
+  const [kick, snare] = [drumOf("kick"), drumOf("snare")];
+  const status = page.locator(".statusbar-error");
+  const start = await value("kickDecay");
+
+  const before = await mark(agent, trackId);
+  let field = await typeDecay(page, panel, kick, "2000");
+  await pad(snare).click();
+  await expect(pad(snare)).toHaveAttribute("aria-pressed", "true");
+  await expect(field).toHaveCount(0);
+  await expect.poll(() => value("kickDecay")).toBe(2000);
+  await expectOneStep(agent, before, true);
+  expect(await value("kickDecay")).toBe(start);
+
+  const snareDecay = await value("snareDecay");
+  field = await typeDecay(page, panel, snare, "loud");
+  await pad(kick).click();
+  await expect(pad(kick)).toHaveAttribute("aria-pressed", "true");
+  await expect(field).toHaveCount(0);
+  await expect(status).toContainText("Snare Decay cannot be set to \u201cloud\u201d. Type a number from");
+  expect(await value("snareDecay")).toBe(snareDecay);
+  expect(await value("kickDecay")).toBe(start);
+
+  // Nothing typed, or cancelled: nothing is sent.
+  const unchanged = await mark(agent, trackId);
+  await typeDecay(page, panel, kick, "");
+  await pad(snare).click();
+  await typeDecay(page, panel, snare, "900");
+  await page.keyboard.press("Escape");
+  await pad(kick).click();
+  await expect(pad(kick)).toHaveAttribute("aria-pressed", "true");
+  await page.waitForTimeout(300);
+  expect(await newestStep(agent)).toBe(unchanged);
+});
+
+test("T-169 finding 1: a typed value is applied in every way the field can disappear", async ({
+  page,
+  agent,
+}) => {
+  const panel = await openPanel(page, agent);
+  const { trackId, deviceId, device, pad, value } = panel;
+  const { track: other } = await agent.call("track.create", { kind: "midi", name: "Other" });
+  const kick = drumOf("kick");
+  const fold = device.getByRole("button", { name: "Show Drum Synth panel" });
+  const ways: [string, () => Promise<void>, () => Promise<void>][] = [
+    [
+      "keyboard",
+      async () => {
+        // Tab goes on to the next number, Shift+Tab back to the pads.
+        for (
+          let i = 0;
+          i < 20 && !(await pad(drumOf("cymbal")).evaluate((e) => e.matches(":focus")));
+          i += 1
+        ) {
+          await page.keyboard.press("Shift+Tab");
+        }
+        await page.keyboard.press("Enter");
+        await expect(pad(drumOf("cymbal"))).toHaveAttribute("aria-pressed", "true");
+      },
+      () => pad(kick).click(),
+    ],
+    [
+      "a pad pressed by a screen reader, which moves no focus",
+      () => pad(drumOf("clap")).evaluate((element: HTMLElement) => element.click()),
+      () => pad(kick).click(),
+    ],
+    ["folding", () => fold.click(), () => fold.click()],
+    [
+      "folding by a screen reader",
+      () => fold.evaluate((element: HTMLElement) => element.click()),
+      () => fold.click(),
+    ],
+    [
+      "folding by a double-click on the title",
+      () => device.locator(".device-name").dblclick(),
+      () => fold.click(),
+    ],
+    [
+      "another track",
+      () => page.getByTestId(`track-header-${other.id}`).click(),
+      () => page.getByTestId(`track-header-${trackId}`).click(),
+    ],
+    [
+      "closing the devices",
+      () => page.getByRole("button", { name: "Close devices" }).click(),
+      () => page.getByTestId(`track-header-${trackId}`).click(),
+    ],
+  ];
+  let decay = 1000;
+  for (const [way, leave, comeBack] of ways) {
+    decay += 100;
+    const before = await mark(agent, trackId);
+    const field = await typeDecay(page, panel, kick, String(decay));
+    await leave();
+    await expect(field, way).toHaveCount(0);
+    await expect.poll(() => value("kickDecay"), way).toBe(decay);
+    await expectOneStep(agent, before);
+    await comeBack();
+    await expect(pad(kick), way).toBeVisible();
+    await pad(kick).click();
+  }
+
+  // The device disappears under the user's hands: there is nothing left to set, and the status bar says so.
+  const field = await typeDecay(page, panel, kick, "700");
+  await agent.call("device.remove", { deviceId });
+  await expect(field).toHaveCount(0);
+  await expect(page.locator(".statusbar-error")).toContainText("Could not set Kick Decay");
+});
+
+test("T-169 finding 2: holding Enter on a pad plays it once", async ({ page, agent }) => {
+  const { deviceId, pad } = await openPanel(page, agent);
+  const { heard, off } = await listen(agent, deviceId);
+  await pad(drumOf("snare")).focus();
+  for (let i = 0; i < 8; i += 1) {
+    await page.keyboard.down("Enter"); // the second and later ones are repeats
+    await page.waitForTimeout(60);
+  }
+  await page.keyboard.up("Enter");
+  await expect.poll(() => heard.hits.length).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  expect(heard.hits).toEqual([{ drum: "snare", velocity: 100 }]);
+  await page.keyboard.press("Enter"); // the next press plays again
+  await expect.poll(() => heard.hits.length).toBe(2);
+  off();
+});
+
 test("T-169 the pads light up during playback, and only while the panel can be seen", async ({
   page,
   agent,

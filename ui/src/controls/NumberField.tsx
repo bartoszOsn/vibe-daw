@@ -1,5 +1,6 @@
 // The text field that replaces a control's number while a value is typed (T-161). Enter applies the text, Escape
-// cancels; leaving the field applies it too, as in the tempo field. A refused text stays in the field with the
+// cancels; leaving the field applies it too, as in the tempo field, also when the field disappears before it loses the
+// focus (T-169): a press on a drum pad shows another drum at once. A refused text stays in the field with the
 // reason below it. The field opens at once on a click; when that click turns out to be the first half of a
 // double-click, the second half lands in the field and restores the default instead.
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -91,6 +92,18 @@ export function NumberField({
       onRefused(reason);
     }
   };
+
+  // React reports no blur for an element that it removes.
+  const applyLatest = useRef(apply);
+  useLayoutEffect(() => {
+    applyLatest.current = apply;
+  });
+  useLayoutEffect(() => {
+    const field = inputRef.current;
+    return () => {
+      if (field !== null && edited.current) void applyLatest.current(field);
+    };
+  }, []);
 
   return (
     <>
