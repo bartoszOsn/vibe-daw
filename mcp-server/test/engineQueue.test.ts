@@ -18,8 +18,8 @@ interface EngineRequest {
 }
 
 /**
- * An engine that does one thing at a time, as the real one: a render takes `renderMs` (or its param `start`, used as a
- * number of ms), and everything that arrives meanwhile is answered after it. `reads` are answered at once.
+ * As the real engine since T-213: renders run one at a time beside the other commands, each with the project of its
+ * arrival. One takes `renderMs`, or its param `start`, used as a number of ms. The other commands run one after another.
  */
 class SlowEngine {
   /** Methods in the order of arrival, with the param `start` of renders. */
@@ -27,10 +27,14 @@ class SlowEngine {
   renderMs = 100;
   /** How long project.open takes; it fails for the path "missing". */
   openMs = 0;
+  /** How long plugins.scan takes, which holds up every other command. */
+  scanMs = 0;
+  /** Renders are never answered; everything else is. */
   hangs = false;
   /** The open project, changed by project.open; results name the one they were made of. */
   private project = "A";
-  private busy: Promise<void> = Promise.resolve();
+  private commands: Promise<void> = Promise.resolve();
+  private renders: Promise<void> = Promise.resolve();
   private readonly sockets = new Set<WebSocket>();
 
   private constructor(private readonly server: WebSocketServer) {
@@ -57,24 +61,38 @@ class SlowEngine {
   private onRequest(socket: WebSocket, { id, method, params }: EngineRequest): void {
     const start = params["start"];
     this.received.push(typeof start === "number" ? `${method} ${start}` : method);
-    const ms = !QUEUED_COMMANDS.has(method) ? 0 : typeof start === "number" ? start : this.renderMs;
-    this.busy = this.busy.then(async () => {
-      if (this.hangs) await new Promise(() => undefined);
-      await delay(method === "project.open" ? this.openMs : ms);
-      if (method === "project.open" && params["path"] === "missing") {
-        const error = { code: -32000, message: "no such project", data: { code: "not_found" } };
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id, error }));
+    const answer = (project: string): void => {
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { method, start, project } }));
+    };
+    this.commands = this.commands.then(async () => {
+      if (QUEUED_COMMANDS.has(method)) {
+        const copy = this.project;
+        this.renders = this.renders.then(async () => {
+          if (this.hangs) await new Promise(() => undefined);
+          await delay(typeof start === "number" ? start : this.renderMs);
+          answer(copy);
+        });
         return;
       }
-      if (method === "project.open") this.project = String(params["path"]);
-      socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { method, start, project: this.project } }));
+      if (method === "plugins.scan") await delay(this.scanMs);
+      if (method === "project.open") {
+        await delay(this.openMs);
+        if (params["path"] === "missing") {
+          const error = { code: -32000, message: "no such project", data: { code: "not_found" } };
+          socket.send(JSON.stringify({ jsonrpc: "2.0", id, error }));
+          return;
+        }
+        this.project = String(params["path"]);
+      }
+      answer(this.project);
     });
   }
 
   dropConnections(): void {
     for (const socket of this.sockets) socket.terminate();
     this.sockets.clear();
-    this.busy = Promise.resolve();
+    this.commands = Promise.resolve();
+    this.renders = Promise.resolve();
   }
 
   async stop(): Promise<void> {
@@ -152,9 +170,10 @@ describe("T-209 parallel analyses", () => {
       return result;
     });
     await arrived(fake, 1);
-    // A quick command reaches the engine while the first analysis runs, before the three that wait.
-    await call("get_transport");
-    expect(fake.received.slice(0, 2)).toEqual(["analysis.analyze", "transport.get"]);
+    // A quick command is answered while the first analysis runs, before the three that wait are sent.
+    await Promise.all([call("get_transport"), call("set_volume_mixer")]);
+    expect(finished).toEqual([]);
+    expect(fake.received).toEqual(["analysis.analyze", "transport.get", "mixer.setVolume"]);
     for (const result of await Promise.all(calls)) expect(result.isError ?? false).toBe(false);
     expect(Date.now() - began).toBeGreaterThan(900);
     expect(finished).toEqual([1, 2, 3, 4]);
@@ -293,20 +312,52 @@ describe("T-209 commands that replace the project", () => {
     },
   );
 
-  it("T-209 after a timeout the project is replaced only when the engine has answered the late call", async () => {
-    // The limit of the quick command would be over long before the engine is free, if it started at once.
+  it("T-209 a project change does not wait for a render that the engine has, which keeps its project (T-213)", async () => {
+    const { fake, call } = await setup({});
+    const exported = call("export_audio", { path: "/song-A.wav", start: 400 });
+    let ended = false;
+    void exported.then(() => (ended = true));
+    const opened = call("open_project", { path: "B" });
+    const analysis = call("analyze_audio", { start: 1 });
+    expect(projectOf(await opened)).toBe("B");
+    expect(projectOf(await call("get_project"))).toBe("B");
+    expect(ended, "neither the change nor what follows it waits for the export").toBe(false);
+    expect(projectOf(await exported)).toBe("A");
+    expect(projectOf(await analysis)).toBe("B");
+    expect(fake.received).toEqual(["export.audio 400", "project.open", "project.get", "analysis.analyze 1"]);
+  });
+
+  it("T-209 after a timeout the project is replaced only when the renders before it are sent", async () => {
+    // The limit of the quick command would be over long before the second export is sent, if it started at once.
     const { fake, call } = await setup({ runMs: 100 }, 300);
-    const slow = call("export_audio", { path: "/song-A.wav", start: 800 });
+    const slow = call("export_audio", { path: "/song-A1.wav", start: 800 });
+    const second = call("export_audio", { path: "/song-A2.wav", start: 1 });
     const opened = call("open_project", { path: "B" });
     expect(errorOf(await slow).code).toBe("engine_timeout");
     expect(fake.received).toEqual(["export.audio 800"]);
+    expect(projectOf(await second)).toBe("A");
     expect(projectOf(await opened)).toBe("B");
+  });
+
+  it("T-209 a stop does not wait behind a project change, except after a call that moves the playhead", async () => {
+    const { fake, call } = await setup({});
+    const calls = [
+      call("analyze_audio", { start: 200 }),
+      call("analyze_audio", { start: 1 }),
+      call("open_project", { path: "B" }),
+    ];
+    await arrived(fake, 1);
+    expect(projectOf(await call("stop_transport"))).toBe("A");
+    expect(fake.received).toEqual(["analysis.analyze 200", "transport.stop"]);
+    await Promise.all([...calls, call("play_transport"), call("pause_transport")]);
+    expect(fake.received.slice(2)).toEqual(["analysis.analyze 1", "project.open", "transport.play", "transport.pause"]);
   });
 
   it("T-209 a project change that waits for an engine that hangs is never sent, and what follows it neither", async () => {
     const { fake, call } = await setup({ runMs: 50, stuckMs: 200 });
     fake.hangs = true;
     const [, ...others] = await Promise.all([
+      call("analyze_audio"),
       call("analyze_audio"),
       call("open_project", { path: "B" }),
       call("set_volume_mixer", { trackId: "t", volumeDb: -6 }),
@@ -352,6 +403,7 @@ describe("T-209 commands that replace the project", () => {
     const { fake, call } = await setup({});
     const requests: [string, Record<string, unknown>][] = [
       ["analyze_audio", { start: 150 }],
+      ["analyze_audio", { start: 1 }],
       ["open_project", { path: "B" }],
       ["delete_track", { trackId: "t" }],
       ["export_audio", { path: "/song-B.wav", start: 1 }],
@@ -432,7 +484,12 @@ describe("T-209 commands that replace the project", () => {
 
   it("T-209 a lost connection fails the project change and what waits behind it", async () => {
     const { fake, call } = await setup({});
-    const calls = [call("analyze_audio", { start: 1_000 }), call("open_project", { path: "B" }), call("undo_edit")];
+    const calls = [
+      call("analyze_audio", { start: 1_000 }),
+      call("analyze_audio"),
+      call("open_project", { path: "B" }),
+      call("undo_edit"),
+    ];
     await arrived(fake, 1);
     fake.dropConnections();
     for (const result of await Promise.all(calls)) expect(errorOf(result).code).toBe("engine_unavailable");
@@ -442,11 +499,11 @@ describe("T-209 commands that replace the project", () => {
   it("T-209 a project change that waits reports progress, and the instructions explain the order", async () => {
     const { client, call } = await setup({});
     const messages: string[] = [];
-    const first = call("analyze_audio", { start: 100 });
+    const first = [call("analyze_audio", { start: 100 }), call("analyze_audio", { start: 1 })];
     const onprogress = ({ message = "" }: { message?: string | undefined }): unknown => messages.push(message);
     await call("open_project", { path: "B" }, { onprogress });
-    await first;
-    expect(messages[0]).toMatch(/^open_project is waiting \(.* s\), 1 ahead; the engine is busy with analyze_audio/);
+    await Promise.all(first);
+    expect(messages[0]).toMatch(/^open_project is waiting \(.* s\), 2 ahead; the engine is busy with analyze_audio/);
     expect(client.getInstructions()).toContain("opens another project or version waits for those sent before it");
   });
 });
@@ -519,16 +576,66 @@ describe("T-209 time limits", () => {
     expect((await first).isError ?? false).toBe(false);
   });
 
-  it("T-209 a quick command that times out names the analysis it waited for", async () => {
+  it("T-209 a change that times out may still be carried out, and says so", async () => {
+    // Not because of an analysis (T-213), but e.g. during a plugin scan.
     const { fake, call } = await setup({}, 150);
-    const analysis = call("analyze_audio", { start: 800 });
+    fake.scanMs = 400;
+    const scan = call("scan_plugins");
     await arrived(fake, 1);
     const [read, edit] = await Promise.all([call("get_project"), call("set_volume_mixer")]);
     expect(errorOf(read)).toMatchObject({ code: "engine_timeout" });
-    expect(errorOf(read).message).toContain("busy with analyze_audio");
     expect(errorOf(read).message).not.toContain("carry it out");
     expect(errorOf(edit).message).toContain("may still carry it out");
-    expect((await analysis).isError ?? false).toBe(false);
+    await scan;
+  });
+
+  it("T-209 a render that hangs does not hold up quick commands, nor a project change that need not wait", async () => {
+    const { fake, call } = await setup({ runMs: 50, stuckMs: 200 });
+    fake.hangs = true;
+    expect(errorOf(await call("analyze_audio")).code).toBe("engine_timeout");
+    await delay(250);
+    for (const name of ["get_project", "set_volume_mixer", "open_project"]) {
+      expect((await call(name, name === "open_project" ? { path: "B" } : {})).isError ?? false, name).toBe(false);
+    }
+    expect(errorOf(await call("analyze_audio")).code).toBe("engine_busy");
+  });
+});
+
+describe("T-209 calls that use the file of a render", () => {
+  it("T-209 an import waits until the render of its file is sent, and what follows waits behind it", async () => {
+    const { fake, call } = await setup({});
+    await Promise.all([
+      call("analyze_audio", { start: 100 }),
+      call("render_project", { path: "/a.wav", start: 1 }),
+      call("set_volume_mixer", { trackId: "t" }),
+      call("batch_edit", { commands: [{ method: "clip.importAudio", params: { filePath: "/x/../a.wav" } }] }),
+      call("undo_edit"),
+    ]);
+    // From there the engine keeps the order (T-213-2), so the import does not wait here for the end of the render.
+    expect(fake.received).toEqual([
+      "analysis.analyze 100",
+      "mixer.setVolume",
+      "project.render 1",
+      "edit.batch",
+      "edit.undo",
+    ]);
+  });
+
+  it("T-209 when the waiting render is cancelled, the import of its file and what follows are not sent", async () => {
+    const { fake, call } = await setup({});
+    const cancel = new AbortController();
+    const analysis = call("analyze_audio", { start: 150 });
+    const render = call("render_project", { path: "/a.wav" }, { signal: cancel.signal });
+    const behind = [call("import_audio_clip", { filePath: "/a.wav" }), call("undo_edit")];
+    await arrived(fake, 1);
+    cancel.abort();
+    await expect(render).rejects.toThrow();
+    for (const result of await Promise.all(behind)) {
+      expect(errorOf(result)).toMatchObject({ code: "not_sent" });
+      expect(errorOf(result).message).toContain("because render_project before it was cancelled");
+    }
+    await analysis;
+    expect(fake.received).toEqual(["analysis.analyze 150"]);
   });
 });
 

@@ -1,4 +1,4 @@
-// T-209: parallel analyses with a real engine, which answers nothing else while it renders.
+// T-209: parallel analyses with a real engine, which renders one at a time beside other commands (T-213).
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -93,17 +93,17 @@ describe("T-209 parallel analyses with a real engine", () => {
       finished.push(`analysis ${number}`);
       return result;
     });
-    const quick = call("get_transport").then((result) => {
+    const quick = [call("get_transport"), call("set_volume_mixer", { trackId, volumeDb: 0 })].map(async (sent) => {
+      const result = await sent;
       finished.push("quick");
       return result;
     });
-    for (const result of await Promise.all([...analyses, quick])) {
+    for (const result of await Promise.all([...analyses, ...quick])) {
       expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
     }
     expect(performance.now() - began).toBeGreaterThan(runMs);
-    expect(finished.filter((name) => name !== "quick")).toEqual([1, 2, 3, 4].map((number) => `analysis ${number}`));
-    // The engine answers the quick command after the analysis that runs (T-213: during it), before those that wait.
-    expect(finished.indexOf("quick")).toBeLessThan(finished.indexOf("analysis 2"));
+    // The quick commands are answered during the first analysis (T-213).
+    expect(finished).toEqual(["quick", "quick", ...[1, 2, 3, 4].map((number) => `analysis ${number}`)]);
   });
 
   it("T-209 an analysis that waited has the changes sent meanwhile, and says so", async () => {
@@ -145,6 +145,43 @@ describe("T-209 parallel analyses with a real engine", () => {
     expect(exportA?.["peakDb"]).toBeGreaterThan(-60);
     expect(exportB?.["peakDb"]).toBe(-200); // B is empty
     expect(project?.["tracks"], "what is read after the change is of the new project").toEqual([]);
+  });
+
+  it("T-209 a project can be opened while an export runs, which keeps its own project (T-213)", async () => {
+    const call = await session({});
+    const [songA, songB] = [join(folder, "running-A.vibe"), join(folder, "running-B.vibe")];
+    for (const [name, args] of [
+      ["save_project", { path: songA }],
+      ["new_project", {}],
+      ["save_project", { path: songB }],
+      ["open_project", { path: songA }],
+    ] as const) {
+      expect((await call(name, args)).isError ?? false, name).toBe(false);
+    }
+    let ended = false;
+    const exported = call("export_audio", { format: "wav", start: 0, end: 64, path: join(folder, "running.wav") });
+    void exported.then(() => (ended = true));
+    const [opened, project] = await Promise.all([call("open_project", { path: songB }), call("get_project")]);
+    expect(ended, "the change and what follows it do not wait for the export").toBe(false);
+    expect(opened.isError ?? false, JSON.stringify(opened)).toBe(false);
+    expect(project.structuredContent?.["tracks"]).toEqual([]);
+    expect((await exported).structuredContent?.["peakDb"]).toBeGreaterThan(-60);
+    expect((await call("open_project", { path: songA })).isError ?? false).toBe(false); // for the tests that follow
+  });
+
+  it("T-209 a render that waits, then an import of its file: the import gets the new file", async () => {
+    const call = await session({});
+    const created = await call("create_track", { kind: "audio" });
+    const { id: audioTrack } = created.structuredContent?.["track"] as { id: string };
+    const path = join(folder, "bounce.wav");
+    const results = await Promise.all([
+      analyze(call, 16),
+      call("render_project", { path, start: 0, end: 4 }),
+      call("import_audio_clip", { trackId: audioTrack, filePath: path, start: 0 }),
+    ]);
+    for (const result of results) expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
+    expect((await call("undo_edit")).isError ?? false).toBe(false);
+    expect((await call("delete_track", { trackId: audioTrack })).isError ?? false).toBe(false);
   });
 
   it("T-209 when a project cannot be opened, the calls sent after it do not run on the old one", async () => {
@@ -242,9 +279,10 @@ describe("T-209 the server process with calls in the queue", () => {
       const { id: trackId } = (await call("create_track", { kind: "midi" }))["track"] as { id: string };
       await call("save_project", { path: songA });
 
-      // The engine stands still, so the project change waits for the analysis until all are cancelled.
+      // The engine stands still, so the project change waits for the second analysis until all are cancelled.
       process.kill(enginePid, "SIGSTOP");
       const requests: [string, Record<string, unknown>][] = [
+        ["analyze_audio", { start: 0, end: 1 }],
         ["analyze_audio", { start: 0, end: 1 }],
         ["open_project", { path: songB }],
         ["delete_track", { trackId }],

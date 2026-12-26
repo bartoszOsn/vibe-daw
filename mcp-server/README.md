@@ -94,7 +94,7 @@ Tool error codes produced by the server itself (engine errors keep the engine's 
 | `engine_unavailable` | The engine cannot be reached or the connection was lost.                                        |
 | `engine_timeout`     | The engine did not answer within 55 s (below the 60 s default request timeout of MCP clients).  |
 | `engine_busy`        | A queued call was never sent, because the engine did not finish the call before it (see below). |
-| `not_sent`           | The project change before this call was cancelled, failed or timed out (see below).             |
+| `not_sent`           | The call depended on one before it that was cancelled, failed or timed out (see below).         |
 | `engine_exited`      | `--spawn-engine` only: the spawned engine exited; `data` has `exitCode` and `signal`.           |
 
 An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as the MCP spec requires.
@@ -102,20 +102,28 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 ### Queue for analyses, renders and exports (T-209)
 
 `analyze_audio`, `audition_plugin`, `render_project` and `export_audio` go to the engine one after another, in the order
-in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once, with one exception: a call that
-replaces the project (`new_project`, `open_project`, `switch_version`, `toggle_ab_version`, `restore_recovery`) waits until
-the engine has answered the analyses, renders and exports sent before it, and every call sent after it waits until the
-engine has answered it.
+in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once, and the engine answers them while
+it renders (T-213). Two kinds of calls do not overtake a call that still waits in the queue:
+
+- A call that replaces the project (`new_project`, `open_project`, `switch_version`, `toggle_ab_version`,
+  `restore_recovery`) waits until those before it have been sent. It does not wait for their results, because the engine
+  renders a copy of the project. Every call sent after it waits until the engine has answered it, except
+  `stop_transport` and `pause_transport` (they wait only behind another call that changes the transport).
+- A call that names the file of a waiting `render_project` or `export_audio` (e.g. `import_audio_clip`) waits until that one
+  has been sent, and the calls sent after it wait behind it. From there on the engine keeps the order.
+
+Rules of the queue:
 
 - The 55 s limit of a queued call starts when it is sent. An `engine_timeout` says how long it waited before and how long
   it ran (`data.waitedMs`, `data.ranMs`).
-- After a timeout or a cancellation the engine still works on the call, so the next one is sent when the engine has
-  answered. When the engine has worked on one call for 5 minutes, the calls that wait for it fail with `engine_busy`, and
+- After a timeout or a cancellation the engine still works on the call, so the next one in the queue is sent when the engine
+  has answered. When the engine has worked on one call for 5 minutes, the calls that wait for it fail with `engine_busy`, and
   so does every new one that would have to wait, until the engine answers.
 - A call that is cancelled while it waits is never sent. If the connection to the engine is lost, the waiting calls fail,
   too: a restarted engine has an empty project.
 - If a call that replaces the project is cancelled, fails or times out, all calls sent after it that still wait fail with
-  `not_sent`: they were meant for the other project.
+  `not_sent`: they were meant for the other project. The same happens to a call that waits for the file of a render, and to
+  those after it, if the render is cancelled before it is sent.
 - A waiting call sees the changes sent before it starts. Its result then has a `note` that names them (only tools that
   can change what is measured). If it runs too long, the error names them.
 - If the client sends a `progressToken`, it gets `notifications/progress` when the call starts to wait, when it starts to

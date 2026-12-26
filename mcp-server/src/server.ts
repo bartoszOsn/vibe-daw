@@ -49,7 +49,8 @@ const OVERVIEW =
 const ORDER =
   " Analyses, auditions, renders and exports run one at a time and can take up to a minute each. One that waits also " +
   "gets the changes sent after it, so wait for the results before you change what they measure. A call that opens " +
-  "another project or version waits for those sent before it. What you send after it waits for its answer, and is not sent if it fails (not_sent).";
+  "another project or version waits for those sent before it to begin. What you send after it waits for its answer " +
+  "(only stop_transport and pause_transport do not), and is not sent if it fails (not_sent).";
 
 const INSTRUCTIONS =
   "Controls the Vibe DAW music production app (Arrangement View). Every tool is one engine command; " +

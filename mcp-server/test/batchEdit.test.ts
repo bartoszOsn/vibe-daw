@@ -129,10 +129,10 @@ describe("T-208 batch_edit names", () => {
     }
   });
 
-  it("T-209 the description says what other calls do during a batch (T-207)", () => {
-    expect(description).toContain("stop_transport and pause_transport act at once (while recording: after the batch)");
-    expect(description).toContain("get_project, list_tracks and get_history_edit with the state before the batch");
-    expect(description).toContain("wait for its result before you read");
+  it("T-209 the description says what other calls do during a batch (T-207, T-213)", () => {
+    expect(description).toContain("stop_transport and pause_transport act at once");
+    expect(description).toContain("a take is in the project only after the batch");
+    expect(description).toContain("Your other calls, also reads, wait for its end");
   });
 
   it("T-208 the description lists what is allowed, as the registry has it, and says that gesture is not", () => {

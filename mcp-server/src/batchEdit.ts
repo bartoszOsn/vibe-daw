@@ -23,9 +23,7 @@ export const BATCH_DESCRIPTION =
   "At most 256 commands (limit_exceeded). A batch that changes nothing (e.g. an empty list) adds no undo step. " +
   'Undoable: undo_edit reports the label (default "edit.batch") as its description.\n\n' +
   "During a long batch playback goes on with the project as it was; stop_transport and pause_transport act at once " +
-  "(while recording: after the batch). Reads are answered: get_project, list_tracks and get_history_edit with the state " +
-  "before the batch, details such as list_notes with what it has done so far. So wait for its result before you read. " +
-  "Other calls wait for the end.\n\n" +
+  "(a take is in the project only after the batch). Your other calls, also reads, wait for its end.\n\n" +
   'With many commands use results: "ids" (values the engine limited or rounded are not reported then). "full" can be ' +
   "very large for move_track, group_track and ungroup_track, which return all tracks each time (50 moves of 20 tracks: " +
   "hundreds of KB).";
