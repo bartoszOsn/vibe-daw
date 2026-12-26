@@ -115,7 +115,7 @@ function useValueControl(props: ValueControlProps, axis: "x" | "y", numberShown:
     ...pointerProps,
     onBlur: valueKeys.onBlur,
     onKeyDown: (event: ReactKeyboardEvent) => {
-      if (!enabled) return;
+      if (!enabled || valueKeys.holdShortcut(event)) return;
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       const opens = plain && event.key === "Enter";
       // Other keys (Shift for a finer wheel, shortcuts) leave a wheel gesture alone.

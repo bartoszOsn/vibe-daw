@@ -25,19 +25,21 @@ describe("T-165 keys before the engine's answer", () => {
   let errors: unknown[];
   let press: (event: ReactKeyboardEvent) => void;
   let leave: () => void;
+  let hold: (event: ReactKeyboardEvent) => boolean;
   /** What each handled key was and the value it counted from. */
   let handled: [key: string, from: number][];
 
   /** Each handled key adds 1 to the value, which the control shows at once, as useParameterControl does. */
   function Control({ outdated }: { outdated: boolean }) {
     const [value, setValue] = useState(0);
-    const { onKey, onBlur } = useKeysInTurn(outdated, ({ key }) => {
+    const { onKey, holdShortcut, onBlur } = useKeysInTurn(outdated, ({ key }) => {
       handled.push([key, value]);
       setValue(value + 1);
     });
     useLayoutEffect(() => {
       press = (event) => flushSync(() => onKey(event)); // rendered before the next event, as after a real key press
       leave = onBlur;
+      hold = holdShortcut;
     });
     return null;
   }
@@ -140,5 +142,85 @@ describe("T-165 keys before the engine's answer", () => {
     leave();
     await settle();
     expect(handled).toEqual([["b", 0]]);
+  });
+
+  describe("T-166 undo and redo", () => {
+    let target: EventTarget;
+    let pressed: string[];
+    const shortcut = (name: string, { shiftKey = false, repeat = false } = {}) => {
+      const nativeEvent = {
+        key: name,
+        code: `Key${name}`,
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey,
+      };
+      let prevented = false;
+      return {
+        ...{ key: name, repeat, nativeEvent, target },
+        preventDefault: () => (prevented = true),
+        get defaultPrevented() {
+          return prevented;
+        },
+      } as unknown as ReactKeyboardEvent;
+    };
+
+    beforeEach(() => {
+      // Node has no KeyboardEvent.
+      class KeyEvent extends Event {
+        readonly key: string;
+        readonly shiftKey: boolean;
+        constructor(type: string, init: KeyboardEventInit) {
+          super(type, init);
+          this.key = init.key ?? "";
+          this.shiftKey = init.shiftKey ?? false;
+        }
+      }
+      vi.stubGlobal("KeyboardEvent", KeyEvent);
+      pressed = [];
+      target = new EventTarget();
+      target.addEventListener("keydown", (event) => {
+        const { key: name, shiftKey } = event as KeyboardEvent;
+        pressed.push(`${shiftKey ? "Shift+" : ""}${name} after ${String(handled.length)}`);
+        // The control sees the new press as well, and must let it through to the app.
+        expect(hold(shortcut(name))).toBe(false);
+      });
+    });
+
+    it("are left to the app while no key waits", () => {
+      show(true);
+      const undo = shortcut("z");
+      expect(hold(undo)).toBe(false);
+      expect(undo.defaultPrevented).toBe(false);
+    });
+
+    it("wait for their turn among the waiting keys", async () => {
+      show(true);
+      press(key("a"));
+      const undo = shortcut("z");
+      expect(hold(undo)).toBe(true);
+      expect(undo.defaultPrevented).toBe(true);
+      expect(hold(shortcut("z", { repeat: true }))).toBe(true);
+      expect(hold(shortcut("z", { shiftKey: true }))).toBe(true);
+      expect(hold(shortcut("s"))).toBe(false); // other shortcuts do not wait
+      press(key("b"));
+      await settle();
+      expect(pressed).toEqual([]);
+      show(false);
+      await settle();
+      expect(handled.map(([name]) => name)).toEqual(["a", "b"]);
+      expect(pressed).toEqual(["z after 1", "Shift+z after 1"]);
+    });
+
+    it("are dropped with the waiting keys when the control loses the focus", async () => {
+      show(true);
+      press(key("a"));
+      hold(shortcut("z"));
+      leave();
+      show(false);
+      await settle();
+      expect(pressed).toEqual([]);
+    });
   });
 });

@@ -230,7 +230,7 @@ export function GraphPoint({
     (event) => actionOf(event)?.(),
   );
   const onKeyDown = (event: ReactKeyboardEvent): void => {
-    if (actionOf(event) === null) return;
+    if (pointKeys.holdShortcut(event) || actionOf(event) === null) return;
     event.preventDefault();
     event.stopPropagation();
     pointKeys.onKey(event);

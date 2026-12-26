@@ -571,3 +571,46 @@ test("T-165 a choice before the engine's answer to a point's key is not ignored"
   answers.letGo();
   await expect.poll(value).toBe(start);
 });
+
+test("T-166 Ctrl+Z pressed while a key waits for the engine's answer undoes that key's step", async ({
+  page,
+  agent,
+}) => {
+  const answers = await holdAnswers(page);
+  const { track } = await agent.call("track.create", { kind: "audio", name: "Bus" });
+  const { device } = await agent.call("device.addEffect", { trackId: track.id, pluginId: "compressor" });
+  const target = { deviceId: device.id, parameterId: "ratio" };
+  const value = async () => (await agent.call("device.getParameter", target)).parameter.value;
+  await agent.call("device.setParameter", { ...target, value: 4 });
+  await openUi(page);
+  await page.getByTestId(`track-header-${track.id}`).click();
+  const point = page.getByRole("slider", { name: "Compressor Ratio point", exact: true });
+  const number = page.getByRole("slider", { name: "Compressor Ratio", exact: true });
+  await expect(point).toHaveAttribute("aria-valuenow", "4");
+
+  for (const [first, second] of [
+    [point, number], // the number's key waits, because only the engine knows the new position
+    [number, point],
+  ] as const) {
+    answers.hold();
+    await first.press("ArrowUp");
+    await expect.poll(value).toBeGreaterThan(4.1);
+    const stepOne = await value();
+    await expect.poll(answers.held).toBeGreaterThan(0);
+    await second.press("ArrowUp");
+    await page.keyboard.press("Control+z");
+    await page.waitForTimeout(200); // nothing may be sent meanwhile, which no event tells
+    expect(await value()).toBe(stepOne);
+    answers.letGo();
+    // The second step is made and undone; the first one stays.
+    await expect
+      .poll(async () => (await agent.call("edit.getHistory", {})).redoDescription)
+      .toBe("device.setParameter");
+    expect(await value()).toBe(stepOne);
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(value).toBeGreaterThan((stepOne ?? 0) + 0.1);
+    for (let i = 0; i < 2; i += 1) await agent.call("edit.undo", {});
+    await expect(point).toHaveAttribute("aria-valuenow", "4");
+  }
+  await expect(page.locator(".statusbar-error")).toHaveCount(0);
+});

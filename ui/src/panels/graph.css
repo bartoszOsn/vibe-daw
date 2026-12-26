@@ -71,6 +71,8 @@
 .graph-spectrum {
   --spectrum-output: #4fc3d955;
   --spectrum-input: #d8d8d880;
+  --spectrum-other: #cdb4ff;
+  --spectrum-collision: #ff5a4f;
 }
 
 .graph-curve {

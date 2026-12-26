@@ -24,3 +24,38 @@
   font-size: var(--font-size-xs);
   text-align: center;
 }
+
+/* T-166: the choice of the track to compare with, below the bands. */
+.eq-compare {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
+
+/* The line of the other track in the graph, as a legend. */
+.eq-compare-name {
+  padding-left: 12px;
+  background: linear-gradient(#cdb4ff, #cdb4ff) left center / 8px 2px no-repeat;
+}
+
+/* Why nothing is marked or drawn, at the lower edge, where the points seldom are. */
+.eq-compare-note {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  overflow: hidden;
+  transform: translateX(-50%);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

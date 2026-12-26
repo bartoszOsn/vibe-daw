@@ -5,9 +5,8 @@
 // Use: `live.watch` both tracks by trackId (their sound behind the fader) and keep one MaskingReference per track. For
 // every live.data message take the output spectrum: levels = maskingLevels (spectrum), then prominence =
 // maskingProminence (levels, reference.update (levels, seconds since the last message)). maskingOverlap() of both is the
-// overlap of this moment. To show areas that do not flicker, keep per frequency the sums of the overlap and of both
-// prominences, let them fade over about a second, and give maskedAreas() overlap / min (prominence A, prominence B), as
-// analysis.masking does per bar.
+// overlap of this moment. LiveMasking (liveMasking.ts) does this and judges the last second, as analysis.masking judges a
+// bar.
 
 const FULL_OVERLAP_DB = 3;
 const NO_OVERLAP_DB = 12;
@@ -24,11 +23,13 @@ const SMALLEST_CORE_BINS = 4;
 const HALF_BAND_BINS = 4;
 const FLOOR_DB = -160;
 
-const BINS = 240;
+/** Frequencies of a live spectrum. */
+export const BINS = 240;
 const LOWEST_HZ = 20;
 const OCTAVES_PER_BIN = Math.log2(20_000 / LOWEST_HZ) / (BINS - 1);
 
-const frequencyAt = (bin: number): number => LOWEST_HZ * 2 ** (bin * OCTAVES_PER_BIN);
+/** The frequency of a bin in Hz; also between two bins, for the edge of one. */
+export const frequencyAt = (bin: number): number => LOWEST_HZ * 2 ** (bin * OCTAVES_PER_BIN);
 /** Music gets quieter towards high frequencies; this makes up for it. 0 dB at 1 kHz. */
 const tiltAt = (bin: number): number => TILT_DB_PER_OCTAVE * Math.log2(frequencyAt(bin) / 1000);
 

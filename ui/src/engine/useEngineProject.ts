@@ -3,7 +3,7 @@
 import type { Project } from "@vibe-daw/schema";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyShell } from "../shell/nativeShell";
-import { replacesProject } from "./projectReplacement";
+import { opensAnotherProject, replacesProject } from "./projectReplacement";
 import { type ConnectionStatus, EngineClient, RpcError } from "./rpcClient";
 
 export interface EngineProjectState {
@@ -15,6 +15,8 @@ export interface EngineProjectState {
   error: string | null;
   /** For ProjectReplacementContext; up to date as soon as a notification has arrived, before React renders it. */
   projectReplacements: () => number;
+  /** Changes when another project was opened, together with `project`; not with another version (T-166). */
+  projectNumber: number;
 }
 
 export function useEngineProject(url: string): EngineProjectState {
@@ -22,6 +24,7 @@ export function useEngineProject(url: string): EngineProjectState {
   const [status, setStatus] = useState<ConnectionStatus>(client.connectionStatus);
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [projectNumber, setProjectNumber] = useState(0);
 
   const replacements = useRef(0);
   const projectReplacements = useCallback(() => replacements.current, []);
@@ -35,6 +38,7 @@ export function useEngineProject(url: string): EngineProjectState {
     setStatus(next.connectionStatus);
     setProject(null);
     setError(null);
+    setProjectNumber(projectNumber + 1);
   }
 
   useEffect(() => {
@@ -52,7 +56,10 @@ export function useEngineProject(url: string): EngineProjectState {
       client.call("project.get", {}).then(
         (snapshot) => {
           if (!active) return;
-          if (audioFolder !== undefined && snapshot.audioFolder !== audioFolder) replacements.current += 1;
+          if (audioFolder !== undefined && snapshot.audioFolder !== audioFolder) {
+            replacements.current += 1;
+            setProjectNumber((number) => number + 1);
+          }
           show(snapshot);
           setError(null);
           notifyShell({ type: "projectLoaded", trackCount: snapshot.tracks.length });
@@ -77,6 +84,7 @@ export function useEngineProject(url: string): EngineProjectState {
     });
     const offChanged = client.onNotification("project.changed", (params) => {
       if (replacesProject(params.cause)) replacements.current += 1;
+      if (opensAnotherProject(params.cause)) setProjectNumber((number) => number + 1);
       if (params.project !== undefined) show(params.project);
       else refresh();
     });
@@ -89,5 +97,5 @@ export function useEngineProject(url: string): EngineProjectState {
     };
   }, [client]);
 
-  return { client, status, project, error, projectReplacements };
+  return { client, status, project, error, projectReplacements, projectNumber };
 }

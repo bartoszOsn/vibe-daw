@@ -44,6 +44,9 @@ export class SpectrumDrawing implements LiveDrawing {
   private readonly output = new ShownLevels();
   private drawnAt: number | null = null;
 
+  /** `other`: the sound of another track to compare with (T-166), a line instead of an area. */
+  constructor(private readonly other = false) {}
+
   receive(data: LiveDataParams | null, frequencies: readonly number[]): void {
     if (frequencies.length > 0) this.frequencies = frequencies;
     this.input.aim(data?.input?.spectrum ?? []);
@@ -62,10 +65,16 @@ export class SpectrumDrawing implements LiveDrawing {
     const style = getComputedStyle(context.canvas);
     if (outputVisible) {
       this.trace(context, graph, this.output.levels);
-      context.lineTo(graph.width, graph.height);
-      context.lineTo(0, graph.height);
-      context.fillStyle = style.getPropertyValue("--spectrum-output");
-      context.fill();
+      if (this.other) {
+        context.strokeStyle = style.getPropertyValue("--spectrum-other");
+        context.lineWidth = 1.5;
+        context.stroke();
+      } else {
+        context.lineTo(graph.width, graph.height);
+        context.lineTo(0, graph.height);
+        context.fillStyle = style.getPropertyValue("--spectrum-output");
+        context.fill();
+      }
     }
     if (inputVisible) {
       this.trace(context, graph, this.input.levels);
@@ -80,7 +89,9 @@ export class SpectrumDrawing implements LiveDrawing {
     context.beginPath();
     levels.forEach((level, index) => {
       const x = graph.x.toPosition(this.frequencies[index] ?? graph.x.min) * graph.width;
-      context.lineTo(x, (level / SPECTRUM_FLOOR_DB) * graph.height);
+      // The other track's line leaves the graph where it is silent, so it does not run along the lower edge.
+      const below = this.other && level <= SPECTRUM_FLOOR_DB ? 2 : 0;
+      context.lineTo(x, (level / SPECTRUM_FLOOR_DB) * graph.height + below);
     });
   }
 }

@@ -1,0 +1,147 @@
+// T-166: the marks of the EQ graph over time (LiveMasking), and what can be compared (comparison.ts).
+import { readFileSync } from "node:fs";
+import type { Track } from "@vibe-daw/schema";
+import { describe, expect, it } from "vitest";
+import { comparisonOptions, compareWith } from "../src/panels/eq/comparison";
+import { withoutGone } from "../src/panels/eq/comparisonChoice";
+import { LiveMasking } from "../src/panels/liveMasking";
+import { BINS, frequencyAt } from "../src/panels/masking";
+
+const { cases } = JSON.parse(
+  readFileSync(new URL("../../tests/fixtures/masking-table.json", import.meta.url), "utf8"),
+) as { cases: { name: string; a: number[]; b: number[] }[] };
+const spectraOf = (name: string): { a: number[]; b: number[] } => {
+  const found = cases.find((entry) => entry.name === name);
+  if (found === undefined) throw new Error(`no case ${name}`);
+  return found;
+};
+const shared = spectraOf("shared 200-400 Hz");
+const cut = spectraOf("after a cut of 12 dB");
+const silence = new Array<number>(BINS).fill(-160);
+
+/** Plays for `ms` with about 30 messages and 60 frames per second; returns the shown marks of every frame. */
+function player() {
+  const masking = new LiveMasking();
+  let now = 0;
+  const play = (ms: number, spectra: (now: number) => { a: number[]; b: number[] } | null) => {
+    const frames: (readonly number[] | null)[] = [];
+    for (const end = now + ms; now < end; now += 1000 / 60) {
+      const heard = Math.round((now * 60) / 1000) % 2 === 0 ? spectra(now) : null;
+      if (heard !== null) {
+        masking.hear(0, heard.a, now);
+        masking.hear(1, heard.b, now);
+      }
+      frames.push(masking.step(now));
+    }
+    return frames;
+  };
+  return { masking, play };
+}
+
+const fullyShown = (marks: readonly number[] | null | undefined): number[] =>
+  (marks ?? []).flatMap((level, bin) => (level === 1 ? [frequencyAt(bin)] : []));
+
+describe("T-166 marks over time", () => {
+  it("T-166 AC1 marks the shared 200-400 Hz, and the mark ends soon after a cut there", () => {
+    const { play } = player();
+    const marked = fullyShown(play(1500, () => shared).at(-1));
+    // The overlap counts against what both have there, as in analysis.masking, so it reaches a little beyond the edges.
+    expect(Math.min(...marked)).toBeGreaterThan(170);
+    expect(Math.min(...marked)).toBeLessThan(210);
+    expect(Math.max(...marked)).toBeGreaterThan(385);
+    expect(Math.max(...marked)).toBeLessThan(470);
+    const after = play(4000, () => cut);
+    const gone = after.findIndex((marks) => marks === null);
+    expect(gone).toBeGreaterThan(0);
+    expect(gone / 60).toBeLessThan(3);
+    expect(after.slice(gone).every((marks) => marks === null)).toBe(true);
+  });
+
+  it("does not flicker with short notes and levels that vary at the limit", () => {
+    const { play } = player();
+    let seed = 1;
+    const random = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    // Hits of 0.2 s twice a second; around 8 dB difference, where an area just begins to count.
+    const hits = (now: number) =>
+      now % 500 < 200
+        ? { a: shared.a, b: shared.b.map((level) => level - 7 + 4 * (random() - 0.5)) }
+        : { a: silence, b: silence };
+    play(3000, hits);
+    const centre = play(10_000, hits).map((marks) => (marks?.[Math.round((BINS - 1) * 0.38)] ?? 0) > 0.5);
+    const changes = centre.filter((on, index) => index > 0 && on !== centre[index - 1]).length;
+    expect(changes).toBeLessThanOrEqual(1);
+  });
+
+  it("ends the marks after the sound, and at once forgets a track that is no longer compared", () => {
+    const { masking, play } = player();
+    play(1500, () => shared);
+    expect(play(4000, () => ({ a: silence, b: silence })).at(-1)).toBeNull();
+    expect(fullyShown(play(1500, () => shared).at(-1)).length).toBeGreaterThan(5);
+    masking.forget(1);
+    expect(play(600, () => null).at(-1)).toBeNull();
+  });
+});
+
+describe("T-166 what is compared", () => {
+  const track = (id: string, more: Partial<Track> = {}): Track =>
+    ({ id, name: `T${id}`, kind: "audio", muted: false, soloed: false, ...more }) as Track;
+  const tracks = [
+    track("1"),
+    track("2", { kind: "group" }),
+    track("3", { parentId: "2" }),
+    track("4", { kind: "return" }),
+  ];
+  const changed = (id: string, more: Partial<Track>) =>
+    tracks.map((entry) => (entry.id === id ? { ...entry, ...more } : entry));
+
+  it("T-166 AC2 lists all other tracks and groups, indented as grouped", () => {
+    expect(comparisonOptions(tracks, "1")).toEqual([
+      { id: "2", label: "T2" },
+      { id: "3", label: "\u2003T3" },
+      { id: "4", label: "T4" },
+    ]);
+    expect(comparisonOptions(tracks, "master")).toHaveLength(4);
+  });
+
+  it("does not mark a group against its own tracks, nor anything against the master", () => {
+    expect(compareWith(tracks, "1", "3")).toEqual({ otherId: "3", marked: true, note: null });
+    expect(compareWith(tracks, "3", "2")).toMatchObject({
+      marked: false,
+      note: "No marks: T3 is part of T2",
+    });
+    expect(compareWith(tracks, "2", "3")).toMatchObject({
+      marked: false,
+      note: "No marks: T3 is part of T2",
+    });
+    expect(compareWith(tracks, "master", "1")).toMatchObject({
+      marked: false,
+      note: "No marks: T1 is part of Master",
+    });
+    expect(compareWith(tracks, "1", "9")).toBeNull();
+    expect(compareWith(tracks, "1", null)).toBeNull();
+  });
+
+  it("tells which track is silent because of mute or solo", () => {
+    expect(compareWith(changed("1", { muted: true }), "1", "3")?.note).toBe("T1 is muted");
+    expect(compareWith(changed("2", { muted: true }), "1", "3")?.note).toBe("T3 is muted");
+    expect(compareWith(changed("1", { soloed: true }), "1", "3")?.note).toBe("T3 is silent (solo)");
+    expect(compareWith(changed("1", { soloed: true }), "1", "4")?.note).toBeNull(); // returns always play
+    expect(compareWith(changed("2", { soloed: true }), "3", "1")?.note).toBe("T1 is silent (solo)");
+    expect(compareWith(changed("3", { soloed: true }), "1", "2")?.note).toBe("T1 is silent (solo)");
+  });
+
+  it("T-166 AC2 drops choices of and for deleted tracks", () => {
+    const choices = new Map([
+      ["1", "3"],
+      ["9", "1"],
+      ["3", "8"],
+      ["master", "2"],
+    ]);
+    expect([...withoutGone(choices, tracks)]).toEqual([
+      ["1", "3"],
+      ["master", "2"],
+    ]);
+    const kept = new Map([["1", "3"]]);
+    expect(withoutGone(kept, tracks)).toBe(kept);
+  });
+});

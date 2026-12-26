@@ -32,6 +32,11 @@ import { useMeterStore } from "./mixer/meterStore";
 import { useDeviceFolding } from "./mixer/useDeviceFolding";
 import { useEditorAvailability } from "./devices/useEditorAvailability";
 import { MixerView } from "./mixer/MixerView";
+import {
+  type ComparisonChoices,
+  ComparisonContext,
+  useComparisonChoices,
+} from "./panels/eq/comparisonChoice";
 import { type Mixer, MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
@@ -82,22 +87,26 @@ function trackMenuItems(
 /** What the controls of the mixer and of the devices read from the app. */
 function ControlContexts({
   mixer,
+  comparison,
   projectReplacements,
   children,
 }: {
   mixer: Mixer;
+  comparison: ComparisonChoices;
   projectReplacements: () => number;
   children: ReactNode;
 }) {
   return (
     <ProjectReplacementContext.Provider value={projectReplacements}>
-      <MixerContext.Provider value={mixer}>{children}</MixerContext.Provider>
+      <MixerContext.Provider value={mixer}>
+        <ComparisonContext.Provider value={comparison}>{children}</ComparisonContext.Provider>
+      </MixerContext.Provider>
     </ProjectReplacementContext.Provider>
   );
 }
 
 export function App({ engineUrl }: { engineUrl: string }) {
-  const { client, status, project, error, projectReplacements } = useEngineProject(engineUrl);
+  const { client, status, project, error, projectReplacements, projectNumber } = useEngineProject(engineUrl);
   const [commandError, setCommandError] = useState<string | null>(null);
   const connected = status === "open";
   const canEdit = connected && project !== null;
@@ -116,6 +125,8 @@ export function App({ engineUrl }: { engineUrl: string }) {
   }, []);
   // Folded devices in the device chain view (T-053): view state for the session.
   const deviceFolding = useDeviceFolding(client);
+  // Which track each EQ graph is compared with (T-166): also view state for the session.
+  const comparison = useComparisonChoices(project, projectNumber);
   const editorAvailability = useEditorAvailability(client);
 
   // Track commands from the header column, buttons, menu and shortcuts. The project is not changed here:
@@ -370,7 +381,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
             setPianoRollFocusRequest((value) => value + 1);
           }}
         >
-          <ControlContexts mixer={mixer} projectReplacements={projectReplacements}>
+          <ControlContexts mixer={mixer} comparison={comparison} projectReplacements={projectReplacements}>
             <ArrangementView
               client={client}
               status={status}

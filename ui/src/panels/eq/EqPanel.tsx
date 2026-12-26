@@ -1,5 +1,5 @@
 // Panel of the built-in EQ (T-163, PRD 9.10): the response curve with one point per band over the live spectrum, and
-// the numbers of all bands next to it.
+// the numbers of all bands next to it. T-166: the spectrum of another track, and where the two hide each other.
 import type { ParameterControl } from "../../devices/useParameterControl";
 import { ParameterInput } from "../../devices/ParameterInput";
 import { Graph, GraphCurve } from "../Graph";
@@ -17,7 +17,9 @@ import {
 import { responseDb } from "../biquad";
 import { usePanel, usePanelParameter, useSampleRate } from "../panelContext";
 import type { PanelDefinition } from "../panelRegistry";
-import { SpectrumLayer } from "../SpectrumLayer";
+import { compareWith } from "./comparison";
+import { useComparison } from "./comparisonChoice";
+import { ComparisonControl, ComparisonLayer } from "./ComparisonLayer";
 import { type EqBand, type EqBandId, eqFilters } from "./eqResponse";
 import "./eqPanel.css";
 
@@ -55,7 +57,9 @@ const settingsOf = ({ frequency, gain, q }: BandControls): EqBand => ({
 });
 
 function EqPanel() {
-  const { device } = usePanel();
+  const { device, trackId } = usePanel();
+  const comparison = useComparison(trackId);
+  const compared = compareWith(comparison.tracks, trackId, comparison.otherId);
   const sampleRate = useSampleRate();
   const bands: Record<EqBandId, BandControls> = {
     lowShelf: useBand("lowShelf"),
@@ -75,7 +79,7 @@ function EqPanel() {
   return (
     <div className="eq-panel">
       <Graph label={`${device.name} curve`} x={frequencyAxis} y={gainAxis}>
-        <SpectrumLayer target={{ deviceId: device.id }} testId={`spectrum-${device.id}`} />
+        <ComparisonLayer deviceId={device.id} trackId={trackId} compared={compared} />
         <GraphCurve
           valueAt={(frequency) => responseDb(filters, sampleRate, frequency)}
           fillFrom={0}
@@ -120,6 +124,7 @@ function EqPanel() {
             </div>
           );
         })}
+        <ComparisonControl deviceName={device.name} deviceId={device.id} trackId={trackId} {...comparison} />
       </div>
     </div>
   );
