@@ -47,7 +47,7 @@ struct Fixture
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher{testEngine.engine()};
-    std::string midi, audio, returnTrack, clip, synth, gain, gainParameter, sampler, sound, layer;
+    std::string midi, audio, returnTrack, clip, midiClip, synth, gain, gainParameter, sampler, sound, layer;
     /** Controls that share values are in the same group. */
     std::vector<std::vector<Control>> groups;
     int baseSteps = 0;
@@ -97,6 +97,11 @@ struct Fixture
         const auto rackTrack = create ("track.create", {{"kind", "midi"}}, "track");
         call ("rack.create", {{"trackId", rackTrack}});
         layer = create ("layer.add", {{"trackId", rackTrack}, {"name", "Layer"}}, "layer");
+        midiClip = create ("clip.createMidi", {{"trackId", midi}, {"start", 0}, {"length", 4}}, "clip");
+        auto notes = json::array();
+        for (int i = 0; i < 12; ++i)
+            notes.push_back ({{"pitch", 60 + i % 3}, {"start", i / 3}, {"length", 1}});
+        call ("notes.add", {{"clipId", midiClip}, {"notes", notes}});
         pumpMessageLoop();
         baseSteps = undoSteps();
         addControls();
@@ -173,6 +178,13 @@ struct Fixture
              {"mixer.setVolume", {{"trackId", layer}}, values ("volumeDb", volumes)},
              {"mixer.setPan", {{"trackId", layer}}, values ("pan", pans)},
              adjust ({layer, midi})},
+            {{"notes.humanize", // a preview (T-156): "end" makes the change, everything else must leave no trace
+              {{"clipId", midiClip}},
+              {{{"amount", 0}},
+               {{"amount", 1}},
+               {{"amount", 1}, {"seed", 2}, {"character", "keys"}},
+               {{"timing", 0}},
+               {{"amount", 1}, {"noteIds", {"n2", "n5", "n6"}}}}}},
         };
     }
 
@@ -200,9 +212,11 @@ struct Fixture
         }
     }
 
-    /** Every value the controls can change, as clients see it, and the saved curves. */
+    /** Every value the controls can change, as clients see it, and the saved curves. Without previews (T-156): they
+        are not part of the project, which undo steps describe. */
     json state()
     {
+        const vibe::commands::PreviewRegistry::Pause withoutPreviews (dispatcher.context().previews());
         auto project = call ("project.get");
         project.erase ("dirty");
         // How far the pitched audio is made depends on the time, not on the edits (T-133).
@@ -214,7 +228,9 @@ struct Fixture
                         CHECK (item.at ("pitch").value ("state", "") != "failed");
                         item.at ("pitch").erase ("state");
                     }
-        json result{{"project", project}, {"sounds", call ("sampler.getSounds", {{"deviceId", sampler}})}};
+        json result{{"project", project},
+                    {"notes", call ("notes.list", {{"clipId", midiClip}})},
+                    {"sounds", call ("sampler.getSounds", {{"deviceId", sampler}})}};
         for (const auto& [device, parameter] : {std::make_pair (synth, std::string ("level")), {gain, gainParameter}})
             result["parameters"].push_back (
                 call ("device.getParameter", {{"deviceId", device}, {"parameterId", parameter}}));
@@ -257,6 +273,7 @@ public:
                 gestureCall (slot, open, "end");
         closeIdle();
         CHECK (f.dispatcher.context().gestures().size() == 0);
+        CHECK (f.dispatcher.context().previews().empty());
 
         std::vector<json> states{f.state()};
         while (f.undoSteps() > f.baseSteps)
@@ -370,7 +387,7 @@ private:
     {
         trace += "\n  all gestures idle";
         const auto steps = f.undoSteps();
-        f.dispatcher.closeIdleGestures (std::chrono::steady_clock::now() + 2 * vibe::commands::gestureIdleTimeout);
+        f.dispatcher.closeIdleGestures (std::chrono::steady_clock::now() + 2 * vibe::commands::previewIdleTimeout);
         slots.clear();
         noteState (steps);
     }
@@ -454,7 +471,7 @@ TEST_CASE ("T-197 AC2 random overlapping gestures of several clients undo to the
 {
     Fixture f;
     std::set<std::string> methods;
-    for (std::uint32_t seed = 1; seed <= 84; ++seed)
+    for (std::uint32_t seed = 1; seed <= 96; ++seed)
     {
         Sequence sequence (f, seed);
         sequence.run();

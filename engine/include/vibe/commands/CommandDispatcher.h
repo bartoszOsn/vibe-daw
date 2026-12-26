@@ -6,6 +6,7 @@
 #include "vibe/commands/BackgroundJobs.h"
 #include "vibe/commands/CommandResult.h"
 #include "vibe/commands/Gestures.h"
+#include "vibe/commands/Previews.h"
 #include "vibe/model/AudioPeaks.h"
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Project.h"
@@ -100,6 +101,9 @@ public:
     /** T-101: the open live control gestures of the open project (Gestures.h); cleared with the project. */
     [[nodiscard]] GestureRegistry& gestures() noexcept { return openGestures; }
 
+    /** T-156: the open previews of the open project (Previews.h); cleared with the project. */
+    [[nodiscard]] PreviewRegistry& previews() noexcept { return openPreviews; }
+
     /** T-127: the live watches that ended since the last call because their target or their project went away. Call
         between commands. */
     [[nodiscard]] std::vector<model::LiveWatches::Ended> takeEndedLiveWatches();
@@ -189,6 +193,7 @@ private:
     McpServerLookup mcpLookup;
     std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
     GestureRegistry openGestures;
+    PreviewRegistry openPreviews; // T-156
     GestureOwner currentCaller = 0;
     std::vector<model::LiveWatches::Ended> endedLiveWatches; // T-127: of replaced projects
     bool finishedRecording = false;                          // recordingFinishedForCommand()
@@ -382,6 +387,8 @@ public:
         opened it, as if it had been ended. Returns the commands of the gestures that recorded an undo step (one
         project.changed each); T-107: if only other open gestures that were split recorded a step, the command of
         the first of them. Call between commands only (not from inside a running command).
+        T-156: previews (Previews.h) of `owner`, or idle for previewIdleTimeout, are taken back without an undo step;
+        their commands are returned, too.
     */
     std::vector<std::string> closeGesturesOf (GestureOwner owner);
 

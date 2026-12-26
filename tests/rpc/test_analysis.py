@@ -132,6 +132,35 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(code, 0, "".join(self.engine.output))
         self.assertFalse(png.parent.exists(), png.parent)
 
+    def test_t150_masking_over_rpc_changes_nothing_and_holds_nobody_up(self) -> None:
+        """T-150: a read-only client may ask; another one gets answers and can edit before it is finished."""
+        full = self.connect()
+        ids = self.make_project(full)
+        third = self.result(full, "track.duplicate", {"trackIds": [ids[0]]})["tracks"][0]["id"]
+        self.drain_changed(full)
+        history = self.result(full, "edit.getHistory")
+        read = registered(self.connect("/?access=read"))
+
+        # Two tracks with the same notes hide each other in every bar.
+        result = self.result(read, "analysis.masking", {"trackIds": [ids[0], third]})
+        self.assertEqual((result["start"], result["end"]), (0, 16))
+        self.assertGreaterEqual(len(result["findings"]), 1, result)
+        first = result["findings"][0]
+        self.assertEqual({first["hiddenTrackId"], first["maskingTrackId"]}, {ids[0], third})
+        self.assertEqual(first["ranges"], [{"start": 0, "end": 16}])
+        self.assertGreater(first["strength"], 0.95)
+        self.assertIn("hide each other", first["description"])
+        full.expect_nothing(QUIET_S)
+        self.assertEqual(self.result(full, "edit.getHistory"), history)
+
+        # An edit after the start is not in the result, and does not wait for it.
+        read.send_json({"jsonrpc": "2.0", "id": 900, "method": "analysis.masking", "params": {}})
+        self.result(read, "transport.get")
+        self.result(full, "track.setMute", {"trackId": third, "muted": True})
+        while (message := read.recv_json(timeout=60)).get("id") != 900:
+            pass
+        self.assertEqual(len(message["result"]["comparedTrackIds"]), 3, message)
+
     def test_ac3_errors_over_rpc(self) -> None:
         full = self.connect()
         ids = self.make_project(full)

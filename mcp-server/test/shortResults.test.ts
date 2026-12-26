@@ -233,6 +233,7 @@ describe('T-208 results: "ids"', () => {
     });
     expect(leftOut.sort()).toEqual([
       "mixer.adjust levels",
+      "notes.humanize notes",
       "notes.quantize notes",
       "notes.transpose notes",
       "notes.update notes",

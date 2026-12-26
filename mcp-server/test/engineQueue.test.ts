@@ -180,12 +180,13 @@ describe("T-209 parallel analyses", () => {
     expect(fake.received.filter((method) => method === "analysis.analyze")).toHaveLength(4);
   });
 
-  it("T-209 AC1 analysis, audition, render and export share one queue", async () => {
+  it("T-209 AC1 analysis, audition, masking (T-150), render and export share one queue", async () => {
     const { fake, call } = await setup({});
     fake.renderMs = 50;
     const calls = [
       call("analyze_audio"),
       call("audition_plugin", { pluginId: "synth" }),
+      call("detect_masking"),
       call("render_project", { path: "/a.wav" }),
       call("export_audio", { path: "/a.mp3", format: "mp3" }),
     ];
@@ -193,7 +194,13 @@ describe("T-209 parallel analyses", () => {
     await delay(20);
     expect(fake.received).toEqual(["analysis.analyze"]);
     await Promise.all(calls);
-    expect(fake.received).toEqual(["analysis.analyze", "analysis.audition", "project.render", "export.audio"]);
+    expect(fake.received).toEqual([
+      "analysis.analyze",
+      "analysis.audition",
+      "analysis.masking",
+      "project.render",
+      "export.audio",
+    ]);
   });
 
   it("T-209 what is not queued reaches the engine in the order in which the agent sent it", async () => {
@@ -246,7 +253,7 @@ describe("T-209 what the note names", () => {
     expect((await last).structuredContent?.["note"]).toMatch(/: undo_edit\.$/);
   });
 
-  it("T-209 the four descriptions, describe_tool and the result schema agree on the note", () => {
+  it("T-209 the descriptions, describe_tool and the result schema agree on the note", () => {
     const tools = buildTools();
     for (const command of QUEUED_COMMANDS) {
       const tool = tools.find((candidate) => candidate.command === command);

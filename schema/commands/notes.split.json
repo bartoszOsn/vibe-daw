@@ -1,0 +1,52 @@
+{
+  "name": "notes.split",
+  "description": "Split notes of a MIDI clip in two at one position. Each note keeps its id and ends at `at`; a new note with the same pitch, velocity and mute goes on from there to the old end. `at` must lie inside every listed note (more than 0.000001 beats from both ends) and before the end of the clip or of its loop, otherwise nothing changes: invalid_params, data.path = \"params.at\", with data.noteId for the first note it is not inside of. Unknown clip: clip_not_found; unknown note id: note_not_found (data.noteId). An audio clip id fails with invalid_params (data.path = \"params.clipId\"). One undo step for all notes; an empty list changes nothing.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip.",
+        "type": "string"
+      },
+      "noteIds": {
+        "description": "Ids of the notes to split; repeated ids count once.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "at": {
+        "description": "Where to split, in beats like the note starts in notes.list (relative to the clip start, not the song).",
+        "type": "number",
+        "minimum": 0,
+        "examples": [1.5]
+      }
+    },
+    "required": ["clipId", "noteIds", "at"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "notes": {
+        "description": "Both parts of every split note, in notes.list order.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/Note.json"
+        }
+      },
+      "newNoteIds": {
+        "description": "Ids of the new second parts, in the order of noteIds without repeats.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": ["notes", "newNoteIds"],
+    "additionalProperties": false
+  }
+}
