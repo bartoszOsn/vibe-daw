@@ -1021,6 +1021,43 @@ TEST_CASE ("T-144 drumSynth.getWaveform draws a drum with its parameters without
     CHECK (errorOf ({{"deviceId", f.device}, {"drum", "kick"}, {"points", 2049}}).find ("points") != std::string::npos);
 }
 
+TEST_CASE ("T-169 the drum synth notes its hits only while they are watched, and changes no sound by it",
+           "[devices][drumsynth][live]")
+{
+    Fixture f;
+    auto& synth = f.plugin();
+    const std::vector<NoteEvent> events{
+        {0, kick, 0.5f}, {700, kick, 0.8f}, {900, kick, 0.2f}, {1000, closedHat, 1.0f}, {1500, 60, 1.0f}};
+    const auto unwatched = f.play (4000, events);
+    CHECK (synth.takeHits() == BuiltinDrumSynthPlugin::Hits{});
+
+    synth.watchHits (true);
+    CHECK (f.play (4000, events) == unwatched); // play() checks that nothing is allocated
+    auto hits = synth.takeHits();
+    CHECK (std::abs (hits[std::size_t (Drum::kick)] - 0.8f) < 0.005f); // the strongest
+    CHECK (std::abs (hits[std::size_t (Drum::closedHat)] - 1.0f) < 0.005f);
+    CHECK (std::count_if (hits.begin(), hits.end(), [] (float hit) { return hit > 0.0f; }) == 2);
+    CHECK (synth.takeHits() == BuiltinDrumSynthPlugin::Hits{}); // once only
+
+    f.play (1000, events);
+    synth.watchHits (true); // already on: keeps what was noted
+    CHECK (synth.takeHits()[std::size_t (Drum::kick)] > 0.0f);
+    f.play (1000, events);
+    synth.watchHits (false);
+    CHECK (synth.takeHits() == BuiltinDrumSynthPlugin::Hits{});
+
+    // An offline render is not live.
+    synth.watchHits (true);
+    const auto clip = call (f.dispatcher, "clip.createMidi", {{"trackId", f.track}, {"start", 0}, {"length", 4}})
+                          .at ("clip")
+                          .at ("id");
+    call (f.dispatcher, "notes.add",
+          {{"clipId", clip}, {"notes", {{{"pitch", kick}, {"start", 0}, {"length", 1}, {"velocity", 100}}}}});
+    call (f.dispatcher, "project.render",
+          {{"path", f.testEngine.tempDir().file ("live.wav").getFullPathName().toStdString()}});
+    CHECK (f.plugin().takeHits() == BuiltinDrumSynthPlugin::Hits{});
+}
+
 //==============================================================================
 // T-145: the kits (DrumSynthKits.cpp), the drum pattern of analysis.audition and its description of the drums.
 

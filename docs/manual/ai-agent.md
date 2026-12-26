@@ -38,6 +38,8 @@ Say what you want to hear and where. Bar numbers and track names help.
 ## Stay in control
 
 - You see every change at once, while the agent works.
+- You can keep playing and editing while the agent listens to the song or exports it. It hears the song as it was when it
+  started.
 - **Ctrl+Z** undoes its steps one by one. The **Edit** menu says what the next step is.
 - For larger jobs, save a [version](versions.md) first. Afterwards, **Show differences** tells you what has changed, and A/B
   lets you hear it.
@@ -54,6 +56,8 @@ These functions exist, but have no buttons yet:
 |---|---|
 | [Loop a clip](clips.md#looped-clips) | "Loop the drum clip up to bar 17." |
 | [Warp audio](clips.md#audio-and-the-tempo-warp) | "Make this 120 BPM loop follow the tempo." |
+| [Change the pitch of an audio clip](clips.md#change-the-pitch-of-an-audio-clip) | "Tune the sample down by two semitones." |
+| Find the tempo of a recording | "What tempo is this drum loop?" |
 | [Group tracks](tracks.md#groups-colours-and-copies-of-tracks), and take groups apart | "Group all drum tracks." |
 | Duplicate a track, change its colour | "Duplicate the lead and make the copy blue." |
 | Rename, recolour or mute a clip | "Name the clips after the parts of the song." |

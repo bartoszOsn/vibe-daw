@@ -11,6 +11,7 @@ export function GraphicalPanel({
   row,
   client,
   device,
+  trackId,
   clock,
   transport,
   canEdit,
@@ -25,13 +26,14 @@ export function GraphicalPanel({
     () => ({
       client,
       device,
+      trackId,
       parameters: new Map(parameters.map((parameter) => [parameter.id, parameter])),
       clock,
       transport,
       canEdit,
       onError,
     }),
-    [client, device, parameters, clock, transport, canEdit, onError],
+    [client, device, trackId, parameters, clock, transport, canEdit, onError],
   );
   const complete = definition.parameterIds.every((id) => panel.parameters.has(id));
   const others = complete ? parameters.filter(({ id }) => !definition.parameterIds.includes(id)) : parameters;

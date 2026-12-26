@@ -10,6 +10,8 @@ import { type TransportStore, useTransportValue } from "../transport/transportSt
 export interface PanelEnvironment {
   client: EngineClient;
   device: Device;
+  /** The track (or group, return, "master") the device is on. */
+  trackId: string;
   parameters: ReadonlyMap<string, DeviceParameter>;
   clock: ParameterClock;
   transport: TransportStore;

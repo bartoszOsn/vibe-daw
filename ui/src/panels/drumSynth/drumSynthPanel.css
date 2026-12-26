@@ -1,0 +1,92 @@
+/* Panel of the built-in drum synth (T-169): pads, the waveform of the selected drum, its numbers. */
+.drum-panel {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: 252px minmax(0, 1fr) 328px;
+  gap: var(--space-4);
+  min-height: 110px;
+}
+
+.drum-pads {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.drum-pad {
+  position: relative;
+  display: flex;
+  overflow: hidden;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  line-height: 1.15;
+  text-align: left;
+  touch-action: manipulation;
+}
+
+.drum-pad[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+  color: var(--color-text-strong);
+}
+
+.drum-pad:focus-visible {
+  outline: 2px solid var(--color-text-strong);
+  outline-offset: 1px;
+}
+
+/* Blue-green, as every sound in the panels (graph-spectrum), but darker, so that the texts on it can be read; what the
+   user has chosen is orange. */
+.drum-pad-light {
+  position: absolute;
+  inset: 0;
+  background: #1f8299;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drum-pad-name,
+.drum-pad-key {
+  position: relative;
+}
+
+.drum-pad-key {
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+}
+
+.drum-waveform {
+  fill: #4fc3d9;
+  stroke: #4fc3d9;
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.drum-numbers {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.drum-own-numbers,
+.drum-mix-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 3px var(--space-4);
+}
+
+.drum-mix-numbers {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-control);
+}

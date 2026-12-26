@@ -2,7 +2,7 @@
 
 For the agents that keep the manual up to date. Users do not need this page.
 
-Covers `develop` up to: `58b11c6` (2026-12-25)
+Covers `develop` up to: `59be5f0` (2026-12-26)
 
 ## Rules
 
