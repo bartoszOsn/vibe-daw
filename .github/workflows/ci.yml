@@ -8,58 +8,34 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    runs-on: windows-2025
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: { python-version: "3.12" }
-      - run: python -m pip install ninja==1.13.0
-      - uses: ilammy/msvc-dev-cmd@v1
-        with: { arch: x64 }
-      - uses: hendrikmuhs/ccache-action@v1.2
-        with: { key: windows-debug, max-size: 800M, save: false }
-      - shell: bash
-        run: echo "CPM_SOURCE_CACHE=$(cygpath -m "$RUNNER_TEMP")/cpm" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.CPM_SOURCE_CACHE }}
-          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
-          restore-keys: cpm-${{ runner.os }}-
-      - shell: bash
-        env: { CCACHE_NOHASHDIR: "true" }
-        run: |
-          cmake --preset windows-ninja-debug -DVIBE_BUILD_APP=OFF || cmake --preset windows-ninja-debug -DVIBE_BUILD_APP=OFF
-          cmake --build --preset windows-ninja-debug --target vibe-tests
-          ls -l build/windows-ninja-debug/bin
-          ls -l "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/" | head || true
-      - uses: actions/upload-artifact@v7
-        with:
-          name: hunt-bin
-          path: build/windows-ninja-debug/bin
-          retention-days: 1
   hunt:
-    needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { workers: 4, burners: 0 }
-          - { workers: 4, burners: 4 }
-          - { workers: 8, burners: 0 }
-          - { workers: 8, burners: 2 }
-          - { workers: 12, burners: 0 }
-          - { workers: 3, burners: 3 }
+          - { v: 1, n: 3, i: 1 }
+          - { v: 1, n: 3, i: 2 }
+          - { v: 1, n: 3, i: 3 }
+          - { v: 2, n: 2, i: 1 }
+          - { v: 2, n: 2, i: 2 }
+          - { v: 2, n: 2, i: 3 }
+          - { v: 2, n: 4, i: 1 }
+          - { v: 2, n: 4, i: 2 }
+          - { v: 4, n: 2, i: 1 }
+          - { v: 4, n: 2, i: 2 }
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v8
-        with: { name: hunt-bin, path: bin }
+        with:
+          name: hunt-bin
+          path: bin
+          run-id: 51897505279
+          github-token: ${{ github.token }}
       - shell: bash
-        run: |
-          python scripts/ci/hunt_t233.py "$(cygpath -w "$PWD/bin/vibe-tests.exe")" "T-213 AC5 a stop ends*" ${{ matrix.workers }} ${{ matrix.burners }} 30 100
+        run: python scripts/ci/hunt_t233.py "$(cygpath -w "$PWD/bin/vibe-tests.exe")" ${{ matrix.v }} ${{ matrix.n }} 45 110
