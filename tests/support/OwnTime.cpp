@@ -11,36 +11,21 @@
 #endif
 #include <windows.h>
 #elif JUCE_LINUX
-#include <ctime>
-#include <sys/resource.h>
+#include <array>
+#include <cstdlib>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace vibe::test
 {
-namespace
-{
-#if JUCE_LINUX
-double threadCpuMilliseconds()
-{
-    timespec time{};
-    ::clock_gettime (CLOCK_THREAD_CPUTIME_ID, &time);
-    return static_cast<double> (time.tv_sec) * 1.0e3 + static_cast<double> (time.tv_nsec) * 1.0e-6;
-}
-
-long threadWaits()
-{
-    rusage usage{};
-    ::getrusage (RUSAGE_THREAD, &usage);
-    return usage.ru_nvcsw;
-}
-#endif
-} // namespace
-
 OwnTime::OwnTime()
 {
 #if JUCE_WINDOWS
     priorityBefore = ::GetThreadPriority (::GetCurrentThread());
     REQUIRE (::SetThreadPriority (::GetCurrentThread(), THREAD_PRIORITY_HIGHEST));
+#elif JUCE_LINUX
+    schedstat = ::open ("/proc/thread-self/schedstat", O_RDONLY | O_CLOEXEC);
 #endif
 }
 
@@ -48,29 +33,58 @@ OwnTime::~OwnTime()
 {
 #if JUCE_WINDOWS
     ::SetThreadPriority (::GetCurrentThread(), priorityBefore);
+#elif JUCE_LINUX
+    if (schedstat >= 0)
+        ::close (schedstat);
 #endif
 }
 
-OwnTime::Span::Span (const OwnTime&)
-    : start (std::chrono::steady_clock::now())
+std::chrono::nanoseconds OwnTime::coreWait() const
 {
 #if JUCE_LINUX
-    waits = threadWaits();
-    cpuMilliseconds = threadCpuMilliseconds();
+    // "<time on a core> <time ready to run without a core> <time slices>", in nanoseconds since the thread started.
+    std::array<char, 128> text{};
+    if (schedstat >= 0 && ::pread (schedstat, text.data(), text.size() - 1, 0) > 0)
+    {
+        char* second = nullptr;
+        std::strtoll (text.data(), &second, 10);
+        return std::chrono::nanoseconds (std::strtoll (second, nullptr, 10));
+    }
 #endif
+    return {};
+}
+
+OwnTime::Reading OwnTime::now() const
+{
+    // Both values must belong to the same moment, so read again if the thread lost its core in between.
+    Reading reading;
+    auto waitedBefore = coreWait();
+    for (int attempt = 0; attempt < 100; ++attempt)
+    {
+        reading.wall = std::chrono::steady_clock::now();
+        reading.coreWait = coreWait();
+        if (reading.coreWait == waitedBefore)
+            break;
+        waitedBefore = reading.coreWait;
+    }
+    return reading;
+}
+
+OwnTime::Span::Span (const OwnTime& ownTimeToUse)
+    : ownTime (ownTimeToUse)
+    , start (ownTimeToUse.now())
+{
 }
 
 double OwnTime::Span::milliseconds() const
 {
-#if JUCE_LINUX
-    if (const auto cpu = threadCpuMilliseconds() - cpuMilliseconds; threadWaits() == waits)
-        return cpu;
-#endif
-    return wallMilliseconds();
+    const auto end = ownTime.now();
+    return std::chrono::duration<double, std::milli> ((end.wall - start.wall) - (end.coreWait - start.coreWait))
+        .count();
 }
 
 double OwnTime::Span::wallMilliseconds() const
 {
-    return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
+    return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start.wall).count();
 }
 } // namespace vibe::test

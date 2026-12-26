@@ -372,7 +372,11 @@ private:
             lock.lock();
             writing = false;
             succeeded = ok;
+            // Not with the lock: if the woken message thread takes over the core of this one, it would wait for the
+            // lock until this one gets a core again, longer than its limit (T-215).
+            lock.unlock();
             changed.notify_all();
+            lock.lock();
         }
     }
 

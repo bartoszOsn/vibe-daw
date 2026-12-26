@@ -16,15 +16,23 @@ namespace vibe::test
     Everything the engine does or waits for counts in full: its own work, locks, disk access, sleeping.
     - Windows: a wall clock, while this object raises the priority of the thread, so that ordinary threads do not take
       the CPU from it.
-    - Linux: a wall clock if the thread waited for something (a voluntary context switch); otherwise it only computed,
-      and its CPU time is the result.
+    - Linux: a wall clock minus the time in which this thread was ready to run but had no core. The kernel counts that
+      exactly (/proc/thread-self/schedstat). While the thread is blocked it is not ready to run, so a wait for another
+      thread counts in full, also if that one has no core.
     - Other systems: a wall clock.
 
-    Does not show if so many threads of the engine compute that they leave no core for the message thread. So tests
-    print the wall time next to it: much more wall time than own time on an idle machine is a sign of that.
+    Use it only on the thread that made it. It does not show if so many threads of the engine compute that they leave no
+    core for the message thread. So tests print the wall time next to it: much more wall time than own time on an idle
+    machine is a sign of that.
 */
 class OwnTime final
 {
+    struct Reading
+    {
+        std::chrono::steady_clock::time_point wall;
+        std::chrono::nanoseconds coreWait{}; ///< since the thread started
+    };
+
 public:
     OwnTime();
     ~OwnTime();
@@ -41,17 +49,19 @@ public:
         [[nodiscard]] double wallMilliseconds() const;
 
     private:
-        std::chrono::steady_clock::time_point start;
-#if JUCE_LINUX
-        double cpuMilliseconds = 0.0;
-        long waits = 0;
-#endif
+        const OwnTime& ownTime;
+        const Reading start;
     };
     [[nodiscard]] Span start() const { return Span (*this); }
 
 private:
+    [[nodiscard]] std::chrono::nanoseconds coreWait() const;
+    [[nodiscard]] Reading now() const;
+
 #if JUCE_WINDOWS
     int priorityBefore = 0;
+#elif JUCE_LINUX
+    int schedstat = -1; ///< without it (a kernel that does not count): a wall clock
 #endif
 };
 } // namespace vibe::test
