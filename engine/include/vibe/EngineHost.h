@@ -99,6 +99,10 @@ tapUnprocessedDevice (tracktion::Plugin& plugin, std::unique_ptr<tracktion::grap
     each block: whether to stop the play head now. */
 [[nodiscard]] bool shouldBrakePlayHead (tracktion::Engine& engine, bool playHeadRuns) noexcept;
 
+/** T-213: whether a stop holds the play head that did not run yet. Called by the patched TransportControl.
+    Any thread. */
+[[nodiscard]] bool isPlayHeadBraked (tracktion::Engine& engine) noexcept;
+
 /** T-132: the stretched copies of audio files that warped clips play (vibe/model/StretchedAudio.h), of an engine
    created by an EngineHost; nullptr otherwise. Message thread. */
 [[nodiscard]] model::StretchedAudioCache* stretchedAudioCache (tracktion::Engine& engine) noexcept;

@@ -6,6 +6,7 @@
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
+#include "support/WaitingJobs.h"
 #include "vibe/EngineHost.h"
 #include "vibe/audio/LevelMeter.h"
 #include "vibe/audio/SignalTap.h"
@@ -19,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -603,6 +605,22 @@ struct WarpedServer
 };
 } // namespace
 
+namespace
+{
+/** T-213: requests behind a render run when it has begun, so the answer to the render with this id comes at some point
+    after them. Puts it where it was asked for; the others stay in the order in which they came. */
+std::vector<json> withRenderFirst (std::vector<json> responses, int renderId)
+{
+    const auto isRender = [renderId] (const json& response) { return response.at ("id") == renderId; };
+    const auto render = std::find_if (responses.begin(), responses.end(), isRender);
+    const auto behind = std::find_if (responses.begin(), responses.end(),
+                                      [&] (const json& response) { return response.at ("id") == renderId + 1; });
+    if (render != responses.end() && behind < render)
+        std::rotate (behind, render, std::next (render));
+    return responses;
+}
+} // namespace
+
 TEST_CASE ("T-132 a render that waits for stretched audio holds up only its own client", "[rpc][server][clip-warp]")
 {
     WarpedServer s;
@@ -615,9 +633,10 @@ TEST_CASE ("T-132 a render that waits for stretched audio holds up only its own 
 
     s.released = true;
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 2; }));
+    const auto responses = withRenderFirst (s.responses (*s.agent), 1);
     for (int i = 0; i < 2; ++i)
     {
-        const auto response = s.responses (*s.agent)[static_cast<std::size_t> (i)];
+        const auto& response = responses[static_cast<std::size_t> (i)];
         CHECK (response.at ("id") == i + 1);
         CHECK (response.contains ("result"));
     }
@@ -849,7 +868,7 @@ TEST_CASE ("T-132 a note ends at once although its own client's render waits", "
 
     s.released = true;
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 9; }));
-    const auto responses = s.responses (*s.agent);
+    const auto responses = withRenderFirst (s.responses (*s.agent), 3);
     for (std::size_t i = 3; i < responses.size(); ++i)
     {
         INFO (responses[i].dump());
@@ -944,6 +963,34 @@ TEST_CASE ("T-132 a render has one wait limit and never holds up other clients",
         CHECK (response["error"]["data"]["clipIds"] == json{s.clip});
     }
     CHECK_FALSE (s.file ("out.wav").exists());
+}
+
+TEST_CASE ("T-213 the time to wait for stretched audio does not run while a request in front waits for a render",
+           "[rpc][server][clip-warp]")
+{
+    WarpedServer s;
+    const auto other = s.run ("track.create", {{"kind", "audio"}}).at ("track").at ("id").get<std::string>();
+    s.cache().setWaitLimitSeconds (5.0);
+    s.start();
+    vibe::test::WaitingJobs jobs (s.dispatcher.backgroundJobs(), vibe::commands::BackgroundJobs::maxJobs);
+    // The first waits for a free place (nothing in it is warped), the others behind it.
+    s.send (*s.agent, 1, "analysis.analyze", {{"target", "tracks"}, {"trackIds", {other}}, {"start", 0}, {"end", 1}});
+    s.send (*s.agent, 2, "clip.setWarp", {{"clipId", s.clip}, {"enabled", true}, {"sourceBpm", 110}});
+    s.send (*s.agent, 3, "analysis.analyze", {{"start", 0}, {"end", 1}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (5500)); // longer than the limit
+    REQUIRE (s.responses (*s.agent).empty());
+
+    jobs.release();
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 2; }));
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (200));
+    CHECK (s.responses (*s.agent).size() == 2); // the last one waits for the stretched audio now
+    s.released = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 3; }));
+    for (const auto& response : s.responses (*s.agent))
+    {
+        INFO (response.dump());
+        CHECK (response.contains ("result"));
+    }
 }
 
 TEST_CASE ("T-132 a waiting render tries a failed stretch again once", "[rpc][server][clip-warp]")
@@ -1186,6 +1233,60 @@ TEST_CASE ("T-133 a client that waits for a tempo does not hold up others", "[rp
     else
         CHECK (s.run ("project.get")["tracks"][0]["clips"][0]["warp"]["sourceBpm"] == 77.0);
     CHECK (s.detections == 1);
+}
+
+TEST_CASE ("T-213 AC1 a render and a tempo detection hold up neither each other nor other clients",
+           "[rpc][server][tempo][render]")
+{
+    DetectingServer s;
+    REQUIRE (s.file ("sine.wav").copyFileTo (s.file ("other.wav")));
+    s.start();
+    vibe::test::WaitingJobs jobs (s.dispatcher.backgroundJobs(), 1); // a render that is not done yet
+    s.send (*s.agent, 1, "analysis.detectTempo", {{"filePath", s.path ("sine.wav")}});
+    REQUIRE (pumpUntil ([&] { return s.detections == 1; })); // does not wait for the render
+    s.succeeds (*s.user, 1, "transport.stop");
+    s.succeeds (*s.user, 2, "transport.pause");
+    s.succeeds (*s.user, 3, "project.get");
+    s.succeeds (*s.user, 4, "track.create", {{"kind", "midi"}});
+    CHECK (s.responses (*s.agent).empty());
+    s.detected = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 1; }));
+    CHECK (s.responses (*s.agent)[0]["result"]["bpm"] == 77.0);
+
+    s.detected = false;
+    s.send (*s.agent, 2, "analysis.detectTempo", {{"filePath", s.path ("other.wav")}});
+    REQUIRE (pumpUntil ([&] { return s.detections == 2; }));
+    jobs.release();
+    s.succeeds (*s.user, 5, "project.render", {{"path", s.path ("out.wav")}}); // does not wait for the detection
+    CHECK (s.responses (*s.agent).size() == 1);
+    s.detected = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 2; }));
+    CHECK (s.responses (*s.agent)[1].contains ("result"));
+}
+
+TEST_CASE ("T-213 AC1 a detection in the file of a render waits for the file, then its time for the tempo begins",
+           "[rpc][server][tempo][render]")
+{
+    DetectingServer s;
+    s.cache().setWaitLimitSeconds (2.0);
+    s.start();
+    vibe::test::WaitingJobs jobs (s.dispatcher.backgroundJobs(), 1); // keeps the render waiting
+    s.send (*s.agent, 1, "project.render", {{"path", s.path ("out.wav")}});
+    s.send (*s.agent, 2, "analysis.detectTempo", {{"filePath", s.path ("out.wav")}});
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (2500)); // longer than the limit
+    CHECK (s.detections == 0);
+    CHECK (s.responses (*s.agent).empty());
+    s.succeeds (*s.agent, 3, "project.get"); // passes the waiting detection, which changes nothing
+
+    jobs.release();
+    REQUIRE (pumpUntil ([&] { return s.detections == 1; }));
+    s.detected = true;
+    REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 3; }));
+    for (const auto& response : s.responses (*s.agent))
+    {
+        INFO (response.dump());
+        CHECK (response.contains ("result"));
+    }
 }
 
 TEST_CASE ("T-133 a tempo that takes too long fails, and is there for the next try", "[rpc][server][tempo]")
@@ -1444,7 +1545,7 @@ TEST_CASE ("T-132 live data flows to every client while a render waits, and watc
 
     s.released = true;
     REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 4; }));
-    const auto responses = s.responses (*s.agent);
+    const auto responses = withRenderFirst (s.responses (*s.agent), 1);
     for (std::size_t i = 1; i < responses.size(); ++i)
     {
         INFO (responses[i].dump());

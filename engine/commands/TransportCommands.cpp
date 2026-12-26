@@ -56,16 +56,14 @@ bool commandEndsRecording (std::string_view command) noexcept
 {
     // Sorted. They move the playhead, change the timing or loop, replace the Edit (or its undo state) or rebuild the
     // devices, which would make Tracktion end the recording inside the command's own undo transaction.
-    static constexpr std::array<std::string_view, 20> commands{"audio.setDevice",
+    static constexpr std::array<std::string_view, 18> commands{"audio.setDevice",
                                                                "edit.redo",
                                                                "edit.undo",
-                                                               "export.audio",
                                                                "midi.setInputController",
                                                                "midi.setInputEnabled",
                                                                "plugins.scan",
                                                                "project.new",
                                                                "project.open",
-                                                               "project.render",
                                                                "recovery.restore",
                                                                "transport.pause",
                                                                "transport.setLoop",
