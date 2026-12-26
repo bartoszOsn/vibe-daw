@@ -55,7 +55,8 @@ Tasks in progress, blocked or waiting: the same with this filter list and `"oper
   `scripts/worktree.sh merge T-NNN <number of criteria>` refuses without a report in which all of them are PASS.
 - **New task**: create a page in the database with `Zadanie`, `Typ`, `Status`, `Faza`, `Obszar`, `Warstwa`, `Zależy od`,
   the body and the page `icon` of its type: `icons/bug_red` for a Bug, `icons/bookmark_green` for a Story. The PM tells the
-  types apart by this icon; Notion does not link it to `Typ`, so whoever changes one changes the other. Read the `Nr` that Notion gave it, then put `T-<Nr>: ` in front of the title. Two teams never get the same number.
+  types apart by this icon; Notion does not link it to `Typ`, so whoever changes one changes the other.
+  Read the `Nr` that Notion gave it, then put `T-<Nr>: ` in front of the title. Two teams never get the same number.
 - Keep `Zależy od` minimal and true. Never lower an acceptance criterion.
 - The PM can edit tasks at any time: fetch the page again right before delegating and before the final verification.
 
