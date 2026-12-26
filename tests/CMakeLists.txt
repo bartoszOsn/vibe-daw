@@ -5,6 +5,12 @@ include(Catch)
 # T-038: test VST3 plugins (VibeTestSynth, VibeTestGain, VibeTestCrash); vibe_add_test_plugin_paths().
 add_subdirectory(plugins)
 
+# windows.h (which the IXWebSocket headers include) must not define its min and max macros: they break std::max in the
+# tests. For every target of this folder; after plugins/, which compiles JUCE modules that define NOMINMAX themselves.
+if(WIN32)
+  add_compile_definitions(NOMINMAX)
+endif()
+
 add_executable(vibe-tests unit/EngineInfoTests.cpp unit/EngineConstructionTests.cpp
                           unit/OfflineRenderTests.cpp unit/CommandDispatcherTests.cpp
                           unit/GoldenCompareTests.cpp unit/JsonRpcTests.cpp
