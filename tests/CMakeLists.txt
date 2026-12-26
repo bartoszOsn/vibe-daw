@@ -364,6 +364,8 @@ target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MetronomeTests.cpp)
 # T-073: audio recording (AC1-AC3, AC4 engine side; AC4 notifications over RPC below).
 target_sources(vibe-tests PRIVATE unit/RecordingTests.cpp)
+# T-233: the locks of the recording inputs
+target_sources(vibe-tests PRIVATE unit/RecordingLockTests.cpp support/NestedSharedLocks.cpp)
 add_test(NAME "T-073 recording progress RPC integration (AC4)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
                  $<TARGET_FILE:vibe-engine> -k test_ac4)
