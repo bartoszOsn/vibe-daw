@@ -57,7 +57,7 @@ describe("T-066 analysis tool names and schemas", () => {
   });
 
   it("T-066 the tool descriptions document the image content and its size cap", () => {
-    for (const name of ["analyze_audio", "audition_plugin"]) {
+    for (const name of ["analyze_audio", "analyze_file", "audition_plugin"]) {
       const tool = toolNamed(name);
       expect(
         tool.description.startsWith(withToolNames(commandRegistry[tool.command as "analysis.analyze"].description)),
@@ -70,7 +70,7 @@ describe("T-066 analysis tool names and schemas", () => {
   });
 
   it("T-066 spectrogram input is true (default), false or {width, height} without base64", () => {
-    for (const name of ["analyze_audio", "audition_plugin"]) {
+    for (const name of ["analyze_audio", "analyze_file", "audition_plugin"]) {
       const properties = toolNamed(name).inputSchema["properties"] as Record<string, Record<string, unknown>>;
       const spectrogram = properties["spectrogram"];
       expect(spectrogram?.["default"]).toBe(true);

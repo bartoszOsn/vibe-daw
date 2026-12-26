@@ -304,6 +304,28 @@ std::string makeLiveDataNotification (const schema::LiveDataParams& params) noex
     }
 }
 
+std::string makePreviewEndedNotification (const samples::PreviewPlayer::Ended& ended) noexcept
+{
+    try
+    {
+        using Reason = samples::PreviewPlayer::EndReason;
+        schema::SamplesPreviewEndedParams params;
+        params.previewId = ended.id;
+        params.reason = ended.reason == Reason::finished        ? schema::PreviewEndReason::finished
+                        : ended.reason == Reason::replaced      ? schema::PreviewEndReason::replaced
+                        : ended.reason == Reason::deviceChanged ? schema::PreviewEndReason::deviceChanged
+                        : ended.reason == Reason::failed        ? schema::PreviewEndReason::failed
+                                                                : schema::PreviewEndReason::stopped;
+        return serialize (json{{"jsonrpc", "2.0"},
+                               {"method", std::string (schema::notifications::SamplesPreviewEnded::name)},
+                               {"params", params}});
+    }
+    catch (...)
+    {
+        return {};
+    }
+}
+
 std::string makeLiveEndedNotification (const model::LiveTarget& target) noexcept
 {
     try

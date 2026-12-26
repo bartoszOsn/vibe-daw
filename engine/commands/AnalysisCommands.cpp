@@ -1,6 +1,7 @@
 #include "AnalysisCommands.h"
 
 #include "DeviceCommandSupport.h"
+#include "SampleFileSupport.h"
 #include "StretchSupport.h"
 
 #include "vibe/analysis/AnalysisDescription.h"
@@ -8,8 +9,11 @@
 #include "vibe/analysis/Audition.h"
 #include "vibe/analysis/DrumKitDescription.h"
 #include "vibe/analysis/LevelStats.h"
+#include "vibe/analysis/OnsetEnvelope.h"
+#include "vibe/analysis/PitchDetection.h"
 #include "vibe/analysis/Spectrogram.h"
 #include "vibe/analysis/SpectrumStats.h"
+#include "vibe/analysis/TempoDetection.h"
 #include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Clips.h"
@@ -28,6 +32,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace vibe::commands
@@ -295,6 +300,124 @@ struct AuditionMeasurements
     std::string drums; ///< describeDrumKit(), for the drum synth only
 };
 
+/** T-149: the audio of a file as a clip in a project would play it, with some context around the range. */
+struct FileAudio
+{
+    juce::AudioBuffer<float> audio;
+    analysis::AnalysisWindow window;
+    schema::AnalysedFile file;
+    double startSeconds = 0.0;
+    double endSeconds = 0.0;
+};
+
+FileAudio readFileAudio (const samples::FileRequest& request, const schema::AnalysisAnalyzeFileParams& params,
+                         const TaskControl& control)
+{
+    auto opened = samples::openAudioFile (request);
+    if (const auto* failure = std::get_if<samples::ReadFailure> (&opened))
+        failToRead (*failure, request.file);
+    auto source = std::move (std::get<std::unique_ptr<juce::AudioFormatReader>> (opened));
+
+    FileAudio result;
+    result.file.lengthSeconds = static_cast<double> (source->lengthInSamples) / source->sampleRate;
+    result.file.sampleRate = source->sampleRate;
+    result.file.channels = static_cast<std::int64_t> (source->numChannels);
+    result.startSeconds = params.startSeconds.value_or (0.0);
+    result.endSeconds = std::min (params.endSeconds.value_or (result.file.lengthSeconds), result.file.lengthSeconds);
+    if (result.startSeconds >= result.file.lengthSeconds)
+        throw invalidParam ("params.startSeconds", "is not before the end of the file (" +
+                                                       juce::String (result.file.lengthSeconds, 3).toStdString() +
+                                                       " s)");
+    if (params.endSeconds && *params.endSeconds <= result.startSeconds)
+        throw invalidParam ("params.endSeconds", "must be greater than startSeconds (the range is empty)");
+    const auto seconds = result.endSeconds - result.startSeconds;
+    if (seconds > maxAnalyzeRangeSeconds)
+        throw invalidParam ("params.endSeconds", "the range is " + std::to_string (std::llround (std::ceil (seconds))) +
+                                                     " s long; at most 300 s (5 minutes) can be analysed at once, pass "
+                                                     "startSeconds and endSeconds to analyse the file in parts");
+    const auto length = static_cast<int> (std::max (1LL, std::llround (seconds * analyzeSampleRate)));
+    // The same context as analysis.analyze renders for a clip at the start of the song: for the true peak at the edges,
+    // and because the blocks in which a clip is resampled are counted from there.
+    const auto contextStart = std::max (0.0, result.startSeconds - analysis::analysisContextBeforeSeconds);
+    const auto before = static_cast<int> (std::llround ((result.startSeconds - contextStart) * analyzeSampleRate));
+    const auto after = static_cast<int> (analysis::analysisContextAfterSeconds * analyzeSampleRate);
+    result.window = {0.0, 0.0, before, length};
+    result.audio.setSize (2, before + length + after);
+    result.audio.clear();
+
+    samples::StereoReader reader (std::move (source), analyzeSampleRate, samples::StereoReader::Resampling::asClip,
+                                  contextStart);
+    constexpr int block = 65536;
+    for (int position = 0; position < result.audio.getNumSamples(); position += block)
+    {
+        control.throwIfCancelled();
+        const auto count = std::min (block, result.audio.getNumSamples() - position);
+        if (reader.read (result.audio.getWritePointer (0, position), result.audio.getWritePointer (1, position),
+                         count) < count)
+            break;
+    }
+    if (reader.failed())
+        failToRead ({samples::ReadFailure::Kind::ioError,
+                     "Cannot read the audio file: " + request.file.getFullPathName().toStdString()},
+                    request.file);
+    return result;
+}
+
+/** T-149: tempo, pitch and key of the range, as far as they can be told, and a sentence about them. */
+void describeMusic (const FileAudio& input, schema::AnalysisAnalyzeFileResult& result, const TaskControl& control)
+{
+    const float* const channels[] = {input.audio.getReadPointer (0, static_cast<int> (input.window.offset)),
+                                     input.audio.getReadPointer (1, static_cast<int> (input.window.offset))};
+    const auto number = [] (double value, int decimals) { return juce::String (value, decimals).toStdString(); };
+    const auto rounded = [] (double value, double steps) { return std::round (value * steps) / steps + 0.0; };
+    const auto percent = [] (double value) { return std::round (value * 100.0) / 100.0; };
+    const auto signedCents = [] (double cents)
+    { return std::string (cents < 0.0 ? "" : "+") + std::to_string (std::lround (cents)) + " cents"; };
+
+    analysis::OnsetAnalyser onsets (analyzeSampleRate, 2);
+    onsets.process (channels, static_cast<int> (input.window.length));
+    control.throwIfCancelled();
+    if (const auto tempo = analysis::detectTempo (onsets.finish());
+        tempo.bpm > 0.0 && tempo.confidence >= analysis::reliableConfidence)
+    {
+        schema::FileTempo found;
+        // A whole number if that moves no beat by more than 10 ms, as in analysis.detectTempo.
+        const auto whole = std::round (tempo.bpm);
+        found.bpm = tempo.fits (whole, 0.01) ? whole : rounded (tempo.bpm, 1000.0);
+        found.confidence = percent (tempo.confidence);
+        result.description += " Tempo: about " + number (found.bpm, 1) + " BPM";
+        for (const auto& alternative : tempo.alternatives)
+        {
+            found.alternatives.push_back (rounded (alternative.bpm * found.bpm / tempo.bpm, 1000.0));
+            result.description +=
+                (found.alternatives.size() == 1 ? ", or " : " or ") + number (found.alternatives.back(), 1);
+        }
+        result.description += ".";
+        result.tempo = std::move (found);
+    }
+
+    control.throwIfCancelled();
+    const auto music = analysis::analysePitch (channels, input.window.length, analyzeSampleRate);
+    if (music.pitch)
+    {
+        const auto& pitch = *music.pitch;
+        result.pitch =
+            schema::FilePitch{analysis::noteName (pitch.midiNote), pitch.midiNote, rounded (pitch.cents, 10.0),
+                              rounded (pitch.frequencyHz, 100.0), percent (pitch.confidence)};
+        result.description += " Pitch: " + result.pitch->note + " (" + number (pitch.frequencyHz, 1) + " Hz, " +
+                              signedCents (pitch.cents) + ").";
+    }
+    if (music.key)
+    {
+        const auto& key = *music.key;
+        result.key = schema::FileKey{analysis::keyName (key.key), percent (key.confidence),
+                                     analysis::keyName (key.alternative), rounded (key.tuningCents, 1.0)};
+        result.description += " Key: " + result.key->name +
+                              (key.confidence < 0.5 ? " or " + result.key->alternative : std::string()) + ", tuning " +
+                              signedCents (key.tuningCents) + " from A = 440 Hz.";
+    }
+}
+
 /** What the long part of an audition uses. Destroyed on the message thread. */
 struct AuditionSession
 {
@@ -368,6 +491,39 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
                 return result;
             };
         });
+
+    dispatcher.registerBackgroundHandler<sc::AnalysisAnalyzeFile> (
+        [] (CommandContext& context, const schema::AnalysisAnalyzeFileParams& params)
+        {
+            const auto request = requireReadableFile (context, params.filePath);
+            auto& outputs = context.analysisOutputs();
+            return [request, params, &outputs] (const TaskControl& control)
+            {
+                const auto input = readFileAudio (request, params, control);
+                std::optional<analysis::SpectrogramOptions> spectrogram;
+                if (params.spectrogram)
+                    spectrogram = spectrogramOptions (*params.spectrogram, input.startSeconds);
+                const auto measured = measure (input.audio, analyzeSampleRate, input.window, spectrogram);
+                control.throwIfCancelled();
+
+                schema::AnalysisAnalyzeFileResult result;
+                result.startSeconds = input.startSeconds;
+                result.endSeconds = input.endSeconds;
+                result.file = input.file;
+                result.levels = toSchema (measured.levels);
+                result.spectrum = toSchema (measured.spectrum);
+                result.description = analysis::describeAnalysis (measured.levels, measured.spectrum);
+                describeMusic (input, result, control);
+                if (spectrogram)
+                    control.onMessageThread (
+                        [&] {
+                            result.spectrogram =
+                                writeSpectrogram (outputs, measured.png, *spectrogram, *params.spectrogram);
+                        });
+                return result;
+            };
+        },
+        ProjectRequirement::none);
 
     dispatcher.registerBackgroundHandler<sc::AnalysisAudition> (
         [] (CommandContext& context, const schema::AnalysisAuditionParams& params)

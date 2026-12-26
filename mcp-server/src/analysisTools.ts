@@ -8,7 +8,11 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { JsonSchema } from "@vibe-daw/schema";
 
 /** Engine commands whose MCP tools return the spectrogram as image content. */
-export const SPECTROGRAM_IMAGE_COMMANDS: ReadonlySet<string> = new Set(["analysis.analyze", "analysis.audition"]);
+export const SPECTROGRAM_IMAGE_COMMANDS: ReadonlySet<string> = new Set([
+  "analysis.analyze",
+  "analysis.analyzeFile",
+  "analysis.audition",
+]);
 
 /**
  * Largest PNG (decoded bytes) attached as image content. The engine caps each side at 1024 px; a busy 1024x1024

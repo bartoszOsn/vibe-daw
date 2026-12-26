@@ -1,0 +1,168 @@
+{
+  "name": "analysis.analyzeFile",
+  "description": "Listen to an audio file that need not be in the project, e.g. a sample before clip.importAudio or a reference track: loudness and level statistics, seven spectral bands, a plain-English description and optionally a spectrogram, all as analysis.analyze gives for a clip that plays the file. Also tempo, and pitch (one note) or key (music) with the tuning in cents, each only if it can be told. At most 5 minutes per call: pass startSeconds and endSeconds for longer files. The project, playback and undo history are not touched; no project is needed. Takes a second or a few; runs after other analyses and renders. Not undoable. Fails with not_found if the file does not exist, invalid_params for a file that is not readable audio or a wrong or too long range, and permission_denied for a file outside the sample folders on a read-only connection.",
+  "details": "A read-only connection may only read files in the user's sample folders (samples.getFolders), after following links. The file is measured at 48 kHz in stereo, as a clip plays it: a mono file is on both sides, and only the first two channels of others are heard. Unlike analysis.detectTempo this covers only the range, and gives no beats or drift. Pitch and key are estimates by simple rules: a relative or fifth-related key is the usual mistake (see alternative), and a drum with a clear tone has a pitch, too.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "filePath": {
+        "description": "Absolute path of a WAV, AIFF, FLAC or MP3 file, e.g. from samples.search.",
+        "type": "string"
+      },
+      "startSeconds": {
+        "description": "Start of the range in seconds from the start of the file. Default: 0.",
+        "type": "number",
+        "minimum": 0
+      },
+      "endSeconds": {
+        "description": "End of the range in seconds, at most 300 after startSeconds. Default: the end of the file.",
+        "type": "number",
+        "minimum": 0
+      },
+      "spectrogram": {
+        "description": "Also draw a spectrogram of the range (omit for none). {} gives the default 1024x512 image as a file path; add base64: true to get the PNG bytes in the result too.",
+        "$ref": "../types/SpectrogramRequest.json"
+      }
+    },
+    "required": ["filePath"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "startSeconds": {
+        "description": "Start of the analysed range in seconds.",
+        "type": "number"
+      },
+      "endSeconds": {
+        "description": "End of the analysed range in seconds.",
+        "type": "number"
+      },
+      "file": {
+        "title": "AnalysedFile",
+        "description": "The whole file.",
+        "type": "object",
+        "properties": {
+          "lengthSeconds": {
+            "description": "Length in seconds. Can be an estimate for MP3 files.",
+            "type": "number"
+          },
+          "sampleRate": {
+            "description": "Sample rate in Hz.",
+            "type": "number"
+          },
+          "channels": {
+            "description": "Number of channels.",
+            "type": "integer"
+          }
+        },
+        "required": ["lengthSeconds", "sampleRate", "channels"],
+        "additionalProperties": false
+      },
+      "levels": {
+        "$ref": "../types/AnalysisLevels.json"
+      },
+      "spectrum": {
+        "$ref": "../types/AnalysisSpectrum.json"
+      },
+      "description": {
+        "description": "Plain-English summary: that of analysis.analyze, then tempo and pitch or key if found.",
+        "type": "string"
+      },
+      "tempo": {
+        "title": "FileTempo",
+        "description": "Absent if the beat is not reliable (a confidence below 0.5 in analysis.detectTempo).",
+        "type": "object",
+        "properties": {
+          "bpm": {
+            "description": "Average tempo. The octave is not certain: the tempo may be half or double, see alternatives.",
+            "type": "number"
+          },
+          "confidence": {
+            "description": "0.5 to 1: how clearly the sound has an even beat.",
+            "type": "number"
+          },
+          "alternatives": {
+            "description": "Other tempos it may have, the best fit first.",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "required": ["bpm", "confidence", "alternatives"],
+        "additionalProperties": false
+      },
+      "pitch": {
+        "title": "FilePitch",
+        "description": "The pitch of a sound with one note, e.g. for rootNote of a sampler. Absent for chords, music, noise and most drums.",
+        "type": "object",
+        "properties": {
+          "note": {
+            "description": "The nearest note, e.g. \"F#2\" (C4 = 60).",
+            "type": "string"
+          },
+          "midiNote": {
+            "description": "Its MIDI number.",
+            "type": "integer"
+          },
+          "cents": {
+            "description": "How far the sound is above it, -50 to 50.",
+            "type": "number"
+          },
+          "frequencyHz": {
+            "description": "Frequency in Hz.",
+            "type": "number"
+          },
+          "confidence": {
+            "description": "0.5 to 1: the share of the sound that has this pitch.",
+            "type": "number"
+          }
+        },
+        "required": ["note", "midiNote", "cents", "frequencyHz", "confidence"],
+        "additionalProperties": false
+      },
+      "key": {
+        "title": "FileKey",
+        "description": "The key of music with several notes. Absent if pitch is there, for drums and noise, and if no key fits.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Tonic and mode, e.g. \"F# minor\". Sharps only.",
+            "type": "string"
+          },
+          "confidence": {
+            "description": "0 to 1. Below about 0.5, alternative is about as likely.",
+            "type": "number"
+          },
+          "alternative": {
+            "description": "The next best key.",
+            "type": "string"
+          },
+          "tuningCents": {
+            "description": "How far the recording is above A4 = 440 Hz, -50 to 50. To play in tune with it, shift it by the opposite (clip.setPitch cents).",
+            "type": "number"
+          }
+        },
+        "required": ["name", "confidence", "alternative", "tuningCents"],
+        "additionalProperties": false
+      },
+      "spectrogram": {
+        "description": "The spectrogram, when requested.",
+        "$ref": "../types/AnalysisSpectrogram.json"
+      }
+    },
+    "required": [
+      "startSeconds",
+      "endSeconds",
+      "file",
+      "levels",
+      "spectrum",
+      "description"
+    ],
+    "additionalProperties": false
+  }
+}

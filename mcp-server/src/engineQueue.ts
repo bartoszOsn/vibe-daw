@@ -26,6 +26,7 @@ import { asObject } from "./shortResults.js";
 /** The commands that render audio, and with it can take many seconds. */
 export const QUEUED_COMMANDS: ReadonlySet<string> = new Set([
   "analysis.analyze",
+  "analysis.analyzeFile",
   "analysis.audition",
   "export.audio",
   "project.render",
@@ -238,7 +239,9 @@ export class EngineQueue {
         blocked = true;
         void this.changeProject(call);
       } else {
-        if (AUDIBLE_COMMANDS.has(call.command)) for (const overtaken of before) overtaken.changes.add(call.tool);
+        if (AUDIBLE_COMMANDS.has(call.command))
+          for (const overtaken of before)
+            if (overtaken.command !== "analysis.analyzeFile") overtaken.changes.add(call.tool); // no project in it
         void this.sendAtOnce(call);
       }
     }

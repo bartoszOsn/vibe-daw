@@ -25,6 +25,11 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("samples.addFolder")).toBe("add_sample_folder"); // T-148 (override)
     expect(toolNameForCommand("samples.removeFolder")).toBe("remove_sample_folder"); // T-148 (override)
     expect(toolNameForCommand("samples.listSubfolders")).toBe("list_sample_subfolders"); // T-148 (override)
+    expect(toolNameForCommand("analysis.analyzeFile")).toBe("analyze_file"); // T-149 (override)
+    expect(toolNameForCommand("samples.startPreview")).toBe("start_sample_preview"); // T-149 (override)
+    expect(toolNameForCommand("samples.stopPreview")).toBe("stop_sample_preview"); // T-149 (override)
+    expect(toolNameForCommand("samples.getPreview")).toBe("get_sample_preview"); // T-149 (override)
+    expect(toolNameForCommand("samples.getPeaks")).toBe("get_sample_peaks"); // T-149 (override)
     expect(toolNameForCommand("samples.search")).toBe("search_samples"); // T-148
     expect(toolNameForCommand("samples.rescan")).toBe("rescan_samples"); // T-148
     expect(toolNameForCommand("midi.setInputController")).toBe("set_midi_input_controller"); // T-190 (override)

@@ -106,6 +106,10 @@ target_sources(vibe_engine_lib PRIVATE audio/DrumVoices.cpp audio/BuiltinDrumSyn
 # T-148: the user's sample folders and the index of their files (samples.*).
 target_sources(vibe_engine_lib PRIVATE samples/SampleLibrary.cpp samples/FoldCase.cpp commands/SampleCommands.cpp)
 
+# T-149: sample preview at the output and analysis of files outside the project.
+target_sources(vibe_engine_lib PRIVATE audio/PreviewMixer.cpp samples/SampleReading.cpp samples/PreviewPlayer.cpp
+                                       analysis/PitchDetection.cpp commands/SampleFileSupport.cpp)
+
 # T-099: app.getMcpInfo (engine URL and MCP server location for the "Connect AI" dialog).
 target_sources(vibe_engine_lib PRIVATE src/McpInfo.cpp commands/AppCommands.cpp)
 # T-044: plugin editor windows (device.openEditor/closeEditor; the windows themselves are made by the desktop app).

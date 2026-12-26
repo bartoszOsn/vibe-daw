@@ -1648,3 +1648,47 @@ TEST_CASE ("T-132 a live.watch behind a waiting render is not for a project that
     CHECK (notificationsOf (*s.agent, "live.ended") == std::vector<json>{{{"deviceId", s.eq}}});
     CHECK (s.watches().empty());
 }
+
+TEST_CASE ("T-149 AC1 a preview stops when its client disconnects, not when another one does; every client is told",
+           "[rpc][server][preview][realtime]")
+{
+    vibe::test::TestEngine testEngine (vibe::AudioDeviceMode::nullRealtime);
+    ix::initNetSystem();
+    CommandDispatcher dispatcher (testEngine.engine());
+    vibe::rpc::RpcServer server (dispatcher, vibe::rpc::RpcServerOptions{0});
+    REQUIRE_FALSE (server.start().has_value());
+    const auto file = testEngine.tempDir().file ("tone.wav");
+    REQUIRE (vibe::test::writeSineWav (file, 30.0));
+    const json tone{{"filePath", file.getFullPathName().toStdString()}};
+
+    auto browser = std::make_unique<Client> (server.port(), "/?access=read");
+    auto other = std::make_unique<Client> (server.port());
+    Client watcher (server.port());
+    REQUIRE (pumpUntil ([&] { return browser->open && other->open && watcher.open; }));
+    const auto endings = [&] { return notificationsOf (watcher, "samples.previewEnded"); };
+
+    // Only files of the sample folders for a read-only client.
+    browser->send (json{{"jsonrpc", "2.0"}, {"id", 1}, {"method", "samples.startPreview"}, {"params", tone}});
+    REQUIRE (pumpUntil ([&] { return browser->messages().size() == 1; }));
+    CHECK (browser->messages().front().at ("error").at ("data").at ("code") == "permission_denied");
+    resultOf (*other, 1, "samples.addFolder", {{"path", testEngine.tempDir().path().getFullPathName().toStdString()}});
+
+    const auto first = resultOf (*browser, 2, "samples.startPreview", tone).at ("previewId");
+    other.reset();
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (300));
+    CHECK (endings().empty());
+    CHECK (resultOf (watcher, 3, "samples.getPreview").at ("preview").at ("previewId") == first);
+
+    // A start behind the preview's own stop keeps its order.
+    browser->send (json{{"jsonrpc", "2.0"}, {"id", 4}, {"method", "samples.startPreview"}, {"params", tone}});
+    browser->send (json{{"jsonrpc", "2.0"}, {"id", 5}, {"method", "samples.stopPreview"}});
+    REQUIRE (pumpUntil ([&] { return endings().size() == 2; }));
+    CHECK (endings()[0] == json{{"previewId", first}, {"reason", "replaced"}});
+    CHECK (endings()[1].at ("reason") == "stopped");
+
+    const auto last = resultOf (*browser, 6, "samples.startPreview", tone).at ("previewId");
+    browser.reset();
+    REQUIRE (pumpUntil ([&] { return endings().size() == 3; }));
+    CHECK (endings()[2] == json{{"previewId", last}, {"reason", "stopped"}});
+    CHECK_FALSE (resultOf (watcher, 7, "samples.getPreview").contains ("preview"));
+}

@@ -52,6 +52,7 @@ assertType<
     | "live.ended"
     | "mixer.meters"
     | "project.changed"
+    | "samples.previewEnded"
     | "transport.buttonRefused"
     | "transport.recordingProgress"
   >

@@ -43,6 +43,7 @@ struct ProjectIds
     std::string drumSynth;       // T-144: a third MIDI track's drum synth
     std::string instrumentTrack; // T-125
     std::string sampleFolder;    // T-148
+    std::string sampleFile;      // T-149: an audio file in it
 };
 
 /** Waits until no sample folder is being scanned (T-148). */
@@ -98,7 +99,8 @@ ProjectIds makeProject (CommandDispatcher& dispatcher, const vibe::test::TestEng
             sampler.at ("device").at ("id").get<std::string>(),
             drumSynth.at ("device").at ("id").get<std::string>(),
             track.at ("track").at ("id").get<std::string>(),
-            sampleFolder};
+            sampleFolder,
+            wav.getFullPathName().toStdString()};
 }
 
 /** Params that make each query succeed (queries must work on read connections). */
@@ -126,6 +128,10 @@ json queryParams (const std::string& method, const ProjectIds& ids)
         return json{{"pluginId", "synth"}};
     if (method == "analysis.detectTempo") // T-133
         return json{{"clipId", ids.audioClip}};
+    if (method == "samples.startPreview" || method == "samples.getPeaks" || method == "analysis.analyzeFile") // T-149
+        return json{{"filePath", ids.sampleFile}};
+    if (method == "samples.setPreviewVolume")
+        return json{{"volumeDb", -6}};
     if (method == "automation.listTargets") // T-077
         return json{{"trackId", "master"}};
     if (method == "automation.get")
@@ -151,6 +157,7 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
     // clang-format off
     const std::set<std::string> queries{
         "analysis.analyze",
+        "analysis.analyzeFile",
         "analysis.audition",
         "analysis.detectTempo",
         "app.getMcpInfo",
@@ -177,9 +184,14 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
         "sampler.getPeaks",
         "sampler.getSounds",
         "samples.getFolders",
+        "samples.getPeaks",
+        "samples.getPreview",
         "samples.listSubfolders",
         "samples.rescan",
         "samples.search",
+        "samples.setPreviewVolume",
+        "samples.startPreview",
+        "samples.stopPreview",
         "settings.get",
         "track.list",
         "track.noteOff",
@@ -246,9 +258,10 @@ TEST_CASE ("T-024 AC1 read access: queries succeed", "[commands][access]")
         if (info.mutates)
             continue;
         const std::string method (info.name);
-        if (method == "track.noteOn" || method == "track.playNote" || method == "live.getData")
+        if (method == "track.noteOn" || method == "track.playNote" || method == "live.getData" ||
+            method == "samples.startPreview")
         {
-            // T-125, T-127: allowed on read connections, but this engine has no audio device.
+            // T-125, T-127, T-149: allowed on read connections, but this engine has no audio device.
             const auto read = dispatcher.dispatch (method, queryParams (method, ids), AccessLevel::read);
             INFO (method << " -> " << read.toJson().dump());
             REQUIRE_FALSE (read.ok());

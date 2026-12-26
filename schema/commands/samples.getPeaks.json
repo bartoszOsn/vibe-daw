@@ -1,0 +1,47 @@
+{
+  "name": "samples.getPeaks",
+  "description": "Waveform of an audio file for drawing, without adding it to the project: the lowest and highest value in each of `points` equal parts of the whole file. Works without an open project. Read-only query. Fails with not_found if the file does not exist, invalid_params if it is not readable audio, permission_denied for a file outside the sample folders on a read-only connection, and io_error if reading takes more than 10 s. For a clip use clip.getPeaks, for a sample in a Sampler sampler.getPeaks.",
+  "details": "A read-only connection may only read files in the user's sample folders (samples.getFolders), after following links.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "filePath": {
+        "description": "Absolute path of a WAV, AIFF, FLAC or MP3 file, e.g. from samples.search.",
+        "type": "string"
+      },
+      "points": {
+        "description": "Default 256.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8192
+      }
+    },
+    "required": ["filePath"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "lengthSeconds": {
+        "description": "Length of the file; the points cover all of it.",
+        "type": "number"
+      },
+      "points": {
+        "description": "Number of parts.",
+        "type": "integer"
+      },
+      "channels": {
+        "description": "One entry for a mono file, two (left, right) for others.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/PeakChannel.json"
+        }
+      }
+    },
+    "required": ["lengthSeconds", "points", "channels"],
+    "additionalProperties": false
+  }
+}

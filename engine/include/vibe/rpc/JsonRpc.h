@@ -158,6 +158,10 @@ makeProjectChangedNotification (commands::CommandDispatcher& dispatcher, std::st
     string if serialization fails. */
 [[nodiscard]] std::string makeLiveEndedNotification (const model::LiveTarget& target) noexcept;
 
+/** Builds the `samples.previewEnded` notification (schema/notifications/samples.previewEnded.json, T-149). Never
+   throws; returns an empty string if serialization fails. */
+[[nodiscard]] std::string makePreviewEndedNotification (const samples::PreviewPlayer::Ended& ended) noexcept;
+
 /** Serializes a JSON value for the wire; invalid UTF-8 is replaced instead of throwing. */
 [[nodiscard]] std::string serialize (const nlohmann::json& value);
 } // namespace vibe::rpc

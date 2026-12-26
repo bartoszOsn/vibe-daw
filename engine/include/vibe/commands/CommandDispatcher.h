@@ -12,6 +12,7 @@
 #include "vibe/model/TempoDetections.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/recovery/Autosave.h"
+#include "vibe/samples/PreviewPlayer.h"
 #include "vibe/samples/SampleLibrary.h"
 #include "vibe/schema/Commands.h"
 
@@ -34,6 +35,7 @@ public:
     explicit CommandContext (tracktion::Engine& engineToUse)
         : trackEngine (engineToUse)
         , sampleFolders (engineToUse)
+        , samplePreviews (engineToUse)
     {
     }
 
@@ -75,6 +77,9 @@ public:
     /** The user's sample folders and the index of their files (samples.*, T-148); kept across projects. */
     [[nodiscard]] samples::SampleLibrary& sampleLibrary() noexcept { return sampleFolders; }
 
+    /** T-149: plays files at the output without the project (samples.startPreview); kept across projects. */
+    [[nodiscard]] samples::PreviewPlayer& previewPlayer() noexcept { return samplePreviews; }
+
     /** Folders device.listPresets searches for .vstpreset files (T-042): the platform's standard VST3 preset
         folders. Tests replace them with their own folder so they do not depend on the machine. */
     [[nodiscard]] std::vector<juce::File>& vst3PresetRoots() noexcept { return presetRoots; }
@@ -108,6 +113,11 @@ public:
        rpc::RpcServer sets the client id around each command; 0 otherwise. */
     [[nodiscard]] GestureOwner caller() const noexcept { return currentCaller; }
     void setCaller (GestureOwner caller) noexcept { currentCaller = caller; }
+
+    /** T-149: the access level of the caller of the current command, for commands that are allowed on read-only
+        connections but may do less there. Set by the dispatcher. */
+    [[nodiscard]] AccessLevel accessLevel() const noexcept { return currentAccess; }
+    void setAccessLevel (AccessLevel level) noexcept { currentAccess = level; }
 
     /** T-132: the projectGeneration() a request was meant for, if it waited before it runs. A command that needs an
         open project (ProjectRequirement::required) fails with project_changed if another one is open now.
@@ -190,6 +200,7 @@ private:
     std::map<std::pair<std::string, std::string>, float> parameterGestureStarts; // (deviceId, parameterId)
     GestureRegistry openGestures;
     GestureOwner currentCaller = 0;
+    AccessLevel currentAccess = AccessLevel::full;           // T-149
     std::vector<model::LiveWatches::Ended> endedLiveWatches; // T-127: of replaced projects
     bool finishedRecording = false;                          // recordingFinishedForCommand()
     std::uint64_t generation = 0;
@@ -199,7 +210,8 @@ private:
     std::function<void()> beforeInterludes;          // T-207
     std::chrono::steady_clock::time_point lastInterlude;
     recovery::AutosaveManager autosaveManager;
-    samples::SampleLibrary sampleFolders; // T-148
+    samples::SampleLibrary sampleFolders;  // T-148
+    samples::PreviewPlayer samplePreviews; // T-149
 };
 
 /** Whether a command needs an open project. Undoable commands always do. */

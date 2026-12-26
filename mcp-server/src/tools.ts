@@ -26,6 +26,7 @@ const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 /** Tool names that do not follow the generated <verb>_<noun> rule (T-066). */
 const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "analysis.analyze": "analyze_audio", // generated: analyze_analysis
+  "analysis.analyzeFile": "analyze_file", // generated: analyze_file_analysis (T-149)
   "analysis.audition": "audition_plugin", // generated: audition_analysis
   "analysis.detectTempo": "detect_tempo", // generated: detect_tempo_analysis (T-133)
   "export.audio": "export_audio", // generated: audio_export (T-083)
@@ -39,6 +40,10 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "samples.addFolder": "add_sample_folder", // generated: add_folder_samples (T-148)
   "samples.removeFolder": "remove_sample_folder", // generated: remove_folder_samples (T-148)
   "samples.listSubfolders": "list_sample_subfolders", // generated: list_subfolders_samples (T-148)
+  "samples.startPreview": "start_sample_preview", // generated: start_preview_samples (T-149)
+  "samples.stopPreview": "stop_sample_preview", // generated: stop_preview_samples (T-149)
+  "samples.getPreview": "get_sample_preview", // generated: get_preview_samples (T-149)
+  "samples.getPeaks": "get_sample_peaks", // generated: get_peaks_samples (T-149)
   "sampler.addSound": "add_sampler_sound", // generated: add_sound_sampler (T-147)
   "sampler.addKit": "add_sampler_kit", // generated: add_kit_sampler (T-147)
   "sampler.updateSound": "update_sampler_sound", // generated: update_sound_sampler (T-147)

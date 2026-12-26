@@ -426,6 +426,25 @@ std::vector<std::string> CommandDispatcher::registeredCommands() const
 
 namespace
 {
+/** T-149: CommandContext::accessLevel() for the time of one command, which others may interrupt. */
+class AccessScope
+{
+public:
+    AccessScope (CommandContext& contextToSet, AccessLevel access)
+        : context (contextToSet)
+        , previous (contextToSet.accessLevel())
+    {
+        context.setAccessLevel (access);
+    }
+    ~AccessScope() { context.setAccessLevel (previous); }
+    AccessScope (const AccessScope&) = delete;
+    AccessScope& operator= (const AccessScope&) = delete;
+
+private:
+    CommandContext& context;
+    const AccessLevel previous;
+};
+
 /** Commands that render the open project, so they need the stretched audio of its warped clips (T-132). */
 bool rendersProject (std::string_view method)
 {
@@ -474,6 +493,7 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
             return CommandResult::failure (ErrorCode::invalidParams, "params: expected an object",
                                            nlohmann::json{{"path", "params"}});
 
+        const AccessScope accessScope (commandContext, access);
         auto result = run (it->second, params.is_null() ? nlohmann::json::object() : params);
         logInternalError (it->first, result);
         return result;
@@ -560,6 +580,7 @@ CommandResult CommandDispatcher::dispatchDuringCommand (std::string_view method,
         commandContext.setRecordingFinishedForCommand (false);
         [[maybe_unused]] const auto actionsBefore =
             project != nullptr ? project->undoManager().getNumActionsInCurrentTransaction() : 0;
+        const AccessScope accessScope (commandContext, access);
         auto result = runHandler (entry, params.is_null() ? nlohmann::json::object() : params, {});
         jassert (project == nullptr || project->undoManager().getNumActionsInCurrentTransaction() == actionsBefore);
         commandContext.setRecordingFinishedForCommand (finishedRecording);

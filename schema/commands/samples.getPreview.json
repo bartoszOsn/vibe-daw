@@ -1,0 +1,22 @@
+{
+  "name": "samples.getPreview",
+  "description": "The sample preview that plays now, with its position. Read-only query.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "preview": {
+        "description": "Absent if none plays.",
+        "$ref": "../types/SamplePreview.json"
+      }
+    },
+    "additionalProperties": false
+  }
+}

@@ -218,6 +218,7 @@ void RpcServer::timerCallback()
 
     if (transport == nullptr)
         return;
+    sendEndedPreviews(); // T-149: not about the project, so also during a command
     // Inside a running command (nested dispatch loop, e.g. of live.getData) the project may be mid-change, except while
     // live.getData listens: then the meters go on.
     if (processing)
@@ -247,6 +248,13 @@ void RpcServer::timerCallback()
     }
 
     sendMeters();
+}
+
+void RpcServer::sendEndedPreviews()
+{
+    for (const auto& ended : dispatcher.context().previewPlayer().takeEnded())
+        if (auto notification = makePreviewEndedNotification (ended); !notification.empty())
+            transport->broadcast (std::move (notification));
 }
 
 void RpcServer::sendMeters()
@@ -421,9 +429,10 @@ void RpcServer::sendFinishedJobs()
 
 void RpcServer::releaseClient (std::uint64_t client)
 {
-    dispatcher.releaseLiveNotesOf (client);      // T-125
-    dispatcher.releaseLiveWatchesOf (client);    // T-127
-    dispatcher.backgroundJobs().cancel (client); // T-213: not what writes a file, see runRequest()
+    dispatcher.releaseLiveNotesOf (client);               // T-125
+    dispatcher.releaseLiveWatchesOf (client);             // T-127
+    dispatcher.context().previewPlayer().stopOf (client); // T-149
+    dispatcher.backgroundJobs().cancel (client);          // T-213: not what writes a file, see runRequest()
 }
 
 const std::optional<RpcServer::LiveNoteRequest>& RpcServer::liveNoteOf (PendingRequest& request)

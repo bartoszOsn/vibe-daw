@@ -1,0 +1,28 @@
+{
+  "name": "samples.startPreview",
+  "description": "Play an audio file once to the user through the speakers, without touching the project: nothing is added, no undo step, and the transport goes on as it is (the preview is mixed in). Never part of recordings, renders, exports, meters or analyses. One preview plays at a time: a new one, also from another client, fades out the one before, and samples.stopPreview ends it. It also ends when the connection that started it closes. Returns when the file is open; it goes on by itself. This is for the user's ears; to find out how a file sounds, use analysis.analyzeFile. Works without an open project. Fails with not_found if the file does not exist, invalid_params if it is not readable audio, permission_denied for a file outside the sample folders on a read-only connection, not_supported without an audio device, and io_error if the file does not open within 3 s. A failed call leaves a running preview alone.",
+  "details": "A read-only connection may only read files in the user's sample folders (samples.getFolders), after following links. The file plays at its own speed, resampled like a clip if its sample rate is not that of the audio device. Files with more than two channels play the first two. A change of the audio device ends the preview. When it ends, every client gets the notification samples.previewEnded.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "filePath": {
+        "description": "Absolute path of a WAV, AIFF, FLAC or MP3 file, e.g. from samples.search.",
+        "type": "string"
+      },
+      "volumeDb": {
+        "description": "Volume in dB, -60 to 6; 0 plays the file as it is. Default: 0.",
+        "type": "number",
+        "minimum": -60,
+        "maximum": 6
+      }
+    },
+    "required": ["filePath"],
+    "additionalProperties": false
+  },
+  "result": {
+    "$ref": "../types/SamplePreview.json"
+  }
+}

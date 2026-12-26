@@ -1,0 +1,21 @@
+{
+  "name": "samples.previewEnded",
+  "description": "Sent to every client when a sample preview (samples.startPreview) has ended, at most about 50 ms later.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "previewId": {
+        "description": "The preview.",
+        "type": "integer"
+      },
+      "reason": {
+        "description": "finished: played to its end. stopped: by samples.stopPreview, or its client disconnected. replaced: by another preview. deviceChanged: the audio device was changed or closed. failed: the file could not be read to its end.",
+        "type": "string",
+        "enum": ["finished", "stopped", "replaced", "deviceChanged", "failed"],
+        "title": "PreviewEndReason"
+      }
+    },
+    "required": ["previewId", "reason"],
+    "additionalProperties": false
+  }
+}

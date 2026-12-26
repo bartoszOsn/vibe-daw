@@ -62,11 +62,13 @@ class PermissionTests(unittest.TestCase):
         message = client.recv_json()
         self.assertEqual(message.get("method"), "project.changed", message)
 
-    def write_wav(self) -> str:
+    def write_wav(self, folder_name: str | None = None) -> str:
         """0.5 s of a 48 kHz mono 16-bit square wave (standard library only); removed after the test."""
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        path = Path(folder.name) / "square.wav"
+        if folder_name is None:
+            folder = tempfile.TemporaryDirectory()
+            self.addCleanup(folder.cleanup)
+            folder_name = folder.name
+        path = Path(folder_name) / "square.wav"
         with wave.open(str(path), "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
@@ -122,6 +124,7 @@ class PermissionTests(unittest.TestCase):
             "soundId": sound["sound"]["id"],
             "drumSynthId": drum_synth["device"]["id"],
             "sampleFolder": folder.name,
+            "sampleFile": self.write_wav(folder.name),
         }
 
     def query_params(self, method: str, ids: dict) -> dict:
@@ -147,6 +150,10 @@ class PermissionTests(unittest.TestCase):
             return {"pluginId": "synth"}
         if method == "analysis.detectTempo":  # T-133
             return {"clipId": ids["audioClipId"]}
+        if method in ("samples.startPreview", "samples.getPeaks", "analysis.analyzeFile"):  # T-149
+            return {"filePath": ids["sampleFile"]}
+        if method == "samples.setPreviewVolume":
+            return {"volumeDb": -6}
         if method == "automation.listTargets":  # T-077
             return {"trackId": ids["trackId"]}
         if method == "automation.get":

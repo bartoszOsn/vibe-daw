@@ -1,0 +1,35 @@
+{
+  "title": "SamplePreview",
+  "description": "A sample preview that plays (samples.startPreview).",
+  "type": "object",
+  "properties": {
+    "previewId": {
+      "description": "Number of this preview; samples.previewEnded names it.",
+      "type": "integer"
+    },
+    "filePath": {
+      "description": "The file.",
+      "type": "string"
+    },
+    "positionSeconds": {
+      "description": "How much of the file has played, in seconds.",
+      "type": "number"
+    },
+    "lengthSeconds": {
+      "description": "Length of the file in seconds. Can be an estimate for MP3 files.",
+      "type": "number"
+    },
+    "volumeDb": {
+      "description": "Volume in dB; 0 = as in the file.",
+      "type": "number"
+    }
+  },
+  "required": [
+    "previewId",
+    "filePath",
+    "positionSeconds",
+    "lengthSeconds",
+    "volumeDb"
+  ],
+  "additionalProperties": false
+}

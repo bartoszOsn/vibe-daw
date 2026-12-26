@@ -71,6 +71,7 @@ public:
        contain
         ".." segments (juce::File keeps some of them). */
     [[nodiscard]] bool contains (const juce::File& path) const;
+    [[nodiscard]] std::vector<juce::File> folderList() const;
     [[nodiscard]] std::size_t numFolders() const noexcept { return scans.size(); }
 
     /** Adds a folder (not in the list yet), stores the list and starts scanning. False: not stored, nothing changed. */
@@ -107,7 +108,6 @@ public:
 
 private:
     [[nodiscard]] bool store (const std::vector<juce::File>& folders);
-    [[nodiscard]] std::vector<juce::File> folderList() const;
 
     tracktion::Engine& engine;
     const std::shared_ptr<ScanShared> shared;

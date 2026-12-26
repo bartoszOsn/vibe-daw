@@ -40,6 +40,8 @@ too. Queries (`project.get`) set `mutates: false`.
 project, writes a file at a caller-chosen path, changes engine settings or devices, or starts/stops
 transport or recording. Writing engine-owned temp/cache files does not count. Neither do live notes (`track.noteOn`,
 `track.noteOff`, `track.playNote`, T-125): they only make sound. Watching and measuring live data (`live.watch`, `live.getData`, T-127) only reads.
+Sample previews (`samples.startPreview`, ..., T-149) only make sound, too. A read-only client may name only files in the
+sample folders there and in `analysis.analyzeFile`; links that lead out of them do not count as inside.
 
 ### Text for agents
 
@@ -97,6 +99,10 @@ input and output spectrum, peak levels and the compressor's gain reduction, for 
 client misses messages instead of being disconnected. `live.ended` tells it that its watch ended because the target or the
 project went away. `live.watch` and `live.unwatch` have `mcp: false`: an MCP tool call cannot receive a stream. Their
 counterpart for agents is the query `live.getData`: the same data of one target, measured once.
+
+`samples.previewEnded` (T-149) tells every client that a sample preview is over, and why (played to its end, stopped,
+replaced by another one, audio device changed, file no longer readable). The position while it plays is in the query
+`samples.getPreview`.
 
 `params` and `result` are JSON Schema objects (or a `$ref` to a shared object type). Supported keywords:
 `type` (object, string, number, integer, boolean, array, or `["string", "null"]`), `properties`, `required`,

@@ -246,6 +246,17 @@ describe("T-209 what the note names", () => {
     expect((await last).structuredContent?.["note"]).toMatch(/: undo_edit\.$/);
   });
 
+  it("T-149 the analysis of a file waits like the others, but no change to the project concerns it", async () => {
+    const { fake, call } = await setup({});
+    const calls = [call("analyze_audio"), call("analyze_file", { filePath: "/a.wav" }), call("analyze_audio")];
+    await arrived(fake, 1);
+    void call("undo_edit").catch(() => undefined);
+    const results = await Promise.all(calls);
+    expect(fake.received).toEqual(["analysis.analyze", "edit.undo", "analysis.analyzeFile", "analysis.analyze"]);
+    expect(results[1]?.structuredContent).not.toHaveProperty("note");
+    expect(results[2]?.structuredContent?.["note"]).toMatch(/: undo_edit\.$/);
+  });
+
   it("T-209 the four descriptions, describe_tool and the result schema agree on the note", () => {
     const tools = buildTools();
     for (const command of QUEUED_COMMANDS) {

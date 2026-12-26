@@ -278,6 +278,8 @@ private:
     [[nodiscard]] bool isListening();
     /** Recording progress and level meters to all clients. */
     void sendMeters();
+    /** T-149: samples.previewEnded to all clients. */
+    void sendEndedPreviews();
     /** T-127: live data tick. */
     void sendLiveData();
     /** The command of a transport button. `stops`: playback ran when it was pressed (T-207). If the brake was
