@@ -115,6 +115,7 @@ namespace
 using analysis_support::analysisRange;
 using analysis_support::analyzeSampleRate;
 using analysis_support::invalidParam;
+using analysis_support::maxAnalyzeRangeSeconds;
 using analysis_support::requireRendered;
 
 namespace sc = vibe::schema::commands;

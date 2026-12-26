@@ -59,6 +59,7 @@ public:
         noDevice,
         tooSlow, ///< the file did not open within openTimeout
         tooMany, ///< too many files that do not open yet
+        stopped, ///< by stop() or stopOf(), while the file was being opened
         givenUp  ///< the engine is shutting down
     };
 
@@ -75,7 +76,8 @@ public:
                                                                          double volumeDb, Opener open,
                                                                          const std::function<bool()>& whileWaiting);
 
-    /** Fades out the preview that plays, or only if it is `id`. False if there is none. */
+    /** Fades out the preview that plays, or only if it is `id`, and gives up one whose file is still being opened.
+        False if there is none. */
     bool stop (std::optional<std::int64_t> id = std::nullopt);
     /** The same for what `owner` started, also if it is still being opened. */
     void stopOf (Owner owner);

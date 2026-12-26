@@ -23,6 +23,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -1691,4 +1693,208 @@ TEST_CASE ("T-149 AC1 a preview stops when its client disconnects, not when anot
     REQUIRE (pumpUntil ([&] { return endings().size() == 3; }));
     CHECK (endings()[2] == json{{"previewId", last}, {"reason", "stopped"}});
     CHECK_FALSE (resultOf (watcher, 7, "samples.getPreview").contains ("preview"));
+}
+
+namespace
+{
+/** T-149: two clients of an engine with a (silent) realtime device, and files to preview. */
+struct PreviewClients
+{
+    PreviewClients()
+    {
+        ix::initNetSystem();
+        REQUIRE_FALSE (server.start().has_value());
+        REQUIRE (vibe::test::writeSineWav (testEngine.tempDir().file ("tone.wav"), 30.0));
+        browser = std::make_unique<Client> (server.port());
+        other = std::make_unique<Client> (server.port());
+        REQUIRE (pumpUntil ([&] { return browser->open && other->open; }));
+    }
+
+    [[nodiscard]] json file (const char* name)
+    {
+        return {{"filePath", testEngine.tempDir().file (name).getFullPathName().toStdString()}};
+    }
+
+    static void send (Client& client, int id, const char* method, const json& params = json::object())
+    {
+        client.send (json{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}});
+    }
+
+    /** The ids of the answers so far, in their order. */
+    static std::vector<int> answered (const Client& client)
+    {
+        std::vector<int> ids;
+        for (const auto& message : client.messages())
+            if (message.contains ("id"))
+                ids.push_back (message.at ("id").get<int>());
+        return ids;
+    }
+
+    static json answer (const Client& client, int id)
+    {
+        for (const auto& message : client.messages())
+            if (message.value ("id", 0) == id)
+                return message;
+        return {};
+    }
+
+    [[nodiscard]] bool isPlaying() { return dispatcher.context().previewPlayer().current().has_value(); }
+
+    vibe::test::TestEngine testEngine{vibe::AudioDeviceMode::nullRealtime};
+    CommandDispatcher dispatcher{testEngine.engine()};
+    vibe::rpc::RpcServer server{dispatcher, vibe::rpc::RpcServerOptions{0}};
+    std::unique_ptr<Client> browser, other;
+};
+} // namespace
+
+TEST_CASE ("T-149 AC1 neither a stop nor the changes of others wait for a long samples.getPeaks",
+           "[rpc][server][preview][realtime]")
+{
+    PreviewClients s;
+    // An hour of silence at 8 kHz: a header, and zeros that take no place on most disks.
+    const auto hour = s.testEngine.tempDir().file ("hour.wav");
+    constexpr std::uint32_t bytes = 3600u * 8000u * 2u;
+    {
+        juce::FileOutputStream out (hour);
+        REQUIRE (out.openedOk());
+        out.write ("RIFF", 4);
+        out.writeInt (static_cast<int> (bytes + 36u));
+        out.write ("WAVEfmt ", 8);
+        out.writeInt (16);
+        out.writeShort (1); // PCM
+        out.writeShort (1); // channels
+        out.writeInt (8000);
+        out.writeInt (16000);
+        out.writeShort (2);
+        out.writeShort (16);
+        out.write ("data", 4);
+        out.writeInt (static_cast<int> (bytes));
+    }
+    std::filesystem::resize_file (hour.getFullPathName().toStdString(), bytes + 44u);
+
+    resultOf (*s.browser, 1, "samples.startPreview", s.file ("tone.wav"));
+    auto peaks = s.file ("hour.wav");
+    s.send (*s.browser, 2, "samples.getPeaks", peaks);
+    s.send (*s.other, 2, "samples.getPeaks", peaks);
+    s.send (*s.browser, 3, "samples.stopPreview");
+    s.send (*s.other, 3, "project.new");
+    s.send (*s.other, 4, "track.create", {{"kind", "audio"}});
+    REQUIRE (pumpUntil ([&] { return s.answered (*s.browser).size() == 3 && s.answered (*s.other).size() == 3; },
+                        std::chrono::seconds (30)));
+    CHECK (s.answered (*s.browser) == std::vector<int>{1, 3, 2});
+    CHECK (s.answered (*s.other) == std::vector<int>{3, 4, 2});
+    CHECK (s.answer (*s.browser, 3).at ("result").at ("stopped") == true);
+    CHECK (s.answer (*s.other, 4).contains ("result"));
+    for (const auto& client : {std::cref (*s.browser), std::cref (*s.other)})
+        CHECK (s.answer (client, 2).at ("result").at ("lengthSeconds") == 3600.0);
+}
+
+TEST_CASE ("T-149 AC1 a stop is served during a long command, and keeps its meaning behind a start that waits",
+           "[rpc][server][preview][realtime]")
+{
+    PreviewClients s;
+    std::atomic<bool> goOn{true};
+    REQUIRE (s.dispatcher.registerCustomCommand (CommandSpec{"test.long", false, ProjectRequirement::none, false},
+                                                 [&goOn] (vibe::commands::CommandContext& context, const json&)
+                                                 {
+                                                     while (goOn && context.letOthersRun())
+                                                         std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                                                     return json::object();
+                                                 }));
+    const auto tone = s.file ("tone.wav");
+    resultOf (*s.browser, 1, "samples.startPreview", tone);
+
+    // The long command runs until this thread, which is inside it then, has seen the answers.
+    const auto during = [&] (const std::function<bool()>& answers)
+    {
+        goOn = true;
+        std::atomic<bool> inTime{false};
+        std::thread watch (
+            [&]
+            {
+                inTime = waitUntil (answers);
+                goOn = false;
+            });
+        s.send (*s.other, 9, "test.long");
+        const auto count = s.answered (*s.other).size();
+        const bool ended = pumpUntil ([&] { return s.answered (*s.other).size() > count; }, std::chrono::seconds (15));
+        watch.join();
+        return ended && inTime;
+    };
+    std::atomic<bool> sent{false};
+    CHECK (during (
+        [&]
+        {
+            if (!sent.exchange (true))
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (100)); // the long command has begun
+                s.send (*s.browser, 2, "samples.stopPreview");
+            }
+            return s.answered (*s.browser).size() == 2;
+        }));
+    CHECK (s.answer (*s.browser, 2).at ("result").at ("stopped") == true);
+    CHECK_FALSE (s.isPlaying());
+
+    // One plays, another start waits for the long command, and a stop follows: silence now, and at the end.
+    const auto playing = resultOf (*s.browser, 3, "samples.startPreview", tone).at ("previewId");
+    sent = false;
+    CHECK (during (
+        [&]
+        {
+            if (!sent.exchange (true))
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (100));
+                s.send (*s.browser, 4, "samples.startPreview", tone);
+                s.send (*s.browser, 5, "samples.stopPreview");
+            }
+            return s.answered (*s.browser).size() == 4;
+        }));
+    REQUIRE (pumpUntil ([&] { return s.answered (*s.browser).size() == 5; }));
+    CHECK (s.answered (*s.browser) == std::vector<int>{1, 2, 3, 5, 4});
+    CHECK (s.answer (*s.browser, 5).at ("result").at ("stopped") == true);
+    const auto second = s.answer (*s.browser, 4).at ("result").at ("previewId");
+    REQUIRE (pumpUntil ([&] { return notificationsOf (*s.browser, "samples.previewEnded").size() == 3; }));
+    const auto endings = notificationsOf (*s.browser, "samples.previewEnded");
+    CHECK (endings[1] == json{{"previewId", playing}, {"reason", "stopped"}});
+    CHECK (endings[2] == json{{"previewId", second}, {"reason", "stopped"}});
+    CHECK_FALSE (s.isPlaying());
+
+    // A stop of a certain preview, sent before the next start is answered, does not end that one.
+    const auto third = resultOf (*s.browser, 6, "samples.startPreview", tone).at ("previewId");
+    sent = false;
+    CHECK (during (
+        [&]
+        {
+            if (!sent.exchange (true))
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (100));
+                s.send (*s.browser, 7, "samples.startPreview", tone);
+                s.send (*s.browser, 8, "samples.stopPreview", {{"previewId", third}});
+            }
+            return s.answered (*s.browser).size() == 7;
+        }));
+    REQUIRE (pumpUntil ([&] { return s.answered (*s.browser).size() == 8; }));
+    pumpUntil ([] { return false; }, std::chrono::milliseconds (100));
+    CHECK (s.isPlaying());
+}
+
+TEST_CASE ("T-149 AC1 a stop does not wait for the file that its client's next start waits for",
+           "[rpc][server][preview][realtime]")
+{
+    PreviewClients s;
+    const auto tone = s.file ("tone.wav");
+    resultOf (*s.browser, 1, "project.new");
+    resultOf (*s.browser, 2, "samples.startPreview", tone);
+    vibe::test::WaitingJobs before (s.dispatcher.backgroundJobs(), 1); // keeps the render waiting
+    auto render = s.file ("render.wav");
+    s.send (*s.browser, 3, "project.render", {{"path", render.at ("filePath")}, {"start", 0}, {"end", 1}});
+    s.send (*s.browser, 4, "samples.startPreview", render);
+    s.send (*s.browser, 5, "samples.stopPreview");
+    REQUIRE (pumpUntil ([&] { return s.answered (*s.browser).size() == 3; }));
+    CHECK (s.answered (*s.browser) == std::vector<int>{1, 2, 5});
+    CHECK_FALSE (s.isPlaying());
+    before.release();
+    REQUIRE (pumpUntil ([&] { return s.answered (*s.browser).size() == 5; }));
+    CHECK (s.answer (*s.browser, 4).contains ("result"));
+    CHECK (pumpUntil ([&] { return !s.isPlaying(); }, std::chrono::milliseconds (500))); // the file has 1 s
 }

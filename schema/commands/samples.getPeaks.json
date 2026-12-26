@@ -1,7 +1,7 @@
 {
   "name": "samples.getPeaks",
-  "description": "Waveform of an audio file for drawing, without adding it to the project: the lowest and highest value in each of `points` equal parts of the whole file. Works without an open project. Read-only query. Fails with not_found if the file does not exist, invalid_params if it is not readable audio, permission_denied for a file outside the sample folders on a read-only connection, and io_error if reading takes more than 10 s. For a clip use clip.getPeaks, for a sample in a Sampler sampler.getPeaks.",
-  "details": "A read-only connection may only read files in the user's sample folders (samples.getFolders), after following links.",
+  "description": "Waveform of an audio file for drawing, without adding it to the project: the lowest and highest value in each of `points` equal parts of the whole file. Works without an open project. Read-only query. Fails with not_found if the file does not exist, invalid_params if it is not readable audio, permission_denied for a file outside the sample folders on a read-only connection, io_error if reading takes more than 10 s, and limit_exceeded while too many files do not answer. For a clip use clip.getPeaks, for a sample in a Sampler sampler.getPeaks.",
+  "details": "A read-only connection may only read files in the user's sample folders (samples.getFolders), after following links. The file is read beside other commands, so responses can come in another order than the requests.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

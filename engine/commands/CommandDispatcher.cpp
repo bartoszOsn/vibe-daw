@@ -346,9 +346,9 @@ bool CommandDispatcher::addBackgroundHandler (
                     [this, prepare] (CommandContext& context, const nlohmann::json& params)
                     {
                         auto work = prepare (context, params);
-                        if (longPart != nullptr)
+                        if (prepared != nullptr)
                         {
-                            *longPart = std::move (work);
+                            prepared->longPart = std::move (work);
                             return nlohmann::json();
                         }
                         nlohmann::json result;
@@ -356,14 +356,43 @@ bool CommandDispatcher::addBackgroundHandler (
                         return result;
                     });
     if (added)
-        handlers.find (name)->second.inBackground = true;
+        handlers.find (name)->second.longRun = LongRun::job;
+    return added;
+}
+
+bool CommandDispatcher::addFileReadHandler (
+    CommandSpec spec, std::function<ReadPart (CommandContext&, const nlohmann::json& params)> prepare)
+{
+    const auto name = spec.name;
+    const bool added = addHandler (std::move (spec),
+                                   [this, prepare] (CommandContext& context, const nlohmann::json& params)
+                                   {
+                                       auto work = prepare (context, params);
+                                       if (prepared != nullptr)
+                                       {
+                                           prepared->readPart = std::move (work);
+                                           return nlohmann::json();
+                                       }
+                                       nlohmann::json result;
+                                       const std::atomic<bool> cancelled{false};
+                                       runWithMessageLoop ([&] (const TaskControl&) { result = work (cancelled); });
+                                       return result;
+                                   });
+    if (added)
+        handlers.find (name)->second.longRun = LongRun::fileRead;
     return added;
 }
 
 bool CommandDispatcher::runsInBackground (std::string_view method) const
 {
     const auto it = handlers.find (method);
-    return it != handlers.end() && it->second.inBackground;
+    return it != handlers.end() && it->second.longRun != LongRun::none;
+}
+
+bool CommandDispatcher::isBackgroundJob (std::string_view method) const
+{
+    const auto it = handlers.find (method);
+    return it != handlers.end() && it->second.longRun == LongRun::job;
 }
 
 namespace
@@ -384,22 +413,28 @@ std::optional<CommandResult> CommandDispatcher::dispatchInBackground (std::strin
                                                                       std::function<void (CommandResult)> done)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    LongPart work;
+    Prepared work;
     {
-        const juce::ScopedValueSetter<LongPart*> scope (longPart, &work, nullptr);
-        if (auto result = dispatch (method, params, access); !result.ok() || work == nullptr)
+        const juce::ScopedValueSetter<Prepared*> scope (prepared, &work, nullptr);
+        if (auto result = dispatch (method, params, access);
+            !result.ok() || (work.longPart == nullptr && work.readPart == nullptr))
             return result;
     }
     const std::string name (method);
-    jobs.start (
-        owner, [name, work = std::move (work)] (const TaskControl& control)
-        { return resultOf (name, [&] { return work (control); }, {}); },
-        [name, done = std::move (done)] (CommandResult result) // not if it was given up
-        {
-            logInternalError (name, result);
-            if (done)
-                done (std::move (result));
-        });
+    auto finish = [name, done = std::move (done)] (CommandResult result) // not if it was given up
+    {
+        logInternalError (name, result);
+        if (done)
+            done (std::move (result));
+    };
+    if (work.readPart != nullptr)
+        reads.start (
+            owner, [name, read = std::move (work.readPart)] (const std::atomic<bool>& cancelled)
+            { return resultOf (name, [&] { return read (cancelled); }, {}); }, std::move (finish));
+    else
+        jobs.start (
+            owner, [name, run = std::move (work.longPart)] (const TaskControl& control)
+            { return resultOf (name, [&] { return run (control); }, {}); }, std::move (finish));
     return std::nullopt;
 }
 
@@ -515,8 +550,8 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
 DuringCommand CommandDispatcher::duringCommand (std::string_view method) noexcept
 {
     namespace sc = schema::commands;
-    static constexpr std::array live{sc::MixerGetMeters::name, sc::TrackNoteOff::name, sc::TransportGet::name,
-                                     sc::TransportPause::name, sc::TransportStop::name};
+    static constexpr std::array live{sc::MixerGetMeters::name, sc::SamplesStopPreview::name, sc::TrackNoteOff::name,
+                                     sc::TransportGet::name,   sc::TransportPause::name,     sc::TransportStop::name};
     // Not here: what takes long or runs a message loop of its own (analysis.*, live.getData, version.diff), what
     // changes the running engine (live.watch, track.noteOn, device.openEditor, samples.rescan).
     static constexpr std::array read{sc::AppGetMcpInfo::name,

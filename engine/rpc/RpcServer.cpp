@@ -32,6 +32,12 @@ bool isStop (std::string_view method) noexcept
     return method == schema::commands::TransportStop::name || method == schema::commands::TransportPause::name;
 }
 
+/** T-149: samples.stopPreview waits for nothing either. */
+bool isPreviewStop (std::string_view method) noexcept
+{
+    return method == schema::commands::SamplesStopPreview::name;
+}
+
 /** T-207: whether the message is a transport.stop or transport.pause. Network thread: parses only short messages. */
 bool looksLikeStop (const std::string& message)
 {
@@ -133,6 +139,7 @@ void RpcServer::stop()
         dispatcher.context().setRpcPort (0);
         dispatcher.context().setInterlude ({});
         dispatcher.backgroundJobs().stop(); // T-213
+        dispatcher.fileReads().stop();      // T-149
         if (auto* controllers = midiControllers (dispatcher.context().engine()))
             controllers->setButtonHandler ({});
     }
@@ -352,7 +359,7 @@ bool RpcServer::mustWaitForJobs (PendingRequest& request)
         return false;
     const auto waits = [&]
     {
-        if (dispatcher.backgroundJobs().isFull() && dispatcher.runsInBackground (methodOf (request)))
+        if (dispatcher.backgroundJobs().isFull() && dispatcher.isBackgroundJob (methodOf (request)))
             return true;
         if (outputs.empty())
             return false;
@@ -433,6 +440,7 @@ void RpcServer::releaseClient (std::uint64_t client)
     dispatcher.releaseLiveWatchesOf (client);             // T-127
     dispatcher.context().previewPlayer().stopOf (client); // T-149
     dispatcher.backgroundJobs().cancel (client);          // T-213: not what writes a file, see runRequest()
+    dispatcher.fileReads().cancel (client);               // T-149
 }
 
 const std::optional<RpcServer::LiveNoteRequest>& RpcServer::liveNoteOf (PendingRequest& request)
@@ -466,7 +474,11 @@ bool RpcServer::mayPass (PendingRequest& request, const HeldClient& waiting)
     // The end of a note that sounds already does not wait. One whose start waits keeps its place behind it.
     if (const auto& note = liveNoteOf (request); note && note->ends && waiting.notes.count (note->key) == 0)
         return true;
-    if (!waiting.forJobs || request.disconnected || request.button || request.repeat)
+    if (request.disconnected || request.button || request.repeat)
+        return false;
+    if (isPreviewStop (methodOf (request)))
+        return true;
+    if (!waiting.forJobs)
         return false;
 
     using commands::DuringCommand;
@@ -510,12 +522,14 @@ std::optional<RpcServer::PendingRequest> RpcServer::takeNextRequest (std::map<st
             const bool changes = changesProject (method);
             client.changes = client.changes || changes;
             client.changesTransport = client.changesTransport || (changes && affectsTransport (method));
+            client.startsPreview = client.startsPreview || method == schema::commands::SamplesStartPreview::name;
             client.plays = client.plays || method == schema::commands::TransportPlay::name ||
                            method == schema::commands::TransportRecord::name;
             continue;
         }
 
-        if (behindWaiting && waiting->second.plays && isStop (methodOf (*candidate)))
+        if (behindWaiting && ((waiting->second.plays && isStop (methodOf (*candidate))) ||
+                              (waiting->second.startsPreview && isPreviewStop (methodOf (*candidate)))))
         {
             // It stops what plays now, and again in its place, after the waiting request to play.
             PendingRequest early{candidate->client, candidate->access, candidate->message};
@@ -595,6 +609,7 @@ void RpcServer::serveDuringCommand()
     std::set<std::uint64_t> behindRender;        // T-132: clients whose render waits for stretched audio
     std::map<std::uint64_t, WaitingNotes> notes; // live notes whose start waits, by client
     bool playWaits = false;                      // a request to play or record waits
+    std::set<std::uint64_t> startingPreview;     // T-149: clients whose samples.startPreview waits
     const auto noteChange = [&] (std::uint64_t client, const std::string& method)
     {
         if (!changesProject (method))
@@ -656,6 +671,9 @@ void RpcServer::serveDuringCommand()
             else
                 now = notes[client].count (note->key) == 0;
         }
+        const bool stopsPreview = !button && isPreviewStop (method);
+        if (stopsPreview)
+            now = true;
         if (now && !button && !isStop (method) && mustWaitForJobs (*candidate))
             now = false; // T-213
 
@@ -664,6 +682,8 @@ void RpcServer::serveDuringCommand()
             if (!button)
                 noteChange (client, method);
             playWaits = playWaits || method == sc::TransportPlay::name || method == sc::TransportRecord::name;
+            if (!button && method == sc::SamplesStartPreview::name)
+                startingPreview.insert (client);
             ++index;
             continue;
         }
@@ -671,7 +691,9 @@ void RpcServer::serveDuringCommand()
         if (kind == DuringCommand::read && method != sc::ProjectGet::name && method != sc::TrackList::name)
             detailsRead = true;
 
-        if (!isStop (method))
+        // Also a stop that is meant for a start that waits stops at once what plays now.
+        const bool stopsAgain = stopsPreview ? startingPreview.count (client) > 0 : isStop (method) && playWaits;
+        if (!isStop (method) && !stopsAgain)
         {
             const auto request = removeRequest (index);
             context.setCaller (request.client);
@@ -697,7 +719,7 @@ void RpcServer::serveDuringCommand()
                     !notification.empty())
                     transport->broadcast (std::move (notification));
         }
-        if (playWaits)
+        if (stopsAgain)
         {
             candidate->repeat = method;
             candidate->stop.release();
@@ -762,7 +784,9 @@ void RpcServer::processQueue()
 
         if (request->repeat || request->button)
         {
-            if (request->button && !request->repeat)
+            if (request->repeat && isPreviewStop (*request->repeat)) // T-149; it may name a certain preview
+                (void)handleJsonRpcMessage (request->message, dispatcher, request->access);
+            else if (request->button && !request->repeat)
                 runTransportButton (*request->button, static_cast<bool> (request->stop));
             else if (auto* project = dispatcher.context().project();
                      project != nullptr &&

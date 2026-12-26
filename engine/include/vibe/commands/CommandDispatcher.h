@@ -5,6 +5,7 @@
 #include "vibe/commands/AccessLevel.h"
 #include "vibe/commands/BackgroundJobs.h"
 #include "vibe/commands/CommandResult.h"
+#include "vibe/commands/FileReads.h"
 #include "vibe/commands/Gestures.h"
 #include "vibe/commands/Previews.h"
 #include "vibe/model/AudioPeaks.h"
@@ -17,6 +18,7 @@
 #include "vibe/samples/SampleLibrary.h"
 #include "vibe/schema/Commands.h"
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -286,6 +288,9 @@ public:
     /** T-213: the long part of a command, with its result as JSON. */
     using LongPart = std::function<nlohmann::json (const TaskControl&)>;
 
+    /** T-149: the same for a command that only reads a file (FileReads::Work, but it may throw like a handler). */
+    using ReadPart = std::function<nlohmann::json (const std::atomic<bool>& cancelled)>;
+
     /** Creates a dispatcher with all built-in command handlers and no open project. */
     explicit CommandDispatcher (tracktion::Engine& engine);
     ~CommandDispatcher();
@@ -361,13 +366,39 @@ public:
         jassert (added);
     }
 
-    /** T-213: whether `method` was registered with registerBackgroundHandler(). dispatch() runs such a command to its
-        end, with the message loop; dispatchInBackground() returns before. */
+    /**
+        T-149: the same for a command that reads a file and needs nothing else. What `prepare` returns runs as one of
+        fileReads(): it does not wait for renders and has a time limit. It must own all it uses, as it may outlive the
+        engine.
+    */
+    template <typename Cmd>
+    void
+    registerFileReadHandler (std::function<std::function<typename Cmd::Result (const std::atomic<bool>& cancelled)> (
+                                 CommandContext&, const typename Cmd::Params&)>
+                                 prepare,
+                             ProjectRequirement requirement = ProjectRequirement::required)
+    {
+        static_assert (!Cmd::mutates, "it only reads");
+        [[maybe_unused]] const bool added = addFileReadHandler (
+            CommandSpec{std::string (Cmd::name), Cmd::undoable, requirement, Cmd::mutates},
+            [fn = std::move (prepare)] (CommandContext& context, const nlohmann::json& params) -> ReadPart
+            {
+                return [work = fn (context, params.template get<typename Cmd::Params>())] (
+                           const std::atomic<bool>& cancelled) { return nlohmann::json (work (cancelled)); };
+            });
+        jassert (added);
+    }
+
+    /** T-213: whether `method` was registered with registerBackgroundHandler() or registerFileReadHandler(). dispatch()
+        runs such a command to its end, with the message loop; dispatchInBackground() returns before. */
     [[nodiscard]] bool runsInBackground (std::string_view method) const;
 
-    /** T-213: starts such a command: dispatch() of its first part, then a background job of `owner`. `done` gets the
-        result later, on the message thread; never if the job is cancelled. Returns the result if nothing was started:
-        a failure, or that of a command without a long part (then `done` is not called). */
+    /** T-149: whether `method` is one of those that run one after another as backgroundJobs(). */
+    [[nodiscard]] bool isBackgroundJob (std::string_view method) const;
+
+    /** T-213: starts such a command: dispatch() of its first part, then a background job or file read of `owner`.
+       `done` gets the result later, on the message thread; never if the job is cancelled. Returns the result if nothing
+       was started: a failure, or that of a command without a long part (then `done` is not called). */
     [[nodiscard]] std::optional<CommandResult> dispatchInBackground (std::string_view method,
                                                                      const nlohmann::json& params, AccessLevel access,
                                                                      GestureOwner owner,
@@ -375,6 +406,9 @@ public:
 
     /** T-213: the renders and analyses that run now. */
     [[nodiscard]] BackgroundJobs& backgroundJobs() noexcept { return jobs; }
+
+    /** T-149: the files that are read now. */
+    [[nodiscard]] FileReads& fileReads() noexcept { return reads; }
 
     /** Registers a command that is not part of the schema (tests, internal tooling). Not exposed in
         the generated TS/MCP types. Returns false (and registers nothing) if the name is a schema
@@ -447,16 +481,30 @@ public:
     [[nodiscard]] model::TempoDetections::Hold holdTemposFor (std::string_view method, const nlohmann::json& params);
 
 private:
+    enum class LongRun
+    {
+        none,
+        job,      ///< T-213: see registerBackgroundHandler()
+        fileRead, ///< T-149: see registerFileReadHandler()
+    };
     struct Entry
     {
         CommandSpec spec;
         Handler handler;
-        bool inBackground = false; ///< T-213: see registerBackgroundHandler()
+        LongRun longRun = LongRun::none;
+    };
+    /** What a command with a long part prepared; one of them is set. */
+    struct Prepared
+    {
+        LongPart longPart;
+        ReadPart readPart;
     };
 
     bool addHandler (CommandSpec spec, Handler handler);
     bool addBackgroundHandler (CommandSpec spec,
                                std::function<LongPart (CommandContext&, const nlohmann::json& params)> prepare);
+    bool addFileReadHandler (CommandSpec spec,
+                             std::function<ReadPart (CommandContext&, const nlohmann::json& params)> prepare);
     std::vector<std::string> closeGestures (std::vector<OpenGesture> gestures);
     /** T-102 / T-107: before an ordinary undo step: records the step so far of every open gesture (OpenGesture) as
         one undo step of its own. `ends` (the gesture the command ends) is split only
@@ -504,7 +552,7 @@ private:
 
     CommandContext commandContext;
     std::map<std::string, Entry, std::less<>> handlers;
-    LongPart* longPart = nullptr; ///< T-213: where dispatchInBackground() wants what the command prepares
+    Prepared* prepared = nullptr; ///< T-213: where dispatchInBackground() wants what the command prepares
     UndoFingerprint fingerprintAfterLastCommand;
     std::shared_ptr<const nlohmann::json> snapshot; ///< T-207: see projectSnapshot(); nullptr: not known
     /** T-207: what readers get while the running command is interrupted. */
@@ -519,6 +567,7 @@ private:
     bool takesChangedPending = false;           // T-108: see noteTakesChanged()
     std::vector<EngineChange> engineChanges;    // T-073: see takeEngineChanges()
     std::unique_ptr<juce::Timer> autosaveTimer; // T-086
+    FileReads reads;                            // T-149
     BackgroundJobs jobs;                        // T-213; destroyed first
 };
 } // namespace vibe::commands

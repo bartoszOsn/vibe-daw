@@ -1,6 +1,6 @@
 {
   "name": "samples.stopPreview",
-  "description": "Stop the sample preview that plays, whichever client started it, with a short fade out. Does not touch the transport. Not an error if none plays.",
+  "description": "Stop the sample preview that plays, whichever client started it, with a short fade out; one whose file is still being opened is given up. Never waits for other commands. Does not touch the transport. Not an error if none plays.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

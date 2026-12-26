@@ -125,6 +125,10 @@ struct RpcServerOptions
     waiting change. When a client disconnects, its analyses are given up; its files are
     still written.
 
+    Sample previews (T-149, docs/decisions/T-149.md): samples.stopPreview waits for no other request. If a
+    samples.startPreview of its client waits, it stops what plays now and once more after that start. samples.getPeaks
+    runs beside the commands, like renders but without waiting for them (commands::FileReads).
+
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer
@@ -189,6 +193,7 @@ private:
         bool changes = false;          ///< something that changes the project: its own reads wait behind it
         bool changesTransport = false; ///< the same for transport.get
         bool plays = false;            ///< a request to play or record
+        bool startsPreview = false;    ///< T-149: a samples.startPreview
     };
 
     struct PendingRequest
@@ -208,7 +213,8 @@ private:
         std::optional<std::optional<LiveNoteRequest>> liveNote = std::nullopt;
         std::optional<std::string> method = std::nullopt; ///< T-207: methodOf(); message thread only
         /** T-207: a stop or pause that ran early, during a command, ahead of a request to play. It runs again in its
-            place if playback runs then, so that the last request wins. Already answered. */
+            place if playback runs then, so that the last request wins. Already answered. T-149: likewise a
+            samples.stopPreview ahead of a samples.startPreview of its client. */
         std::optional<std::string> repeat = std::nullopt;
         bool heldForJobs = false; ///< T-213: see mustWaitForJobs(); message thread only
         /** T-213: the absolute paths in its params, set when first needed; message thread only. */

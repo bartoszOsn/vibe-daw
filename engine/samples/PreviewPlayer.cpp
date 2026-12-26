@@ -226,6 +226,8 @@ PreviewPlayer::start (const juce::File& file, Owner owner, double volumeDb, Open
             }
         }
         const bool goOn = !whileWaiting || whileWaiting();
+        if (preview->stopReason)
+            return StartProblem::stopped; // and the preview before stays as it is
         if (goOn && Clock::now() < deadline)
             continue;
         stop (*preview, EndReason::stopped);
@@ -253,13 +255,17 @@ void PreviewPlayer::stop (Preview& preview, EndReason reason)
 
 bool PreviewPlayer::stop (std::optional<std::int64_t> id)
 {
-    const auto playing = current();
-    if (!playing || (id && *id != playing->id))
-        return false;
+    JUCE_ASSERT_MESSAGE_THREAD
+    update();
+    bool stopped = false;
     for (const auto& preview : previews)
-        if (preview->id == playing->id)
+        if ((preview->announced || preview->starting) && !preview->stopReason && !preview->hasEnded() &&
+            (!id || *id == preview->id))
+        {
             stop (*preview, EndReason::stopped);
-    return true;
+            stopped = true;
+        }
+    return stopped;
 }
 
 void PreviewPlayer::stopOf (Owner owner)

@@ -6,6 +6,7 @@
 #include "vibe/samples/PreviewPlayer.h"
 #include "vibe/samples/SampleLibrary.h"
 
+#include <atomic>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -45,7 +46,6 @@ juce::File insideSampleFolders (CommandContext& context, const std::string& path
 }
 
 constexpr std::int64_t defaultPeakPoints = 256;
-constexpr std::chrono::seconds peaksLimit{10};
 
 schema::SamplePreview toSchema (const samples::PreviewPlayer::Status& status)
 {
@@ -75,6 +75,9 @@ schema::SamplePreview toSchema (const samples::PreviewPlayer::Status& status)
         throw CommandFailure (ErrorCode::limitExceeded,
                               "Too many files are still being opened; their drive may not answer",
                               nlohmann::json{{"path", path}});
+    case Problem::stopped:
+        throw CommandFailure (ErrorCode::ioError, "The preview was stopped before its file was open: " + path,
+                              nlohmann::json{{"path", path}, {"reason", "stopped"}});
     case Problem::givenUp:
         break;
     }
@@ -205,36 +208,31 @@ void registerSampleCommands (CommandDispatcher& dispatcher)
         },
         ProjectRequirement::none);
 
-    dispatcher.registerHandler<sc::SamplesGetPeaks> (
+    dispatcher.registerFileReadHandler<sc::SamplesGetPeaks> (
         [] (CommandContext& context, const schema::SamplesGetPeaksParams& params)
         {
-            using Outcome = std::variant<samples::FilePeaks, samples::ReadFailure>;
-            const auto request = requireReadableFile (context, params.filePath);
-            const auto points = params.points.value_or (defaultPeakPoints); // the schema bounds it
-            const auto outcome = readWithLimit<Outcome> (
-                context, peaksLimit, [request, points] (const std::atomic<bool>& cancel)
-                { return samples::readFilePeaks (request, static_cast<int> (points), cancel); });
-            if (!outcome)
-                failToRead ({samples::ReadFailure::Kind::ioError,
-                             "Reading the audio file takes too long: " + request.file.getFullPathName().toStdString()},
-                            request.file);
-            if (const auto* failure = std::get_if<samples::ReadFailure> (&*outcome))
-                failToRead (*failure, request.file);
-
-            const auto& peaks = std::get<samples::FilePeaks> (*outcome);
-            schema::SamplesGetPeaksResult result;
-            result.lengthSeconds = peaks.lengthSeconds;
-            result.points = points;
-            for (std::size_t channel = 0; channel < peaks.minima.size(); ++channel)
+            return [request = requireReadableFile (context, params.filePath),
+                    points = params.points.value_or (defaultPeakPoints)] (const std::atomic<bool>& cancelled)
             {
-                schema::PeakChannel values;
-                for (const auto value : peaks.minima[channel])
-                    values.min.push_back (roundPeak (value));
-                for (const auto value : peaks.maxima[channel])
-                    values.max.push_back (roundPeak (value));
-                result.channels.push_back (std::move (values));
-            }
-            return result;
+                const auto read = samples::readFilePeaks (request, static_cast<int> (points), cancelled);
+                if (const auto* failure = std::get_if<samples::ReadFailure> (&read))
+                    failToRead (*failure, request.file);
+
+                const auto& peaks = std::get<samples::FilePeaks> (read);
+                schema::SamplesGetPeaksResult result;
+                result.lengthSeconds = peaks.lengthSeconds;
+                result.points = points; // the schema bounds it
+                for (std::size_t channel = 0; channel < peaks.minima.size(); ++channel)
+                {
+                    schema::PeakChannel values;
+                    for (const auto value : peaks.minima[channel])
+                        values.min.push_back (roundPeak (value));
+                    for (const auto value : peaks.maxima[channel])
+                        values.max.push_back (roundPeak (value));
+                    result.channels.push_back (std::move (values));
+                }
+                return result;
+            };
         },
         ProjectRequirement::none);
 }

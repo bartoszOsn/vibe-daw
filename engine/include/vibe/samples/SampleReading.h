@@ -42,8 +42,8 @@ struct ReadFailure
 };
 
 /** The file behind `file` with all links followed, if that is inside one of `folders` (likewise). nullopt otherwise,
-    whether or not anything is there. Text that names a file inside the folders is not enough: a link in them may lead
-    to any place of the disk. */
+    whether or not anything is there; so also for a link whose target is missing. Text that names a file inside the
+   folders is not enough: a link in them may lead to any place of the disk. */
 [[nodiscard]] std::optional<juce::File> realFileInside (const juce::File& file, const std::vector<juce::File>& folders);
 
 /** Opens a WAV, AIFF, FLAC or MP3 file with at least one sample. */

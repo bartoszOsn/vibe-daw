@@ -48,6 +48,25 @@ ReadFailure failure (ReadFailure::Kind kind, const std::string& what, const juce
     return {kind, what + ": " + file.getFullPathName().toStdString()};
 }
 
+/** Whether a part of `path` is a link. */
+bool hasLink (const fs::path& path)
+{
+    fs::path part;
+    for (const auto& name : path)
+    {
+        part /= name;
+        std::error_code error;
+        const auto type = fs::symlink_status (part, error).type();
+#ifdef _MSVC_STL_VERSION
+        if (type == fs::file_type::junction)
+            return true;
+#endif
+        if (type == fs::file_type::symlink)
+            return true;
+    }
+    return false;
+}
+
 std::unique_ptr<juce::AudioFormatReader> openMp3 (const juce::File& file)
 {
     auto stream = std::make_unique<juce::FileInputStream> (file);
@@ -65,7 +84,7 @@ std::optional<juce::File> realFileInside (const juce::File& file, const std::vec
     std::error_code error;
     // "Weakly": a missing file outside looks the same to the caller as one that is there.
     const auto real = fs::weakly_canonical (toPath (file), error);
-    if (error)
+    if (error || hasLink (real)) // a link that is left leads to something that is missing, perhaps outside
         return std::nullopt;
     for (const auto& folder : folders)
     {
@@ -93,11 +112,15 @@ std::variant<std::unique_ptr<juce::AudioFormatReader>, ReadFailure> openAudioFil
                             file);
         file = *real; // not the path again: its links could lead somewhere else by now
     }
+    else
+    {
+        // On Windows juce::File gives the size of a link, 0, instead of that of the file.
+        std::error_code error;
+        if (const auto real = fs::canonical (toPath (file), error); !error)
+            file = toFile (real);
+    }
 
     std::error_code error;
-    // On Windows juce::File gives the size of a link, 0, instead of that of the file.
-    if (const auto real = fs::canonical (toPath (file), error); !error)
-        file = toFile (real);
     const auto status = fs::status (toPath (file), error);
     if (!fs::exists (status))
         return failure (ReadFailure::Kind::notFound, "Audio file does not exist", request.file);

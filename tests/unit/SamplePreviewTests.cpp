@@ -14,6 +14,7 @@
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/audio/PreviewMixer.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/commands/FileReads.h"
 #include "vibe/model/Project.h"
 #include "vibe/samples/PreviewPlayer.h"
 #include "vibe/samples/SampleReading.h"
@@ -34,6 +35,7 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -402,6 +404,46 @@ TEST_CASE ("T-149 a file that does not open holds up neither the engine nor the 
         CHECK (player.current().has_value());
         CHECK (player.takeEnded().empty());
 
+        // It is stopped, or its client goes away, while it is being opened: the other preview goes on in the second
+        // case.
+        const auto isStopped = [] (const auto& result)
+        {
+            const auto* const problem = std::get_if<PreviewPlayer::StartProblem> (&result);
+            return problem != nullptr && *problem == PreviewPlayer::StartProblem::stopped;
+        };
+        player.openTimeout = std::chrono::seconds (10);
+        CHECK (isStopped (player.start (file, 7, 0.0, hanging,
+                                        [&]
+                                        {
+                                            player.stopOf (7);
+                                            return true;
+                                        })));
+        CHECK (player.current().has_value());
+        CHECK (player.takeEnded().empty());
+        // It opened just before its client went away.
+        CHECK (isStopped (player.start (
+            file, 7, 0.0,
+            [opener]
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (100));
+                return opener();
+            },
+            [&]
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (200));
+                player.stopOf (7);
+                return true;
+            })));
+        CHECK (player.current().has_value());
+        CHECK (isStopped (player.start (file, 7, 0.0, hanging,
+                                        [&]
+                                        {
+                                            (void)player.stop();
+                                            return true;
+                                        })));
+        CHECK_FALSE (player.current().has_value());
+        CHECK_FALSE (player.stop());
+
         // The engine quits meanwhile.
         const auto givenUp = player.start (file, 0, 0.0, hanging, [] { return false; });
         REQUIRE (std::holds_alternative<PreviewPlayer::StartProblem> (givenUp));
@@ -506,20 +548,32 @@ juce::AudioBuffer<float> testSignal (double seconds, double sampleRate, int chan
     return buffer;
 }
 
-void checkSameLevels (const json& file, const json& clip)
+/** `peakLimit`: for peaks and crest factors; 0.1 dB for all else. */
+void checkSameLevels (const json& file, const json& clip, double peakLimit = 0.1)
 {
+    const auto limitOf = [peakLimit] (std::string_view name)
+    { return name.find ("eak") != std::string_view::npos || name == "crestFactorDb" ? peakLimit : 0.1; };
     INFO ("file " << file.dump() << "\nclip " << clip.dump());
     for (const auto* const name : {"integratedLufs", "maxShortTermLufs", "maxMomentaryLufs", "loudnessRangeLu",
                                    "samplePeakDb", "truePeakDb", "crestFactorDb"})
     {
         INFO (name);
-        CHECK (std::abs (file.at (name).get<double>() - clip.at (name).get<double>()) <= 0.1);
+        CHECK (std::abs (file.at (name).get<double>() - clip.at (name).get<double>()) <= limitOf (name));
     }
     CHECK (std::abs (file.at ("correlation").get<double>() - clip.at ("correlation").get<double>()) < 0.001);
     REQUIRE (file.at ("channels").size() == clip.at ("channels").size());
     for (std::size_t i = 0; i < file.at ("channels").size(); ++i)
         for (const auto& [name, value] : file.at ("channels").at (i).items())
-            CHECK (std::abs (value.get<double>() - clip.at ("channels").at (i).at (name).get<double>()) <= 0.1);
+            CHECK (std::abs (value.get<double>() - clip.at ("channels").at (i).at (name).get<double>()) <=
+                   limitOf (name));
+}
+
+void checkSameBands (const json& file, const json& clip, double limit = 0.1)
+{
+    const auto& bands = clip.at ("spectrum").at ("bands");
+    for (std::size_t i = 0; i < bands.size(); ++i)
+        CHECK (std::abs (file.at ("spectrum").at ("bands").at (i).at ("powerDb").get<double>() -
+                         bands.at (i).at ("powerDb").get<double>()) <= limit);
 }
 } // namespace
 
@@ -554,10 +608,7 @@ TEST_CASE ("T-149 AC2 a file has the same levels as a clip that plays it", "[sam
     const json target{{"target", "tracks"}, {"trackIds", {track}}};
     const auto ofClip = call (dispatcher, "analysis.analyze", target);
     checkSameLevels (ofFile.at ("levels"), ofClip.at ("levels"));
-    const auto& bands = ofClip.at ("spectrum").at ("bands");
-    for (std::size_t i = 0; i < bands.size(); ++i)
-        CHECK (std::abs (ofFile.at ("spectrum").at ("bands").at (i).at ("powerDb").get<double>() -
-                         bands.at (i).at ("powerDb").get<double>()) <= 0.1);
+    checkSameBands (ofFile, ofClip);
     CHECK (ofFile.at ("description").get<std::string>().rfind (ofClip.at ("description").get<std::string>(), 0) == 0);
 
     // A part: 1.5 to 4 s are beats 3 to 8 at 120 BPM.
@@ -566,6 +617,21 @@ TEST_CASE ("T-149 AC2 a file has the same levels as a clip that plays it", "[sam
     const auto partOfFile = call (dispatcher, "analysis.analyzeFile",
                                   {{"filePath", pathOf (file)}, {"startSeconds", 1.5}, {"endSeconds", 4.0}});
     checkSameLevels (partOfFile.at ("levels"), call (dispatcher, "analysis.analyze", part).at ("levels"));
+
+    // Elsewhere in the song, on and off the beat and the blocks of a render. Files at 48 kHz are the same everywhere.
+    // Others are resampled in blocks whose edges fall elsewhere in the file then (T-149-2), so two clips of one file
+    // differ from each other: hardly in loudness, but in peaks and quiet bands.
+    const bool sameRate = juce::exactlyEqual (kind.sampleRate, 48000.0);
+    for (const double start : {13.0, 40.0, 57.123, 301.77})
+    {
+        CAPTURE (start);
+        call (dispatcher, "clip.importAudio", {{"trackId", track}, {"filePath", pathOf (file)}, {"start", start}});
+        auto there = target;
+        there.update ({{"start", start}, {"end", start + 12.0}});
+        const auto ofOther = call (dispatcher, "analysis.analyze", there);
+        checkSameLevels (ofFile.at ("levels"), ofOther.at ("levels"), sameRate ? 0.01 : 0.4);
+        checkSameBands (ofFile, ofOther, sameRate ? 0.01 : 0.4);
+    }
 }
 
 TEST_CASE ("T-149 analysis.analyzeFile: spectrogram, range and errors", "[samples][analysis]")
@@ -667,6 +733,27 @@ TEST_CASE ("T-149 AC3 paths outside the sample folders are refused for read-only
         refused (pathOf (kicks.getChildFile ("file link.wav")));
         refused (pathOf (kicks.getChildFile ("folder link").getChildFile ("private.wav")));
         refused (pathOf (kicks.getChildFile ("folder link").getChildFile ("missing.wav")));
+        // The same answer whether or not the target is there.
+        for (const bool exists : {false, true, false})
+        {
+            CAPTURE (exists);
+            const auto target = outside.file ("later");
+            const auto folderLink = kicks.getChildFile ("later folder");
+            const auto fileLink = kicks.getChildFile ("later.wav");
+            if (!fileLink.isSymbolicLink())
+                REQUIRE ((link (fileLink, target.getChildFile ("a.wav"), false) && link (folderLink, target, true)));
+            if (exists)
+            {
+                REQUIRE (target.createDirectory().wasOk());
+                REQUIRE (writeWav (target.getChildFile ("a.wav"), tone, rate, 32));
+            }
+            else
+            {
+                target.deleteRecursively();
+            }
+            refused (pathOf (fileLink));
+            refused (pathOf (folderLink.getChildFile ("a.wav")));
+        }
         call (dispatcher, method, {{"filePath", pathOf (kicks.getChildFile ("own link.wav"))}}, AccessLevel::read);
         // A sample folder may be a link itself.
         call (dispatcher, "samples.addFolder", {{"path", pathOf (library.file ("linked"))}});
@@ -720,6 +807,81 @@ TEST_CASE ("T-149 samples.getPeaks returns the waveform of a file", "[samples]")
     CHECK (few.at ("channels").at (0).at ("max") == json{0.25, 0.25, 0.5, 0.5, 0.75, 0.75});
     CHECK (call (dispatcher, "samples.getPeaks", {{"filePath", pathOf (tiny)}}).at ("points") == 256);
     CHECK (errorOf (dispatcher, "samples.getPeaks", {{"filePath", pathOf (tiny) + "x"}}) == ErrorCode::notFound);
+}
+
+TEST_CASE ("T-149 files that do not answer hold up only a limited number of threads", "[samples]")
+{
+    using vibe::commands::CommandResult;
+    using vibe::commands::FileReads;
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const auto drive = std::make_shared<std::atomic<bool>> (false); // answers
+    const auto threads = std::make_shared<std::atomic<int>> (0);
+    const FileReads::Work hanging = [drive, threads] (const std::atomic<bool>&)
+    {
+        ++*threads;
+        while (!drive->load())
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        --*threads;
+        return CommandResult::success ({});
+    };
+    std::vector<CommandResult> results;
+    const auto keep = [&] (CommandResult result) { results.push_back (std::move (result)); };
+    {
+        FileReads reads;
+        reads.timeLimit = std::chrono::milliseconds (20);
+        const auto count = FileReads::maxAbandoned + 20;
+        for (std::size_t i = 0; i < count; ++i)
+            reads.start (1, hanging, keep);
+        REQUIRE (waitFor ([&] { return results.size() == count; }));
+        CHECK (reads.abandoned() >= FileReads::maxAbandoned);
+        CHECK (static_cast<std::size_t> (threads->load()) < FileReads::maxAbandoned + FileReads::maxRunning);
+        // The last reads that had a turn may end after the others were refused.
+        const auto withCode = [&results] (ErrorCode code)
+        {
+            return static_cast<std::size_t> (std::count_if (results.begin(), results.end(), [code] (const auto& result)
+                                                            { return result.error().code == code; }));
+        };
+        CHECK (results.front().error().code == ErrorCode::ioError);
+        CHECK (withCode (ErrorCode::ioError) >= FileReads::maxAbandoned);
+        CHECK (withCode (ErrorCode::ioError) < FileReads::maxAbandoned + FileReads::maxRunning);
+        CHECK (withCode (ErrorCode::ioError) + withCode (ErrorCode::limitExceeded) == count);
+
+        // Once the drive answers, files can be read again.
+        drive->store (true);
+        REQUIRE (waitFor ([&] { return reads.abandoned() == 0; }));
+        reads.timeLimit = std::chrono::seconds (10);
+        reads.start (1, hanging, keep);
+        REQUIRE (waitFor ([&] { return results.size() == count + 1; }));
+        CHECK (results.back().ok());
+
+        // A client that is gone gets nothing; its reads leave room for others.
+        const auto cancelled = std::make_shared<std::atomic<int>> (0);
+        for (int i = 0; i < 5; ++i)
+            reads.start (
+                1,
+                [cancelled] (const std::atomic<bool>& cancel)
+                {
+                    while (!cancel)
+                        std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                    ++*cancelled;
+                    return CommandResult::success ({});
+                },
+                keep);
+        reads.start (2, hanging, keep);
+        pumpMessageLoop (50);
+        CHECK (results.size() == count + 1);
+        reads.cancel (1);
+        REQUIRE (waitFor ([&] { return results.size() == count + 2; }));
+        CHECK (waitFor ([&] { return cancelled->load() == static_cast<int> (FileReads::maxRunning); }));
+        CHECK (waitFor ([&] { return reads.abandoned() == 0; }));
+
+        drive->store (false);
+        reads.start (1, hanging, keep);
+        REQUIRE (waitFor ([&] { return threads->load() == 1; }));
+    } // quits meanwhile: the thread is left behind
+    CHECK (threads->load() == 1);
+    drive->store (true);
+    CHECK (waitFor ([&] { return threads->load() == 0; }));
 }
 
 TEST_CASE ("T-149 MP3 files of the sample folders can be heard and analysed", "[samples][analysis]")
