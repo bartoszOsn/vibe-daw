@@ -36,9 +36,9 @@ namespace vibe::recovery
     `versions/head.json`) is never written by autosave. Each file is written atomically (temporary file, flushed to
     disk, then rename); `recovery.json` is written after the copy, so an entry without it does not count. If the copy
     needs a higher format version than the existing `recovery.json` has (T-138, ADR T-137-6), that file gets the number
-    before the copy, so a crash never leaves layers under a 1. When the copy
-   moves (the first copy after restoring a `projectFileNewer` entry goes to the entry folder) the previous copy is
-   deleted only after both, so a crash at any point leaves a complete entry.
+    before the copy, so a crash never leaves layers under a 1. When the copy moves (the first copy after restoring a
+    `projectFileNewer` entry goes to the entry folder) the previous copy is deleted only after both, so a crash at any
+    point leaves a complete entry; the number then does not fall before the next autosave.
 
     An autosave session belongs to one open project (one Project instance): `<id>` is a fresh UUID, and the session
     holds a juce::InterProcessLock named after it while the engine runs, so recovery.list never offers the work of an

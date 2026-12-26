@@ -24,7 +24,8 @@ namespace vibe::versioning
 
     Changes inside an added or removed track (its clips, devices, sends, automation, mixer) are not listed; the
     track's change counts them. A clip moved into an added track or out of a removed one is still a clipMoved.
-    Order: tempo, time signature, loop; removed tracks; then each track of `to` in arrangement order (track,
+    Layers (T-138) are not compared in detail before T-143: a track whose layers differ has one trackLayers change.
+    Order: tempo, time signature, loop; removed tracks; then each track of `to` in arrangement order (track, layers,
     mixer, sends, removed clips, clips, devices, parameters, automation); then the master.
 
     Message thread only (diffStateOf reads plugins); diffStates is pure.
@@ -34,7 +35,7 @@ namespace vibe::versioning
 struct DiffState
 {
     schema::Project project;
-    /** The reported parameters (device.listParameters) of every device, by device id. */
+    /** The reported parameters (device.listParameters) of every device, also in layers, by device id. */
     std::map<std::string, std::vector<schema::DeviceParameter>> parameters;
     /** The sounds (sampler.getSounds) of every sampler, by device id. */
     std::map<std::string, std::vector<schema::SamplerSound>> samplerSounds;

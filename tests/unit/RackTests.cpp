@@ -453,7 +453,7 @@ TEST_CASE ("T-138 AC3 every layer command undoes and redoes", "[rack][undo]")
         const auto changed = f.render();
         CHECK (after.at ("tracks") != before.at ("tracks"));
         CHECK (f.undoSteps() == steps + 1);
-        CHECK (f.run ("edit.undo").at ("description") == method);
+        CHECK (f.run ("edit.undo").at ("description").get<std::string>() == method);
         CHECK (f.run ("project.get").at ("tracks") == before.at ("tracks"));
         CHECK (maxDifference (f.render(), sound) < 1.0e-6f);
         f.run ("edit.redo");
@@ -831,6 +831,103 @@ TEST_CASE ("T-138 AC5 autosave: the format version of the copy, crashes between 
     CHECK (restored.at ("project").at ("tracks").at (0).at ("name") == "Keys");
 }
 
+TEST_CASE ("T-138 AC5 autosave: a crash while the copy moves never leaves layers under a 1", "[rack][autosave]")
+{
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    using WriteStep = vibe::recovery::AutosaveManager::WriteStep;
+    using vibe::recovery::AutosaveOutcome;
+    vibe::test::TestEngine testEngine;
+    const vibe::test::TempDir stateDir;
+    const vibe::test::TempDir dir;
+    const auto folder = dir.file ("Song.vibe");
+    const auto run = [] (CommandDispatcher& d, std::string_view method, const json& params = json::object())
+    {
+        const auto result = d.dispatch (method, params);
+        INFO (std::string (method) << " " << params.dump() << " -> " << result.toJson().dump());
+        REQUIRE (result.ok());
+        return result.value();
+    };
+
+    const auto rises = GENERATE (true, false);
+    const auto toProjectFolder = GENERATE (true, false); // else from there to the entry folder
+    const auto crashAt = GENERATE (WriteStep::versionRaised, WriteStep::copyWritten, WriteStep::entryWritten);
+    if (!rises && crashAt == WriteStep::versionRaised)
+        return; // no such step when the number falls
+    CAPTURE (rises, toProjectFolder, static_cast<int> (crashAt));
+
+    auto dispatcher = std::make_unique<CommandDispatcher> (testEngine.engine());
+    dispatcher->enableAutosave (stateDir.path());
+    run (*dispatcher, "project.new");
+    if (!toProjectFolder)
+        run (*dispatcher, "project.save", {{"path", folder.getFullPathName().toStdString()}});
+    const auto id = run (*dispatcher, "track.create", {{"kind", "midi"}, {"name", "Keys"}}).at ("track").at ("id");
+    json rack;
+    if (!rises)
+    {
+        rack = run (*dispatcher, "rack.create", {{"trackId", id}}).at ("track").at ("devices").at (0).at ("id");
+        run (*dispatcher, "layer.add", {{"trackId", id}, {"pluginId", "synth"}});
+    }
+    auto now = Clock::now() + 121s;
+    REQUIRE (dispatcher->runAutosave (now) == AutosaveOutcome::written);
+
+    if (toProjectFolder)
+    {
+        // The project gets a folder while its copy stays, without the clean-up that follows a project.save.
+        REQUIRE (folder.createDirectory().wasOk());
+        dispatcher->context().requireProject().setFolder (folder);
+    }
+    else
+    {
+        // The project file changes after the crash, so the restored project has no folder (projectFileNewer).
+        dispatcher.reset();
+        REQUIRE (folder.getChildFile (vibe::model::projectFiles::editFileName).appendText ("\n"));
+        dispatcher = std::make_unique<CommandDispatcher> (testEngine.engine());
+        dispatcher->enableAutosave (stateDir.path());
+        const auto entries = run (*dispatcher, "recovery.list").at ("entries");
+        REQUIRE (entries.size() == 1);
+        REQUIRE (entries.at (0).at ("projectFileNewer").get<bool>());
+        run (*dispatcher, "recovery.restore", {{"id", entries.at (0).at ("id")}});
+    }
+    if (rises)
+        run (*dispatcher, "rack.create", {{"trackId", id}});
+    else
+        run (*dispatcher, "device.remove", {{"deviceId", rack}});
+
+    const auto entryNumber = [&]
+    {
+        const auto entries = stateDir.path().findChildFiles (juce::File::findFiles, true, "recovery.json");
+        REQUIRE (entries.size() == 1);
+        return numberIn (entries[0]);
+    };
+    const auto copies = [&]
+    {
+        auto found = stateDir.path().findChildFiles (juce::File::findFiles, true, "*.tracktionedit");
+        found.addArray (
+            folder.getChildFile ("recovery").findChildFiles (juce::File::findFiles, false, "*.tracktionedit"));
+        return found;
+    };
+
+    auto& crashPoint = dispatcher->context().autosave().crashPointForTests;
+    crashPoint = [crashAt] (WriteStep step) { return step == crashAt; };
+    now += 121s;
+    CHECK (dispatcher->runAutosave (now) == AutosaveOutcome::failed);
+    CHECK (copies().size() == (crashAt == WriteStep::versionRaised ? 1 : 2)); // the old copy is still there
+    CHECK (entryNumber() == 2);
+
+    // Without a crash the old copy goes, and the number falls with the next autosave.
+    crashPoint = nullptr;
+    now += 121s;
+    REQUIRE (dispatcher->runAutosave (now) == AutosaveOutcome::written);
+    REQUIRE (copies().size() == 1);
+    CHECK (hasLayers (copies()[0]) == rises);
+    CHECK (entryNumber() == 2);
+    run (*dispatcher, "track.create", {{"kind", "audio"}});
+    now += 121s;
+    REQUIRE (dispatcher->runAutosave (now) == AutosaveOutcome::written);
+    CHECK (entryNumber() == (rises ? 2 : 1));
+}
+
 // AC6 -----------------------------------------------------------------------------------------------------------------
 
 TEST_CASE ("T-138 AC6 layers do not change the number of tracks a project can hold", "[rack][limits]")
@@ -1132,4 +1229,59 @@ TEST_CASE ("T-138 a kit is built in one edit.batch", "[rack][commands]")
     CHECK (f.layers (id).size() == 3);
     f.run ("edit.undo");
     CHECK (f.trackJson (id) == before);
+}
+
+TEST_CASE ("T-138 version.diff says that layers differ, without details", "[rack][versions][diff]")
+{
+    TwoLayers f;
+    f.run ("project.save", {{"path", f.pathOf ("Rack.vibe")}});
+    f.run ("version.save", {{"name", "base"}});
+    const auto diff = [&f] (const std::string& from, const std::string& to)
+    { return f.run ("version.diff", {{"from", from}, {"to", to}}); };
+    const auto same = diff ("v1", "current");
+    CHECK (same.at ("changeCount") == 0);
+    CHECK (same.at ("summary") == "No changes");
+
+    const auto onlyLayers = [&] (const std::string& from, const std::string& to)
+    {
+        const auto result = diff (from, to);
+        INFO (result.dump (2));
+        CHECK (result.at ("summary") == "1 track with changed layers (not compared in detail).");
+        REQUIRE (result.at ("changeCount") == 1);
+        const auto& change = result.at ("changes").at (0);
+        CHECK (change.at ("kind") == "trackLayers");
+        CHECK (change.at ("trackId") == f.trackId);
+        CHECK (change.at ("description") ==
+               "The layers of the instrument on track \"Keys\" changed (layers are not compared in detail)");
+    };
+    const auto reports = [&] (std::string_view method, const json& params)
+    {
+        INFO (std::string (method) << " " << params.dump());
+        f.run (method, params);
+        onlyLayers ("v1", "current");
+        onlyLayers ("current", "v1");
+        f.run ("edit.undo");
+        CHECK (diff ("v1", "current").at ("changeCount") == 0);
+    };
+    reports ("mixer.setVolume", {{"trackId", f.layerA}, {"volumeDb", -9}});
+    reports ("mixer.setPan", {{"trackId", f.layerB}, {"pan", 0.5}});
+    reports ("track.setMute", {{"trackId", f.layerB}, {"muted", true}});
+    reports ("track.setSolo", {{"trackId", f.layerB}, {"soloed", true}});
+    reports ("layer.add", {{"trackId", f.trackId}, {"pluginId", "synth"}});
+    reports ("layer.remove", {{"layerId", f.layerB}});
+    reports ("layer.move", {{"layerId", f.layerB}, {"index", 0}});
+    reports ("layer.update", {{"layerId", f.layerB}, {"name", "Renamed"}});
+    reports ("device.addInstrument", {{"trackId", f.layerB}, {"pluginId", "synth"}});
+    reports ("device.setBypass", {{"deviceId", f.deviceB}, {"bypassed", true}});
+    // A parameter of the wrapped instrument.
+    reports ("device.setParameter",
+             {{"deviceId", f.deviceA}, {"parameterId", f.parameter (f.deviceA, "Gain")}, {"value", 0.25}});
+
+    // Other changes on the track are listed as before, beside the layers.
+    f.setGain (f.deviceA, 0.25);
+    f.run ("mixer.setVolume", {{"trackId", f.trackId}, {"volumeDb", -3}});
+    f.run ("version.save", {{"name", "changed"}});
+    const auto both = diff ("v1", "v2");
+    CHECK (both.at ("changeCount") == 2);
+    CHECK (both.at ("summary") == "1 track with changed layers (not compared in detail), 1 volume change.");
 }

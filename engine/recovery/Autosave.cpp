@@ -646,20 +646,21 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
     const auto previousCopy = session->editFile;
     const bool moved = previousCopy != juce::File{} && previousCopy != editFile;
 
-    // Only the number: the rest of the file, with the hash that says what the copy is based on, belongs to the old
-    // copy.
     const auto formatVersion = model::formatVersionFor (*xml);
     const auto entryFile = session->entryFolder.getChildFile (recoveryFiles::entryFileName);
-    if (formatVersion > 1)
-        if (auto existing = readJsonObject (entryFile);
-            existing && intField (*existing, "formatVersion", 1, 1, formatVersion) < formatVersion)
-        {
-            (*existing)["formatVersion"] = formatVersion;
-            if (!writeTextAtomically (entryFile, existing->dump (2) + "\n"))
-                return "cannot write " + entryFile.getFullPathName().toStdString();
-            if (crashPointForTests && crashPointForTests (WriteStep::versionRaised))
-                return "simulated crash after raising the format version";
-        }
+    auto existing = readJsonObject (entryFile);
+    const auto existingVersion =
+        existing ? intField (*existing, "formatVersion", 1, 1, model::projectFiles::newestFormatVersion) : 1;
+    if (existing && existingVersion < formatVersion)
+    {
+        // Only the number: the rest of the file, with the hash that says what the copy is based on, belongs to the old
+        // copy.
+        (*existing)["formatVersion"] = formatVersion;
+        if (!writeTextAtomically (entryFile, existing->dump (2) + "\n"))
+            return "cannot write " + entryFile.getFullPathName().toStdString();
+        if (crashPointForTests && crashPointForTests (WriteStep::versionRaised))
+            return "simulated crash after raising the format version";
+    }
 
     if (!writeXmlAtomically (editFile, *xml))
         return "cannot write " + editFile.getFullPathName().toStdString();
@@ -667,8 +668,10 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
         return "simulated crash after writing the copy";
 
     const auto snapshot = project.snapshot();
+    // When the copy moves, the old copy is still there after this write, and it may have layers: the number does not
+    // fall before the next autosave.
     nlohmann::json metadata{{"format", recoveryFiles::formatName},
-                            {"formatVersion", formatVersion},
+                            {"formatVersion", moved ? std::max (formatVersion, existingVersion) : formatVersion},
                             {"id", session->id},
                             {"savedAt", juce::Time::getCurrentTime().toISO8601 (true).toStdString()},
                             {"name", snapshot.name.value_or ("Untitled")},

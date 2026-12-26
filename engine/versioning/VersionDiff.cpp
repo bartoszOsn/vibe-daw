@@ -419,16 +419,47 @@ private:
             add (std::move (item));
         }
 
-        mixerChanges (channel, old->volumeDb, track.volumeDb, old->pan, track.pan);
-        if (old->muted != track.muted)
-            mixerFlag (channel, "muted", old->muted, track.muted, track.muted ? "muted" : "unmuted");
-        if (old->soloed != track.soloed)
-            mixerFlag (channel, "soloed", old->soloed, track.soloed, track.soloed ? "soloed" : "unsoloed");
+        if (layersDiffer (old->layers.value_or (Layers{}), track.layers.value_or (Layers{})))
+            add (change (Kind::trackLayers, &channel,
+                         "The layers of the instrument on " + channel.label() +
+                             " changed (layers are not compared in detail)"));
 
-        sendChanges (*old, track, channel);
+        mixerChanges (channel, old->volumeDb, track.volumeDb, old->pan, track.pan);
+        flagChanges (channel, *old, track);
+        sendChanges (old->sends, track.sends, channel);
         clipChanges (track, old, channel);
         deviceChanges (old->devices, track.devices, channel);
         automationChanges (old->automation, track.automation, channel);
+    }
+
+    using Layers = std::vector<schema::Layer>;
+
+    /** True if anything in the layers differs. T-143 replaces this by changes that say what. */
+    bool layersDiffer (const Layers& oldLayers, const Layers& layers)
+    {
+        if (oldLayers.size() != layers.size())
+            return true;
+        const auto reported = changes.size();
+        for (std::size_t i = 0; i < layers.size(); ++i)
+        {
+            const auto& old = oldLayers[i];
+            const auto& layer = layers[i];
+            if (old.id != layer.id || old.name != layer.name)
+                return true;
+            // The comparisons of tracks, for their verdict only.
+            const Channel channel{layer.id, layer.name, false};
+            mixerChanges (channel, old.volumeDb, layer.volumeDb, old.pan, layer.pan);
+            flagChanges (channel, old, layer);
+            sendChanges (old.sends, layer.sends, channel);
+            deviceChanges (old.devices, layer.devices, channel);
+            automationChanges (old.automation, layer.automation, channel);
+            if (changes.size() > reported)
+            {
+                changes.resize (reported);
+                return true;
+            }
+        }
+        return false;
     }
 
     void mixerChanges (const Channel& channel, double oldVolume, double volume, double oldPan, double pan)
@@ -455,6 +486,16 @@ private:
         }
     }
 
+    /** Mute and solo of a track or layer. */
+    template <typename TrackOrLayer>
+    void flagChanges (const Channel& channel, const TrackOrLayer& old, const TrackOrLayer& now)
+    {
+        if (old.muted != now.muted)
+            mixerFlag (channel, "muted", old.muted, now.muted, now.muted ? "muted" : "unmuted");
+        if (old.soloed != now.soloed)
+            mixerFlag (channel, "soloed", old.soloed, now.soloed, now.soloed ? "soloed" : "unsoloed");
+    }
+
     void mixerFlag (const Channel& channel, const char* property, bool oldValue, bool value, const char* verb)
     {
         auto item = change (Kind::mixer, &channel, channel.capitalLabel() + " " + verb);
@@ -464,13 +505,14 @@ private:
         add (std::move (item));
     }
 
-    void sendChanges (const schema::Track& old, const schema::Track& track, const Channel& channel)
+    void sendChanges (const std::vector<schema::Send>& oldSends, const std::vector<schema::Send>& sends,
+                      const Channel& channel)
     {
-        const auto findSend = [] (const std::vector<schema::Send>& sends, const std::string& returnId)
+        const auto findSend = [] (const std::vector<schema::Send>& list, const std::string& returnId)
         {
-            const auto it = std::find_if (sends.begin(), sends.end(),
+            const auto it = std::find_if (list.begin(), list.end(),
                                           [&] (const schema::Send& send) { return send.returnTrackId == returnId; });
-            return it == sends.end() ? nullptr : &*it;
+            return it == list.end() ? nullptr : &*it;
         };
         const auto withSend = [] (schema::VersionChange item, const std::string& returnId)
         {
@@ -479,18 +521,18 @@ private:
         };
         const auto position = [] (bool preFader) { return preFader ? "pre-fader" : "post-fader"; };
 
-        for (const auto& send : old.sends)
-            if (findSend (track.sends, send.returnTrackId) == nullptr)
+        for (const auto& send : oldSends)
+            if (findSend (sends, send.returnTrackId) == nullptr)
                 add (withSend (change (Kind::sendRemoved, &channel,
                                        "Send from " + channel.label() + " to return " +
                                            quoted (from.trackName (send.returnTrackId)) + " removed"),
                                send.returnTrackId));
 
-        for (const auto& send : track.sends)
+        for (const auto& send : sends)
         {
             const auto label =
                 "Send from " + channel.label() + " to return " + quoted (to.trackName (send.returnTrackId));
-            const auto* before = findSend (old.sends, send.returnTrackId);
+            const auto* before = findSend (oldSends, send.returnTrackId);
             if (before == nullptr)
             {
                 auto item = withSend (
@@ -1072,6 +1114,8 @@ std::string summaryOf (const std::vector<schema::VersionChange>& changes)
         {"trackMoved", "track moved", "tracks moved"},
         {"trackColor", "track color change", "track color changes"},
         {"trackRegrouped", "track regrouped", "tracks regrouped"},
+        {"trackLayers", "track with changed layers (not compared in detail)",
+         "tracks with changed layers (not compared in detail)"},
         {"mixer:volumeDb", "volume change", "volume changes"},
         {"mixer:pan", "pan change", "pan changes"},
         {"mixer:muted", "mute change", "mute changes"},
@@ -1134,7 +1178,11 @@ DiffState diffStateOf (model::Project& project)
             }
     };
     for (const auto& track : state.project.tracks)
+    {
         collect (track.devices);
+        for (const auto& layer : track.layers.value_or (std::vector<schema::Layer>{}))
+            collect (layer.devices);
+    }
     collect (state.project.master.devices);
     return state;
 }
