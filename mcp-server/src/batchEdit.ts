@@ -19,7 +19,9 @@ export const BATCH_DESCRIPTION =
   "samplers, sends and tracks (not open_editor_device, close_editor_device, set_armed_track, note_on_track, note_off_track, " +
   "play_note_track), and set_tempo_transport, set_time_signature_transport and set_loop_transport. Everything else, also " +
   "tools that only read and a batch in a batch, fails with invalid_params, an unknown name with unknown_command. " +
-  "Nothing can refer to an object created in the same batch, because its id is not known yet. " +
+  'To use what an earlier command of the batch returned, e.g. a new id, pass {"$result": 0, "path": "clip.id"} in place ' +
+  'of any value in params, also in lists: here clip.id in the full result of commands[0]. "noteIds" is a whole list, ' +
+  '"tracks[0].clips[1].id" one item; describe_tool shows the result fields of each tool. ' +
   "At most 256 commands (limit_exceeded). A batch that changes nothing (e.g. an empty list) adds no undo step. " +
   'Undoable: undo_edit reports the label (default "edit.batch") as its description.\n\n' +
   "During a long batch playback goes on with the project as it was; stop_transport and pause_transport act at once " +
@@ -47,7 +49,8 @@ export function batchEntrySchema(entry: JsonSchema): JsonSchema {
         ...asObject(properties["params"]),
         description:
           "Arguments as for a single call of the tool, but without gesture (invalid_params): each change applies " +
-          "once. Default: {}.",
+          'once. Any value can be a reference {"$result": <position of an earlier command>, "path": "clip.id"}. ' +
+          "Default: {}.",
       },
     },
   };

@@ -166,6 +166,8 @@ target_sources(vibe-tests PRIVATE unit/RackTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp
 target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
+# T-120: edits of looped MIDI clips while they play
+target_sources(vibe-tests PRIVATE unit/ClipLoopPlaybackTests.cpp)
 # T-133: tempo detection (the pitch of clips is tested in ClipWarpTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TempoDetectionTests.cpp)
 # T-132: quitting during a render or a stretch, and stretched copies left by a crash.
@@ -317,6 +319,10 @@ set_source_files_properties(unit/AppChannelTests.cpp PROPERTIES COMPILE_DEFINITI
 add_test(NAME "T-221 AC2 WebView2 patch: DevTools only in staging"
          COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewDevToolsPatch.cmake")
+# T-157: the browser's menu and shortcuts are off in the WebView of every app.
+add_test(NAME "T-157 AC2 WebView patches: no browser menu and shortcuts on Windows and macOS"
+         COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewMenuPatch.cmake")
 # T-040: device chain commands with the built-in synth and the scanned test VST3 plugins (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)
 # T-049: the master channel (volume, pan, device chain; trackId "master").
@@ -368,6 +374,8 @@ target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MetronomeTests.cpp)
 # T-073: audio recording (AC1-AC3, AC4 engine side; AC4 notifications over RPC below).
 target_sources(vibe-tests PRIVATE unit/RecordingTests.cpp)
+# T-233: the locks of the recording inputs
+target_sources(vibe-tests PRIVATE unit/RecordingLockTests.cpp support/NestedSharedLocks.cpp)
 add_test(NAME "T-073 recording progress RPC integration (AC4)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
                  $<TARGET_FILE:vibe-engine> -k test_ac4)

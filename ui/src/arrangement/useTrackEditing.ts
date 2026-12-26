@@ -44,10 +44,10 @@ export interface TrackEditActions {
   /** Closes the menu; with `restoreFocus` the menu's track header gets keyboard focus back. */
   closeMenu(restoreFocus: boolean): void;
   /**
-   * A header answers the focus request `sequence`: true if it should take the focus, false if another element
+   * A header answers the focus request `sequence`: how it should take the focus, or null if another element
    * got it since the request. Clears the request, so a header mounted later does not take it.
    */
-  takeFocus(sequence: number): boolean;
+  takeFocus(sequence: number): FocusOptions | null;
 }
 
 export interface TrackEditing {
@@ -106,6 +106,7 @@ export function useTrackEditing({
   // The element that had the focus at the last request: if another one has it when the header is about to take
   // it, the user went on to that one and it keeps the focus (T-201).
   const focusedAtRequest = useRef<Element | null>(null);
+  const focusOptions = useRef<FocusOptions>({});
 
   // Disconnected (or no project): end an inline rename, so it does not come back on reconnect. Adjusting
   // state while rendering, as React recommends.
@@ -119,7 +120,8 @@ export function useTrackEditing({
     latest.current = { client, tracks, canEdit, onError, onPressed, selected, menu };
   });
 
-  const requestFocus = useCallback((trackId: string) => {
+  const requestFocus = useCallback((trackId: string, options: FocusOptions = {}) => {
+    focusOptions.current = options;
     focusSequence.current += 1;
     focusedAtRequest.current = document.activeElement;
     setFocusRequest({ trackId, sequence: focusSequence.current });
@@ -195,13 +197,15 @@ export function useTrackEditing({
       },
       closeMenu: (restoreFocus) => {
         const owner = latest.current.menu?.trackId ?? null;
-        if (restoreFocus && owner !== null) requestFocus(owner);
+        // A scroll closes the menu too: do not undo it.
+        if (restoreFocus && owner !== null) requestFocus(owner, { preventScroll: true });
         setMenu(null);
       },
       takeFocus: (sequence) => {
         setFocusRequest((current) => (current?.sequence === sequence ? null : current));
         const focused = document.activeElement;
-        return focused === null || focused === document.body || focused === focusedAtRequest.current;
+        const isFree = focused === null || focused === document.body || focused === focusedAtRequest.current;
+        return isFree ? focusOptions.current : null;
       },
     };
   }, [requestFocus]);

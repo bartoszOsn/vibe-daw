@@ -159,6 +159,20 @@ describe("T-208 batch_edit names", () => {
   });
 });
 
+describe("T-212 batch_edit references", () => {
+  it("T-212 the texts explain a reference, and it reaches the engine unchanged", async () => {
+    expect(description).toContain('{"$result": 0, "path": "clip.id"}');
+    expect(description).toContain("describe_tool shows the result fields of each tool");
+    expect(JSON.stringify(batchTool.inputSchema)).toContain("$result");
+    const params = { trackId: { $result: 0, path: "track.id" }, index: null };
+    const { requests } = await batch({ commands: [{ method: "create_track" }, { method: "move_track", params }] });
+    expect(requests[0]?.params["commands"]).toEqual([
+      { method: "track.create" },
+      { method: "track.move", params: { trackId: params.trackId } },
+    ]);
+  });
+});
+
 describe("T-208 batch_edit results", () => {
   const track = { id: "t1", name: "Bass", clips: [{ id: "c1" }], devices: [{ id: "d1" }] };
   const commands = [

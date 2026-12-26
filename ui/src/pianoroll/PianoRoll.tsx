@@ -268,6 +268,7 @@ function PianoRollEditor({
               data-testid="pianoroll-grid"
               data-mode={editing.mode}
               onPointerDown={editing.onGridPointerDown}
+              onContextMenu={editing.onGridContextMenu}
               onPointerMove={editing.onPointerMove}
               onPointerUp={editing.onPointerUp}
               onPointerCancel={editing.onPointerCancel}

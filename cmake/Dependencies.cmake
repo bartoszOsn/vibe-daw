@@ -319,21 +319,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   unset(_vibe_je_messaging)
 endif()
 
-# Local patch (T-221): DevTools in the staging app only, see cmake/WebViewDevTools.cmake. Written for both channels on
-# every platform, so that the configure step fails anywhere when JUCE's code no longer matches and the test
-# "T-221 AC2 WebView2 patch" can compare them; only the Windows app compiles the copy of its channel.
+# Local patches (T-221, T-157) of JUCE's WebView code: no browser menu and shortcuts, DevTools in the staging app only, see
+# cmake/WebViewDevTools.cmake. Written for both channels on every platform, so that the configure step fails anywhere when
+# JUCE's code no longer matches and the tests "T-221 AC2 WebView2 patch" and "T-157 AC2 WebView patches" can check them;
+# only the app on Windows or macOS compiles the copy of its channel.
 include("${CMAKE_CURRENT_LIST_DIR}/WebViewDevTools.cmake")
 file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_gui_extra" _vibe_jge_module_dir)
 file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" _vibe_jge_patched_dir)
 foreach(_channel staging production)
   vibe_write_webview2_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_windows.cpp" ${_channel}
                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_windows.cpp")
+  vibe_write_wkwebview_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_mac.mm" ${_channel}
+                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_mac.mm")
 endforeach()
 if(WIN32 AND VIBE_BUILD_APP)
   file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_windows.cpp"
        "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_windows.cpp" ONLY_IF_DIFFERENT)
   vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
                          native/juce_WebBrowserComponent_windows.cpp)
+elseif(APPLE AND VIBE_BUILD_APP)
+  file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_mac.mm"
+       "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_mac.mm" ONLY_IF_DIFFERENT)
+  vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
+                         native/juce_WebBrowserComponent_mac.mm)
 endif()
 unset(_vibe_jge_module_dir)
 unset(_vibe_jge_patched_dir)
@@ -635,7 +643,40 @@ string(PREPEND _vibe_te_builder
        "std::vector<std::pair<tracktion::AudioTrack*, std::unique_ptr<tracktion::graph::Node>>> "
        "makeLayerInputNodes (tracktion::Plugin&, const std::shared_ptr<tracktion::graph::Node>&); "
        "std::unique_ptr<tracktion::graph::Node> makeLayerMidiBypassNode (const std::shared_ptr<tracktion::graph::Node>&); }\n")
+
+# Local patch (T-120) of the same file: a looped MIDI clip plays from one copy of its notes (VibeLoopedMidiNode) instead of
+# a sequence with every repeat written out, which costs time and memory in proportion to the number of repeats
+# (ADR T-120-1). MidiNode asks about it when a clip's node changes its type, so switching a loop on or off while a note
+# sounds does not start that note again.
+set(_vibe_te_builder_call "// Use looped sequence in seconds time base")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "if (role != ClipRole::launcher && VibeRepeatedMidi::canPlay (clip)) // Vibe DAW patch (T-120), see cmake/Dependencies.cmake
+        return graph::makeNode<VibeLoopedMidiNode> (VibeRepeatedMidi (clip),
+                                                    juce::Range<double> (clip.getEditTimeRange().getStart().inSeconds(),
+                                                                         clip.getEditTimeRange().getEnd().inSeconds()),
+                                                    clip.getLiveClipLevel(), params.processState, clip.itemID,
+                                                    [&trackMuteState]
+                                                    {
+                                                        return ! trackMuteState.shouldTrackBeAudible()
+                                                                && ! trackMuteState.shouldTrackMidiBeProcessed();
+                                                    });
+
+    ${_vibe_te_builder_call}")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_LoopedMidiNode.h" _vibe_te_midi_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_LoopedMidiNode.h")
+string(PREPEND _vibe_te_builder "${_vibe_te_midi_code}\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_MidiNode.cpp" _vibe_te_midi)
+# The copy is in another folder.
+vibe_replace_exactly_once(tracktion_MidiNode.cpp _vibe_te_midi "#include \"tracktion_MidiNodeHelpers.h\""
+                          "#include \"${_vibe_te_module_dir}/playback/graph/tracktion_MidiNodeHelpers.h\"
+namespace tracktion { inline namespace engine { bool vibeHasLoopedMidiNode (tracktion::graph::NodeGraph&, size_t nodeID); }} // Vibe DAW patch (T-120)")
+vibe_replace_exactly_once(tracktion_MidiNode.cpp _vibe_te_midi
+                          "(*info.nodeGraphToReplace, getNodeProperties().nodeID) == nullptr;"
+                          "(*info.nodeGraphToReplace, getNodeProperties().nodeID) == nullptr
+                                       && ! vibeHasLoopedMidiNode (*info.nodeGraphToReplace, getNodeProperties().nodeID); // Vibe DAW patch (T-120)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_MidiNode.cpp" "${_vibe_te_midi}")
 
 # Local patch (T-136): mute and solo do not stop a sidechain. A muted source is still processed, and so are the tracks of
 # a silent group that is a source (vibe::playsForSidechain()); neither is heard, nor are their sends. The same goes for
@@ -850,6 +891,42 @@ vibe_replace_exactly_once(tracktion_AudioTrack.cpp _vibe_te_track "if (areAnyTra
 string(PREPEND _vibe_te_track "namespace vibe { bool instrumentLayerPlays (const tracktion::AudioTrack&); }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AudioTrack.cpp" "${_vibe_te_track}")
 
+# Local patch (T-233), same technique: stopping a recording never deadlocks. The recording contexts of an input are guarded by
+# a std::shared_mutex. getContextForID() takes it shared, but some of its callers hold it shared already, among them
+# shouldTrackContentsBeMuted(), which the audio thread calls in every block. If the message thread asks for the mutex
+# exclusively between the two (stopRecording()), Windows lets the second shared lock wait behind it: neither goes on, and
+# the application freezes. Taking a shared_mutex twice in one thread is undefined behaviour anyway. Patched, those callers
+# use findContextForID(), which takes no lock. (Tests: tests/unit/RecordingLockTests.cpp.)
+foreach(_vibe_te_kind Wave Midi)
+  set(_vibe_te_name tracktion_${_vibe_te_kind}InputDevice.cpp)
+  file(READ "${_vibe_te_module_dir}/playback/devices/${_vibe_te_name}" _vibe_te_input)
+  string(REPLACE "\r\n" "\n" _vibe_te_input "${_vibe_te_input}")
+  vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input
+                            "RecordingContext* getContextForID (EditItemID targetID) const
+    {
+        const std::shared_lock sl (contextLock);
+"
+                            "RecordingContext* getContextForID (EditItemID targetID) const
+    {
+        const std::shared_lock sl (contextLock);
+        return findContextForID (targetID);
+    }
+
+    // Vibe DAW patch (T-233), see cmake/Dependencies.cmake: for callers that hold contextLock
+    ${_vibe_te_kind}RecordingContext* findContextForID (EditItemID targetID) const
+    {
+")
+  vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input "if (auto rc = getContextForID (targetID))"
+                            "if (auto rc = findContextForID (targetID)) // Vibe DAW patch (T-233)")
+  vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input "if (auto recContext = getContextForID (targetID))"
+                            "if (auto recContext = findContextForID (targetID)) // Vibe DAW patch (T-233)")
+  if(_vibe_te_kind STREQUAL "Wave")
+    vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input "if (auto recContext = getContextForID (t.itemID))"
+                              "if (auto recContext = findContextForID (t.itemID)) // Vibe DAW patch (T-233)")
+  endif()
+  vibe_write_if_different("${_vibe_te_patched_dir}/${_vibe_te_name}" "${_vibe_te_input}")
+endforeach()
+
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
 # here; another patch of a file that is already listed only adds its replacements above, before that file is written.
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_utils.cpp
@@ -857,12 +934,15 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp
+                       playback/graph/tracktion_MidiNode.cpp
                        playback/graph/tracktion_TrackMutingNode.h
                        playback/graph/tracktion_TrackMutingNode.cpp
                        playback/graph/tracktion_AuxSendNode.cpp
                        playback/graph/tracktion_NodeRenderContext.cpp
                        playback/tracktion_EditPlaybackContext.cpp
-                       playback/tracktion_TransportControl.cpp)
+                       playback/tracktion_TransportControl.cpp
+                       playback/devices/tracktion_MidiInputDevice.cpp
+                       playback/devices/tracktion_WaveInputDevice.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_1.cpp
                        model/automation/tracktion_AutomatableParameter.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_plugins.cpp
@@ -906,9 +986,11 @@ vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.c
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder context
                      builder_call builder_track_plugins node_h node_cpp graph_dir player warp_code
+                     midi midi_code
                      parameter automation
                      sidechain_code mute_h mute_cpp send_cpp
-                     layer_code track transport render render_code threads)
+                     layer_code track transport render render_code threads
+                     kind name input)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)

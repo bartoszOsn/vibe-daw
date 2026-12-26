@@ -5,6 +5,7 @@
 // T-075 adds the recording controls (TrackRecordControls): arm button, input and monitor selectors.
 import type { Track } from "@vibe-daw/schema";
 import { type PointerEvent as ReactPointerEvent, memo, useEffect, useRef } from "react";
+import { menuPoint } from "../components/useContextMenu";
 import { TrackArmButton, TrackIoControls } from "../recording/TrackRecordControls";
 import { TrackLevelMeter, TrackMixerControls, TrackMuteSolo } from "./TrackMixer";
 import type { TrackEditActions } from "./useTrackEditing";
@@ -121,7 +122,8 @@ export const TrackHeader = memo(function TrackHeader({
   const headerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (focusSequence === 0) return;
-    if (actions.takeFocus(focusSequence)) headerRef.current?.focus({ preventScroll: false });
+    const options = actions.takeFocus(focusSequence);
+    if (options !== null) headerRef.current?.focus(options);
   }, [focusSequence, actions]);
 
   return (
@@ -151,14 +153,7 @@ export const TrackHeader = memo(function TrackHeader({
       onDoubleClick={() => actions.startRename(track.id)}
       onContextMenu={(event) => {
         event.preventDefault();
-        let { clientX: x, clientY: y } = event;
-        if (x === 0 && y === 0) {
-          // Opened from the keyboard (context menu key / Shift+F10): place the menu at the header.
-          const box = event.currentTarget.getBoundingClientRect();
-          x = box.left;
-          y = box.bottom;
-        }
-        actions.openMenu({ x, y, trackId: track.id });
+        actions.openMenu({ ...menuPoint(event), trackId: track.id });
       }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;

@@ -25,6 +25,8 @@ export interface VibeNative {
   readonly appInfo?: { readonly version: string; readonly channel: "production" | "staging" };
   /** T-221: opens the DevTools of the WebView; false if that did not work. Only in a staging app that can do it. */
   openDevTools?(): Promise<boolean>;
+  /** T-157: the text on the system's clipboard, "" if there is none. Needs no permission, unlike the WebView's own way. */
+  readClipboardText?(): Promise<string>;
   /** Round trip through a native function; answers with the nonce (used by the app's --smoke-test=bridge). */
   ping(nonce?: string): Promise<VibeNativePingReply>;
   /** Native "open file" dialog for audio files; the absolute path, or null if cancelled. */
