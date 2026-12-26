@@ -1,9 +1,9 @@
 // T-233: the end of a recording and the audio thread never wait for each other.
 //
-// The recording contexts of an input are guarded by a std::shared_mutex. In every block the audio thread asks each input
-// whether it mutes the track (TrackMuteState::isBeingPlayed()). Unpatched, Tracktion took the mutex shared twice for that,
-// one inside the other. If the message thread wanted it exclusively in between, to end the take, Windows let the second
-// shared lock wait behind it, for good (see cmake/Dependencies.cmake and docs/decisions/T-233.md).
+// The recording contexts of an input are guarded by a std::shared_mutex. In every block the audio thread asks each
+// input whether it mutes the track (TrackMuteState::isBeingPlayed()). Unpatched, Tracktion took the mutex shared twice
+// for that, one inside the other. If the message thread wanted it exclusively in between, to end the take, Windows let
+// the second shared lock wait behind it, for good (see cmake/Dependencies.cmake and docs/decisions/T-233.md).
 
 #include "support/NestedSharedLocks.h"
 #include "support/ResponsivenessRig.h"
@@ -107,8 +107,15 @@ TEST_CASE ("T-233 AC2 asking whether a recording mutes a track never blocks the 
         tracktion::InputDeviceInstance::StopRecordingParameters nothing;
         nothing.targetsToStop = {tracktion::EditItemID::fromRawID (0x7fffffff)};
         int ended = 0;
-        for (const auto end = Clock::now() + std::chrono::seconds (2); Clock::now() < end; ++ended)
+        for (const auto end = Clock::now() + std::chrono::seconds (2);
+             Clock::now() < end || asked <= 1000 || ended <= 1000; ++ended)
+        {
+            // Windows' locks are not fair: without a pause this thread can keep the other one out for seconds.
+            if (ended % 100 == 0)
+                for (const int before = asked; asked == before;)
+                    std::this_thread::yield();
             (void)input->stopRecording (nothing);
+        }
         stop = true;
         asking.join();
         CHECK (asked > 1000);

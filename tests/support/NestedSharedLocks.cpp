@@ -2,13 +2,13 @@
 
 #if defined(__linux__)
 
-    #include <dlfcn.h>
-    #include <pthread.h>
+#include <dlfcn.h>
+#include <pthread.h>
 
-    #include <algorithm>
-    #include <array>
-    #include <atomic>
-    #include <cstddef>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
 
 namespace
 {
