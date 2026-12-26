@@ -440,25 +440,29 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::NotesHumanizeParams& params)
         {
             auto& edit = context.requireProject().edit();
+            auto variant = nlohmann::json (params);
+            variant.erase ("gesture");
+
+            gesture_support::PreviewedChange change;
+            change.method = sc::NotesHumanize::name;
+            change.target = "clip:" + params.clipId + ":notes";
+            change.variant = variant.dump();
+            change.cancels = params.amount && juce::exactlyEqual (*params.amount, 0.0);
+            change.check = [&]
             {
-                auto& clip = requireClip (edit, params.clipId);
+                const auto notes = notesById (requireClip (edit, params.clipId));
                 if (params.noteIds)
-                {
-                    const auto notes = notesById (clip);
                     for (const auto& noteId : *params.noteIds)
                         if (!notes.contains (noteId))
                             throw noteNotFound (params.clipId, noteId);
-                }
-            }
+            };
+            change.apply = [&context, params] (model::ChangeMode mode) { return humanize (context, params, mode); };
+            gesture_support::applyPreviewed (context, params.gesture, std::move (change));
 
-            auto variant = nlohmann::json (params);
-            variant.erase ("gesture");
-            gesture_support::applyPreviewed (
-                context, params.gesture, sc::NotesHumanize::name, "clip:" + params.clipId + ":notes", variant.dump(),
-                [&context, params] (model::ChangeMode mode) { return humanize (context, params, mode); });
-
-            auto& clip = requireClip (edit, params.clipId);
-            return schema::NotesHumanizeResult{notesWithIds (clip, notesToHumanize (clip, params))};
+            auto* clip = model::findMidiClip (edit, params.clipId);
+            if (clip == nullptr)
+                return schema::NotesHumanizeResult{}; // the call changed nothing (see applyPreviewed)
+            return schema::NotesHumanizeResult{notesWithIds (*clip, notesToHumanize (*clip, params))};
         });
 
     dispatcher.registerHandler<sc::NotesTranspose> (

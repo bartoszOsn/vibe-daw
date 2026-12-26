@@ -199,6 +199,9 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
     parameterGestureStarts.clear(); // device ids belong to the old project
     if (openProject != nullptr && takesChangedHandler)
         openProject->recorder().setTakesChangedCallback (takesChangedHandler); // T-108
+    if (openProject != nullptr)
+        openProject->recorder().setTakeEndingCallback (
+            [this] { return std::make_shared<PreviewRegistry::Pause> (openPreviews); });
 }
 
 std::vector<model::LiveWatches::Ended> CommandContext::takeEndedLiveWatches()
@@ -657,6 +660,16 @@ bool needsProjectWithoutPreviews (const CommandSpec& spec, const nlohmann::json&
                                       sc::VersionToggleAB::name};
     return std::find (names.begin(), names.end(), spec.name) != names.end();
 }
+
+/** T-156: the id of the gesture a call ends, also if the rest of the call is wrong. */
+std::optional<std::string> endedGestureId (const nlohmann::json& params)
+{
+    const auto gesture = params.find ("gesture");
+    if (gesture == params.end() || !gesture->is_object() || gesture->value ("phase", nlohmann::json()) != "end")
+        return std::nullopt;
+    const auto id = gesture->find ("id");
+    return id != gesture->end() && id->is_string() ? std::optional (id->get<std::string>()) : std::nullopt;
+}
 } // namespace
 
 CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& params)
@@ -685,7 +698,18 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
             withoutPreviews.emplace (commandContext.previews());
         finishRecordingBefore (entry.spec, params);
         const RecorderCommandScope recorderScope{commandContext};
-        return runInTransaction (entry, params);
+        auto commandResult = runInTransaction (entry, params);
+        if (!commandResult.ok() && !commandContext.previews().empty())
+            if (const auto id = endedGestureId (params))
+            {
+                // T-156: "end" ends the preview also if it fails. The clients that saw it learn that it is gone.
+                auto ended = commandContext.previews().removeIf (
+                    [&, owner = commandContext.caller()] (const Preview& preview)
+                    { return preview.owner == owner && preview.id == *id && preview.method == entry.spec.name; });
+                for (auto& method : ended)
+                    engineChanges.push_back ({std::move (method), std::nullopt});
+            }
+        return commandResult;
     }();
     if (outermost)
         committed.reset();

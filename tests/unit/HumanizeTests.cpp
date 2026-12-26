@@ -573,6 +573,113 @@ TEST_CASE ("T-156 AC3 other commands during a preview neither store it nor end i
     CHECK (f.run ("edit.getHistory").at ("canUndo") == false);
 }
 
+TEST_CASE ("T-156 AC3 a preview can be cancelled after one of its notes was removed", "[commands][notes][humanize]")
+{
+    Fixture f (sixteenths (4), 4.0);
+    const auto original = f.run ("notes.list", {{"clipId", f.clip}});
+    const auto notes = [&] { return f.run ("notes.list", {{"clipId", f.clip}}); };
+    const json settings{{"amount", 1}, {"seed", 1}, {"noteIds", {"n2", "n3"}}};
+    f.humanize (settings, "begin");
+    f.run ("notes.remove", {{"clipId", f.clip}, {"noteIds", {"n3"}}});
+    auto left = original;
+    left.at ("notes").erase (2);
+    const auto shown = notes();
+    REQUIRE (shown != left);
+
+    auto params = settings;
+    params["clipId"] = f.clip;
+    SECTION ("cancelled")
+    {
+        params["amount"] = 0;
+        CHECK (f.humanize (params, "end").size() == 1);
+    }
+    SECTION ("a repeated call keeps it, other settings fail and leave it as it is, then cancelled")
+    {
+        CHECK (f.humanize (settings, "update").size() == 1);
+        params["seed"] = 2;
+        params["gesture"] = {{"id", "h"}, {"phase", "update"}};
+        CHECK (f.fail ("notes.humanize", params, ErrorCode::noteNotFound).data.at ("noteId") == "n3");
+        CHECK (notes() == shown);
+        params["amount"] = 0;
+        f.humanize (params, "end");
+    }
+    SECTION ("confirmed: refused, but the preview is gone")
+    {
+        params["gesture"] = {{"id", "h"}, {"phase", "end"}};
+        CHECK (f.fail ("notes.humanize", params, ErrorCode::noteNotFound).data.at ("noteId") == "n3");
+        const auto changes = f.dispatcher.takeEngineChanges(); // project.changed for those who saw it
+        REQUIRE (changes.size() == 1);
+        CHECK (changes[0].cause == "notes.humanize");
+    }
+    SECTION ("ended with a wrong parameter")
+    {
+        params["gesture"] = {{"id", "h"}, {"phase", "end"}};
+        params["amount"] = 2;
+        f.fail ("notes.humanize", params, ErrorCode::invalidParams);
+        CHECK (f.dispatcher.takeEngineChanges().size() == 1);
+    }
+    CHECK (f.dispatcher.context().previews().empty());
+    CHECK (f.dispatcher.takeEngineChanges().empty());
+    CHECK (notes() == left);
+    CHECK (f.run ("edit.undo").at ("description") == "notes.remove");
+    CHECK (notes() == original);
+}
+
+TEST_CASE ("T-156 AC3 a preview can be cancelled after its clip was deleted", "[commands][notes][humanize]")
+{
+    Fixture f (sixteenths (8), 4.0);
+    pumpMessageLoop();
+    const auto original = f.run ("notes.list", {{"clipId", f.clip}});
+    const auto notes = [&] { return f.run ("notes.list", {{"clipId", f.clip}}); };
+    const json settings{{"amount", 1}, {"seed", 1}, {"noteIds", {"n2", "n3"}}};
+    f.humanize (settings, "begin");
+    const auto shown = notes();
+    f.run ("clip.delete", {{"clipId", f.clip}});
+
+    SECTION ("cancelled, then the clip is restored")
+    {
+        CHECK (f.humanize ({{"amount", 0}, {"noteIds", {"n2", "n3"}}}, "end").empty());
+        f.run ("edit.undo");
+    }
+    SECTION ("confirmed: refused, then the clip is restored")
+    {
+        auto params = settings;
+        params["clipId"] = f.clip;
+        params["gesture"] = {{"id", "h"}, {"phase", "end"}};
+        f.fail ("notes.humanize", params, ErrorCode::clipNotFound);
+        f.run ("edit.undo");
+    }
+    SECTION ("restored while the preview is open, then cancelled")
+    {
+        CHECK (f.humanize (settings, "update").empty()); // only says that the caller is still there
+        f.run ("edit.undo");
+        CHECK (notes() == shown);
+        f.humanize ({{"amount", 0}}, "end");
+    }
+    CHECK (f.dispatcher.context().previews().empty());
+    CHECK (notes() == original);
+    CHECK (f.run ("edit.redo").at ("description") == "clip.delete");
+}
+
+TEST_CASE ("T-156 AC3 the calls of a preview do nothing after another project was opened",
+           "[commands][notes][humanize]")
+{
+    Fixture f (sixteenths (8), 4.0);
+    const json settings{{"amount", 1}, {"noteIds", {"n2", "n3"}}};
+    f.humanize (settings, "begin");
+    f.run ("project.new");
+    CHECK (f.humanize (settings, "update").empty());
+    SECTION ("cancelled")
+    {
+        CHECK (f.humanize ({{"amount", 0}}, "end").empty());
+    }
+    SECTION ("confirmed")
+    {
+        CHECK (f.humanize (settings, "end").empty());
+    }
+    CHECK (f.run ("edit.getHistory").at ("canUndo") == false);
+}
+
 TEST_CASE ("T-156 AC3 an abandoned preview is taken back", "[commands][notes][humanize]")
 {
     using namespace std::chrono_literals;

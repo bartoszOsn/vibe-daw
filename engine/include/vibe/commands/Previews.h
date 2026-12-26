@@ -22,6 +22,8 @@ namespace vibe::commands
    of the result. So undo steps, saved files and versions never contain one, and other changes do not turn one into a
    step. A preview whose caller disconnects, or that gets no call for previewIdleTimeout, is taken back for good.
 
+    "end" always ends the preview, also when it fails.
+
     Message thread only.
 */
 

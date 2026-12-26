@@ -108,13 +108,12 @@ void PreviewRegistry::forgetClosedByReplacement (GestureOwner owner, const std::
 
 namespace gesture_support
 {
-void applyPreviewed (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
-                     const std::string& target, const std::string& variant,
-                     std::function<Preview::Restore (model::ChangeMode)> apply)
+void applyPreviewed (CommandContext& context, const std::optional<schema::Gesture>& gesture, PreviewedChange change)
 {
     if (!gesture)
     {
-        (void)apply (model::ChangeMode::undoable);
+        change.check();
+        (void)change.apply (model::ChangeMode::undoable);
         return;
     }
 
@@ -123,48 +122,56 @@ void applyPreviewed (CommandContext& context, const std::optional<schema::Gestur
     auto& previews = context.previews();
     const auto owner = context.caller();
     const auto now = std::chrono::steady_clock::now();
+    const bool ends = gesture->phase == schema::GesturePhase::end;
+    const auto remove = [&]
+    {
+        (void)previews.removeIf (
+            [&] (const Preview& preview)
+            { return preview.owner == owner && preview.id == id && preview.method == change.method; });
+    };
 
     auto* open = previews.find (owner, id);
-    if (open == nullptr && previews.isClosedByReplacement (owner, id, now))
+    if (open == nullptr && gesture->phase != schema::GesturePhase::begin &&
+        previews.isClosedByReplacement (owner, id, now))
     {
         // As for gestures (T-080): the call belongs to the project that was open before.
-        if (gesture->phase != schema::GesturePhase::begin)
-        {
-            if (gesture->phase == schema::GesturePhase::end)
-                previews.forgetClosedByReplacement (owner, id);
-            return;
-        }
-        previews.forgetClosedByReplacement (owner, id);
+        if (ends)
+            previews.forgetClosedByReplacement (owner, id);
+        return;
     }
+    if (ends && change.cancels)
+        return remove();
+
     const auto* const other = context.gestures().find (owner, id);
-    if (other != nullptr || (open != nullptr && open->target != target))
+    if (other != nullptr || (open != nullptr && open->target != change.target))
         throw CommandFailure (ErrorCode::invalidParams,
                               "params.gesture.id: gesture \"" + id + "\" is open for something else (" +
                                   (other != nullptr ? other->method : open->method) +
                                   "); use a new id for each gesture",
                               nlohmann::json{{"path", "params.gesture.id"}});
 
-    if (gesture->phase == schema::GesturePhase::end)
-    {
-        // The dispatcher has paused the previews for this command (CommandDispatcher::run), so this is an ordinary
-        // change of the notes as they are in the project.
-        (void)apply (model::ChangeMode::undoable);
-        (void)previews.removeIf ([&] (const Preview& preview) { return preview.owner == owner && preview.id == id; });
-        return;
-    }
-
-    if (open != nullptr && open->variant == variant)
+    if (!ends && open != nullptr && open->variant == change.variant)
     {
         open->lastCall = now; // the caller only says that it is still there
         return;
     }
+    change.check();
+    if (ends)
+    {
+        // The dispatcher has paused the previews for this command (CommandDispatcher::run), so this is an ordinary
+        // change of the notes as they are in the project.
+        (void)change.apply (model::ChangeMode::undoable);
+        return remove();
+    }
+
     if (open == nullptr && previews.countOf (owner) >= maxOpenGestures)
         throw CommandFailure (ErrorCode::limitExceeded,
                               "Too many open gestures (at most " + std::to_string (maxOpenGestures) +
                                   " per connection); end gestures with phase \"end\"",
                               nlohmann::json{{"what", "gestures"}, {"limit", maxOpenGestures}});
-    previews.show (Preview{owner, id, std::string (method), target, variant,
-                           [change = std::move (apply)] { return change (model::ChangeMode::live); }, now});
+    previews.forgetClosedByReplacement (owner, id);
+    previews.show (Preview{owner, id, std::string (change.method), change.target, change.variant,
+                           [apply = std::move (change.apply)] { return apply (model::ChangeMode::live); }, now});
 }
 } // namespace gesture_support
 } // namespace vibe::commands
