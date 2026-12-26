@@ -502,14 +502,30 @@ test("T-161 the synth and the drum synth show all their parameters with fitting 
     await page.getByTestId(`track-header-${track.id}`).click();
     const panel = page.getByRole("group", { name: `${device.name} parameters` });
     const count = (types: string[]) => parameters.filter(({ type }) => types.includes(type)).length;
-    // The points of the synth's graphs (T-167) are sliders too, in addition to the numbers.
-    await expect(panel.locator('[role="slider"]:not(.graph-point)')).toHaveCount(
-      count(["continuous", "frequency"]),
-    );
-    await expect(panel.getByRole("combobox")).toHaveCount(count(["choice"]));
-    await expect(panel.getByRole("switch")).toHaveCount(count(["toggle"]));
     const controls = panel.getByTestId(new RegExp(`^parameter-${device.id}-`));
-    await expect(controls).toHaveCount(parameters.length);
+    await expect(controls.first()).toBeVisible();
+    // The drum synth shows the parameters of one drum at a time, that of the pressed pad (T-169).
+    const pads = await panel.locator(".drum-pad").all();
+    expect(pads).toHaveLength(instrument === "synth" ? 0 : 8);
+    const shown = { slider: 0, combobox: 0, switch: 0 };
+    const ids: (string | null)[] = [];
+    for (const pad of pads.length === 0 ? [null] : pads) {
+      if (pad !== null) {
+        await pad.click();
+        await expect(pad).toHaveAttribute("aria-pressed", "true");
+      }
+      // The points of the graphs (T-167, T-169) are sliders too, in addition to the numbers.
+      shown.slider += await panel.locator('[role="slider"]:not(.graph-point)').count();
+      shown.combobox += await panel.getByRole("combobox").count();
+      shown.switch += await panel.getByRole("switch").count();
+      for (const control of await controls.all()) ids.push(await control.getAttribute("data-testid"));
+    }
+    expect(shown).toEqual({
+      slider: count(["continuous", "frequency"]),
+      combobox: count(["choice"]),
+      switch: count(["toggle"]),
+    });
+    expect(ids.sort()).toEqual(parameters.map(({ id }) => `parameter-${device.id}-${id}`).sort());
     const file = instrument === "synth" ? "synth" : "drum-synth";
     await screenshot(page, `${file}.png`);
     await controls.last().scrollIntoViewIfNeeded();

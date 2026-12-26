@@ -1,6 +1,6 @@
 {
   "name": "live.getData",
-  "description": "Measure what sounds right now at one device or track, for about 0.2 s, then answer: peak level and spectrum behind it, for an effect also in front of it, and the compressor's gain reduction. Give exactly one of deviceId and trackId. Use it while the transport plays, e.g. to see what an EQ or compressor does at this moment. It only hears live sound: with the transport stopped and no live notes everything is -160, as for a muted track. To judge a whole passage use analysis.analyze. Read-only. Fails with device_not_found, track_not_found, or not_supported (data.reason \"no_audio_device\").",
+  "description": "Measure what sounds right now at one device or track, for about 0.2 s, then answer: peak level and spectrum behind it, for an effect also in front of it, the compressor's gain reduction, and which drums of a drum synth were hit. Give exactly one of deviceId and trackId. Use it while the transport plays, e.g. to see what an EQ or compressor does at this moment. It only hears live sound: with the transport stopped and no live notes everything is -160, as for a muted track. To judge a whole passage use analysis.analyze. Read-only. Fails with device_not_found, track_not_found, or not_supported (data.reason \"no_audio_device\").",
   "undoable": false,
   "mutates": false,
   "mcp": true,
@@ -55,6 +55,11 @@
       "gainReductionDb": {
         "description": "Only for the built-in compressor: the strongest gain reduction during the measurement in dB, 0 or positive, without the makeup gain.",
         "type": "number"
+      },
+      "drumHits": {
+        "description": "Only for the built-in drum synth: the drums hit during the measurement, each once.",
+        "type": "array",
+        "items": { "$ref": "../types/LiveDrumHit.json" }
       }
     },
     "required": [

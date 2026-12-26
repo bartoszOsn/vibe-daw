@@ -11,7 +11,7 @@
 // The binding of a parameter to its control is useParameterControl, shared with the graphical panels.
 //
 // T-163: a built-in device with a graphical panel (panels/panelRegistry) shows that instead of the list.
-import type { Device } from "@vibe-daw/schema";
+import type { Device, DevicePreset } from "@vibe-daw/schema";
 import type { EngineClient } from "../engine/rpcClient";
 import { GraphicalPanel } from "../panels/GraphicalPanel";
 import { panelDefinitionOf } from "../panels/panelRegistry";
@@ -28,6 +28,7 @@ function errorText(reason: unknown): string {
 export function DevicePanel({
   client,
   device,
+  trackId,
   canEdit,
   editors,
   transport,
@@ -35,6 +36,7 @@ export function DevicePanel({
 }: {
   client: EngineClient;
   device: Device;
+  trackId: string;
   canEdit: boolean;
   editors: EditorAvailability;
   transport: TransportStore;
@@ -71,12 +73,15 @@ export function DevicePanel({
                   .catch((reason: unknown) => onError(`Could not load the preset: ${errorText(reason)}`));
               }}
             >
-              <option value="">Load preset…</option>
-              {presets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
+              <option value="">{definition?.presets?.prompt ?? "Load preset…"}</option>
+              {definition?.presets === undefined ? (
+                presets.map(presetOption)
+              ) : (
+                <>
+                  {presets.slice(0, 1).map(presetOption)}
+                  <optgroup label={definition.presets.others}>{presets.slice(1).map(presetOption)}</optgroup>
+                </>
+              )}
             </select>
           ) : null}
           {showEditor ? (
@@ -118,6 +123,7 @@ export function DevicePanel({
               {...shared}
               definition={definition}
               parameters={parameters}
+              trackId={trackId}
               transport={transport}
               row={(parameter) => <ParameterRow key={parameter.id} {...shared} parameter={parameter} />}
             />
@@ -127,6 +133,12 @@ export function DevicePanel({
     </div>
   );
 }
+
+const presetOption = ({ id, name }: DevicePreset) => (
+  <option key={id} value={id}>
+    {name}
+  </option>
+);
 
 /** One parameter of the generic list. */
 function ParameterRow(props: ParameterControlOptions) {

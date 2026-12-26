@@ -30,6 +30,7 @@ const render = (): string =>
     createElement(DevicePanel, {
       client: {} as EngineClient,
       device: { id: "7", name: "Sampler", kind: "builtin", pluginId: "sampler" } as Device,
+      trackId: "3",
       canEdit: true,
       editors: { available: () => false, open: () => Promise.resolve() },
       transport: {} as TransportStore,

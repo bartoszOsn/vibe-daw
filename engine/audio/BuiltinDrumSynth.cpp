@@ -154,6 +154,28 @@ void BuiltinDrumSynthPlugin::midiPanic()
     resetRequested.store (true);
 }
 
+void BuiltinDrumSynthPlugin::watchHits (bool watch) noexcept
+{
+    if (hitsWatched.exchange (watch) != watch)
+        (void)takeHits();
+}
+
+BuiltinDrumSynthPlugin::Hits BuiltinDrumSynthPlugin::takeHits() noexcept
+{
+    Hits hits{};
+    for (std::size_t i = 0; i < numDrums; ++i)
+        hits[i] = strongestHits[i].exchange (0.0f);
+    return hits;
+}
+
+void BuiltinDrumSynthPlugin::noteHit (std::size_t drum, float velocity) noexcept
+{
+    auto noted = strongestHits[drum].load();
+    while (noted < velocity && !strongestHits[drum].compare_exchange_weak (noted, velocity))
+    {
+    }
+}
+
 //==============================================================================
 template <typename ValueOf>
 DrumVoice BuiltinDrumSynthPlugin::makeVoice (Drum drum, const DrumHit& hit, ValueOf&& valueOf) noexcept
@@ -295,7 +317,7 @@ void BuiltinDrumSynthPlugin::startDrum (std::size_t drum, float velocity) noexce
     target->voice = makeVoice (static_cast<Drum> (drum), hit, [this] (std::size_t index) { return value (index); });
 }
 
-void BuiltinDrumSynthPlugin::handleMidi (const juce::MidiMessage& message) noexcept
+void BuiltinDrumSynthPlugin::handleMidi (const juce::MidiMessage& message, bool live) noexcept
 {
     if (message.isAllSoundOff())
     {
@@ -304,8 +326,12 @@ void BuiltinDrumSynthPlugin::handleMidi (const juce::MidiMessage& message) noexc
     else if (message.isNoteOn())
     {
         const auto key = std::find (drumNotes.begin(), drumNotes.end(), message.getNoteNumber());
-        if (key != drumNotes.end())
-            startDrum (static_cast<std::size_t> (key - drumNotes.begin()), message.getFloatVelocity());
+        if (key == drumNotes.end())
+            return;
+        const auto drum = static_cast<std::size_t> (key - drumNotes.begin());
+        startDrum (drum, message.getFloatVelocity());
+        if (live)
+            noteHit (drum, message.getFloatVelocity());
     }
 }
 
@@ -411,6 +437,9 @@ void BuiltinDrumSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext
     nextBlockTime = context.editTime.getEnd().inSeconds();
     wasPlaying = context.isPlaying;
 
+    // T-169: live playback only, as the level meters.
+    const auto live = hitsWatched.load() && !context.isRendering;
+
     int done = 0;
     if (auto* midi = context.bufferForMidiMessages)
     {
@@ -424,7 +453,7 @@ void BuiltinDrumSynthPlugin::applyToBuffer (const tracktion::PluginRenderContext
             const auto at = std::clamp (static_cast<int> (std::llround (seconds * currentRate)), done, numSamples);
             render (buffer, start + done, at - done);
             done = at;
-            handleMidi (message);
+            handleMidi (message, live);
         }
     }
     render (buffer, start + done, numSamples - done);
