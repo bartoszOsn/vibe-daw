@@ -291,6 +291,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerPluginEditorCommands (*this); // T-044
     registerAppCommands (*this);          // T-099
     registerAnalysisCommands (*this);     // T-063
+    registerMaskingCommand (*this);       // T-150
     registerAutomationCommands (*this);   // T-077
     registerVersionCommands (*this);      // T-079
     registerRecoveryCommands (*this);     // T-086
@@ -436,7 +437,7 @@ namespace
 bool rendersProject (std::string_view method)
 {
     return method == schema::commands::ProjectRender::name || method == schema::commands::ExportAudio::name ||
-           method == schema::commands::AnalysisAnalyze::name;
+           method == schema::commands::AnalysisAnalyze::name || method == schema::commands::AnalysisMasking::name;
 }
 } // namespace
 
@@ -980,8 +981,10 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
     auto* const project = commandContext.project();
     if (project == nullptr || project->warpedAudio() == nullptr || !rendersProject (method))
         return false;
-    std::optional<std::vector<std::string>> trackIds; // of analysis.analyze and export.audio
-    if (const auto ids = params.find ("trackIds"); ids != params.end() && ids->is_array())
+    // Of analysis.analyze and export.audio. analysis.masking also renders tracks that are not listed.
+    std::optional<std::vector<std::string>> trackIds;
+    if (const auto ids = params.find ("trackIds");
+        ids != params.end() && ids->is_array() && method != schema::commands::AnalysisMasking::name)
     {
         trackIds.emplace();
         for (const auto& id : *ids)

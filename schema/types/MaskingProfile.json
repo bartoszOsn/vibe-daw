@@ -1,0 +1,37 @@
+{
+  "title": "MaskingProfile",
+  "description": "Two tracks per frequency, over the whole compared range. All arrays have 240 values.",
+  "type": "object",
+  "properties": {
+    "frequencies": {
+      "description": "Hz, 20 to 20000, evenly spaced on a logarithmic axis.",
+      "type": "array",
+      "items": { "type": "number" }
+    },
+    "overlap": {
+      "description": "0..1: how strongly the two hide each other there; from 0.5 on it is a problem area.",
+      "type": "array",
+      "items": { "type": "number" }
+    },
+    "levels": {
+      "description": "Mean level in dB of the two tracks, in the order of trackIds, averaged over a third of an octave.",
+      "type": "array",
+      "items": {
+        "title": "MaskingTrackLevels",
+        "type": "object",
+        "properties": {
+          "trackId": { "description": "The track or group.", "type": "string" },
+          "levelsDb": {
+            "description": "One level per frequency; -160 is silence.",
+            "type": "array",
+            "items": { "type": "number" }
+          }
+        },
+        "required": ["trackId", "levelsDb"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["frequencies", "overlap", "levels"],
+  "additionalProperties": false
+}

@@ -176,16 +176,22 @@ void TrackFaderPlugin::applyToBuffer (const tracktion::PluginRenderContext& cont
 
     applyGains (context);
 
-    // T-050: post-fader meter, live playback only (an offline render runs faster than real time).
-    if (!context.isRendering)
+    if (context.isRendering && renderTap == nullptr)
+        return;
+    const auto& buffer = *context.destBuffer;
+    const auto channels = buffer.getNumChannels();
+    const auto* const left = channels > 0 ? buffer.getReadPointer (0, context.bufferStartSample) : nullptr;
+    const auto* const right = channels > 1 ? buffer.getReadPointer (1, context.bufferStartSample) : left;
+    if (context.isRendering)
     {
-        levelMeter.process (*context.destBuffer, context.bufferStartSample, context.bufferNumSamples,
-                            requestedSampleRate.load());
+        if (left != nullptr)
+            renderTap->process (left, right, context.bufferNumSamples, context.editTime.getStart().inSeconds());
+    }
+    else
+    {
+        // T-050: post-fader meter, live playback only (an offline render runs faster than real time).
+        levelMeter.process (buffer, context.bufferStartSample, context.bufferNumSamples, requestedSampleRate.load());
         // T-127
-        const auto& buffer = *context.destBuffer;
-        const auto channels = buffer.getNumChannels();
-        const auto* const left = channels > 0 ? buffer.getReadPointer (0, context.bufferStartSample) : nullptr;
-        const auto* const right = channels > 1 ? buffer.getReadPointer (1, context.bufferStartSample) : left;
         liveTap->captureOutput (left, right, context.bufferNumSamples, requestedSampleRate.load());
     }
 }

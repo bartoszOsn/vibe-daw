@@ -101,8 +101,8 @@ An unknown tool name is a JSON-RPC protocol error (`-32602` Invalid params), as 
 
 ### Queue for analyses, renders and exports (T-209)
 
-`analyze_audio`, `audition_plugin`, `render_project` and `export_audio` go to the engine one after another, in the order
-in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once, and the engine answers them while
+`analyze_audio`, `audition_plugin`, `detect_masking` (T-150), `render_project` and `export_audio` go to the engine one after
+another, in the order in which the client sent them (`src/engineQueue.ts`). All other calls are sent at once, and the engine answers them while
 it renders (T-213). Two kinds of calls do not overtake a call that still waits in the queue:
 
 - A call that replaces the project (`new_project`, `open_project`, `switch_version`, `toggle_ab_version`,
@@ -164,7 +164,7 @@ The server refuses to start if two commands map to the same tool name (also chec
 
 Exceptions (T-066), because the generated names read badly: `analysis.analyze` is `analyze_audio` (not
 `analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`); likewise
-`analysis.detectTempo` is `detect_tempo` (T-133),
+`analysis.detectTempo` is `detect_tempo` (T-133), `analysis.masking` is `detect_masking` (T-150),
 `export.audio` is `export_audio` (T-083), `recovery.list` is `list_recoveries` (T-086), and the device settings
 tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `set_midi_input_enabled` and
 `set_midi_input_controller` (T-190); the sample folder tools (T-148) are `get_sample_folders`, `add_sample_folder`,

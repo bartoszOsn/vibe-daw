@@ -142,6 +142,8 @@ target_sources(vibe_engine_lib PRIVATE analysis/Spectrogram.cpp analysis/Spectro
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisOutputs.cpp commands/AnalysisCommands.cpp)
 # T-064: rule-based text description of the analysis results.
 target_sources(vibe_engine_lib PRIVATE analysis/AnalysisDescription.cpp)
+# T-150: analysis.masking (which tracks hide each other, in which band and bars).
+target_sources(vibe_engine_lib PRIVATE analysis/Masking.cpp analysis/MaskingRender.cpp commands/MaskingCommand.cpp)
 # T-065: analysis.audition (a plugin or preset alone in a temporary edit); device helpers shared with it.
 target_sources(vibe_engine_lib PRIVATE analysis/Audition.cpp commands/DeviceCommandSupport.cpp)
 # T-145: the drum synth's kits and their description in analysis.audition.
