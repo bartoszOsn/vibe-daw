@@ -370,7 +370,7 @@ TEST_CASE ("T-089 AC4 project.render leaves project.get and the undo history unc
     CHECK (juce::exactlyEqual (call (d, "project.get").at ("loop").at ("length").get<double>(), 16.0));
 }
 
-TEST_CASE ("T-089 project.render stops playback", "[commands][render]")
+TEST_CASE ("T-089, T-213 AC1 playback goes on during and after project.render", "[commands][render]")
 {
     Fixture f;
     auto& d = f.dispatcher;
@@ -379,8 +379,8 @@ TEST_CASE ("T-089 project.render stops playback", "[commands][render]")
 
     call (d, "project.render", {{"path", pathOf (f.dir.file ("song.wav"))}});
     pumpMessageLoop (100);
-    CHECK_FALSE (call (d, "transport.get").at ("playing").get<bool>());
-    CHECK_FALSE (d.context().project()->playback().isPlayRequested());
+    CHECK (call (d, "transport.get").at ("playing").get<bool>());
+    CHECK (d.context().project()->playback().isPlayRequested());
 }
 
 TEST_CASE ("T-089 project.render needs an open project", "[commands][render]")

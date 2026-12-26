@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/analysis/AnalysisRender.h"
+#include "vibe/analysis/OfflineRender.h"
 #include "vibe/schema/Commands.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -71,8 +72,8 @@ inline constexpr double auditionDrumRestBeats = 0.5;
 
 /**
     A temporary Edit with one track for an audition. Not a project: no undo history anyone sees, no playback
-    controller, nothing saved. Message thread only. The constructor throws std::runtime_error if Tracktion cannot
-    create the Edit or the track.
+    controller, nothing saved. Message thread only, but render(). The constructor throws std::runtime_error if Tracktion
+   cannot create the Edit or the track.
 */
 class AuditionEdit final
 {
@@ -100,8 +101,10 @@ public:
     /** Seconds of a beat position at the audition tempo. */
     [[nodiscard]] static double beatsToSeconds (double beats) noexcept { return beats * 60.0 / auditionTempoBpm; }
 
-    /** Renders [0, lengthSeconds) of the track without the master chain (renderEditForAnalysis). */
-    [[nodiscard]] AnalysisRenderResult render (double lengthSeconds, const AnalysisRenderOptions& options);
+    /** Renders [0, lengthSeconds) of the track without the master chain (renderEditForAnalysis), on the task's thread
+        (T-213). Once. */
+    [[nodiscard]] AnalysisRenderResult render (double lengthSeconds, const AnalysisRenderOptions& options,
+                                               const TaskControl& control);
 
 private:
     struct ScratchFile
@@ -114,5 +117,6 @@ private:
     ScratchFile audioFile; // destroyed after the Edit has released it
     std::unique_ptr<tracktion::Edit> temporary;
     tracktion::AudioTrack::Ptr auditionTrack;
+    OfflineRender offlineRender; // destroyed before the Edit
 };
 } // namespace vibe::analysis

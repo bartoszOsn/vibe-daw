@@ -15,6 +15,7 @@ target_sources(
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp
+          src/BackgroundTask.cpp
           model/Project.cpp
           model/ProjectFile.cpp
           commands/CommandDispatcher.cpp
@@ -73,6 +74,7 @@ target_sources(vibe_engine_lib PRIVATE analysis/OnsetEnvelope.cpp analysis/Tempo
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).
 target_sources(vibe_engine_lib PRIVATE model/Master.cpp model/LiveChanges.cpp commands/Gestures.cpp)
+target_sources(vibe_engine_lib PRIVATE commands/BackgroundJobs.cpp) # T-213
 # T-048: return tracks and sends (send.add, send.setLevel, send.remove).
 target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp)
 # T-050: level metering (track/master meters, mixer.getMeters, mixer.meters notification).

@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,6 +92,16 @@ struct JsonRpcOutcome
     std::string method;
     /** True if a command with `mutates` succeeded (the caller broadcasts project.changed). */
     bool projectChanged = false;
+    /** T-213: the command goes on in the background; its outcome comes later (Background::done). */
+    bool runsOn = false;
+};
+
+/** T-213: for a command with a long part (CommandDispatcher::runsInBackground): who asks, and who gets the outcome, on
+    the message thread. */
+struct Background
+{
+    std::uint64_t owner = 0;
+    std::function<void (JsonRpcOutcome)> done;
 };
 
 /** T-207: when a request runs. */
@@ -102,10 +113,12 @@ enum class Turn
 
 /** Parses one JSON-RPC message, runs the command and builds the response. Never throws.
     `access` is the sending connection's access level (T-024): on a read connection mutating commands fail
-    with `permission_denied` (-32012). Message thread only (calls CommandDispatcher::dispatch). */
+    with `permission_denied` (-32012). Message thread only (calls CommandDispatcher::dispatch). `background`: a command
+    with a long part only starts here (T-213); without it, it runs to its end. */
 [[nodiscard]] JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
                                                    commands::AccessLevel access = commands::AccessLevel::full,
-                                                   Turn turn = Turn::own) noexcept;
+                                                   Turn turn = Turn::own,
+                                                   const Background* background = nullptr) noexcept;
 
 /**
     Builds the `project.changed` notification (schema/notifications/project.changed.json) after `cause`
