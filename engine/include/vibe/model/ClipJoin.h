@@ -66,7 +66,11 @@ private:
     std::unique_ptr<juce::InterProcessLock> lock;
 };
 
-/** Deletes what crashed engines left of their joins in the audio folder of a project (when it is opened). */
+/** True if the file's name has exactly the form that JoinRenderFile gives: join-<process id>-<32 hex digits>.wav. */
+[[nodiscard]] bool isJoinRenderFile (const juce::File& file);
+
+/** Deletes what crashed engines left of their joins in the audio folder of a project (when it is opened).
+    Files with other names stay, also join-verse.wav: they are the user's. */
 void deleteAbandonedJoinFiles (const juce::File& audioFolder);
 
 /** The same for all projects that were never saved (at the start of the engine). */

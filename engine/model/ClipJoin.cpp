@@ -217,6 +217,19 @@ juce::String ownRenderFilePrefix()
 }
 } // namespace
 
+bool isJoinRenderFile (const juce::File& file)
+{
+    const auto name = file.getFileName();
+    const juce::String prefix (renderFilePrefix), suffix (".wav");
+    if (!name.startsWith (prefix) || !name.endsWith (suffix))
+        return false;
+    const auto id = name.substring (prefix.length(), name.length() - suffix.length());
+    const auto process = id.upToFirstOccurrenceOf ("-", false, false);
+    const auto uuid = id.fromFirstOccurrenceOf ("-", false, false);
+    return process.isNotEmpty() && process.containsOnly ("0123456789") && uuid.length() == 32 &&
+           uuid.containsOnly ("0123456789abcdef");
+}
+
 JoinRenderFile::JoinRenderFile (const juce::File& audioFolder)
     : file (audioFolder.getChildFile (ownRenderFilePrefix() + juce::Uuid().toString() + ".wav"))
     , lock (std::make_unique<juce::InterProcessLock> (file.getFileName()))
@@ -236,8 +249,10 @@ void deleteAbandonedJoinFiles (const juce::File& audioFolder)
     const auto own = ownRenderFilePrefix();
     for (const auto& file :
          audioFolder.findChildFiles (juce::File::findFiles, false, juce::String (renderFilePrefix) + "*.wav"))
-        // Probing a lock of this process would release it (POSIX). False: in use, or that cannot be told; it stays.
-        if (!file.getFileName().startsWith (own))
+        // Only names that a join makes: the lock does not protect a file of the user on Windows, where it can be taken
+        // for any name. Probing a lock of this process would release it (POSIX). False: in use, or that cannot be told;
+        // the file stays.
+        if (isJoinRenderFile (file) && !file.getFileName().startsWith (own))
             juce::ignoreUnused (vibe::runWithAbandonedLock (file.getFileName(), [&file] { file.deleteFile(); }));
 }
 

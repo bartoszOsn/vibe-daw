@@ -9,8 +9,10 @@
 #include "support/ResponsivenessRig.h"
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
+#include "vibe/Paths.h"
 #include "vibe/analysis/OfflineRender.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/ClipJoin.h"
 #include "vibe/model/StretchedAudio.h"
 
 #include <catch2/catch_approx.hpp>
@@ -621,6 +623,48 @@ TEST_CASE ("T-121 AC3 clips that cannot be joined fail and change nothing", "[cl
             REQUIRE (file.deleteFile());
     f.fails ("clip.join", {{"clipIds", {audio, audio2}}}, ErrorCode::ioError);
     CHECK (f.storedFiles() == files - 1);
+}
+
+TEST_CASE ("T-121 the clean-up of abandoned joins deletes only files with a name that a join makes", "[clip-join]")
+{
+    const vibe::test::TempDir temp;
+    const juce::String uuid = juce::Uuid().toString();
+    // An abandoned lock for every name, as Windows gives for any name: only the name can protect these files.
+    const auto makeAbandoned = [&temp] (const juce::String& name)
+    {
+        const auto file = temp.file (name);
+        REQUIRE (file.replaceWithText ("audio"));
+        juce::InterProcessLock lock (name);
+        REQUIRE (lock.enter (1000)); // another test run may use the same name
+        lock.exit();
+        return file;
+    };
+    // No process has this number on any platform.
+    const auto abandoned = makeAbandoned ("join-99999999999-" + uuid + ".wav");
+    std::vector<juce::File> kept;
+    for (const auto& name :
+         {juce::String ("join-verse.wav"), juce::String ("join-.wav"), juce::String ("join-1.wav"),
+          juce::String ("join-12-verse.wav"), "join-" + uuid + ".wav", "join--" + uuid + ".wav",
+          "join-verse-" + uuid + ".wav", "join-12-" + uuid.dropLastCharacters (1) + ".wav", "join-12-" + uuid + "0.wav",
+          "join-12-" + uuid.dropLastCharacters (1) + "g.wav", "join-12-" + uuid + "-verse.wav",
+          "join-12-3-" + uuid + ".wav", "my join-12-" + uuid + ".wav", "join-12-" + uuid + ".flac"})
+        kept.push_back (makeAbandoned (name));
+    // The name that a join really uses has the form, and a file of this process stays.
+    const vibe::model::JoinRenderFile inUse (abandoned.getParentDirectory());
+    REQUIRE (inUse.file.replaceWithText ("audio"));
+    CHECK (vibe::model::isJoinRenderFile (inUse.file));
+
+    vibe::model::deleteAbandonedJoinFiles (abandoned.getParentDirectory());
+
+    CHECK_FALSE (abandoned.exists());
+    CHECK (inUse.file.existsAsFile());
+    for (const auto& file : kept)
+    {
+        INFO (file.getFileName());
+        CHECK (file.existsAsFile());
+        CHECK_FALSE (vibe::model::isJoinRenderFile (file));
+        vibe::deleteLockFile (file.getFileName());
+    }
 }
 
 TEST_CASE ("T-121 a join that needs too long a file fails with limit_exceeded", "[clip-join]")
