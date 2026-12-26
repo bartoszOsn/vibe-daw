@@ -9,6 +9,7 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
 ## Log
+- 2026-12-26 — T-209 done: agent analyses, renders and exports wait in a queue instead of timing out; progress while waiting; edits never reach the wrong project.
 - 2026-12-25 — T-167 done: synth panel: oscillator waves, filter curve with envelope amount, two envelopes with draggable points.
 - 2026-12-25 — T-220 done: the piano roll of a looped clip shows only the loop, with a loop sign, the number of repeats and a play head (reported by the PM).
 - 2026-12-25 — T-210 done: project.get reports the audio folder; the headless engine keeps the last recovery copy when the terminal closes.
