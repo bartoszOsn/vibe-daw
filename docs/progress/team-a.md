@@ -8,6 +8,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI: macOS does not compile until team B's T-215 is merged; T-226 (team B) has the three failing macOS tests
 
 ## Log
+- 2026-12-26 — T-230 done: the automation undo crash was fixed by T-216; a race test through the real commands guards it.
 - 2026-12-26 — T-157 done: own context menus everywhere, browser menu, shortcuts and DevTools off.
 - 2026-12-26 — T-212 done: commands of a batch can refer to results of earlier ones.
 - 2026-12-26 — T-120 done: looped clips can be split anywhere; a note cut by the split ends there, as in Ableton Live.

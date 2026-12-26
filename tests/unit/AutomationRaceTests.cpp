@@ -2,6 +2,7 @@
 // in cmake/Dependencies.cmake).
 // AC1: a thread that evaluates the automation as the audio thread does, against point edits: no crash, no wrong value.
 // AC2: random edits, undo and redo during real playback. 3 s here; VIBE_AUTOMATION_STRESS_SECONDS=60 for a long run.
+// T-230 AC1: the same as T-216 AC1 with the commands themselves: set, remove, undo and redo, also of a batch.
 
 #include "support/AudioFixtures.h"
 #include "support/TestEngine.h"
@@ -175,6 +176,29 @@ private:
     std::thread thread; // last: it uses the members above
 };
 
+/** Counts the rounds against one reader: `most` of them, but after 3 s only until there are `fewest`. When other
+    processes keep the processors busy, each wait for the reader can cost a time slice; all rounds would take minutes.
+    Without the T-216 patch the crash came within 17 rounds in every run, usually in the first three. */
+class RoundLimit final
+{
+public:
+    RoundLimit (int fewestRounds, int mostRounds)
+        : fewest (fewestRounds)
+        , most (mostRounds)
+    {
+    }
+
+    [[nodiscard]] bool allows (int round) const
+    {
+        return round < fewest || (round < most && std::chrono::steady_clock::now() < end);
+    }
+
+private:
+    int fewest;
+    int most;
+    std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds (3);
+};
+
 /** Access to the protected list of a parameter's modifiers, which Tracktion creates on first use. */
 struct ModifierListAccess final : tracktion::AutomatableParameter
 {
@@ -220,7 +244,8 @@ TEST_CASE ("T-216 AC1 the last automation points can be removed while the audio 
         {
             int stuckValues = 0;
             Reader reader (parameter, wholePlugin, curveValue, explicitValue);
-            for (int round = 0; round < 2000; ++round)
+            const RoundLimit limit (50, 2000);
+            for (int round = 0; limit.allows (round); ++round)
             {
                 addPoints();
                 reader.waitForRounds (1 + round % 3);
@@ -237,6 +262,63 @@ TEST_CASE ("T-216 AC1 the last automation points can be removed while the audio 
         call (f.dispatcher, "automation.removePoints", {{"trackId", target.trackId}, {"target", target.target}});
         pumpMessageLoop (20);
         REQUIRE (f.automatedParameters().empty());
+    }
+}
+
+TEST_CASE ("T-230 AC1 commands, undo and redo never leave the audio thread a curve without points",
+           "[automation][realtime][undo][vst3]")
+{
+    Fixture f;
+    auto& d = f.dispatcher;
+    for (const auto& target : f.targets())
+    {
+        const json lane{{"trackId", target.trackId}, {"target", target.target}};
+        json points = lane;
+        points["points"] = json::array ({point (0, target.maximum), point (8, target.maximum)});
+
+        call (d, "automation.setPoints", points);
+        const auto automated = f.automatedParameters();
+        REQUIRE (automated.size() == 1);
+        auto& parameter = *automated.front();
+        const auto curveValue = parameter.getCurve().getPointValue (0);
+        const auto explicitValue = parameter.getCurrentExplicitValue();
+        INFO (target.target << ": curve " << curveValue << ", explicit " << explicitValue);
+        REQUIRE (std::abs (curveValue - explicitValue) > 0.01f);
+        call (d, "edit.undo");
+
+        const auto undoOrRedo = [&] (std::string_view method) { REQUIRE (call (d, method).at ("applied") == true); };
+        const json batch{{"commands", json::array ({{{"method", "automation.setPoints"}, {"params", points}}})}};
+
+        for (const auto wholePlugin : {true, false})
+        {
+            Reader reader (parameter, wholePlugin, curveValue, explicitValue);
+            const auto expectPoints = [&] (int count)
+            {
+                REQUIRE (parameter.getCurve().getNumPoints() == count);
+                reader.waitForRounds (1);
+            };
+            const RoundLimit limit (5, 100); // each round removes the last points four times
+            for (int round = 0; limit.allows (round); ++round)
+            {
+                call (d, "automation.setPoints", points);
+                expectPoints (2);
+                undoOrRedo ("edit.undo"); // the last points go
+                expectPoints (0);
+                undoOrRedo ("edit.redo");
+                expectPoints (2);
+                call (d, "automation.removePoints", lane);
+                expectPoints (0);
+                undoOrRedo ("edit.undo");
+                expectPoints (2);
+                undoOrRedo ("edit.undo");
+                expectPoints (0);
+                call (d, "edit.batch", batch);
+                expectPoints (2);
+                undoOrRedo ("edit.undo");
+                expectPoints (0);
+            }
+            CHECK (reader.wrongValues.load() == 0);
+        }
     }
 }
 
