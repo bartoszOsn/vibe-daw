@@ -450,7 +450,7 @@ test("T-221 AC2 AC3 AC4 staging: the Help menu opens DevTools, engine errors are
   );
   await openUi(page);
 
-  expect(await helpItems(page)).toEqual(["Developer Tools", "Vibe DAW 1.2.3 (staging)"]);
+  expect(await helpItems(page)).toEqual(["Developer ToolsF12", "Vibe DAW 1.2.3 (staging)"]);
   await page
     .getByRole("navigation", { name: "Application menu" })
     .getByRole("button", { name: "Help" })

@@ -13,9 +13,10 @@
 
 #include <string_view>
 
-// Defined by Vibe's patched copy of juce_WebBrowserComponent_windows.cpp (cmake/Dependencies.cmake); linking fails if
-// the unpatched file is compiled in, and in production there is no function that opens DevTools.
+// Defined by Vibe's patched copy of juce_WebBrowserComponent_windows.cpp (cmake/WebViewDevTools.cmake); linking fails
+// if the unpatched file is compiled in, and in production there is no function that opens DevTools.
 extern "C" int vibeWebViewDevToolsSetting();
+extern "C" int vibeWebViewBrowserFunctions();
 #if VIBE_CHANNEL_STAGING
 extern "C" int vibeOpenWebViewDevTools();
 #endif
@@ -46,6 +47,16 @@ std::optional<bool> devToolsSetting()
 #if JUCE_WINDOWS
     if (const auto setting = vibeWebViewDevToolsSetting(); setting >= 0)
         return setting != 0;
+#endif
+    return std::nullopt;
+}
+
+std::optional<std::string> browserFunctionsProblem()
+{
+#if JUCE_WINDOWS
+    if (const auto setting = vibeWebViewBrowserFunctions(); setting != 0)
+        return setting < 0 ? "the WebView does not tell whether the browser's menu and shortcuts are off"
+                           : "the browser's menu, shortcuts or zoom are on in the WebView's settings";
 #endif
     return std::nullopt;
 }

@@ -308,6 +308,10 @@ set_source_files_properties(unit/AppChannelTests.cpp PROPERTIES COMPILE_DEFINITI
 add_test(NAME "T-221 AC2 WebView2 patch: DevTools only in staging"
          COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewDevToolsPatch.cmake")
+# T-157: the browser's menu and shortcuts are off in the WebView of every app.
+add_test(NAME "T-157 AC2 WebView patches: no browser menu and shortcuts on Windows and macOS"
+         COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewMenuPatch.cmake")
 # T-040: device chain commands with the built-in synth and the scanned test VST3 plugins (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)
 # T-049: the master channel (volume, pan, device chain; trackId "master").

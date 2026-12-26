@@ -117,7 +117,6 @@ export function NumberField({
           if (event.key === "Escape") close(true);
           else void apply(event.currentTarget);
         }}
-        onContextMenu={(event) => event.stopPropagation()} // the text menu, not the track's
         onMouseDown={(event) => {
           completesDoubleClick.current = firstPress.current && event.detail === 2;
           firstPress.current = false;

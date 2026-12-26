@@ -4,8 +4,8 @@
 // The bar itself is a navigation landmark with plain menu buttons (aria-haspopup), not a WAI-ARIA menubar:
 // Tab moves between the menu buttons, Enter/Space/ArrowDown open a menu.
 import type { EditGetHistoryResult } from "@vibe-daw/schema";
-import { useLayoutEffect, useRef, useState } from "react";
-import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ContextMenu, type ContextMenuItem, type MenuCloseReason } from "../components/ContextMenu";
 import { getVibeNative, type VibeNative } from "../shell/vibeNative";
 import "./menuBar.css";
 import { type ProjectCommands, shortcutLabel } from "./useProjectCommands";
@@ -25,20 +25,16 @@ function stepLabel(action: "Undo" | "Redo", description: string | undefined): st
   return description === undefined ? action : `${action} ${description}`;
 }
 
+function openDevTools(native: VibeNative): void {
+  void native.openDevTools?.().then((opened) => {
+    if (!opened) console.error("Developer Tools could not be opened.");
+  });
+}
+
 function helpItems(native: VibeNative | null): ContextMenuItem[] {
   const version = { label: `Vibe DAW ${native?.appInfo?.version ?? ""}`, isNote: true, onSelect: () => {} };
   if (native?.openDevTools === undefined) return [version];
-  return [
-    {
-      label: "Developer Tools",
-      onSelect: () => {
-        void native.openDevTools?.().then((opened) => {
-          if (!opened) console.error("Developer Tools could not be opened.");
-        });
-      },
-    },
-    version,
-  ];
+  return [{ label: "Developer Tools", shortcut: "F12", onSelect: () => openDevTools(native) }, version];
 }
 
 function menuItems(
@@ -147,6 +143,19 @@ export function MenuBar({
       ? ["File", "Edit", "Options"]
       : ["File", "Edit", "Options", "Help"];
 
+  // The WebView's own shortcuts are off (T-157), so the staging app handles F12 itself: everywhere, also in dialogs.
+  useEffect(() => {
+    const native = getVibeNative();
+    if (native?.openDevTools === undefined) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "F12" || event.repeat) return;
+      event.preventDefault();
+      openDevTools(native);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
   const openName = open?.name ?? null;
   // A layout effect, so this capturing listener is registered before the menu's own (a passive effect) and
   // still runs when the menu's listener closes the menu.
@@ -160,8 +169,8 @@ export function MenuBar({
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [openName]);
 
-  const close = (restoreFocus: boolean): void => {
-    if (open !== null && restoreFocus) buttons.current[open.name]?.focus();
+  const close = (reason: MenuCloseReason): void => {
+    if (open !== null && reason === "escape") buttons.current[open.name]?.focus();
     request.current += 1;
     setOpen(null);
   };

@@ -12,6 +12,7 @@ import { ConnectionIndicator } from "./components/ConnectionIndicator";
 import { ConnectAiButton } from "./connect/ConnectAiDialog";
 import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
+import { TextFieldMenu } from "./components/TextFieldMenu";
 import { Transport } from "./components/Transport";
 import { useEngineProject } from "./engine/useEngineProject";
 import { useExportDialog } from "./export/ExportDialog";
@@ -468,9 +469,10 @@ export function App({ engineUrl }: { engineUrl: string }) {
           y={trackMenu.y}
           label="Track"
           items={trackMenuItems(trackEditing, canEdit, project?.tracks ?? NO_TRACKS, importAudio)}
-          onClose={trackActions.closeMenu}
+          onClose={(reason) => trackActions.closeMenu(reason === "escape")}
         />
       )}
+      <TextFieldMenu onError={showCommandError} />
 
       {pathInput.dialog}
       {unsavedChanges.dialog}

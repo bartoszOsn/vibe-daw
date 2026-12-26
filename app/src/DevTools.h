@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 
 namespace vibe::app
 {
@@ -15,6 +16,10 @@ bool openDevTools();
 
 /** Whether the WebView's own setting allows DevTools (shortcuts, context menu); nothing where it cannot be read. */
 [[nodiscard]] std::optional<bool> devToolsSetting();
+
+/** What is wrong if the browser's own context menu, shortcuts or zoom are not off in the WebView (T-157), or nothing;
+    also nothing where there is no such setting (macOS, Linux). */
+[[nodiscard]] std::optional<std::string> browserFunctionsProblem();
 
 /** Whether a DevTools window is on screen (--smoke-test=devtools). */
 [[nodiscard]] bool devToolsWindowShown();

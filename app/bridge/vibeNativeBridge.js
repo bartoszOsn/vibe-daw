@@ -9,6 +9,7 @@
 //                                            fmt "wav" or "mp3", the path always ends in .wav / .mp3
 //   appInfo                               -> { version: string, channel: "production" | "staging" } (T-221)
 //   openDevTools()                        -> Promise<boolean>  only in a staging app that can open them (T-221)
+//   readClipboardText()                   -> Promise<string>  the text on the clipboard, "" if there is none (T-157)
 //   onFilesDropped(listener)              -> unsubscribe function; listener({ paths, x?, y? }) for files dropped
 //                                            from the operating system on the window (absolute paths)
 // The dialogs only return paths: the UI then sends the engine command (clip.importAudio, project.open,
@@ -40,16 +41,22 @@
 
   // A lone UTF-16 surrogate cannot be decoded as JSON by the app: replace it with U+FFFD.
   function wellFormed(text) {
-    return text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function (match) {
-      return match.length === 2 ? match : "\ufffd";
-    });
+    return text.replace(
+      /[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g,
+      function (match) {
+        return match.length === 2 ? match : "\ufffd";
+      },
+    );
   }
 
   // value as JSON text with every character outside ASCII escaped as \uXXXX (pairs above U+FFFF).
   function toAsciiJson(value) {
-    var json = JSON.stringify(value === undefined ? null : value, function (key, item) {
-      return typeof item === "string" ? wellFormed(item) : item;
-    });
+    var json = JSON.stringify(
+      value === undefined ? null : value,
+      function (key, item) {
+        return typeof item === "string" ? wellFormed(item) : item;
+      },
+    );
     return json.replace(/[\u0080-\uffff]/g, function (character) {
       return "\\u" + ("000" + character.charCodeAt(0).toString(16)).slice(-4);
     });
@@ -81,7 +88,11 @@
     return new Promise(function (resolve) {
       var resultId = nextResultId++;
       pending.set(resultId, resolve);
-      backend.emitEvent("__juce__invoke", { name: name, params: params.map(toAsciiJson), resultId: resultId });
+      backend.emitEvent("__juce__invoke", {
+        name: name,
+        params: params.map(toAsciiJson),
+        resultId: resultId,
+      });
     });
   }
 
@@ -92,7 +103,8 @@
   var dropListeners = new Set();
   backend.addEventListener("vibeNativeDrop", function (payload) {
     var event = fromAppJson(payload);
-    var paths = event && Array.isArray(event.paths) ? event.paths.filter(pathOrNull) : [];
+    var paths =
+      event && Array.isArray(event.paths) ? event.paths.filter(pathOrNull) : [];
     if (paths.length === 0) return;
     var drop = { paths: paths };
     if (typeof event.x === "number" && typeof event.y === "number") {
@@ -114,7 +126,11 @@
 
   function clockTime(milliseconds) {
     var time = new Date(milliseconds);
-    return time.toTimeString().slice(0, 8) + "." + ("00" + time.getMilliseconds()).slice(-3);
+    return (
+      time.toTimeString().slice(0, 8) +
+      "." +
+      ("00" + time.getMilliseconds()).slice(-3)
+    );
   }
 
   if (isStaging) {
@@ -122,12 +138,19 @@
       var log = fromAppJson(payload);
       if (!log || !Array.isArray(log.entries)) return;
       log.entries.forEach(function (entry) {
-        var again = entry.repeats > 0 ? " (and " + entry.repeats + " more times)" : "";
-        var line = "[engine] " + clockTime(entry.time) + " " + entry.text + again;
+        var again =
+          entry.repeats > 0 ? " (and " + entry.repeats + " more times)" : "";
+        var line =
+          "[engine] " + clockTime(entry.time) + " " + entry.text + again;
         if (entry.level === "warning") console.warn(line);
         else console.error(line);
       });
-      if (log.dropped > 0) console.warn("[engine] " + log.dropped + " more messages left out: too many at once");
+      if (log.dropped > 0)
+        console.warn(
+          "[engine] " +
+            log.dropped +
+            " more messages left out: too many at once",
+        );
     });
     // The app keeps what happened before.
     backend.emitEvent("vibeEngineLogReady", {});
@@ -135,9 +158,14 @@
 
   var bridge = {
     version: 1,
-    appInfo: Object.freeze({ version: String(appInfo.version), channel: isStaging ? "staging" : "production" }),
+    appInfo: Object.freeze({
+      version: String(appInfo.version),
+      channel: isStaging ? "staging" : "production",
+    }),
     ping: function (nonce) {
-      return invoke("vibeNative_ping", [nonce === undefined ? "" : String(nonce)]);
+      return invoke("vibeNative_ping", [
+        nonce === undefined ? "" : String(nonce),
+      ]);
     },
     chooseAudioFile: function () {
       return invoke("vibeNative_chooseAudioFile", []).then(pathOrNull);
@@ -146,13 +174,20 @@
       return invoke("vibeNative_chooseProjectToOpen", []).then(pathOrNull);
     },
     chooseProjectSaveLocation: function (suggestedPath) {
-      return invoke("vibeNative_chooseProjectSaveLocation", [pathOrNull(suggestedPath) || ""]).then(pathOrNull);
+      return invoke("vibeNative_chooseProjectSaveLocation", [
+        pathOrNull(suggestedPath) || "",
+      ]).then(pathOrNull);
     },
     chooseExportLocation: function (suggestedPath, format) {
       return invoke("vibeNative_chooseExportLocation", [
         pathOrNull(suggestedPath) || "",
         format === "mp3" ? "mp3" : "wav",
       ]).then(pathOrNull);
+    },
+    readClipboardText: function () {
+      return invoke("vibeNative_readClipboardText", []).then(function (text) {
+        return pathOrNull(text) || "";
+      });
     },
     onFilesDropped: function (listener) {
       dropListeners.add(listener);
@@ -168,5 +203,8 @@
       });
     };
 
-  Object.defineProperty(window, "vibeNative", { value: Object.freeze(bridge), enumerable: true });
+  Object.defineProperty(window, "vibeNative", {
+    value: Object.freeze(bridge),
+    enumerable: true,
+  });
 })();

@@ -138,16 +138,8 @@ function(vibe_write_if_different path content)
   file(REMOVE "${path}.tmp")
 endfunction()
 
-# Compiles patched copies of source files instead of the originals in a JUCE module. The files are #included by the
-# module's unity file, so that is copied too, and the module target gets the copy as its source.
-#   module      JUCE module target, e.g. tracktion_engine
-#   module_dir  its source folder, with forward slashes (file(TO_CMAKE_PATH))
-#   unity_file  the unity file in module_dir that includes the files
-#   ARGN        every patched file of that unity file, relative to module_dir. The caller has already written each patched
-#               copy to ${CMAKE_BINARY_DIR}/_vibe_patched/<module>/<file name>.
-# Call it once per unity file, with all its patched files: a second call no longer finds the original source. The
-# configure step fails if the unity file does not include a patched file exactly once or is not a source of the module.
-function(vibe_use_patched_files module module_dir unity_file)
+# Writes a copy of a module's unity file that includes the patched copies. Parameters as for vibe_use_patched_files().
+function(vibe_write_patched_unity_file module module_dir unity_file)
   file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/${module}" _patched_dir)
   file(READ "${module_dir}/${unity_file}" _unity)
 
@@ -170,6 +162,20 @@ function(vibe_use_patched_files module module_dir unity_file)
     vibe_replace_exactly_once("${unity_file}" _unity "#include \"${_file}\"" "#include \"${_name}\"")
   endforeach()
   vibe_write_if_different("${_patched_dir}/${unity_file}" "${_unity}")
+endfunction()
+
+# Compiles patched copies of source files instead of the originals in a JUCE module. The files are #included by the
+# module's unity file, so that is copied too, and the module target gets the copy as its source.
+#   module      JUCE module target, e.g. tracktion_engine
+#   module_dir  its source folder, with forward slashes (file(TO_CMAKE_PATH))
+#   unity_file  the unity file in module_dir that includes the files
+#   ARGN        every patched file of that unity file, relative to module_dir. The caller has already written each patched
+#               copy to ${CMAKE_BINARY_DIR}/_vibe_patched/<module>/<file name>.
+# Call it once per unity file, with all its patched files: a second call no longer finds the original source. The
+# configure step fails if the unity file does not include a patched file exactly once or is not a source of the module.
+function(vibe_use_patched_files module module_dir unity_file)
+  vibe_write_patched_unity_file(${module} "${module_dir}" ${unity_file} ${ARGN})
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/${module}" _patched_dir)
 
   # The source is looked up by its normalised path, whatever slash form JUCE stored it with.
   get_target_property(_sources ${module} INTERFACE_SOURCES)
@@ -220,21 +226,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   unset(_vibe_je_messaging)
 endif()
 
-# Local patch (T-221): DevTools in the staging app only, see cmake/WebViewDevTools.cmake. Written for both channels on
-# every platform, so that the configure step fails anywhere when JUCE's code no longer matches and the test
-# "T-221 AC2 WebView2 patch" can compare them; only the Windows app compiles the copy of its channel.
+# Local patches (T-221, T-157) of JUCE's WebView code: no browser menu and shortcuts, DevTools in the staging app only, see
+# cmake/WebViewDevTools.cmake. Written for both channels on every platform, so that the configure step fails anywhere when
+# JUCE's code no longer matches and the tests "T-221 AC2 WebView2 patch" and "T-157 AC2 WebView patches" can check them;
+# only the app on Windows or macOS compiles the copy of its channel.
 include("${CMAKE_CURRENT_LIST_DIR}/WebViewDevTools.cmake")
 file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_gui_extra" _vibe_jge_module_dir)
 file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" _vibe_jge_patched_dir)
 foreach(_channel staging production)
   vibe_write_webview2_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_windows.cpp" ${_channel}
                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_windows.cpp")
+  vibe_write_wkwebview_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_mac.mm" ${_channel}
+                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_mac.mm")
 endforeach()
 if(WIN32 AND VIBE_BUILD_APP)
   file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_windows.cpp"
        "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_windows.cpp" ONLY_IF_DIFFERENT)
   vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
                          native/juce_WebBrowserComponent_windows.cpp)
+elseif(APPLE AND VIBE_BUILD_APP)
+  file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_mac.mm"
+       "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_mac.mm" ONLY_IF_DIFFERENT)
+  # There the module's source is a .mm file that includes the .cpp.
+  vibe_write_patched_unity_file(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
+                                native/juce_WebBrowserComponent_mac.mm)
+  vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.mm juce_gui_extra.cpp)
 endif()
 unset(_vibe_jge_module_dir)
 unset(_vibe_jge_patched_dir)
