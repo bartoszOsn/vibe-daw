@@ -545,6 +545,9 @@ private:
                                          complete (
                                              encodeForWebView (makePingReply (nonce, displayVersion (buildChannel()))));
                                      })
+                .withNativeFunction (bridge::readClipboardTextFunction,
+                                     [] (const juce::Array<juce::var>&, Completion complete)
+                                     { complete (encodeForWebView (juce::SystemClipboard::getTextFromClipboard())); })
                 .withNativeFunction (bridge::chooseAudioFileFunction,
                                      [this] (const juce::Array<juce::var>&, Completion complete)
                                      {
@@ -713,6 +716,11 @@ private:
                 log ("smoke test: " + juce::String (channelName (buildChannel())) + " app " + probe.version +
                      ", engine lines in the console: " + probe.engineLines.joinIntoString (" | "));
                 if (const auto problem = devToolsProblem (probe, buildChannel(), canOpenDevTools(), devToolsSetting()))
+                {
+                    fail ("smoke test: " + juce::String (*problem));
+                    return;
+                }
+                if (const auto problem = browserFunctionsProblem())
                 {
                     fail ("smoke test: " + juce::String (*problem));
                     return;

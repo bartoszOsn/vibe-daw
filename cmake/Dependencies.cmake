@@ -319,21 +319,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   unset(_vibe_je_messaging)
 endif()
 
-# Local patch (T-221): DevTools in the staging app only, see cmake/WebViewDevTools.cmake. Written for both channels on
-# every platform, so that the configure step fails anywhere when JUCE's code no longer matches and the test
-# "T-221 AC2 WebView2 patch" can compare them; only the Windows app compiles the copy of its channel.
+# Local patches (T-221, T-157) of JUCE's WebView code: no browser menu and shortcuts, DevTools in the staging app only, see
+# cmake/WebViewDevTools.cmake. Written for both channels on every platform, so that the configure step fails anywhere when
+# JUCE's code no longer matches and the tests "T-221 AC2 WebView2 patch" and "T-157 AC2 WebView patches" can check them;
+# only the app on Windows or macOS compiles the copy of its channel.
 include("${CMAKE_CURRENT_LIST_DIR}/WebViewDevTools.cmake")
 file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_gui_extra" _vibe_jge_module_dir)
 file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" _vibe_jge_patched_dir)
 foreach(_channel staging production)
   vibe_write_webview2_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_windows.cpp" ${_channel}
                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_windows.cpp")
+  vibe_write_wkwebview_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_mac.mm" ${_channel}
+                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_mac.mm")
 endforeach()
 if(WIN32 AND VIBE_BUILD_APP)
   file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_windows.cpp"
        "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_windows.cpp" ONLY_IF_DIFFERENT)
   vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
                          native/juce_WebBrowserComponent_windows.cpp)
+elseif(APPLE AND VIBE_BUILD_APP)
+  file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_mac.mm"
+       "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_mac.mm" ONLY_IF_DIFFERENT)
+  vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
+                         native/juce_WebBrowserComponent_mac.mm)
 endif()
 unset(_vibe_jge_module_dir)
 unset(_vibe_jge_patched_dir)

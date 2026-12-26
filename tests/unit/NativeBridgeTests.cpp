@@ -52,9 +52,9 @@ TEST_CASE ("T-035 AC2 the embedded bridge script defines window.vibeNative with 
     const juce::String script (nativeBridgeScript());
     CHECK (script.contains ("window.vibeNative"));
     CHECK (script.contains ("Object.defineProperty(window, \"vibeNative\""));
-    for (const auto* name :
-         {bridge::pingFunction, bridge::chooseAudioFileFunction, bridge::chooseProjectToOpenFunction,
-          bridge::chooseProjectSaveLocationFunction, bridge::chooseExportLocationFunction, bridge::filesDroppedEvent})
+    for (const auto* name : {bridge::pingFunction, bridge::chooseAudioFileFunction, bridge::chooseProjectToOpenFunction,
+                             bridge::chooseProjectSaveLocationFunction, bridge::chooseExportLocationFunction,
+                             bridge::readClipboardTextFunction, bridge::filesDroppedEvent})
     {
         INFO (name);
         CHECK (script.contains ("\"" + juce::String (name) + "\""));

@@ -450,7 +450,7 @@ test("T-221 AC2 AC3 AC4 staging: the Help menu opens DevTools, engine errors are
   );
   await openUi(page);
 
-  expect(await helpItems(page)).toEqual(["Developer Tools", "Vibe DAW 1.2.3 (staging)"]);
+  expect(await helpItems(page)).toEqual(["Developer ToolsF12", "Vibe DAW 1.2.3 (staging)"]);
   await page
     .getByRole("navigation", { name: "Application menu" })
     .getByRole("button", { name: "Help" })
@@ -464,6 +464,22 @@ test("T-221 AC2 AC3 AC4 staging: the Help menu opens DevTools, engine errors are
       ),
     );
   await expect.poll(invoked).toEqual(["vibeNative_openDevTools"]);
+
+  // T-157: F12 is the page's own shortcut, also while a menu has the keyboard.
+  await page.keyboard.press("F12");
+  await expect.poll(invoked).toHaveLength(2);
+  for (const [index, open] of [
+    () => page.getByRole("button", { name: "File" }).click(),
+    () => page.getByRole("searchbox").click({ button: "right" }),
+  ].entries()) {
+    await open();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("F12");
+    await expect.poll(invoked).toHaveLength(3 + index);
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  expect(new Set(await invoked())).toEqual(new Set(["vibeNative_openDevTools"]));
 
   await page.evaluate(() => {
     const { backend } = (
@@ -492,6 +508,17 @@ test("T-221 AC2 AC4 production: the version without DevTools; a browser has no H
   await openUi(page);
   expect(await helpItems(page)).toEqual(["Vibe DAW 1.2.3"]);
   expect(await page.evaluate(() => typeof window.vibeNative?.openDevTools)).toBe("undefined");
+  // T-157: F12 calls nothing in the app, also while a menu is open.
+  await page.keyboard.press("F12");
+  await page.getByRole("button", { name: "File" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("F12");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { __fakeInvocations: unknown[] }).__fakeInvocations),
+  ).toEqual([]);
   expect(lines).toEqual([]);
 
   const browser = await page.context().newPage();
