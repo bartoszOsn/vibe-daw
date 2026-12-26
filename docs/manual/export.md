@@ -7,7 +7,7 @@ Choose **File > Export Audio…** or press **Ctrl+Shift+R** to save the song as 
 1. Choose the **format**.
 2. Choose the **range**: **Whole song**, **Loop range**, or **Custom** with a start and an end in beats.
 3. Choose the output file with **Browse…**.
-4. Click **Export**. This is faster than playing the song.
+4. Click **Export**. This is faster than playing the song, and a song that is playing plays on.
 
 The file contains what you hear from the master: muted tracks are missing, and if a track is soloed, only that one is in it.
 The metronome is never exported. **Whole song** also includes the end of the reverb and the echoes.
