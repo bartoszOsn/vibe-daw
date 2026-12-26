@@ -4,7 +4,7 @@ on:
   push:
     branches: ["task/T-233"]
 concurrency:
-  group: t233-hunt
+  group: t233-message
   cancel-in-progress: true
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        code: [fixed, unfixed]
+        code: [unfixed]
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -47,7 +47,7 @@ jobs:
           bad=0
           for i in 1 2 3 4 5 6 7 8 9 10; do
             if ! timeout 100 build/windows-ninja-debug/bin/vibe-tests.exe "T-233*" > out.txt 2>&1; then bad=$((bad+1)); fi
-            tail -n 4 out.txt
+            echo "run $i"; grep -a "T-233:\|FAILED\|test cases:\|passed" out.txt || true
           done
           echo "RESULT ${{ matrix.code }}: $bad of 10 failed"
       - if: matrix.code == 'fixed'
@@ -56,24 +56,3 @@ jobs:
           name: hunt-bin
           path: build/windows-ninja-debug/bin
           retention-days: 1
-  repeat:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { v: 4, n: 2, name: "T-213 AC5 a stop ends*" }
-          - { v: 2, n: 3, name: "T-213 AC5 a stop ends*" }
-          - { v: 6, n: 0, name: "T-213 AC5 a stop ends*" }
-          - { v: 3, n: 2, name: "T-233*" }
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: { python-version: "3.12" }
-      - uses: actions/download-artifact@v8
-        with: { name: hunt-bin, path: bin }
-      - shell: bash
-        env: { VICTIM: "${{ matrix.name }}" }
-        run: python scripts/ci/hunt_t233.py "$(cygpath -w "$PWD/bin/vibe-tests.exe")" ${{ matrix.v }} ${{ matrix.n }} 40 110
