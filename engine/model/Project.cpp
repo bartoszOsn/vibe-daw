@@ -1,6 +1,7 @@
 #include "vibe/model/Project.h"
 
 #include "vibe/EngineHost.h"
+#include "vibe/FolderDeleter.h"
 #include "vibe/Paths.h"
 #include "vibe/model/Automation.h"
 #include "vibe/model/ClipWarp.h"
@@ -171,20 +172,27 @@ void Project::CurveWatcher::valueTreeChildRemoved (juce::ValueTree& parent, juce
     valueTreeChildAdded (parent, child);
 }
 
-Project::StagingFolder::StagingFolder()
-    : path (vibe::temporaryDirectory().getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
+Project::StagingFolder::StagingFolder (tracktion::Engine& engineToUse)
+    : engine (engineToUse)
+    , path (vibe::temporaryDirectory().getChildFile ("vibe-unsaved-" + juce::Uuid().toString()))
 {
 }
 
 Project::StagingFolder::~StagingFolder()
 {
+    JUCE_ASSERT_MESSAGE_THREAD
     // Only ever our own private folder (a fresh UUID name), never a project folder.
-    if (path.isDirectory())
+    if (!path.isDirectory())
+        return;
+    if (auto* deleter = folderDeleter (engine))
+        deleter->deleteFolder (path);
+    else
         path.deleteRecursively();
 }
 
 Project::Project (std::unique_ptr<tracktion::Edit> edit)
-    : trackEdit (std::move (edit))
+    : stagingFolder (std::make_shared<StagingFolder> (edit->engine))
+    , trackEdit (std::move (edit))
     , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))
     , pluginOrderWatcher (std::make_unique<PluginOrderWatcher> (*trackEdit))

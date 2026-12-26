@@ -145,8 +145,9 @@ endfunction()
 #   unity_file  the unity file in module_dir that includes the files
 #   ARGN        every patched file of that unity file, relative to module_dir. The caller has already written each patched
 #               copy to ${CMAKE_BINARY_DIR}/_vibe_patched/<module>/<file name>.
-# Call it once per unity file, with all its patched files: a second call no longer finds the original source. The
-# configure step fails if the unity file does not include a patched file exactly once or is not a source of the module.
+# Call it once per unity file (the .cpp, also where macOS compiles a .mm), with all its patched files: a second call no
+# longer finds the original source. The configure step fails if the unity file does not include a patched file exactly
+# once or is not a source of the module.
 function(vibe_use_patched_files module module_dir unity_file)
   file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/${module}" _patched_dir)
   file(READ "${module_dir}/${unity_file}" _unity)
@@ -171,20 +172,35 @@ function(vibe_use_patched_files module module_dir unity_file)
   endforeach()
   vibe_write_if_different("${_patched_dir}/${unity_file}" "${_unity}")
 
+  # On macOS JUCE compiles <unity>.mm instead, if the module has one (the .cpp is then listed only as a header). It only
+  # includes the unity file, so a copy next to the patched unity file includes that one.
+  set(_compiled "${unity_file}")
+  string(REGEX REPLACE "\\.cpp$" ".mm" _unity_mm "${unity_file}")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND EXISTS "${module_dir}/${_unity_mm}")
+    set(_compiled "${_unity_mm}")
+    file(READ "${module_dir}/${_unity_mm}" _wrapper)
+    string(FIND "${_wrapper}" "#include \"${unity_file}\"" _position)
+    if(_position EQUAL -1)
+      message(FATAL_ERROR "${module}: ${_unity_mm} does not include ${unity_file}; "
+                          "update the local patch in cmake/Dependencies.cmake")
+    endif()
+    vibe_write_if_different("${_patched_dir}/${_unity_mm}" "${_wrapper}")
+  endif()
+
   # The source is looked up by its normalised path, whatever slash form JUCE stored it with.
   get_target_property(_sources ${module} INTERFACE_SOURCES)
   set(_new_sources)
   set(_found FALSE)
   foreach(_source IN LISTS _sources)
     file(TO_CMAKE_PATH "${_source}" _normalised)
-    if(_normalised STREQUAL "${module_dir}/${unity_file}")
-      set(_source "${_patched_dir}/${unity_file}")
+    if(_normalised STREQUAL "${module_dir}/${_compiled}")
+      set(_source "${_patched_dir}/${_compiled}")
       set(_found TRUE)
     endif()
     list(APPEND _new_sources "${_source}")
   endforeach()
   if(NOT _found)
-    message(FATAL_ERROR "${module}: ${unity_file} not found in the module's sources; "
+    message(FATAL_ERROR "${module}: ${_compiled} not found in the module's sources; "
                         "update the local patch in cmake/Dependencies.cmake")
   endif()
   set_property(TARGET ${module} PROPERTY INTERFACE_SOURCES ${_new_sources})
@@ -220,21 +236,112 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   unset(_vibe_je_messaging)
 endif()
 
-# Local patch (T-221): DevTools in the staging app only, see cmake/WebViewDevTools.cmake. Written for both channels on
-# every platform, so that the configure step fails anywhere when JUCE's code no longer matches and the test
-# "T-221 AC2 WebView2 patch" can compare them; only the Windows app compiles the copy of its channel.
+# Local patch (T-215), Windows only, same technique: a message loop that runs inside a message (live.getData, analysis
+# commands, renders) delivers the messages posted before it started. Unpatched, InternalMessageQueue::dispatchMessages
+# (juce_events/native/juce_Messaging_windows.cpp) takes all waiting messages out of the queue and calls them one after
+# another. If one of them runs a message loop, the ones behind it wait until it returns. When that is the message of
+# JUCE's timer thread, no timer of the process runs until the thread gives up on it after 300 ms: live data and meters
+# stood still. Patched: every message stays in the queue until it is its turn, and a wake-up message (at most one from
+# here) lets a nested loop go on with the rest. One dispatch still delivers all messages that were waiting when it began:
+# loops that run for 1 ms between the parts of a batch (RpcServer::runInterlude) rely on it.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_events" _vibe_je_module_dir)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_events" _vibe_je_patched_dir)
+
+  file(READ "${_vibe_je_module_dir}/native/juce_Messaging_windows.cpp" _vibe_je_messaging)
+  # Single-line match: a checkout with CRLF line endings patches the same way.
+  vibe_replace_exactly_once(
+    juce_Messaging_windows.cpp _vibe_je_messaging "ReferenceCountedArray<MessageManager::MessageBase> messagesToDispatch;"
+    "int waiting = 0; // Vibe DAW patch (T-215), see cmake/Dependencies.cmake"
+  )
+  vibe_replace_exactly_once(
+    juce_Messaging_windows.cpp _vibe_je_messaging "messagesToDispatch.swapWith (messageQueue);"
+    "waiting = messageQueue.size(); wakeUpPosted = false; // Vibe DAW patch (T-215), see cmake/Dependencies.cmake"
+  )
+  vibe_replace_exactly_once(
+    juce_Messaging_windows.cpp _vibe_je_messaging "for (int i = 0; i < messagesToDispatch.size(); ++i)"
+    "for (; waiting > 0; --waiting) // Vibe DAW patch (T-215), see cmake/Dependencies.cmake"
+  )
+  vibe_replace_exactly_once(
+    juce_Messaging_windows.cpp _vibe_je_messaging "auto message = messagesToDispatch.getUnchecked (i);"
+    "auto message = takeNextMessage(); if (message == nullptr) return; // Vibe DAW patch (T-215), see cmake/Dependencies.cmake"
+  )
+  vibe_replace_exactly_once(
+    juce_Messaging_windows.cpp _vibe_je_messaging "ReferenceCountedArray<MessageManager::MessageBase> messageQueue;"
+    "ReferenceCountedArray<MessageManager::MessageBase> messageQueue;
+    bool wakeUpPosted = false; // Vibe DAW patch (T-215), see cmake/Dependencies.cmake
+
+    ReferenceCountedObjectPtr<MessageManager::MessageBase> takeNextMessage()
+    {
+        const ScopedLock sl (lock);
+
+        if (messageQueue.isEmpty())
+            return nullptr;
+
+        auto message = messageQueue.removeAndReturn (0);
+
+        if (! messageQueue.isEmpty() && ! wakeUpPosted)
+            wakeUpPosted = PostMessage (juce_messageWindowHandle, customMessageID, 0, 0) != 0;
+
+        return message;
+    }"
+  )
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_Messaging_windows.cpp" "${_vibe_je_messaging}")
+
+  vibe_use_patched_files(juce_events "${_vibe_je_module_dir}" juce_events.cpp native/juce_Messaging_windows.cpp)
+  unset(_vibe_je_module_dir)
+  unset(_vibe_je_patched_dir)
+  unset(_vibe_je_messaging)
+endif()
+
+# Local patch (T-215), macOS, same technique and same defect: MessageQueue (juce_events/native/juce_MessageQueue_mac.h)
+# signals its run loop source when a message is posted and after every fourth message it delivers. The signal is used up
+# when the source runs, so a message loop inside a message does not see the ones already waiting, until something new is
+# posted. Patched: before a message is delivered, the source is signalled again if others wait behind it. Nothing else
+# changes: messages leave the queue one at a time and in order, and after four of them other run loop sources get their
+# turn. At most one more pass runs than before, which finds the queue empty.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_events" _vibe_je_module_dir)
+  file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_events" _vibe_je_patched_dir)
+
+  file(READ "${_vibe_je_module_dir}/native/juce_MessageQueue_mac.h" _vibe_je_messaging)
+  # A message posted between the check and the callback signals the source itself.
+  vibe_replace_exactly_once(
+    juce_MessageQueue_mac.h _vibe_je_messaging "nextMessage->messageCallback();"
+    "if (messages.getFirst() != nullptr) wakeUp(); // Vibe DAW patch (T-215), see cmake/Dependencies.cmake
+                nextMessage->messageCallback();"
+  )
+  vibe_write_if_different("${_vibe_je_patched_dir}/juce_MessageQueue_mac.h" "${_vibe_je_messaging}")
+
+  vibe_use_patched_files(juce_events "${_vibe_je_module_dir}" juce_events.cpp native/juce_MessageQueue_mac.h)
+  unset(_vibe_je_module_dir)
+  unset(_vibe_je_patched_dir)
+  unset(_vibe_je_messaging)
+endif()
+
+# Local patches (T-221, T-157) of JUCE's WebView code: no browser menu and shortcuts, DevTools in the staging app only, see
+# cmake/WebViewDevTools.cmake. Written for both channels on every platform, so that the configure step fails anywhere when
+# JUCE's code no longer matches and the tests "T-221 AC2 WebView2 patch" and "T-157 AC2 WebView patches" can check them;
+# only the app on Windows or macOS compiles the copy of its channel.
 include("${CMAKE_CURRENT_LIST_DIR}/WebViewDevTools.cmake")
 file(TO_CMAKE_PATH "${_vibe_juce_dir}/modules/juce_gui_extra" _vibe_jge_module_dir)
 file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" _vibe_jge_patched_dir)
 foreach(_channel staging production)
   vibe_write_webview2_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_windows.cpp" ${_channel}
                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_windows.cpp")
+  vibe_write_wkwebview_patch("${_vibe_jge_module_dir}/native/juce_WebBrowserComponent_mac.mm" ${_channel}
+                             "${_vibe_jge_patched_dir}/${_channel}/juce_WebBrowserComponent_mac.mm")
 endforeach()
 if(WIN32 AND VIBE_BUILD_APP)
   file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_windows.cpp"
        "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_windows.cpp" ONLY_IF_DIFFERENT)
   vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
                          native/juce_WebBrowserComponent_windows.cpp)
+elseif(APPLE AND VIBE_BUILD_APP)
+  file(COPY_FILE "${_vibe_jge_patched_dir}/${VIBE_CHANNEL}/juce_WebBrowserComponent_mac.mm"
+       "${_vibe_jge_patched_dir}/juce_WebBrowserComponent_mac.mm" ONLY_IF_DIFFERENT)
+  vibe_use_patched_files(juce_gui_extra "${_vibe_jge_module_dir}" juce_gui_extra.cpp
+                         native/juce_WebBrowserComponent_mac.mm)
 endif()
 unset(_vibe_jge_module_dir)
 unset(_vibe_jge_patched_dir)
@@ -536,7 +643,40 @@ string(PREPEND _vibe_te_builder
        "std::vector<std::pair<tracktion::AudioTrack*, std::unique_ptr<tracktion::graph::Node>>> "
        "makeLayerInputNodes (tracktion::Plugin&, const std::shared_ptr<tracktion::graph::Node>&); "
        "std::unique_ptr<tracktion::graph::Node> makeLayerMidiBypassNode (const std::shared_ptr<tracktion::graph::Node>&); }\n")
+
+# Local patch (T-120) of the same file: a looped MIDI clip plays from one copy of its notes (VibeLoopedMidiNode) instead of
+# a sequence with every repeat written out, which costs time and memory in proportion to the number of repeats
+# (ADR T-120-1). MidiNode asks about it when a clip's node changes its type, so switching a loop on or off while a note
+# sounds does not start that note again.
+set(_vibe_te_builder_call "// Use looped sequence in seconds time base")
+vibe_replace_exactly_once(tracktion_EditNodeBuilder.cpp _vibe_te_builder "${_vibe_te_builder_call}"
+                          "if (role != ClipRole::launcher && VibeRepeatedMidi::canPlay (clip)) // Vibe DAW patch (T-120), see cmake/Dependencies.cmake
+        return graph::makeNode<VibeLoopedMidiNode> (VibeRepeatedMidi (clip),
+                                                    juce::Range<double> (clip.getEditTimeRange().getStart().inSeconds(),
+                                                                         clip.getEditTimeRange().getEnd().inSeconds()),
+                                                    clip.getLiveClipLevel(), params.processState, clip.itemID,
+                                                    [&trackMuteState]
+                                                    {
+                                                        return ! trackMuteState.shouldTrackBeAudible()
+                                                                && ! trackMuteState.shouldTrackMidiBeProcessed();
+                                                    });
+
+    ${_vibe_te_builder_call}")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_LoopedMidiNode.h" _vibe_te_midi_code)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                                       "${CMAKE_CURRENT_LIST_DIR}/patches/tracktion_LoopedMidiNode.h")
+string(PREPEND _vibe_te_builder "${_vibe_te_midi_code}\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_EditNodeBuilder.cpp" "${_vibe_te_builder}")
+file(READ "${_vibe_te_module_dir}/playback/graph/tracktion_MidiNode.cpp" _vibe_te_midi)
+# The copy is in another folder.
+vibe_replace_exactly_once(tracktion_MidiNode.cpp _vibe_te_midi "#include \"tracktion_MidiNodeHelpers.h\""
+                          "#include \"${_vibe_te_module_dir}/playback/graph/tracktion_MidiNodeHelpers.h\"
+namespace tracktion { inline namespace engine { bool vibeHasLoopedMidiNode (tracktion::graph::NodeGraph&, size_t nodeID); }} // Vibe DAW patch (T-120)")
+vibe_replace_exactly_once(tracktion_MidiNode.cpp _vibe_te_midi
+                          "(*info.nodeGraphToReplace, getNodeProperties().nodeID) == nullptr;"
+                          "(*info.nodeGraphToReplace, getNodeProperties().nodeID) == nullptr
+                                       && ! vibeHasLoopedMidiNode (*info.nodeGraphToReplace, getNodeProperties().nodeID); // Vibe DAW patch (T-120)")
+vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_MidiNode.cpp" "${_vibe_te_midi}")
 
 # Local patch (T-136): mute and solo do not stop a sidechain. A muted source is still processed, and so are the tracks of
 # a silent group that is a source (vibe::playsForSidechain()); neither is heard, nor are their sends. The same goes for
@@ -758,6 +898,7 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_playback.cpp
                        playback/graph/tracktion_WaveNode.cpp
                        playback/graph/tracktion_EditNodeBuilder.cpp
+                       playback/graph/tracktion_MidiNode.cpp
                        playback/graph/tracktion_TrackMutingNode.h
                        playback/graph/tracktion_TrackMutingNode.cpp
                        playback/graph/tracktion_AuxSendNode.cpp
@@ -807,6 +948,7 @@ vibe_use_patched_files(tracktion_graph "${_vibe_te_graph_dir}" tracktion_graph.c
 
 foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered channels to from read builder context
                      builder_call builder_track_plugins node_h node_cpp graph_dir player warp_code
+                     midi midi_code
                      parameter automation
                      sidechain_code mute_h mute_cpp send_cpp
                      layer_code track transport render render_code threads)

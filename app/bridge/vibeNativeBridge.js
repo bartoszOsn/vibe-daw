@@ -9,6 +9,7 @@
 //                                            fmt "wav" or "mp3", the path always ends in .wav / .mp3
 //   appInfo                               -> { version: string, channel: "production" | "staging" } (T-221)
 //   openDevTools()                        -> Promise<boolean>  only in a staging app that can open them (T-221)
+//   readClipboardText()                   -> Promise<string>  the text on the clipboard, "" if there is none (T-157)
 //   onFilesDropped(listener)              -> unsubscribe function; listener({ paths, x?, y? }) for files dropped
 //                                            from the operating system on the window (absolute paths)
 // The dialogs only return paths: the UI then sends the engine command (clip.importAudio, project.open,
@@ -153,6 +154,11 @@
         pathOrNull(suggestedPath) || "",
         format === "mp3" ? "mp3" : "wav",
       ]).then(pathOrNull);
+    },
+    readClipboardText: function () {
+      return invoke("vibeNative_readClipboardText", []).then(function (text) {
+        return pathOrNull(text) || "";
+      });
     },
     onFilesDropped: function (listener) {
       dropListeners.add(listener);

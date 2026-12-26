@@ -146,18 +146,22 @@ public:
     /** T-086: this project's private staging folder (audioRoot() while it has no folder; may not exist yet). */
     [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder->path; }
 
-    /** T-213: the staging folder with its audio files outlives this project while the result exists. */
+    /** T-213: the staging folder with its audio files outlives this project while the result exists. Release it on the
+        message thread, before the engine goes (T-215: the last holder gives the folder to folderDeleter()). */
     [[nodiscard]] std::shared_ptr<const void> keepAudioFiles() const noexcept { return stagingFolder; }
 
 private:
-    /** Deletes the staging folder (if it was created) when the Project is destroyed, after the Edit. */
+    /** Deletes the staging folder (if it was created) when its last holder is destroyed: the Project, after the Edit,
+        or a render that still reads the files (keepAudioFiles()). In the background if the engine has a
+        folderDeleter() (T-215). Destroyed on the message thread, before the engine. */
     struct StagingFolder final
     {
-        StagingFolder();
+        explicit StagingFolder (tracktion::Engine& engineToUse);
         ~StagingFolder();
         StagingFolder (const StagingFolder&) = delete;
         StagingFolder& operator= (const StagingFolder&) = delete;
 
+        tracktion::Engine& engine;
         juce::File path;
     };
 
@@ -207,8 +211,7 @@ private:
     /** The changes that commands (or the end of a command) need: order of tracks and clips. Recorded for undo. */
     void sortLikeTracktion();
 
-    std::shared_ptr<const StagingFolder> stagingFolder =
-        std::make_shared<StagingFolder>(); // declared first: destroyed after the Edit has released its files
+    std::shared_ptr<const StagingFolder> stagingFolder; // declared first: destroyed after the Edit released its files
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
     SavePoint savedState;

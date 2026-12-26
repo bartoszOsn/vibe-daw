@@ -7,6 +7,7 @@
 // The RPC-level versions (a real vibe-engine process) are in tests/rpc/test_samples.py.
 
 #include "support/AudioFixtures.h"
+#include "support/OwnTime.h"
 #include "support/TestEngine.h"
 #include "vibe/SettingsFile.h"
 #include "vibe/commands/CommandDispatcher.h"
@@ -49,6 +50,7 @@ using nlohmann::json;
 using vibe::commands::AccessLevel;
 using vibe::commands::CommandDispatcher;
 using vibe::commands::ErrorCode;
+using vibe::test::OwnTime;
 using vibe::test::TempDir;
 using vibe::test::TestEngine;
 using vibe::test::writeSineWav;
@@ -246,13 +248,16 @@ TEST_CASE ("T-148 AC1 5,000 files are indexed without blocking commands for 50 m
                      .replaceWithData (wav.getData(), wav.getSize()));
     }
 
+    const OwnTime ownTime; // T-215: not the time in which other programs have the CPU
     double slowest = 0.0;
+    double slowestWall = 0.0;
     int calls = 0;
     const auto timed = [&] (std::string_view method, const json& params = json::object())
     {
-        const auto start = std::chrono::steady_clock::now();
+        const auto span = ownTime.start();
         const auto result = dispatcher.dispatch (method, params);
-        slowest = std::max (slowest, elapsedMs (start));
+        slowest = std::max (slowest, span.milliseconds());
+        slowestWall = std::max (slowestWall, span.wallMilliseconds());
         ++calls;
         REQUIRE (result.ok());
         return result.value();
@@ -275,17 +280,20 @@ TEST_CASE ("T-148 AC1 5,000 files are indexed without blocking commands for 50 m
     CHECK (folders.at ("folders")[0].at ("problemCount") == 0);
 
     double slowestSearch = 0.0;
+    double slowestSearchWall = 0.0;
     for (const auto& params : {json{{"query", "kick 49"}, {"limit", 500}}, json{{"query", "KICK"}, {"offset", 4900}},
                                json{{"query", "no such sample"}}, json{{"folder", pathOf (samples.file ("Pack 3"))}}})
     {
-        const auto searchStart = std::chrono::steady_clock::now();
+        const auto span = ownTime.start();
         const auto result = dispatcher.dispatch ("samples.search", params);
-        slowestSearch = std::max (slowestSearch, elapsedMs (searchStart));
+        slowestSearch = std::max (slowestSearch, span.milliseconds());
+        slowestSearchWall = std::max (slowestSearchWall, span.wallMilliseconds());
         REQUIRE (result.ok());
     }
 
     WARN ("indexed 5000 files in " << scanMs << " ms; slowest of " << calls << " commands meanwhile " << slowest
-                                   << " ms; slowest search " << slowestSearch << " ms");
+                                   << " ms (wall clock " << slowestWall << " ms); slowest search " << slowestSearch
+                                   << " ms (wall clock " << slowestSearchWall << " ms)");
     CHECK (slowest < 50.0);
     CHECK (slowestSearch < 100.0);
     CHECK (call (dispatcher, "samples.search", {{"query", "kick"}}).at ("total") == 5000);
@@ -333,14 +341,17 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
         folders.push_back (pathOf (folder));
     }
 
+    const OwnTime ownTime; // T-215: not the time in which other programs have the CPU
     double slowest = 0.0;
+    double slowestWall = 0.0;
     std::string slowestCall;
     int calls = 0;
     const auto timed = [&] (std::string_view method, const json& params = json::object())
     {
-        const auto start = std::chrono::steady_clock::now();
+        const auto span = ownTime.start();
         auto result = dispatcher.dispatch (method, params);
-        const auto ms = elapsedMs (start);
+        const auto ms = span.milliseconds();
+        slowestWall = std::max (slowestWall, span.wallMilliseconds());
         ++calls;
         if (ms > slowest)
         {
@@ -365,11 +376,12 @@ TEST_CASE ("T-148 AC1 100 folders of 2,000 files block no command for 50 ms duri
             juce::Thread::sleep (5);
         }
         WARN (phase << ": " << elapsedMs (start) << " ms; slowest of " << calls << " commands " << slowest << " ms ("
-                    << slowestCall << ")");
+                    << slowestCall << "); slowest by the wall clock " << slowestWall << " ms");
         CHECK (slowest < 50.0);
         CHECK (call (dispatcher, "samples.getFolders").at ("scanning") == false);
         CHECK (call (dispatcher, "samples.search").at ("total") == numFolders * filesPerFolder);
         slowest = 0.0;
+        slowestWall = 0.0;
         calls = 0;
     };
 
@@ -745,6 +757,114 @@ TEST_CASE ("T-148 AC1 no command waits for a slow write of the settings, and qui
     CHECK (names (call (dispatcher, "samples.getFolders").at ("folders")) == Names{"one", "three"});
 }
 
+TEST_CASE ("T-215 AC1 no sample folder command waits for a stuck disk, and the change is kept as soon as it answers",
+           "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir settings;
+    const TempDir samples;
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = settings.path();
+    const auto journalSize = [&] { return settings.file ("Settings.xml.journal").getSize(); };
+    {
+        vibe::EngineHost host (options);
+        CommandDispatcher dispatcher (host.engine());
+        auto& file = dynamic_cast<vibe::SettingsFile&> (host.engine().getPropertyStorage().getPropertiesFile());
+        // Neither the journal nor Settings.xml can be written for a while.
+        std::promise<void> diskAnswers;
+        const auto stuck = [released = diskAnswers.get_future().share()]
+        { (void)released.wait_for (std::chrono::seconds (10)); };
+        file.setJournalHookForTests (stuck);
+        file.setWriteHookForTests (stuck);
+        const auto sizeBefore = journalSize();
+
+        const OwnTime ownTime;
+        double slowest = 0.0;
+        for (const auto* name : {"one", "two", "three"})
+        {
+            const auto span = ownTime.start();
+            const auto result = dispatcher.dispatch ("samples.addFolder", {{"path", pathOf (samples.file (name))}});
+            slowest = std::max (slowest, span.milliseconds());
+            REQUIRE (result.ok());
+        }
+        CHECK (slowest < 50.0);
+        CHECK (journalSize() == sizeBefore);
+
+        diskAnswers.set_value();
+        file.waitForJournalForTests();
+        CHECK (journalSize() > sizeBefore);
+        juce::MemoryBlock journal;
+        REQUIRE (settings.file ("Settings.xml.journal").loadFileAsData (journal));
+        const std::string_view content (static_cast<const char*> (journal.getData()), journal.getSize());
+        CHECK (content.find ("three") != std::string_view::npos);
+    }
+    vibe::EngineHost host (options);
+    CommandDispatcher dispatcher (host.engine());
+    CHECK (names (call (dispatcher, "samples.getFolders").at ("folders")) == Names{"one", "two", "three"});
+}
+
+TEST_CASE ("T-215 AC1 a stored change is in the journal when the command returns, unless that takes over 20 ms",
+           "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir settings;
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = settings.path();
+    vibe::EngineHost host (options);
+    auto& file = dynamic_cast<vibe::SettingsFile&> (host.engine().getPropertyStorage().getPropertiesFile());
+    file.setJournalHookForTests ([] { juce::Thread::sleep (5); });
+    const auto journalSize = [&] { return settings.file ("Settings.xml.journal").getSize(); };
+
+    // On a busy machine a store() may take over 20 ms and return without the record; one that returns earlier may not.
+    int waited = 0;
+    for (int i = 0; i < 200 && waited < 5; ++i)
+    {
+        file.waitForJournalForTests();
+        const auto sizeBefore = journalSize();
+        file.setValue ("t215", i);
+        const auto start = std::chrono::steady_clock::now();
+        REQUIRE (file.store (vibe::SettingsFile::Wait::briefly));
+        if (elapsedMs (start) >= 20.0)
+            continue;
+        ++waited;
+        CHECK (journalSize() > sizeBefore);
+    }
+    CHECK (waited == 5);
+}
+
+TEST_CASE ("T-215 AC1 settings that no command stored do not stop the message thread while the disk is stuck",
+           "[samples][settings]")
+{
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const TempDir settings;
+    vibe::EngineHostOptions options;
+    options.applicationName = "VibeDAWTests";
+    options.settingsDirectory = settings.path();
+    std::promise<void> diskAnswers; // outlives the engine, whose threads wait for it
+    std::atomic<bool> gaveUp{false};
+    {
+        vibe::EngineHost host (options);
+        auto& file = dynamic_cast<vibe::SettingsFile&> (host.engine().getPropertyStorage().getPropertiesFile());
+        const auto stuck = [released = diskAnswers.get_future().share(), &gaveUp]
+        {
+            if (released.wait_for (std::chrono::seconds (10)) == std::future_status::timeout)
+                gaveUp = true;
+        };
+        file.setJournalHookForTests (stuck);
+        file.setWriteHookForTests (stuck);
+
+        file.setValue ("t215", "changed");
+        for (int i = 0; i < 2000 && file.needsToBeSaved(); ++i) // the timer stores it after about 2 s
+            vibe::test::pumpMessageLoop (5);
+        CHECK_FALSE (file.needsToBeSaved());
+        CHECK_FALSE (gaveUp); // a timer callback that waited for the disk would only end now
+        diskAnswers.set_value();
+    }
+    CHECK (settings.file ("Settings.xml").loadFileAsString().contains ("t215"));
+}
+
 TEST_CASE ("T-148 AC2 a crash right after a command keeps the change, even before the settings file is written",
            "[samples][settings]")
 {
@@ -768,7 +888,9 @@ TEST_CASE ("T-148 AC2 a crash right after a command keeps the change, even befor
             call (dispatcher, "samples.addFolder", {{"path", pathOf (samples.file (name))}});
         call (dispatcher, "samples.removeFolder", {{"path", pathOf (samples.file ("one"))}});
 
-        // What a killed engine leaves behind: the files as they are now.
+        // What a killed engine leaves behind: the files as they are now. A command that takes over 20 ms to write its
+        // change returns before that (T-215), so wait for it here. "T-215 AC1 a stored change..." checks the wait.
+        file.waitForJournalForTests();
         CHECK_FALSE (settings.file ("Settings.xml").loadFileAsString().contains ("two"));
         for (const auto& left : settings.path().findChildFiles (juce::File::findFiles, false))
         {

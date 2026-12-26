@@ -163,7 +163,9 @@ tracktion::WaveAudioClip::Ptr splitAudioClip (tracktion::WaveAudioClip& clip, do
     const auto fadeIn = clip.getFadeIn().inSeconds();
     const auto fadeOut = clip.getFadeOut().inSeconds();
 
-    // The second part: same state, starts at the split and plays on from where the first part stops.
+    // The second part: same state, starts at the split and plays on from where the first part stops. In a looped clip
+    // the offset is not wrapped into the loop (clipLoop() does that): Tracktion rounds the start of repeat n to a
+    // sample, so both parts must count the repeats from the same place to sound like the whole clip.
     auto state = clip.state.createCopy();
     setFadeSeconds (state, 0.0, std::min (fadeOut, secondLength), nullptr);
     const tracktion::ClipPosition secondPosition{

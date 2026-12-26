@@ -330,6 +330,54 @@ describe("MCP server against a headless engine", () => {
     expect(await call(mcp(), "list_tracks")).toEqual(before);
   });
 
+  it("T-212 AC1 batch_edit builds a track with a clip, notes and a moved copy by reference", async () => {
+    interface ClipOf {
+      id: string;
+      start: number;
+    }
+    const ref = (command: number, path: string): object => ({ $result: command, path });
+    const before = (await call(mcp(), "list_tracks")) as { tracks: Track[] };
+    const commands = [
+      { method: "create_track", params: { kind: "midi", name: "Keys" } },
+      { method: "create_midi_clip", params: { trackId: ref(0, "track.id"), start: 0, length: 4 } },
+      {
+        method: "add_notes",
+        params: { clipId: ref(1, "clip.id"), notes: [{ pitch: 60, start: 0, length: 1, velocity: 100 }] },
+      },
+      { method: "duplicate_clip", params: { clipId: ref(1, "clip.id"), start: 1000 } },
+      { method: "move_clip", params: { clipId: ref(3, "clip.id"), start: 8 } },
+    ];
+    for (const results of ["ids", "full"]) {
+      const batch = (await call(mcp(), "batch_edit", { label: "Keys", results, commands })) as {
+        results: { track?: { id: string }; clip?: ClipOf }[];
+      };
+      const trackId = batch.results[0]?.track?.id;
+      const { tracks } = (await call(mcp(), "list_tracks", { trackIds: [trackId] })) as {
+        tracks: { name: string; clips: ClipOf[] }[];
+      };
+      expect(tracks[0]?.name).toBe("Keys");
+      expect(tracks[0]?.clips.map(({ id, start }) => ({ id, start }))).toEqual([
+        { id: batch.results[1]?.clip?.id, start: 0 },
+        { id: batch.results[4]?.clip?.id, start: 8 },
+      ]);
+      const copy = (await call(mcp(), "list_notes", { clipId: batch.results[3]?.clip?.id })) as { notes: unknown[] };
+      expect(copy.notes).toHaveLength(1);
+
+      expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "Keys" });
+      expect(await call(mcp(), "list_tracks")).toEqual(before);
+    }
+
+    const wrong = (await mcp().client.callTool({
+      name: "batch_edit",
+      arguments: { commands: [commands[0], { method: "delete_track", params: { trackId: ref(0, "trackId") } }] },
+    })) as CallToolResult;
+    expect(wrong.isError).toBe(true);
+    const { error } = JSON.parse(textOf(wrong)) as { error: { code: string; message: string; data: unknown } };
+    expect(error).toMatchObject({ code: "invalid_params", data: { path: "params.commands[1].params.trackId" } });
+    expect(error.message).toContain("an object with track");
+    expect(await call(mcp(), "list_tracks")).toEqual(before);
+  });
+
   it("T-124 duplicate_track, set_color_track and adjust_mixer work on tracks, one undo step each", async () => {
     await call(mcp(), "new_project");
     const { track } = (await call(mcp(), "create_track", { kind: "midi", name: "Lead" })) as { track: Track };

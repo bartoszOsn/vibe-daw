@@ -66,6 +66,10 @@ public:
         failure is forgotten, unless somebody holds it, so the next call tries again. */
     [[nodiscard]] std::shared_ptr<const Outcome> get (const juce::File& file);
 
+    /** T-212: `copy` has the content of `source`: what is known about the tempo of `source`, or being found out, counts
+        for it, too. */
+    void shareOutcome (const juce::File& source, const juce::File& copy);
+
     /** While it exists, get() never waits. For callers that did the waiting before (the RPC server). */
     class ScopedNoWaiting
     {

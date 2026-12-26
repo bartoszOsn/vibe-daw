@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace vibe::model
 {
@@ -126,59 +127,100 @@ std::int64_t peakPointCount (double lengthBeats, double pointsPerBeat)
 
 namespace
 {
-/** Peaks of the content [startSeconds, startSeconds + lengthBeats) at the clip's speed and gain. */
-ClipPeaks contentPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double startSeconds,
-                        double lengthBeats, double pointsPerBeat, std::int64_t points)
+/** Reads the peaks of a clip's content, at the clip's speed and gain, from the summary of its file. */
+class ContentReader
 {
-    const auto beatsPerSecond = beatsPerSecondAt (clip);
-    const auto gain = static_cast<double> (juce::Decibels::decibelsToGain (clipGainDb (clip), -1000.0));
-    const auto length = summary.lengthInSamples;
-    const auto channels = static_cast<std::size_t> (summary.numChannels());
+public:
+    ContentReader (tracktion::WaveAudioClip& clip, const PeakSummary& summaryToRead, double contentStartSeconds)
+        : summary (summaryToRead)
+        , startSeconds (contentStartSeconds)
+        , beatsPerSecond (beatsPerSecondAt (clip))
+        // Song time is `stretch` times file time in a warped clip (T-132).
+        , samplesPerSecond (summaryToRead.sampleRate / contentStretch (clip))
+        , gain (static_cast<double> (juce::Decibels::decibelsToGain (clipGainDb (clip), -1000.0)))
+        , extents (static_cast<std::size_t> (summaryToRead.numChannels()))
+    {
+    }
 
+    /** Includes the content [fromBeat, toBeat), in beats from the content start, in the current bucket. */
+    void add (double fromBeat, double toBeat)
+    {
+        const auto length = summary.lengthInSamples;
+        // Samples [first, last); at least one. The tolerance keeps float noise from adding a sample.
+        const auto first = static_cast<std::int64_t> (std::floor (sampleAt (fromBeat) + 1.0e-6));
+        auto last = static_cast<std::int64_t> (std::ceil (sampleAt (toBeat) - 1.0e-6));
+        if (last <= first)
+            last = first + 1;
+
+        if (first < 0 || last > length) // parts beyond the file count as silence
+            for (auto& extent : extents)
+                extent.include (0.0f, 0.0f);
+        if (first >= length || last <= 0)
+            return;
+
+        const auto firstBlock = static_cast<std::ptrdiff_t> (std::max<std::int64_t> (first, 0) / peakBlockSize);
+        const auto endBlock = static_cast<std::ptrdiff_t> ((std::min (last, length) - 1) / peakBlockSize + 1);
+        for (std::size_t ch = 0; ch < extents.size(); ++ch)
+        {
+            const auto& minima = summary.minima[ch];
+            const auto& maxima = summary.maxima[ch];
+            extents[ch].include (*std::min_element (minima.begin() + firstBlock, minima.begin() + endBlock),
+                                 *std::max_element (maxima.begin() + firstBlock, maxima.begin() + endBlock));
+        }
+    }
+
+    /** Writes the current bucket as point `index` and begins the next one. */
+    void finishBucket (ClipPeaks& peaks, std::size_t index)
+    {
+        for (std::size_t ch = 0; ch < extents.size(); ++ch)
+        {
+            peaks.minima[ch][index] = roundPeak (gain * static_cast<double> (extents[ch].low));
+            peaks.maxima[ch][index] = roundPeak (gain * static_cast<double> (extents[ch].high));
+            extents[ch] = {};
+        }
+    }
+
+private:
+    struct Extent
+    {
+        float low = std::numeric_limits<float>::max();
+        float high = std::numeric_limits<float>::lowest();
+
+        void include (float newLow, float newHigh)
+        {
+            low = std::min (low, newLow);
+            high = std::max (high, newHigh);
+        }
+    };
+
+    /** Sample position in the file of a beat position in the content (single tempo, ADR-040). */
+    [[nodiscard]] double sampleAt (double beat) const
+    {
+        return (startSeconds + beat / beatsPerSecond) * samplesPerSecond;
+    }
+
+    const PeakSummary& summary;
+    double startSeconds, beatsPerSecond, samplesPerSecond, gain;
+    std::vector<Extent> extents; // by channel
+};
+
+/** `points` buckets of 1/pointsPerBeat beats over `lengthBeats`; addBucket (from, to) adds the content of one. */
+template <typename AddBucket>
+ClipPeaks makePeaks (ContentReader& reader, const PeakSummary& summary, double lengthBeats, double pointsPerBeat,
+                     std::int64_t points, AddBucket&& addBucket)
+{
+    const std::vector<double> silence (static_cast<std::size_t> (points), 0.0);
     ClipPeaks result;
     result.points = points;
-    result.minima.assign (channels, std::vector<double> (static_cast<std::size_t> (points), 0.0));
-    result.maxima.assign (channels, std::vector<double> (static_cast<std::size_t> (points), 0.0));
-
-    // Sample position in the file of a beat position in the content (single tempo, ADR-040). Song time is `stretch`
-    // times file time in a warped clip (T-132).
-    const auto samplesPerSecond = summary.sampleRate / contentStretch (clip);
-    const auto sampleAt = [&] (double beat) { return (startSeconds + beat / beatsPerSecond) * samplesPerSecond; };
+    result.minima.assign (static_cast<std::size_t> (summary.numChannels()), silence);
+    result.maxima = result.minima;
 
     for (std::int64_t i = 0; i < points; ++i)
     {
         const auto fromBeat = static_cast<double> (i) / pointsPerBeat;
         const auto toBeat = std::max (fromBeat, std::min (static_cast<double> (i + 1) / pointsPerBeat, lengthBeats));
-
-        // Samples [first, last) of the bucket; at least one. The tolerance keeps float noise from adding a sample.
-        const auto first = static_cast<std::int64_t> (std::floor (sampleAt (fromBeat) + 1.0e-6));
-        auto last = static_cast<std::int64_t> (std::ceil (sampleAt (toBeat) - 1.0e-6));
-        if (last <= first)
-            last = first + 1;
-        if (first >= length || last <= 0)
-            continue; // entirely outside the file: silence
-
-        const auto firstBlock = static_cast<std::size_t> (std::max<std::int64_t> (first, 0) / peakBlockSize);
-        const auto lastBlock = static_cast<std::size_t> ((std::min (last, length) - 1) / peakBlockSize);
-        const bool partlySilent = first < 0 || last > length; // parts beyond the file count as silence
-
-        const auto index = static_cast<std::size_t> (i);
-        for (std::size_t ch = 0; ch < channels; ++ch)
-        {
-            const auto& minima = summary.minima[ch];
-            const auto& maxima = summary.maxima[ch];
-            auto low = *std::min_element (minima.begin() + static_cast<std::ptrdiff_t> (firstBlock),
-                                          minima.begin() + static_cast<std::ptrdiff_t> (lastBlock + 1));
-            auto high = *std::max_element (maxima.begin() + static_cast<std::ptrdiff_t> (firstBlock),
-                                           maxima.begin() + static_cast<std::ptrdiff_t> (lastBlock + 1));
-            if (partlySilent)
-            {
-                low = std::min (low, 0.0f);
-                high = std::max (high, 0.0f);
-            }
-            result.minima[ch][index] = roundPeak (gain * static_cast<double> (low));
-            result.maxima[ch][index] = roundPeak (gain * static_cast<double> (high));
-        }
+        addBucket (fromBeat, toBeat);
+        reader.finishBucket (result, static_cast<std::size_t> (i));
     }
     return result;
 }
@@ -188,14 +230,38 @@ ClipPeaks clipPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary,
                      std::int64_t points)
 {
     const auto span = clipSpan (clip);
-    return contentPeaks (clip, summary, clip.getPosition().getOffset().inSeconds(), span.end - span.start,
-                         pointsPerBeat, points);
+    const auto lengthBeats = span.end - span.start;
+    const auto loop = clipLoop (clip);
+    if (!loop)
+    {
+        ContentReader reader (clip, summary, clip.getPosition().getOffset().inSeconds());
+        return makePeaks (reader, summary, lengthBeats, pointsPerBeat, points,
+                          [&reader] (double from, double to) { reader.add (from, to); });
+    }
+
+    // T-120. A bucket plays the end of one repeat and the start of the next, or, if it is long, the whole loop.
+    ContentReader reader (clip, summary, loop->start / beatsPerSecondAt (clip));
+    return makePeaks (reader, summary, lengthBeats, pointsPerBeat, points,
+                      [&reader, &loop] (double from, double to)
+                      {
+                          constexpr double tolerance = 1.0e-9; // beats
+                          if (to - from >= loop->length - tolerance)
+                              return reader.add (0.0, loop->length);
+                          const auto repeat = std::floor ((from + loop->offset + tolerance) / loop->length);
+                          const auto start = std::max (0.0, from + loop->offset - repeat * loop->length);
+                          const auto end = to + loop->offset - repeat * loop->length;
+                          reader.add (start, std::min (end, loop->length));
+                          if (end > loop->length + tolerance)
+                              reader.add (0.0, end - loop->length);
+                      });
 }
 
 ClipPeaks clipLoopPeaks (tracktion::WaveAudioClip& clip, const PeakSummary& summary, double pointsPerBeat,
                          std::int64_t points)
 {
     const auto loop = clipLoop (clip).value_or (ClipLoop{});
-    return contentPeaks (clip, summary, loop.start / beatsPerSecondAt (clip), loop.length, pointsPerBeat, points);
+    ContentReader reader (clip, summary, loop.start / beatsPerSecondAt (clip));
+    return makePeaks (reader, summary, loop.length, pointsPerBeat, points,
+                      [&reader] (double from, double to) { reader.add (from, to); });
 }
 } // namespace vibe::model

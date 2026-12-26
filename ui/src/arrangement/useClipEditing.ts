@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { selectionForMenu } from "../components/menuModel";
 import { batchEntry, batchResult, runBatch } from "../engine/batch";
 import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
@@ -62,6 +63,8 @@ export interface ClipEditingValue {
   /** Clips shown as a ghost elsewhere (dragged or waiting for the engine). */
   dragged: ReadonlySet<string>;
   onClipPointerDown(event: ReactPointerEvent<HTMLElement>, clip: Clip): void;
+  /** A right-click on a clip, before its menu opens: selects it unless it is already in the selection (T-157). */
+  onClipContextMenu(clip: Clip): void;
   onLanePointerDown(event: ReactPointerEvent<HTMLElement>, track: Track): void;
   onLaneDoubleClick(event: ReactMouseEvent<HTMLElement>, track: Track): void;
   /**
@@ -473,6 +476,12 @@ export function useClipEditing({
     [startDrag, rememberSplitBeat],
   );
 
+  const onClipContextMenu = useCallback((clip: Clip): void => {
+    if (!latest.current.canEdit || drag.current !== null) return;
+    callbacks.current.onSelectTrack(clip.trackId);
+    setSelection((current) => selectionForMenu(current, clip.id));
+  }, []);
+
   const onLanePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>): void => {
       if (event.button !== 0 || isOverClip(event)) return;
@@ -621,12 +630,22 @@ export function useClipEditing({
       selected,
       dragged,
       onClipPointerDown,
+      onClipContextMenu,
       onLanePointerDown,
       onLaneDoubleClick,
       setFades,
       setGain,
     }),
-    [selected, dragged, onClipPointerDown, onLanePointerDown, onLaneDoubleClick, setFades, setGain],
+    [
+      selected,
+      dragged,
+      onClipPointerDown,
+      onClipContextMenu,
+      onLanePointerDown,
+      onLaneDoubleClick,
+      setFades,
+      setGain,
+    ],
   );
   return { value, ghosts };
 }

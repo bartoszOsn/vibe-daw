@@ -155,6 +155,7 @@ export const ClipView = memo(function ClipView({
       data-selected={selected}
       data-drag-source={editing?.dragged.has(clip.id) === true || undefined}
       onPointerDown={editing === null ? undefined : (event) => editing.onClipPointerDown(event, clip)}
+      onContextMenu={editing === null ? undefined : () => editing.onClipContextMenu(clip)}
     >
       <div className="clip-title">
         <LoopSign clip={clip} testId="clip-loop-sign" />

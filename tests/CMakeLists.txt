@@ -31,6 +31,9 @@ target_sources(vibe-tests PRIVATE unit/NullAudioDeviceTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ProcessPriorityTests.cpp)
 # T-114: the patched JUCE Linux event loop (cmake/Dependencies.cmake) skips callbacks unregistered mid-batch.
 target_sources(vibe-tests PRIVATE unit/LinuxEventLoopTests.cpp)
+# T-215: message loops inside a message (JUCE patched on Windows and macOS), and the time measurement of tests with a
+# limit.
+target_sources(vibe-tests PRIVATE unit/NestedMessageLoopTests.cpp support/OwnTime.cpp unit/OwnTimeTests.cpp)
 # T-016: transport commands.
 target_sources(vibe-tests PRIVATE unit/TransportCommandsTests.cpp)
 # T-012: desktop app logic that does not need a WebView (app/core).
@@ -164,6 +167,8 @@ target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp
 target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
+# T-120: edits of looped MIDI clips while they play
+target_sources(vibe-tests PRIVATE unit/ClipLoopPlaybackTests.cpp)
 # T-133: tempo detection (the pitch of clips is tested in ClipWarpTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TempoDetectionTests.cpp)
 # T-132: quitting during a render or a stretch, and stretched copies left by a crash.
@@ -315,6 +320,10 @@ set_source_files_properties(unit/AppChannelTests.cpp PROPERTIES COMPILE_DEFINITI
 add_test(NAME "T-221 AC2 WebView2 patch: DevTools only in staging"
          COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewDevToolsPatch.cmake")
+# T-157: the browser's menu and shortcuts are off in the WebView of every app.
+add_test(NAME "T-157 AC2 WebView patches: no browser menu and shortcuts on Windows and macOS"
+         COMMAND "${CMAKE_COMMAND}" "-DPATCHED_DIR=${CMAKE_BINARY_DIR}/_vibe_patched/juce_gui_extra" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckWebViewMenuPatch.cmake")
 # T-040: device chain commands with the built-in synth and the scanned test VST3 plugins (golden renders).
 target_sources(vibe-tests PRIVATE unit/DeviceChainTests.cpp)
 # T-049: the master channel (volume, pan, device chain; trackId "master").
