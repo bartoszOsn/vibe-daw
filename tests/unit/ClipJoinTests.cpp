@@ -411,7 +411,7 @@ TEST_CASE ("T-121 a clip that starts exactly between two samples plays its file 
     // 24-bit file; the first sample after the clip start is number 27563
     float largest = 0.0f;
     for (int i = 27563; i < 27563 + source.getNumSamples() - 1; ++i)
-        largest = std::max (largest, std::abs (rendered.getSample (0, i) - source.getSample (0, i - 27562)));
+        largest = juce::jmax (largest, std::abs (rendered.getSample (0, i) - source.getSample (0, i - 27562)));
     CHECK (largest < 1.0e-4f);
 }
 
@@ -645,7 +645,7 @@ TEST_CASE ("T-121 stop, reads and playback go on while a long join renders, alon
                     break;
                 ++seen.reads;
                 seen.longest =
-                    std::max (seen.longest, std::chrono::duration<double, std::milli> (answer.time - sent).count());
+                    juce::jmax (seen.longest, std::chrono::duration<double, std::milli> (answer.time - sent).count());
                 seen.clipsSeen =
                     static_cast<int> (answer.content.at ("result").at ("tracks").at (1).at ("clips").size());
                 juce::Thread::sleep (30);
