@@ -220,6 +220,7 @@ test("T-157 AC3 text fields have a menu with Cut, Copy, Paste and Select All", a
   await expect(name).toHaveValue("Bass line");
   await page.keyboard.press("End");
   await chooseInField(page, name, "Paste");
+  await expect(name).toHaveValue(/ two three/); // the clipboard is read asynchronously
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await agent.call("project.get", {})).tracks[0]?.name).toMatch(/two three/);
 });
