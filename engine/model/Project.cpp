@@ -180,6 +180,7 @@ Project::StagingFolder::StagingFolder (tracktion::Engine& engineToUse)
 
 Project::StagingFolder::~StagingFolder()
 {
+    JUCE_ASSERT_MESSAGE_THREAD
     // Only ever our own private folder (a fresh UUID name), never a project folder.
     if (!path.isDirectory())
         return;
@@ -190,7 +191,7 @@ Project::StagingFolder::~StagingFolder()
 }
 
 Project::Project (std::unique_ptr<tracktion::Edit> edit)
-    : stagingFolder (edit->engine)
+    : stagingFolder (std::make_shared<StagingFolder> (edit->engine))
     , trackEdit (std::move (edit))
     , loopTimeSync (std::make_unique<LoopTimeSync> (*trackEdit))
     , playbackController (std::make_unique<PlaybackController> (*trackEdit))

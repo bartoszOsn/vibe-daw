@@ -13,6 +13,7 @@
 #include "support/ScopedLogCapture.h"
 #include "support/TestEngine.h"
 #include "support/WaitingJobs.h"
+#include "vibe/FolderDeleter.h"
 #include "vibe/analysis/AudioExport.h"
 #include "vibe/commands/BackgroundJobs.h"
 #include "vibe/model/AudioFiles.h"
@@ -321,6 +322,82 @@ TEST_CASE ("T-213 AC2 a render has the project of its start, also when that is c
     CHECK (std::any_of (expected.begin(), expected.end(), [] (float sample) { return std::abs (sample) > 0.1f; }));
     const bool same = expected == samplesOf (during);
     CHECK (same);
+}
+
+TEST_CASE (
+    "T-215 AC1 the temporary folder of a closed project goes when the last render that reads it ends or is given up",
+    "[render][engine]")
+{
+    const std::string end = GENERATE ("the render ends", "quitting while it runs", "quitting while it waits");
+    INFO (end);
+    vibe::test::TempDir dir;
+    juce::File staging;
+    juce::File newStaging;
+    std::atomic<int> deletions{0}; // outlives the engine, whose thread counts
+    std::atomic<bool> onMessageThread{false};
+    {
+        vibe::test::TestEngine testEngine;
+        vibe::commands::CommandDispatcher dispatcher (testEngine.engine());
+        const auto call = [&] (const std::string& method, const json& params = json::object())
+        {
+            const auto result = dispatcher.dispatch (method, params);
+            INFO (method << " -> " << result.toJson().dump());
+            REQUIRE (result.ok());
+            return result.value();
+        };
+        const auto path = [&] (const char* name) { return dir.file (name).getFullPathName().toStdString(); };
+        REQUIRE (vibe::test::writeSineWav (dir.file ("sine.wav"), 2.0, 440.0));
+        call ("project.new");
+        const auto track = call ("track.create", {{"kind", "audio"}}).at ("track").at ("id");
+        call ("clip.importAudio", {{"trackId", track}, {"filePath", path ("sine.wav")}, {"start", 0.0}});
+        staging = dispatcher.context().project()->stagingRoot();
+        REQUIRE (staging.isDirectory());
+        auto* deleter = vibe::folderDeleter (testEngine.engine());
+        REQUIRE (deleter != nullptr);
+        deleter->setHookForTests (
+            [&, messageThread = std::this_thread::get_id()]
+            {
+                ++deletions;
+                if (std::this_thread::get_id() == messageThread)
+                    onMessageThread = true;
+            });
+
+        std::optional<vibe::test::WaitingJobs> before;
+        if (end != "quitting while it runs")
+            before.emplace (dispatcher.backgroundJobs(), 1);
+        // Half an hour of the song when quitting, so that the render cannot be over by then.
+        const double beats = end == "the render ends" ? 4.0 : 3600.0;
+        std::optional<CommandResult> result;
+        REQUIRE_FALSE (dispatcher
+                           .dispatchInBackground ("project.render",
+                                                  {{"path", path ("mix.wav")}, {"start", 0.0}, {"end", beats}},
+                                                  vibe::commands::AccessLevel::full, 0,
+                                                  [&] (CommandResult value) { result = std::move (value); })
+                           .has_value());
+        call ("project.new"); // closes the project, the render keeps its files
+        vibe::test::pumpMessageLoop (200);
+        REQUIRE_FALSE (result.has_value());
+        newStaging = dispatcher.context().project()->stagingRoot(); // project.new has made it for its answer
+        CHECK (newStaging != staging);
+        CHECK (newStaging.isDirectory());
+        CHECK (staging.isDirectory());
+        CHECK (deletions == 0);
+
+        if (end == "the render ends")
+        {
+            before->release();
+            REQUIRE (Rig::pumpUntil ([&] { return result.has_value(); }));
+            INFO (result->toJson().dump());
+            CHECK (result->ok());
+            CHECK (Rig::pumpUntil ([&] { return !staging.exists(); })); // while the engine goes on
+            CHECK (deletions == 1);
+            CHECK (newStaging.isDirectory());
+        }
+    }
+    CHECK_FALSE (staging.exists());
+    CHECK_FALSE (newStaging.exists());
+    CHECK (deletions == 2);
+    CHECK_FALSE (onMessageThread);
 }
 
 TEST_CASE ("T-213 AC2 several analyses at once each have the project of their start, in order",

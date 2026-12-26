@@ -13,17 +13,26 @@ namespace vibe::test
     CI machines with 4 cores, where a thread that is ready to run waits up to about 80 ms for a core; a wall clock then
     measures the machine, not the engine.
 
-    Everything the engine does or waits for counts in full: its own work, locks, disk access, sleeping.
+    What the thread does, and what it is blocked in, counts in full: its own work, locks, disk access, sleeping. (Not a
+    wait that spins with yield() on Linux, see below.)
+
     - Windows: a wall clock, while this object raises the priority of the thread, so that ordinary threads do not take
       the CPU from it.
     - Linux: a wall clock minus the time in which this thread was ready to run but had no core. The kernel counts that
-      exactly (/proc/thread-self/schedstat). While the thread is blocked it is not ready to run, so a wait for another
-      thread counts in full, also if that one has no core.
+      exactly (/proc/thread-self/schedstat). While the thread is blocked it is not ready to run, so a blocked wait for
+      another thread counts in full, also if that one has no core.
     - Other systems: a wall clock.
 
-    Use it only on the thread that made it. It does not show if so many threads of the engine compute that they leave no
-    core for the message thread. So tests print the wall time next to it: much more wall time than own time on an idle
-    machine is a sign of that.
+    Use it only on the thread that made it. On Linux two things do not show:
+
+    - Another thread of the engine takes the core of this one; one thread is enough. T-106 was of this kind (real-time
+      threads, about 950 ms). "T-106 AC1 a headless engine playing a project runs no real-time threads" guards that,
+      where real-time scheduling is permitted.
+
+    - A wait spins with yield() (NullAudioDevice.cpp, juce::SpinLock) while something else wants the core: the thread
+      stays ready to run. 300 ms of it on a busy core count as about 1 ms.
+
+    So tests print the wall time next to it: much more wall time than own time on an idle machine is a sign of these.
 */
 class OwnTime final
 {

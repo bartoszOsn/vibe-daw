@@ -12,7 +12,7 @@ namespace vibe
 {
 /**
     Deletes folders on a background thread (T-215). A busy disk can hold a call for seconds, too long for the message
-    thread. The destructor waits until everything is deleted. Message thread only; see deleteFolderInBackground()
+    thread. The destructor waits until everything is deleted. Message thread only; see folderDeleter()
     (EngineHost.h).
 */
 class FolderDeleter final
