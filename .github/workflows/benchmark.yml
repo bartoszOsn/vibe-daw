@@ -4,6 +4,7 @@ name: Playback benchmark
 # (tests/benchmark/PlaybackBenchmark.cpp: 16 MIDI tracks with the built-in synth + EQ + compressor, 2 returns with
 # reverb and delay). AC1: offline render of 30 s >= 4x real time. AC2: 30 s of real-time playback on the null device
 # with 0 audio-callback overruns. Thresholds per ADR-021 (provisional, PM Q1).
+# T-150 AC3: analysis.masking of 16 tracks and 3 minutes < 60 s (tests/benchmark/MaskingBenchmark.cpp).
 # To save Actions minutes (ADR-014, ADR-021) this runs only weekly and on manual dispatch, never on push or pull
 # request, so it never blocks a merge (it is not a required check).
 on:
@@ -68,7 +69,7 @@ jobs:
         run: cmake --build --preset "$PRESET" --target vibe-benchmarks
 
       # T-051 AC1 + AC2. Only the tests labelled "benchmark"; they run one at a time (RUN_SERIAL).
-      - name: Run the benchmark (T-051 AC1 AC2)
+      - name: Run the benchmarks (T-051 AC1 AC2, T-150 AC3)
         timeout-minutes: 20
         run: |
           set -o pipefail
@@ -80,7 +81,7 @@ jobs:
           {
             echo "### Playback benchmark (linux-release, $(nproc) CPUs)"
             echo '```text'
-            grep -h 'T-051 BENCHMARK' "$RUNNER_TEMP/benchmark.log" || echo "(no benchmark output)"
+            grep -hE 'T-[0-9]+ BENCHMARK' "$RUNNER_TEMP/benchmark.log" || echo "(no benchmark output)"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

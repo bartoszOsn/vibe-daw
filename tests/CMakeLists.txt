@@ -438,7 +438,7 @@ add_test(NAME "T-051 AC3 benchmark workflow runs only on schedule and workflow_d
                  "${PROJECT_SOURCE_DIR}")
 set_tests_properties("T-051 AC3 benchmark workflow runs only on schedule and workflow_dispatch" PROPERTIES TIMEOUT 60)
 if(VIBE_BUILD_BENCHMARKS)
-  add_executable(vibe-benchmarks benchmark/PlaybackBenchmark.cpp support/ProcessTempRoot.cpp
+  add_executable(vibe-benchmarks benchmark/PlaybackBenchmark.cpp benchmark/MaskingBenchmark.cpp support/ProcessTempRoot.cpp
                                  support/JuceAssertionListener.cpp)
   target_include_directories(vibe-benchmarks PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(vibe-benchmarks PRIVATE vibe::engine Catch2::Catch2WithMain juce::juce_recommended_warning_flags)

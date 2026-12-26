@@ -1,7 +1,7 @@
 // T-150: analysis.masking: which tracks hide each other, in which band and bars.
 // AC1: a bass and a kick that share 60-100 Hz in bars 3-4 only are reported there, tracks without overlap are not.
 // AC2: turning one of them down by 12 dB (fader or group), or an EQ cut, ends the finding.
-// AC3: 16 tracks of 3 minutes take less than 60 s.
+// AC3 (16 tracks of 3 minutes in less than 60 s) is in tests/benchmark/MaskingBenchmark.cpp.
 // Also: sidechain, mute, solo, groups, one track against all, a normal mix, and the table for the EQ panel's copy of
 // the calculation (ui/test/masking.test.ts).
 
@@ -14,10 +14,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-#include <chrono>
 #include <cmath>
 #include <functional>
-#include <iostream>
 #include <map>
 #include <numbers>
 #include <random>
@@ -471,12 +469,10 @@ TEST_CASE ("T-150 the EQ panel calculates the masking of a moment as the engine 
     vibe::test::checkMeasurementTable ("masking-table.json", {{"cases", cases}}, "overlap", 0.001);
 }
 
-TEST_CASE ("T-150 AC3 16 tracks of 3 minutes are compared in under 60 s", "[analysis][commands][masking]")
+TEST_CASE ("T-150 16 tracks that all hide each other: every pair is found", "[analysis][commands][masking]")
 {
-    // The worst case for the comparison: every track sounds all the time, and every pair hides each other everywhere.
-    // Audio clips, because the time that instruments and effects take in a debug build says nothing about the
-    // comparison; docs/decisions/T-150.md has the times of a release build with a synth and effects on every track.
-    Song song (360.0); // 180 s
+    // The time limit of AC3 is checked in a release build: tests/benchmark/MaskingBenchmark.cpp.
+    Song song (32.0);
     std::mt19937 random (150);
     std::uniform_real_distribution<float> value (-0.1f, 0.1f);
     std::vector<float> noise (static_cast<std::size_t> (4.0 * rate));
@@ -492,13 +488,9 @@ TEST_CASE ("T-150 AC3 16 tracks of 3 minutes are compared in under 60 s", "[anal
         tracks.push_back (
             song.call ("track.duplicate", {{"trackIds", {tracks.front()}}}).at ("tracks").at (0).at ("id"));
 
-    const auto begin = std::chrono::steady_clock::now();
     const auto result = song.masking();
-    const auto took = std::chrono::duration<double> (std::chrono::steady_clock::now() - begin).count();
-    std::cout << "T-150 AC3: 16 tracks, 180 s: " << took << " s\n";
     CHECK (result.at ("comparedTrackIds").size() == 16);
-    CHECK_THAT (result.at ("end").get<double>(), WithinAbs (360.0, 0.001));
+    CHECK_THAT (result.at ("end").get<double>(), WithinAbs (32.0, 0.001));
     CHECK (result.at ("findings").size() == 10);
     CHECK (result.at ("omittedFindings").get<int>() >= 110); // 120 pairs
-    CHECK (took < 60.0);
 }
