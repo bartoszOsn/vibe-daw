@@ -114,15 +114,16 @@ test("T-166 AC1 the shared 200-400 Hz are marked, and no longer after an EQ cut 
 
   await expect.poll(async () => (await markedBands(canvas)).length, { timeout: 10_000 }).toBe(1);
   await page.waitForTimeout(1500);
-  // One area that covers the range and little more, and it stands still: read many times while the sound goes on.
+  const pixel = await canvas.evaluate((element: HTMLCanvasElement) => 1000 ** (1 / element.width));
+  // One area that covers the range, up to the rounding to pixels, and at most a sixth of an octave more. It stands still: read many times while the sound goes on.
   for (let i = 0; i < 20; i += 1) {
     const bands = await markedBands(canvas);
     expect(bands).toHaveLength(1);
     const [low, high] = bands[0] ?? [0, 0];
-    expect(low).toBeGreaterThan(165);
-    expect(low).toBeLessThan(212);
-    expect(high).toBeGreaterThan(378);
-    expect(high).toBeLessThan(485);
+    expect(low).toBeLessThanOrEqual(200 * pixel);
+    expect(high).toBeGreaterThanOrEqual(400 / pixel);
+    expect(low).toBeGreaterThan(200 / 2 ** (1 / 6));
+    expect(high).toBeLessThan(400 * 2 ** (1 / 6));
     await page.waitForTimeout(100);
   }
   await screenshot(page, "eq-collision.png");

@@ -35,7 +35,11 @@ function player() {
     }
     return frames;
   };
-  return { masking, play };
+  /** Nothing is heard or drawn for `ms`. */
+  const pause = (ms: number) => {
+    now += ms;
+  };
+  return { masking, play, pause };
 }
 
 const fullyShown = (marks: readonly number[] | null | undefined): number[] =>
@@ -47,8 +51,8 @@ describe("T-166 marks over time", () => {
     const marked = fullyShown(play(1500, () => shared).at(-1));
     // The overlap counts against what both have there, as in analysis.masking, so it reaches a little beyond the edges.
     expect(Math.min(...marked)).toBeGreaterThan(170);
-    expect(Math.min(...marked)).toBeLessThan(210);
-    expect(Math.max(...marked)).toBeGreaterThan(385);
+    expect(Math.min(...marked)).toBeLessThanOrEqual(200);
+    expect(Math.max(...marked)).toBeGreaterThanOrEqual(400);
     expect(Math.max(...marked)).toBeLessThan(470);
     const after = play(4000, () => cut);
     const gone = after.findIndex((marks) => marks === null);
@@ -79,6 +83,95 @@ describe("T-166 marks over time", () => {
     expect(fullyShown(play(1500, () => shared).at(-1)).length).toBeGreaterThan(5);
     masking.forget(1);
     expect(play(600, () => null).at(-1)).toBeNull();
+  });
+});
+
+/** A live spectrum of sounds that fill these ranges and end abruptly. */
+const filling = (...ranges: [low: number, high: number, level: number][]): number[] =>
+  silence.map((floor, bin) => {
+    const hz = frequencyAt(bin);
+    return Math.max(floor, ...ranges.map(([low, high, level]) => (hz >= low && hz <= high ? level : floor)));
+  });
+
+describe("T-166 how far a mark reaches", () => {
+  const ranges = [
+    [60, 120],
+    [200, 400],
+    [350, 490],
+    [800, 3200],
+    [6000, 12_000],
+  ] as const;
+  // How much more the rest of both tracks counts than the middle of the shared range. At 18 dB nothing would be marked,
+  // as in analysis.masking; shortly before that the edges alone would no longer count.
+  const leads = [-20, 0, 8, 12, 13];
+  it.each(ranges.flatMap(([low, high]) => leads.map((lead) => ({ low, high, lead }))))(
+    "T-166 AC1 covers a shared $low-$high Hz when other sounds lead by $lead dB",
+    ({ low, high, lead }) => {
+      const beside = (from: number, to: number): [number, number, number] => {
+        const octaves = Math.log2(Math.sqrt(from * to) / Math.sqrt(low * high));
+        return [from, to, -30 + lead - 3 * octaves];
+      };
+      const [ownA, ownB] =
+        high < 3000 ? [beside(4000, 5000), beside(9000, 12_000)] : [beside(30, 50), beside(150, 250)];
+      const { play } = player();
+      const spectra = {
+        a: filling([low, high, -30], ownA),
+        b: filling([low, high, -32], ownB),
+      };
+      const marked = fullyShown(play(2000, () => spectra).at(-1));
+      const bin = frequencyAt(1) / frequencyAt(0);
+      expect(Math.min(...marked)).toBeLessThanOrEqual(low * bin);
+      expect(Math.max(...marked)).toBeGreaterThanOrEqual(high / bin);
+      // At most a twelfth of an octave more.
+      expect(Math.min(...marked)).toBeGreaterThan(low / 2 ** (1 / 12));
+      expect(Math.max(...marked)).toBeLessThan(high * 2 ** (1 / 12));
+    },
+  );
+
+  it("ends where one of both ends", () => {
+    const { play } = player();
+    const spectra = { a: filling([100, 1000, -30]), b: filling([500, 3000, -30]) };
+    const marked = fullyShown(play(2000, () => spectra).at(-1));
+    expect(Math.min(...marked)).toBeGreaterThan(500 / 2 ** (1 / 12));
+    expect(Math.min(...marked)).toBeLessThan(515);
+    expect(Math.max(...marked)).toBeGreaterThan(970);
+    expect(Math.max(...marked)).toBeLessThan(1000 * 2 ** (1 / 12));
+  });
+});
+
+describe("T-166 marks after a pause", () => {
+  const strongest = (marks: readonly number[] | null | undefined): number => Math.max(0, ...(marks ?? []));
+
+  it("fade in after silence as at the first start", () => {
+    const { play, pause } = player();
+    const first = play(1000, () => shared).map(strongest);
+    play(4000, () => ({ a: silence, b: silence }));
+    pause(5000);
+    const again = play(1000, () => shared).map(strongest);
+    for (const frames of [first, again]) {
+      expect(frames.slice(0, 4)).toEqual([0, 0, 0, 0]);
+      expect(frames.findIndex((level) => level === 1)).toBeGreaterThan(9);
+      expect(frames.at(-1)).toBe(1);
+    }
+  });
+
+  it("start again after time off screen, without the mark from before", () => {
+    const { masking, play, pause } = player();
+    expect(strongest(play(1000, () => shared).at(-1))).toBe(1);
+    masking.forget(0);
+    masking.forget(1);
+    pause(5000);
+    const again = play(1000, () => shared).map(strongest);
+    expect(again.slice(0, 2)).toEqual([0, 0]);
+    expect(again.findIndex((level) => level === 1)).toBeGreaterThan(9);
+  });
+
+  it("do not flash for a single moment after a pause", () => {
+    const { play, pause } = player();
+    play(4000, () => ({ a: silence, b: silence }));
+    pause(5000);
+    const from = play(1, () => shared);
+    expect(strongest(from.at(-1))).toBe(0);
   });
 });
 

@@ -30,6 +30,8 @@ const OCTAVES_PER_BIN = Math.log2(20_000 / LOWEST_HZ) / (BINS - 1);
 
 /** The frequency of a bin in Hz; also between two bins, for the edge of one. */
 export const frequencyAt = (bin: number): number => LOWEST_HZ * 2 ** (bin * OCTAVES_PER_BIN);
+/** The bin of a frequency that frequencyAt() returned. */
+export const binAt = (hz: number): number => Math.round(Math.log2(hz / LOWEST_HZ) / OCTAVES_PER_BIN);
 /** Music gets quieter towards high frequencies; this makes up for it. 0 dB at 1 kHz. */
 const tiltAt = (bin: number): number => TILT_DB_PER_OCTAVE * Math.log2(frequencyAt(bin) / 1000);
 
@@ -69,14 +71,18 @@ export interface MaskingInput {
   prominence: readonly number[];
 }
 
+/** 0..1: 1 = equally loud, 0 = one clearly leads. */
+const closenessOf = (levelA: number, levelB: number): number =>
+  Math.min(1, Math.max(0, (NO_OVERLAP_DB - Math.abs(levelA - levelB)) / (NO_OVERLAP_DB - FULL_OVERLAP_DB)));
+
+/** Whether two levels are as close as they have to be at the edge of an area. */
+export const areClose = (levelA: number, levelB: number): boolean =>
+  closenessOf(levelA, levelB) >= EDGE_OVERLAP;
+
 /** 0..1 per frequency: 1 = both are important there and equally loud, 0 = one clearly leads or only one is there. */
 export function maskingOverlap(a: MaskingInput, b: MaskingInput): number[] {
   return a.levels.map((level, bin) => {
-    const difference = Math.abs(level - (b.levels[bin] ?? FLOOR_DB));
-    const closeness = Math.min(
-      1,
-      Math.max(0, (NO_OVERLAP_DB - difference) / (NO_OVERLAP_DB - FULL_OVERLAP_DB)),
-    );
+    const closeness = closenessOf(level, b.levels[bin] ?? FLOOR_DB);
     return closeness * Math.min(a.prominence[bin] ?? 0, b.prominence[bin] ?? 0);
   });
 }
