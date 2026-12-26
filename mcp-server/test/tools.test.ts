@@ -29,6 +29,7 @@ describe("tool name mapping", () => {
     expect(toolNameForCommand("samples.startPreview")).toBe("start_sample_preview"); // T-149 (override)
     expect(toolNameForCommand("samples.stopPreview")).toBe("stop_sample_preview"); // T-149 (override)
     expect(toolNameForCommand("samples.getPreview")).toBe("get_sample_preview"); // T-149 (override)
+    expect(toolNameForCommand("samples.setPreviewVolume")).toBe("set_sample_preview_volume"); // T-149 (override)
     expect(toolNameForCommand("samples.getPeaks")).toBe("get_sample_peaks"); // T-149 (override)
     expect(toolNameForCommand("samples.search")).toBe("search_samples"); // T-148
     expect(toolNameForCommand("samples.rescan")).toBe("rescan_samples"); // T-148

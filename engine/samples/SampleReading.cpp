@@ -95,6 +95,9 @@ std::variant<std::unique_ptr<juce::AudioFormatReader>, ReadFailure> openAudioFil
     }
 
     std::error_code error;
+    // On Windows juce::File gives the size of a link, 0, instead of that of the file.
+    if (const auto real = fs::canonical (toPath (file), error); !error)
+        file = toFile (real);
     const auto status = fs::status (toPath (file), error);
     if (!fs::exists (status))
         return failure (ReadFailure::Kind::notFound, "Audio file does not exist", request.file);

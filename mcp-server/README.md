@@ -169,8 +169,8 @@ Exceptions (T-066), because the generated names read badly: `analysis.analyze` i
 tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `set_midi_input_enabled` and
 `set_midi_input_controller` (T-190); the sample folder tools (T-148) are `get_sample_folders`, `add_sample_folder`,
 `remove_sample_folder` and `list_sample_subfolders`. For files that are not in the project (T-149) there are
-`analyze_file` (`analysis.analyzeFile`), `start_sample_preview`, `stop_sample_preview`, `get_sample_preview` and
-`get_sample_peaks`.
+`analyze_file` (`analysis.analyzeFile`), `start_sample_preview`, `stop_sample_preview`, `get_sample_preview`,
+`set_sample_preview_volume` and `get_sample_peaks`.
 
 - Description = command `description` plus a generated line with the result fields ("Returns {clip: Clip}."); input
   schema = the command's params JSON Schema (with `$ref`s resolved). Queries (`mutates: false`) carry

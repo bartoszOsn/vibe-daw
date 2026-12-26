@@ -43,6 +43,7 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "samples.startPreview": "start_sample_preview", // generated: start_preview_samples (T-149)
   "samples.stopPreview": "stop_sample_preview", // generated: stop_preview_samples (T-149)
   "samples.getPreview": "get_sample_preview", // generated: get_preview_samples (T-149)
+  "samples.setPreviewVolume": "set_sample_preview_volume", // generated: set_preview_volume_samples (T-149)
   "samples.getPeaks": "get_sample_peaks", // generated: get_peaks_samples (T-149)
   "sampler.addSound": "add_sampler_sound", // generated: add_sound_sampler (T-147)
   "sampler.addKit": "add_sampler_kit", // generated: add_kit_sampler (T-147)

@@ -3,7 +3,7 @@
   "description": "Change the volume of the sample preview that plays, e.g. while the user drags a control. The next preview has the volume of its own samples.startPreview. Not an error if none plays.",
   "undoable": false,
   "mutates": false,
-  "mcp": false,
+  "mcp": true,
   "params": {
     "type": "object",
     "properties": {
