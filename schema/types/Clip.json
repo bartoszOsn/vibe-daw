@@ -78,6 +78,10 @@
     "warp": {
       "$ref": "ClipWarp.json",
       "description": "Audio clips only, present only while the clip is warped: it then follows the project tempo at its original pitch, and keeps its length in beats when the tempo changes. Without warp the audio keeps its natural speed. Change it with clip.setWarp."
+    },
+    "pitch": {
+      "$ref": "ClipPitch.json",
+      "description": "Audio clips only, present only while the clip does not have the pitch of its file. Change it with clip.setPitch."
     }
   },
   "required": [

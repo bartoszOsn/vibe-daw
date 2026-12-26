@@ -205,7 +205,7 @@ Project::Project (std::unique_ptr<tracktion::Edit> edit)
 {
     if (auto* cache = stretchedAudioCache (trackEdit->engine))
         warpSync = std::make_unique<WarpSync> (*trackEdit, *cache);
-    pointEditAt (stagingFolder.path);
+    pointEditAt (stagingFolder->path);
     initialiseMetronome (*trackEdit); // T-072; records no undo action
 }
 
@@ -232,7 +232,7 @@ void Project::setFolder (const juce::File& newFolder)
 
 juce::File Project::audioRoot() const
 {
-    return projectFolder != juce::File{} ? projectFolder : stagingFolder.path;
+    return projectFolder != juce::File{} ? projectFolder : stagingFolder->path;
 }
 
 std::optional<juce::File> Project::existingAudioFolder() const

@@ -26,7 +26,9 @@
 #include "TransportCommands.h"
 #include "VersionCommands.h"
 #include "vibe/model/ClipWarp.h"
+#include "vibe/model/ProjectFile.h"
 #include "vibe/model/Recording.h"
+#include "vibe/model/TempoDetections.h"
 #include "vibe/model/Transport.h"
 
 #include <algorithm>
@@ -152,6 +154,8 @@ std::string_view toString (ErrorCode code) noexcept
         return "still_stretching";
     case ErrorCode::projectChanged: // T-132
         return "project_changed";
+    case ErrorCode::stillDetecting: // T-133
+        return "still_detecting";
     }
     return "internal_error";
 }
@@ -324,6 +328,72 @@ bool CommandDispatcher::addHandler (CommandSpec spec, Handler handler)
     return inserted;
 }
 
+bool CommandDispatcher::addBackgroundHandler (
+    CommandSpec spec, std::function<LongPart (CommandContext&, const nlohmann::json& params)> prepare)
+{
+    const auto name = spec.name;
+    const bool added =
+        addHandler (std::move (spec),
+                    [this, prepare] (CommandContext& context, const nlohmann::json& params)
+                    {
+                        auto work = prepare (context, params);
+                        if (longPart != nullptr)
+                        {
+                            *longPart = std::move (work);
+                            return nlohmann::json();
+                        }
+                        nlohmann::json result;
+                        runWithMessageLoop ([&] (const TaskControl& control) { result = work (control); });
+                        return result;
+                    });
+    if (added)
+        handlers.find (name)->second.inBackground = true;
+    return added;
+}
+
+bool CommandDispatcher::runsInBackground (std::string_view method) const
+{
+    const auto it = handlers.find (method);
+    return it != handlers.end() && it->second.inBackground;
+}
+
+namespace
+{
+/** T-213, T-221: tells the log of a fault of the engine, not of the caller. An agent may have been the only one to see
+    the answer. */
+void logInternalError (const std::string& method, const CommandResult& result)
+{
+    if (!result.ok() && result.error().code == ErrorCode::internalError)
+        juce::Logger::writeToLog ("Vibe DAW: " + juce::String (juce::CharPointer_UTF8 (method.c_str())) + ": " +
+                                  juce::String (juce::CharPointer_UTF8 (result.error().message.c_str())));
+}
+} // namespace
+
+std::optional<CommandResult> CommandDispatcher::dispatchInBackground (std::string_view method,
+                                                                      const nlohmann::json& params, AccessLevel access,
+                                                                      GestureOwner owner,
+                                                                      std::function<void (CommandResult)> done)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    LongPart work;
+    {
+        const juce::ScopedValueSetter<LongPart*> scope (longPart, &work, nullptr);
+        if (auto result = dispatch (method, params, access); !result.ok() || work == nullptr)
+            return result;
+    }
+    const std::string name (method);
+    jobs.start (
+        owner, [name, work = std::move (work)] (const TaskControl& control)
+        { return resultOf (name, [&] { return work (control); }, {}); },
+        [name, done = std::move (done)] (CommandResult result) // not if it was given up
+        {
+            logInternalError (name, result);
+            if (done)
+                done (std::move (result));
+        });
+    return std::nullopt;
+}
+
 bool CommandDispatcher::registerCustomCommand (CommandSpec spec, Handler handler)
 {
     if (schema::findCommand (spec.name) != nullptr)
@@ -395,7 +465,7 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
             it->second.spec.project == ProjectRequirement::required)
             return CommandResult::failure (ErrorCode::projectChanged,
                                            std::string (method) +
-                                               " was not run: while it waited for a render of warped clips, another "
+                                               " was not run: while it waited for warped audio or a tempo, another "
                                                "client opened, created or switched to another project or version");
 
         if (!params.is_null() && !params.is_object())
@@ -403,10 +473,7 @@ CommandResult CommandDispatcher::dispatch (std::string_view method, const nlohma
                                            nlohmann::json{{"path", "params"}});
 
         auto result = run (it->second, params.is_null() ? nlohmann::json::object() : params);
-        // T-221: a fault of the engine, not of the caller. An agent may have been the only one to see the answer.
-        if (!result.ok() && result.error().code == ErrorCode::internalError)
-            juce::Logger::writeToLog ("Vibe DAW: " + juce::String (juce::CharPointer_UTF8 (it->first.c_str())) + ": " +
-                                      juce::String (juce::CharPointer_UTF8 (result.error().message.c_str())));
+        logInternalError (it->first, result);
         return result;
     }
     catch (...)
@@ -751,11 +818,26 @@ bool CommandDispatcher::finishRecording()
         return false;
 
     snapshot.reset(); // T-207
+    // T-213: what others read while the rest of the command runs has the take.
+    const juce::ScopeGuard showTake{[this, keptBefore = committed.has_value()]
+                                    {
+                                        snapshot.reset();
+                                        if (!keptBefore)
+                                            committed.reset();
+                                    }};
     auto& undoManager = project->undoManager();
     undoManager.beginNewTransaction (juce::String (std::string (schema::commands::TransportRecord::name)));
     try
     {
-        project->recorder().finishTake();
+        // T-213: a long file is hashed while others are served; they read the state before the take.
+        if (commandRunning && commandContext.hasInterlude())
+        {
+            keepCommittedState();
+            project->recorder().finishTake ([this] (const std::function<void()>& work)
+                                            { commandContext.runInBackground (work); });
+        }
+        else
+            project->recorder().finishTake();
         project->settlePendingChanges();
     }
     catch (const std::exception& error)
@@ -811,6 +893,58 @@ bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const 
                 trackIds->push_back (id.get<std::string>());
     }
     return project->warpedAudio()->shouldWaitBeforeRender (trackIds, firstCheck);
+}
+
+namespace
+{
+/** T-133: adds the audio files whose tempo the command needs. Invalid params add nothing: the command reports them. */
+void addFilesToDetect (CommandContext& context, std::string_view method, const nlohmann::json& params, bool inBatch,
+                       std::vector<juce::File>& files)
+{
+    namespace sc = schema::commands;
+    if (!params.is_object())
+        return;
+    const auto text = [&params] (const char* name)
+    {
+        const auto found = params.find (name);
+        return found != params.end() && found->is_string() ? found->get<std::string>() : std::string();
+    };
+    if (method == sc::EditBatch::name)
+    {
+        if (const auto commands = params.find ("commands");
+            commands != params.end() && commands->is_array() && !inBatch)
+            for (const auto& command : *commands)
+                if (command.is_object() && command.contains ("method") && command["method"].is_string() &&
+                    command.contains ("params"))
+                    addFilesToDetect (context, command["method"].get<std::string>(), command["params"], true, files);
+        return;
+    }
+    const bool detects = method == sc::AnalysisDetectTempo::name;
+    if (!detects && method != sc::ClipSetWarp::name)
+        return;
+    if (const auto path = text ("filePath"); detects && !path.empty())
+    {
+        if (!model::absolutePathProblem (path))
+            files.emplace_back (juce::String::fromUTF8 (path.data(), static_cast<int> (path.size())));
+        return;
+    }
+    if (!detects && (!params.value ("enabled", nlohmann::json()).is_boolean() || !params["enabled"].get<bool>() ||
+                     !params.value ("sourceBpm", nlohmann::json()).is_null()))
+        return;
+    auto* const project = context.project();
+    auto* const clip = project != nullptr ? model::findAudioClip (project->edit(), text ("clipId")) : nullptr;
+    // An earlier command of a batch may switch the warp off, so there a warped clip counts, too.
+    if (clip != nullptr && (detects || inBatch || !model::warpSourceBpm (*clip)))
+        files.push_back (clip->getOriginalFile());
+}
+} // namespace
+
+model::TempoDetections::Hold CommandDispatcher::holdTemposFor (std::string_view method, const nlohmann::json& params)
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    std::vector<juce::File> files;
+    addFilesToDetect (commandContext, method, params, false, files);
+    return commandContext.tempoDetections().hold (files);
 }
 
 std::vector<EngineChange> CommandDispatcher::takeEngineChanges()
@@ -1064,7 +1198,12 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
 CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann::json& params,
                                              const std::function<void()>& rollBackOnFailure)
 {
-    const auto& spec = entry.spec;
+    return resultOf (entry.spec.name, [&] { return entry.handler (commandContext, params); }, rollBackOnFailure);
+}
+
+CommandResult CommandDispatcher::resultOf (const std::string& name, const std::function<nlohmann::json()>& run,
+                                           const std::function<void()>& rollBackOnFailure)
+{
     const auto rollBack = [&rollBackOnFailure]
     {
         if (rollBackOnFailure)
@@ -1073,7 +1212,7 @@ CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann:
 
     try
     {
-        return CommandResult::success (entry.handler (commandContext, params));
+        return CommandResult::success (run());
     }
     catch (const CommandFailure& failure)
     {
@@ -1093,12 +1232,12 @@ CommandResult CommandDispatcher::runHandler (const Entry& entry, const nlohmann:
     catch (const std::exception& error)
     {
         rollBack();
-        return CommandResult::failure (ErrorCode::internalError, std::string (spec.name) + " failed: " + error.what());
+        return CommandResult::failure (ErrorCode::internalError, name + " failed: " + error.what());
     }
     catch (...)
     {
         rollBack();
-        return CommandResult::failure (ErrorCode::internalError, std::string (spec.name) + " failed");
+        return CommandResult::failure (ErrorCode::internalError, name + " failed");
     }
 }
 } // namespace vibe::commands

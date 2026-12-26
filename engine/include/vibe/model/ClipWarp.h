@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/model/LiveChanges.h"
 #include "vibe/model/StretchedAudio.h"
 #include "vibe/schema/Commands.h"
 
@@ -8,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,6 +32,10 @@ namespace vibe::model
 
     Stored in the clip's state as `vibeWarpSourceBpm`; absent = not warped, so older projects are unchanged.
 
+    Pitch (T-133). Any audio clip, warped or not, can have another pitch: the copy it plays is then also shifted. A clip
+    that is not warped gets a copy of the file's own length, so nothing else about the clip changes. Until that copy is
+    ready it plays the file at its own pitch. Stored as `vibePitchSemitones` and `vibePitchCents`; absent = 0.
+
     Like the helpers in Clips.h, mutating functions record their changes in the Edit's UndoManager and do not
     validate their arguments (command handlers do). Message thread only.
 */
@@ -37,6 +43,31 @@ namespace vibe::model
 /** Range of the source tempo; the same as the project tempo's. */
 inline constexpr double minSourceBpm = 20.0;
 inline constexpr double maxSourceBpm = 999.0;
+
+/** Range of a clip's pitch. */
+inline constexpr int maxPitchSemitones = 24;
+inline constexpr double maxPitchCents = 50.0;
+
+/** How much higher than its file a clip sounds. */
+struct ClipPitch
+{
+    int semitones = 0;
+    double cents = 0.0; ///< on top of the semitones
+
+    [[nodiscard]] bool isShifted() const noexcept { return semitones != 0 || !juce::exactlyEqual (cents, 0.0); }
+    bool operator== (const ClipPitch&) const = default;
+};
+
+[[nodiscard]] ClipPitch clipPitch (const tracktion::Clip& clip);
+
+/** Changes the pitch and nothing else. */
+void setClipPitch (tracktion::WaveAudioClip& clip, const ClipPitch& pitch, ChangeMode mode);
+
+/** The stored pitch, for live gestures. */
+[[nodiscard]] std::vector<StoredValue> pitchValues (tracktion::WaveAudioClip& clip);
+
+/** The pitch as reported by project.get, with the state of the shifted copy; nullopt for the file's own pitch. */
+[[nodiscard]] std::optional<schema::ClipPitch> toSchemaPitch (tracktion::WaveAudioClip& clip);
 
 /** The tempo of a warped clip's file, or nullopt if the clip is not warped. */
 [[nodiscard]] std::optional<double> warpSourceBpm (const tracktion::Clip& clip);
@@ -75,20 +106,22 @@ void restoreWarpedClips (const std::vector<StoredWarpedClip>& clips);
 /** Tries the clip's stretched copy again if it failed. Records nothing. */
 void retryFailedStretch (tracktion::WaveAudioClip& clip);
 
-/** Warped clips whose stretched copies are not ready within the wait limit (StretchedAudioCache). */
+/** Clips whose stretched copies are not ready within the wait limit (StretchedAudioCache). */
 struct PendingStretch
 {
     std::vector<std::string> clipIds;
     double estimatedSeconds = 0.0; ///< about how long until they are ready
 };
 
-/** Makes sure every warped clip of `edit` has its stretched copy, waiting for it if needed (the message loop runs
-    meanwhile), and keeps the copies while the returned object exists. For offline renders of any Edit. Waits at most
-   for the cache's wait limit (StretchedAudioCache::User::waitUntilReady()). */
+/** Makes sure every warped or pitched clip of `edit` has its stretched copy, waiting for it if needed (the message loop
+   runs meanwhile), and keeps the copies while the returned object exists. For offline renders of any Edit. Waits at
+   most for the cache's wait limit (StretchedAudioCache::User::waitUntilReady()). */
 class WarpedAudioHold final
 {
 public:
-    explicit WarpedAudioHold (tracktion::Edit& edit);
+    /** `trackIds`: only the clips directly on these tracks (EditItemIDs). */
+    explicit WarpedAudioHold (tracktion::Edit& edit,
+                              const std::optional<std::set<juce::String>>& trackIds = std::nullopt);
     ~WarpedAudioHold();
     WarpedAudioHold (const WarpedAudioHold&) = delete;
     WarpedAudioHold& operator= (const WarpedAudioHold&) = delete;
@@ -104,8 +137,8 @@ private:
     std::optional<PendingStretch> pendingStretch;
 };
 
-/** Keeps the stretched copies of the open project's warped clips up to date and rebuilds the playback graph when what a
-    clip plays has changed. Owned by the Project. */
+/** Keeps the stretched copies of the open project's warped and pitched clips up to date and rebuilds the playback graph
+   when what a clip plays has changed. Owned by the Project. */
 class WarpSync final : private StretchedAudioCache::User
 {
 public:
@@ -115,7 +148,7 @@ public:
         changed clips again. Records nothing. */
     void update();
 
-    /** True while a warped clip waits for its stretched copy. */
+    /** True while a clip waits for its stretched copy. */
     [[nodiscard]] bool isStretching();
 
     /** True while a clip's copy is missing: being made or failed. */
@@ -131,10 +164,10 @@ public:
     [[nodiscard]] bool takeStateChange() noexcept { return std::exchange (stateChanged, false); }
 
 private:
-    /** What is known of a warped clip that needs a stretched copy. */
+    /** What is known of a clip that needs a stretched copy. */
     struct ClipState
     {
-        double timeRatio = 0.0;
+        double timeRatio = 0.0, semitones = 0.0;
         std::vector<double> place; ///< position, offset, loop: a change is a reason to try a failed copy again
         StretchStatus status;
     };
@@ -147,10 +180,10 @@ private:
 
     tracktion::Edit& edit;
     StretchedAudioCache& cache;
-    /** The files that warped clips play, by path. Tracktion opens a file up to 20 ms after a graph first reads it and
-        plays silence until then; a file that is open already sounds from the first sample. */
+    /** The files that warped and pitched clips play, by path. Tracktion opens a file up to 20 ms after a graph first
+       reads it and plays silence until then; a file that is open already sounds from the first sample. */
     std::map<juce::String, tracktion::AudioFileCache::Reader::Ptr> openFiles;
-    std::vector<juce::String> lastPlayed;        ///< clip and stretched copy, for each warped clip
+    std::vector<juce::String> lastPlayed;        ///< clip and stretched copy, for each clip that needs one
     std::map<std::string, ClipState> lastStates; ///< by clip id
     bool stateChanged = false;
 };

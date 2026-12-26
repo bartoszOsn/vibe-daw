@@ -1,6 +1,6 @@
 {
   "title": "ClipWarpState",
-  "description": "Whether the stretched audio of a warped clip exists. \"ready\": the clip sounds as it should. \"stretching\": being made in the background; until then playback is in time but at a shifted pitch. \"failed\": it could not be made (see error), and playback stays at the shifted pitch.",
+  "description": "Whether the audio of a warped or pitched clip has been made. \"ready\": the clip sounds as it should. \"stretching\": being made in the background; until then playback is in time but at another pitch than it will have. \"failed\": it could not be made (see error), and playback stays at the wrong pitch.",
   "type": "string",
   "enum": ["ready", "stretching", "failed"]
 }

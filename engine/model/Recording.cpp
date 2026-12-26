@@ -317,12 +317,8 @@ std::optional<RecordStartFailure> Recorder::start()
 void Recorder::setActive (bool isRecording)
 {
     active = isRecording;
-    if (const auto brake = playbackBrake (project.edit().engine)) // T-207
-    {
-        if (isRecording)
-            brake->playbackRequested();
-        brake->setRecording (isRecording);
-    }
+    if (const auto brake = playbackBrake (project.edit().engine); brake != nullptr && isRecording) // T-207
+        brake->playbackRequested();
 }
 
 void Recorder::handleAsyncUpdate()
@@ -449,7 +445,7 @@ void Recorder::recordingAboutToStop (tracktion::InputDeviceInstance&, tracktion:
     ownTransaction = true;
 }
 
-void Recorder::finishTake()
+void Recorder::finishTake (const WorkRunner& runFileWork)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     if (!active)
@@ -465,6 +461,8 @@ void Recorder::finishTake()
     }
 
     stopTimer();
+    // T-213: others are served while a file is hashed; they must not see the recording as over without its clips.
+    const juce::ScopedValueSetter<bool> storing (storingTake, true);
     {
         const juce::ScopedValueSetter<bool> stopping (finishing, true);
         // Tracktion stops the recording synchronously: recordingFinished() per track, then recordingStopped().
@@ -486,7 +484,7 @@ void Recorder::finishTake()
         // and clips, so it ran past the end by however long that took.
         if (stopTime.has_value())
             project.edit().getTransport().setPosition (*stopTime);
-        adoptRecordedClips();
+        adoptRecordedClips (runFileWork);
     }
     project.inputs().apply(); // input changes Tracktion refused while recording
     notifyTakesChanged();     // T-108: the files are clips (or gone) now
@@ -594,7 +592,7 @@ void Recorder::discardRecordedClips()
     }
 }
 
-void Recorder::adoptRecordedClips()
+void Recorder::adoptRecordedClips (const WorkRunner& runFileWork)
 {
     auto clips = std::move (recorded);
     recorded.clear();
@@ -604,7 +602,7 @@ void Recorder::adoptRecordedClips()
         if (entry.clip == nullptr || !entry.clip->getParent())
             continue;
         if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (entry.clip.get()))
-            adoptAudioClip (*wave);
+            adoptAudioClip (*wave, runFileWork);
         else if (auto* midi = dynamic_cast<tracktion::MidiClip*> (entry.clip.get()))
         {
             midiClipTracks.push_back (entry.trackId);
@@ -739,7 +737,7 @@ std::vector<schema::RecordedNote> Recorder::notesSoFar (const Take& take, trackt
     return result;
 }
 
-void Recorder::adoptAudioClip (tracktion::WaveAudioClip& clip)
+void Recorder::adoptAudioClip (tracktion::WaveAudioClip& clip, const WorkRunner& runFileWork)
 {
     auto& edit = project.edit();
     auto* track = trackOf (clip);
@@ -752,7 +750,7 @@ void Recorder::adoptAudioClip (tracktion::WaveAudioClip& clip)
     // Release Tracktion's readers of the file before it moves (Windows does not rename open files).
     edit.engine.getAudioFileManager().releaseFile (tracktion::AudioFile (edit.engine, file));
 
-    auto stored = storeRecordedAudioFile (project, file);
+    auto stored = storeRecordedAudioFile (project, file, runFileWork);
     if (const auto* problem = std::get_if<AudioFileFailure> (&stored))
     {
         juce::Logger::writeToLog ("Vibe DAW: a recorded take could not be stored and is lost: " + problem->message);
@@ -809,7 +807,7 @@ bool Recorder::isRecordingTrack (const std::string& trackId) const
 schema::RecordingState Recorder::state() const
 {
     schema::RecordingState state;
-    state.active = isActive();
+    state.active = isTakePending();
     if (!state.active)
         return state;
     state.startBeat = startBeat();
@@ -821,7 +819,8 @@ schema::RecordingState Recorder::state() const
 
 std::optional<schema::TransportRecordingProgressParams> Recorder::progress()
 {
-    if (!isActive())
+    // T-213: a stopped take does not grow any more; clients keep the last progress until state() says it is over.
+    if (!isActive() || isPlayHeadBraked (project.edit().engine))
         return std::nullopt;
     drainMidiNotes();
     schema::TransportRecordingProgressParams params;

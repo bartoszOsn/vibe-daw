@@ -16,6 +16,7 @@ target_sources(
           src/EngineHost.cpp
           audio/NullAudioDevice.cpp
           analysis/OfflineRender.cpp
+          src/BackgroundTask.cpp
           model/Project.cpp
           model/ProjectFile.cpp
           commands/CommandDispatcher.cpp
@@ -68,10 +69,13 @@ target_include_directories(vibe_engine_lib PRIVATE "${PROJECT_SOURCE_DIR}/cmake/
 # Patched copy of a Tracktion header (engine/model/DeviceParameters.cpp).
 target_include_directories(vibe_engine_lib PRIVATE "${CMAKE_BINARY_DIR}/_vibe_patched")
 target_link_libraries(vibe_engine_lib PRIVATE vibe::rubberband)
+# T-133: tempo and beats of audio files (analysis.detectTempo, default of clip.setWarp), found on a worker thread.
+target_sources(vibe_engine_lib PRIVATE analysis/OnsetEnvelope.cpp analysis/TempoDetection.cpp model/TempoDetections.cpp)
 # T-047: mixer channel (track fader plugin, volume/pan/mute/solo commands).
 target_sources(vibe_engine_lib PRIVATE audio/TrackFader.cpp audio/AutomationState.cpp model/Mixer.cpp commands/MixerCommands.cpp)
 # T-049: master channel (volume, pan, device chain).
 target_sources(vibe_engine_lib PRIVATE model/Master.cpp model/LiveChanges.cpp commands/Gestures.cpp)
+target_sources(vibe_engine_lib PRIVATE commands/BackgroundJobs.cpp) # T-213
 # T-048: return tracks and sends (send.add, send.setLevel, send.remove).
 target_sources(vibe_engine_lib PRIVATE model/Sends.cpp commands/SendCommands.cpp)
 # T-050: level metering (track/master meters, mixer.getMeters, mixer.meters notification).

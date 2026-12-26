@@ -3,6 +3,7 @@
 #include "vibe/audio/PlaybackBrake.h"
 #include "vibe/audio/TransportButtons.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/rpc/JsonRpc.h"
 
 #include <juce_events/juce_events.h>
 
@@ -70,8 +71,8 @@ struct RpcServerOptions
       `mutates: true` command fails with `permission_denied` (-32012); it still receives project.changed.
     - Level meters (T-050): while a project is open, its transport is playing and a client is connected, a
       `mixer.meters` notification (schema/notifications/mixer.meters.json, the mixer.getMeters result) is sent to
-      all clients every meterIntervalMilliseconds; none while stopped. Not sent while a command is running (e.g.
-      inside an offline render's nested dispatch loop).
+      all clients every meterIntervalMilliseconds; none while stopped. Not sent while a command is running (live.getData
+      excepted).
     - Recording progress (T-073): while the open project records (transport.record, including its count-in) and a
       client is connected, a `transport.recordingProgress` notification is sent every meterIntervalMilliseconds,
       before mixer.meters, under the same conditions. A change the engine made on its own between commands
@@ -94,7 +95,7 @@ struct RpcServerOptions
 
     Threading: network threads only queue incoming messages. Commands run on the JUCE message thread,
     strictly one at a time in arrival order: a command that spins a nested dispatch loop
-    (vibe::renderToWav, ADR-012) never lets another queued command start before it has finished.
+    (live.getData, ADR-012) never lets another queued command start before it has finished.
     Exception to the arrival order (T-132): a command that renders warped clips whose stretched audio is still being
     made waits in the queue, with all later requests of its client, while other clients' commands run. Only a
     track.noteOff does not wait behind it, unless the start of that note waits too. After
@@ -103,15 +104,27 @@ struct RpcServerOptions
     project fail with project_changed. Transport buttons (T-190) never wait. Live data (T-127) goes on for every client,
     also for the waiting one; its live.watch and live.unwatch requests wait like any other. Its watches and live notes
     end as soon as it disconnects.
+    A command that needs the tempo of an audio file waits in the same way until it is detected (T-133,
+    CommandDispatcher::holdTemposFor()); after the limit it fails with still_detecting.
 
     Long commands (T-207, docs/decisions/T-207.md): edit.batch between its commands, and the import of a file while it
     is copied, let other work in every CommandContext::interludeInterval. Meters, live data and the window go on, and
     reading requests, transport.stop, transport.pause and the buttons for them are served
     (CommandDispatcher::duringCommand). Everything else waits in the queue, in order; a client's reads wait behind its
-    own waiting changes. A stop that the message thread cannot serve in time, because a single step takes long, is
-    carried out by the audio thread first (audio::PlaybackBrake). While recording, a stop waits for the end of the
-    command. After an edit.batch the same requests are served once more between its response, the project snapshot and
-    project.changed, which take long in a large project.
+    own running or waiting changes. A stop that the message thread cannot serve in time, because a single step takes
+    long, is carried out by the audio thread first (audio::PlaybackBrake). That ends a recording, too; the take becomes
+    clips when the command is over (T-213). After an edit.batch the same requests are served once more between its
+    response, the project snapshot and project.changed, which take long in a large project.
+
+    Renders and analyses (T-213, docs/decisions/T-213.md): project.render, export.audio, analysis.analyze and
+    analysis.audition only copy what they need when it is their turn (CommandDispatcher::dispatchInBackground); then
+    every request runs as usual, also those of the same client, and the response follows when the render is done. So
+    responses can come in another order than the requests. They describe the project at their turn. A request that names
+    the file a render is writing waits for it, and so does one that would start a ninth render or analysis. The later
+    requests of its client wait behind it, except stop, pause, note-off, meters and the reads that do not depend on a
+    waiting change. When a client disconnects, its analyses are given up; its files are
+    still written.
+
     Construct, start, stop and destroy on the message thread.
 */
 class RpcServer final : private juce::AsyncUpdater, private juce::Timer
@@ -155,6 +168,7 @@ private:
         /** The project it is meant for (CommandContext::projectGeneration()): the one that was open then, or that its
             own client opened since. */
         std::uint64_t projectGeneration = 0;
+        bool forJobs = false; ///< T-213: only for background jobs, see HeldClient::forJobs
     };
 
     /** T-132: a request that starts or ends a live note. */
@@ -167,6 +181,16 @@ private:
     /** T-132: the live notes whose start is among the requests a client has waiting. */
     using WaitingNotes = std::set<std::pair<std::string, double>>;
 
+    /** T-132, T-213: a client whose next request waits, and what is among its waiting requests. */
+    struct HeldClient
+    {
+        WaitingNotes notes;
+        bool forJobs = false;          ///< it waits for a file or a free place, not for stretched audio (T-213)
+        bool changes = false;          ///< something that changes the project: its own reads wait behind it
+        bool changesTransport = false; ///< the same for transport.get
+        bool plays = false;            ///< a request to play or record
+    };
+
     struct PendingRequest
     {
         std::uint64_t client;
@@ -176,15 +200,34 @@ private:
         bool disconnected = false;
         /** T-190: not a message: a transport button of a MIDI keyboard. */
         std::optional<audio::TransportButton> button = {};
-        audio::PlaybackBrake::Token stop = {};   ///< T-207: of a transport.stop, transport.pause or button that stops
-        std::optional<Wait> wait = std::nullopt; ///< T-132; message thread only
-        bool stretchesRetried = false;           ///< T-132: failed stretches were tried again; message thread only
+        audio::PlaybackBrake::Token stop = {};    ///< T-207: of a transport.stop, transport.pause or button that stops
+        std::optional<Wait> wait = std::nullopt;  ///< T-132; message thread only
+        model::TempoDetections::Hold tempos = {}; ///< T-133: what it needs of them; message thread only
+        bool stretchesRetried = false;            ///< T-132: failed stretches were tried again; message thread only
         /** T-132: set when first needed (then nullopt inside: no live note); message thread only. */
         std::optional<std::optional<LiveNoteRequest>> liveNote = std::nullopt;
         std::optional<std::string> method = std::nullopt; ///< T-207: methodOf(); message thread only
         /** T-207: a stop or pause that ran early, during a command, ahead of a request to play. It runs again in its
             place if playback runs then, so that the last request wins. Already answered. */
         std::optional<std::string> repeat = std::nullopt;
+        bool heldForJobs = false; ///< T-213: see mustWaitForJobs(); message thread only
+        /** T-213: the absolute paths in its params, set when first needed; message thread only. */
+        std::optional<std::vector<juce::File>> files = std::nullopt;
+    };
+
+    /** T-213: a background job that writes a file. */
+    struct Output
+    {
+        std::uint64_t client = 0;
+        juce::File file;
+    };
+
+    /** T-213: a background job is done. */
+    struct FinishedJob
+    {
+        std::uint64_t client = 0;
+        juce::File output; ///< if it wrote one
+        JsonRpcOutcome outcome;
     };
 
     void handleAsyncUpdate() override;
@@ -195,7 +238,11 @@ private:
     void processQueue();
     /** Takes the first request that may run now; nullopt if there is none. `held`: clients whose next request waits,
         during one processQueue(). */
-    std::optional<PendingRequest> takeNextRequest (std::map<std::uint64_t, WaitingNotes>& held);
+    std::optional<PendingRequest> takeNextRequest (std::map<std::uint64_t, HeldClient>& held);
+    /** T-213: whether the request may run before the requests of its client that wait. */
+    bool mayPass (PendingRequest& request, const HeldClient& waiting);
+    /** T-213: whether the client's later reads must see what the command does. A render only writes a file. */
+    [[nodiscard]] bool changesProject (const std::string& method) const;
     /** Removes and returns the request at `index` of the queue. */
     PendingRequest removeRequest (std::size_t index);
     /** T-207: the command name in the message; empty if there is none. Reads the message only once. */
@@ -204,14 +251,25 @@ private:
     void serveDuringCommand();
     /** T-207: CommandContext::Interlude: serveDuringCommand(), then the message loop for a moment. */
     bool runInterlude();
+    /** T-213: true if the request has to wait for background jobs: it names a file that one of them is writing (e.g. it
+        imports a render), or it would start another one and there are too many. */
+    bool mustWaitForJobs (PendingRequest& request);
+    /** T-213: runs a request, or only starts it if it has a long part. */
+    JsonRpcOutcome runRequest (PendingRequest& request);
+    void jobFinished (FinishedJob job);
+    /** Sends the outcomes of finished jobs, unless the project may be mid-change now. */
+    void sendFinishedJobs();
+    /** A client is gone: what can be heard of it, its live data and its background jobs end now. */
+    void releaseClient (std::uint64_t client);
     /** T-207: runs a stop or pause without a response, and tells all clients. */
     void runStop (const std::string& command, bool duringCommand);
     /** T-132: what the request does with a live note, if anything. Reads the message only once. */
     static const std::optional<LiveNoteRequest>& liveNoteOf (PendingRequest& request);
-    /** T-132: true if the request renders warped clips and should wait for their stretched audio. */
+    /** T-132: true if the request renders warped clips and should wait for their stretched audio, or (T-133) for the
+        tempo of a file. */
     bool shouldHold (PendingRequest& request);
     /** T-132: notes since when, and for which project, a request waits, unless it is noted already. */
-    void startWait (PendingRequest& request);
+    void startWait (PendingRequest& request, bool forJobs);
     /** T-132: after a client's own command replaced the project: its waiting requests are meant for the new one. */
     void expectCurrentProject (std::uint64_t client);
     /** T-127: sends live.ended for watches that ended, and lets the live timer run if there are any left. */
@@ -247,13 +305,17 @@ private:
     std::deque<PendingRequest> queue;                     // guarded by queueMutex
     std::map<std::uint64_t, PendingTotals> pendingTotals; // per client, guarded by queueMutex
 
-    bool requestsWait = false; // T-132: for stretched audio; message thread only
+    bool requestsWait = false; // T-132: for stretched audio, T-133: for a tempo; message thread only
     bool processing = false;   // message thread only
     bool interrupted = false;  // T-207: in runInterlude(); message thread only
     bool serving = false;      // T-207: in serveDuringCommand(); message thread only
     /** T-207: a client read details of the project while the running command was interrupted; if the command fails,
         that may be wrong, and nothing else would tell. */
     bool detailsRead = false;
+    /** T-213: whose command runs now, if it changes something, and which: its own reads wait for it. */
+    std::optional<std::pair<std::uint64_t, std::string>> runningChange; // message thread only
+    std::vector<Output> outputs;                                        // T-213; message thread only
+    std::vector<FinishedJob> finishedJobs;                              // T-213; message thread only
     std::shared_ptr<audio::PlaybackBrake> brake; // T-207; set by start(), before the network threads run
     std::uint64_t version = 0;                   // message thread only
     juce::TimedCallback liveTimer{[this] { sendLiveData(); }};

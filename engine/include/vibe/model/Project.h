@@ -144,7 +144,10 @@ public:
     [[nodiscard]] std::optional<juce::File> existingAudioFolder() const;
 
     /** T-086: this project's private staging folder (audioRoot() while it has no folder; may not exist yet). */
-    [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder.path; }
+    [[nodiscard]] const juce::File& stagingRoot() const noexcept { return stagingFolder->path; }
+
+    /** T-213: the staging folder with its audio files outlives this project while the result exists. */
+    [[nodiscard]] std::shared_ptr<const void> keepAudioFiles() const noexcept { return stagingFolder; }
 
 private:
     /** Deletes the staging folder (if it was created) when the Project is destroyed, after the Edit; in the
@@ -206,7 +209,8 @@ private:
     /** The changes that commands (or the end of a command) need: order of tracks and clips. Recorded for undo. */
     void sortLikeTracktion();
 
-    StagingFolder stagingFolder; // declared first: destroyed after the Edit has released its files
+    std::shared_ptr<const StagingFolder> stagingFolder =
+        std::make_shared<StagingFolder>(); // declared first: destroyed after the Edit has released its files
     std::unique_ptr<tracktion::Edit> trackEdit;
     juce::File projectFolder;
     SavePoint savedState;

@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,6 +48,7 @@ namespace vibe::rpc
     | -32016 | dispatcher `ab_not_set` (T-080, version.toggleAB without a pair)      |
     | -32017 | dispatcher `still_stretching` (T-132, warped audio is not ready)       |
     | -32018 | dispatcher `project_changed` (T-132, while the request waited)        |
+    | -32019 | dispatcher `still_detecting` (T-133, the tempo of a file)             |
     Every command error carries `error.data.code` = the dispatcher code string (e.g. "invalid_params")
     plus the dispatcher's error data fields (e.g. `path`).
 */
@@ -75,6 +77,7 @@ inline constexpr int versionNotFound = -32015;  // T-079
 inline constexpr int abNotSet = -32016;         // T-080
 inline constexpr int stillStretching = -32017;  // T-132
 inline constexpr int projectChanged = -32018;   // T-132
+inline constexpr int stillDetecting = -32019;   // T-133
 } // namespace errorCodes
 
 /** JSON-RPC error code of a dispatcher error code (see table above). */
@@ -89,6 +92,16 @@ struct JsonRpcOutcome
     std::string method;
     /** True if a command with `mutates` succeeded (the caller broadcasts project.changed). */
     bool projectChanged = false;
+    /** T-213: the command goes on in the background; its outcome comes later (Background::done). */
+    bool runsOn = false;
+};
+
+/** T-213: for a command with a long part (CommandDispatcher::runsInBackground): who asks, and who gets the outcome, on
+    the message thread. */
+struct Background
+{
+    std::uint64_t owner = 0;
+    std::function<void (JsonRpcOutcome)> done;
 };
 
 /** T-207: when a request runs. */
@@ -100,10 +113,12 @@ enum class Turn
 
 /** Parses one JSON-RPC message, runs the command and builds the response. Never throws.
     `access` is the sending connection's access level (T-024): on a read connection mutating commands fail
-    with `permission_denied` (-32012). Message thread only (calls CommandDispatcher::dispatch). */
+    with `permission_denied` (-32012). Message thread only (calls CommandDispatcher::dispatch). `background`: a command
+    with a long part only starts here (T-213); without it, it runs to its end. */
 [[nodiscard]] JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
                                                    commands::AccessLevel access = commands::AccessLevel::full,
-                                                   Turn turn = Turn::own) noexcept;
+                                                   Turn turn = Turn::own,
+                                                   const Background* background = nullptr) noexcept;
 
 /**
     Builds the `project.changed` notification (schema/notifications/project.changed.json) after `cause`

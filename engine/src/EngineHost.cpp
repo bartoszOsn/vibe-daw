@@ -332,6 +332,12 @@ bool shouldBrakePlayHead (tracktion::Engine& engine, bool playHeadRuns) noexcept
     return behaviour != nullptr && behaviour->brake->shouldStop (playHeadRuns);
 }
 
+bool isPlayHeadBraked (tracktion::Engine& engine) noexcept
+{
+    const auto* behaviour = dynamic_cast<const VibeEngineBehaviour*> (&engine.getEngineBehaviour());
+    return behaviour != nullptr && behaviour->brake->isEngaged();
+}
+
 const char* defaultSystemAudioDeviceType() noexcept
 {
 #if JUCE_WINDOWS
