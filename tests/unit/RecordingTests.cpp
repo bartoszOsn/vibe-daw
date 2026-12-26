@@ -2835,6 +2835,53 @@ TEST_CASE ("T-110 review 1 a take a rebuild discarded just before a command stop
     CHECK (call (rig.dispatcher, "edit.getHistory") == history);
 }
 
+TEST_CASE ("T-156 AC3 a take Tracktion ends on its own does not store a preview", "[recording][realtime][testdevices]")
+{
+    RecordingRig rig;
+    const auto track = armedMidiTrack (rig);
+    const auto clip = call (rig.dispatcher, "clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", 64}})
+                          .at ("clip")
+                          .at ("id");
+    auto notes = json::array();
+    for (int i = 0; i < 64; ++i)
+        notes.push_back ({{"pitch", 60}, {"start", i}, {"length", 0.5}, {"velocity", 80}});
+    call (rig.dispatcher, "notes.add", {{"clipId", clip}, {"notes", notes}});
+    const auto original = call (rig.dispatcher, "notes.list", {{"clipId", clip}});
+    const auto humanize = [&] (double amount, const char* phase)
+    {
+        call (rig.dispatcher, "notes.humanize",
+              {{"clipId", clip}, {"amount", amount}, {"gesture", {{"id", "h"}, {"phase", phase}}}});
+    };
+    humanize (1.0, "begin");
+    REQUIRE (call (rig.dispatcher, "notes.list", {{"clipId", clip}}) != original);
+
+    // The take is in the middle of the clip: what is behind it becomes a clip of its own.
+    call (rig.dispatcher, "transport.setPosition", {{"position", 4.0}});
+    call (rig.dispatcher, "transport.record");
+    REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 5.0; }));
+    const auto handles = tracktion::TransportControl::restartAllTransports (rig.host.engine(), false);
+    vibe::test::pumpMessageLoop (50);
+    REQUIRE (rig.transport().at ("recording").at ("active") == false);
+    REQUIRE (rig.clipsOf (track).size() == 3);
+    CHECK_FALSE (rig.dispatcher.context().previews().empty());
+
+    humanize (0.0, "end");
+    std::size_t left = 0;
+    for (const auto& part : rig.clipsOf (track))
+    {
+        const auto listed = call (rig.dispatcher, "notes.list", {{"clipId", part.at ("id")}}).at ("notes");
+        for (const auto& note : listed)
+        {
+            CHECK (note.at ("velocity") == 80);
+            CHECK (note.at ("length") == 0.5);
+            ++left;
+        }
+    }
+    CHECK (left > 32);
+    CHECK (call (rig.dispatcher, "edit.undo").at ("description") == "transport.record");
+    CHECK (call (rig.dispatcher, "notes.list", {{"clipId", clip}}) == original);
+}
+
 TEST_CASE ("T-110 Tracktion's periodic MIDI device scan pauses during a take and resumes after it",
            "[recording][realtime][testdevices]")
 {

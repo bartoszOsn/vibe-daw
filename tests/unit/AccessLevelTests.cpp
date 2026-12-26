@@ -153,6 +153,7 @@ TEST_CASE ("T-024 ADR-021 mutates flags: only queries are mutates:false", "[comm
         "analysis.analyze",
         "analysis.audition",
         "analysis.detectTempo",
+        "analysis.masking",
         "app.getMcpInfo",
         "audio.getDevices",
         "automation.get",

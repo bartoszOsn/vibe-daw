@@ -1,0 +1,105 @@
+{
+  "name": "analysis.masking",
+  "description": "Find tracks that hide each other (masking): which pair, in which frequency band, in which bars, which one is hidden, how strongly, and which cut ends it. Compares tracks as they sound in the mix: after devices, volume, pan and the groups around them; without sends, returns and the master chain. Muted tracks are left out, solo is ignored. By default all tracks with clips are compared with each other over the whole song, at most 5 minutes and 32 tracks per call.\n\nHow to use it: read `description`, fix the first finding (EQ cut on the less important track, or its level, another octave, or for a bass under a kick a sidechain), then call again. Not every finding is a fault: leave tracks that should blend, such as layers and doubled parts. A finding means similar level in the same band at the same time. A track more than about 8 dB below another is not reported, so an empty list does not prove that every track is loud enough. If both are always active together, a cut of the louder track by a few dB can first make them more equal; cut as far as the text says.\n\nTakes a few seconds, for a long song with many tracks up to a minute; pass start and end to check one section. Read-only: project and playback go on. Fails with invalid_params (unknown track, return track, range empty, under 1 s or over 5 minutes, too many tracks), or still_stretching like project.render.",
+  "details": "Method: the spectrum (FFT of 8192 samples at 48 kHz, 240 frequencies) of every track is taken about 12 times per second. At each frequency the mean power within a third of an octave counts. Two tracks overlap fully if their levels are within 3 dB, and not at all from 12 dB on, but only where the frequency is an important part of both: within 6 dB (fading out to 18 dB) of the track's own recent maximum, with 3 dB per octave added towards high frequencies. `strength` is the mean overlap during the time in which both sound there, so a bass that is ducked under the kick is not reported. Each bar is judged alone; a band is reported from strength 0.5 on, if at least a fifth of the sound of the quieter track lies in it. For what sounds right now, the EQ panel uses the same calculation on the live spectra, and marks smaller overlaps, too. The effect of a group on one of its tracks is estimated from the levels before and after the group.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackIds": {
+        "description": "Tracks and groups to compare with each other (from project.get). One id: this track against every other. Default: all tracks. A group counts as one sound.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "start": {
+        "description": "Range start in beats (quarter notes); requires `end`. Default: the whole song.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [0, 16]
+      },
+      "end": {
+        "description": "Range end in beats; requires `start`.",
+        "type": "number",
+        "minimum": 0,
+        "examples": [16, 32]
+      },
+      "maxFindings": {
+        "description": "Return at most this many findings, the most important first. Default 10.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "perFrequency": {
+        "description": "true, with exactly two trackIds: also return `profile`, the levels and the overlap of the two at 240 frequencies, e.g. to choose an EQ band. Default false.",
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "description": {
+        "description": "Plain-English summary: how many findings, the most important one, and what to do.",
+        "type": "string"
+      },
+      "start": {
+        "description": "Start of the compared range in beats.",
+        "type": "number"
+      },
+      "end": {
+        "description": "End of the compared range in beats.",
+        "type": "number"
+      },
+      "findings": {
+        "description": "The most important first (strength, how much of the hidden track is concerned, and duration).",
+        "type": "array",
+        "items": { "$ref": "../types/MaskingFinding.json" }
+      },
+      "omittedFindings": {
+        "description": "Only if there are more findings than maxFindings: how many were left out.",
+        "type": "integer"
+      },
+      "comparedTrackIds": {
+        "description": "The tracks and groups that were compared.",
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "skippedTracks": {
+        "description": "Tracks that were not compared, because they or a group around them are muted, or because they are silent in the range.",
+        "type": "array",
+        "items": {
+          "title": "MaskingSkippedTrack",
+          "type": "object",
+          "properties": {
+            "trackId": {
+              "description": "The track or group.",
+              "type": "string"
+            },
+            "reason": {
+              "title": "MaskingSkipReason",
+              "description": "Why it was not compared.",
+              "enum": ["muted", "silent"]
+            }
+          },
+          "required": ["trackId", "reason"],
+          "additionalProperties": false
+        }
+      },
+      "profile": { "$ref": "../types/MaskingProfile.json" }
+    },
+    "required": [
+      "description",
+      "start",
+      "end",
+      "findings",
+      "comparedTrackIds",
+      "skippedTracks"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -17,6 +17,20 @@ struct StereoGain
     float right = 1.0f;
 };
 
+/** T-150: gets the signal behind a fader in an offline render, block by block, on the threads that render. Not used in
+    playback, so it may allocate; one fader calls it from one thread at a time. */
+class RenderTap
+{
+public:
+    RenderTap() = default;
+    virtual ~RenderTap() = default;
+    RenderTap (const RenderTap&) = delete;
+    RenderTap& operator= (const RenderTap&) = delete;
+
+    /** `startSeconds`: where the block belongs in the song (the latency in front of the fader is taken off). */
+    virtual void process (const float* left, const float* right, int numSamples, double startSeconds) = 0;
+};
+
 /**
     The track fader (T-047): volume in dB and a constant-power pan, the last plugin of every arrangement track.
 
@@ -126,6 +140,9 @@ public:
     /** The track's post-fader signal for its live spectrum (T-127); never null. */
     [[nodiscard]] const std::shared_ptr<SignalTap>& signalTap() const noexcept { return liveTap; }
 
+    /** T-150: message thread, on a render copy before its graph is built. `tap` must outlive the render. */
+    void setRenderTap (RenderTap* tap) noexcept { renderTap = tap; }
+
 private:
     void applyGains (const tracktion::PluginRenderContext& context) noexcept;
     void applyAutomatedGains (const tracktion::PluginRenderContext& context, bool volumeAutomated,
@@ -158,6 +175,8 @@ private:
     juce::SmoothedValue<float> gainLeft{1.0f};
     juce::SmoothedValue<float> gainRight{1.0f};
     juce::SmoothedValue<float> gainOther{1.0f};
+
+    RenderTap* renderTap = nullptr; ///< only ever set in a render copy
 
     // Written on the audio thread, read anywhere.
     LevelMeter levelMeter;

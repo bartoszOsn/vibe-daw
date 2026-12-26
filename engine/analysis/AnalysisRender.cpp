@@ -398,7 +398,8 @@ std::unique_ptr<tracktion::Edit> RenderCopy::build (const StepRunner& runStep)
 }
 
 RenderResult RenderCopy::render (tracktion::TimeRange range, const juce::File& destination,
-                                 const RenderOptions& options, const TaskControl& control)
+                                 const RenderOptions& options, const TaskControl& control,
+                                 const std::function<void (tracktion::Edit&)>& prepare)
 {
     const juce::ScopeGuard takeApart{[&] { control.cleanUpOnMessageThread ([this] { edit.reset(); }); }};
     edit = build ([&control] (const std::function<void()>& step) { control.onMessageThread (step); });
@@ -408,6 +409,8 @@ RenderResult RenderCopy::render (tracktion::TimeRange range, const juce::File& d
         result.error = "Cannot create the render copy of the project";
         return result;
     }
+    if (prepare)
+        control.onMessageThread ([&] { prepare (*edit); });
     return offlineRender.run (*edit, range, destination, options, control);
 }
 
