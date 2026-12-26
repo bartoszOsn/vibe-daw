@@ -466,7 +466,7 @@ struct ScanShared
 
 /** Locks ScanShared::mutex and wakes other threads only after it has unlocked it. On a busy machine the woken thread
     often takes over the core at once; if this one still had the lock then, the message thread would wait for it until
-    it gets a core again (T-215: up to 27 ms). */
+    it gets a core again (T-215: up to 31 ms). */
 class ScanLock final
 {
 public:
