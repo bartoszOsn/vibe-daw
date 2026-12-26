@@ -47,6 +47,9 @@ target_sources(vibe_engine_lib PRIVATE model/Recording.cpp) # T-073
 target_sources(vibe_engine_lib PRIVATE model/ClipEdits.cpp commands/ClipCommandSupport.cpp
                                        commands/ClipEditCommands.cpp)
 
+# T-121: joining clips (clip.join).
+target_sources(vibe_engine_lib PRIVATE model/ClipJoin.cpp commands/ClipJoinCommands.cpp)
+
 # T-017: built-in synth and device commands.
 target_sources(vibe_engine_lib PRIVATE audio/BuiltinParameters.cpp audio/BuiltinSynth.cpp model/BuiltinPresets.cpp model/Devices.cpp model/DeviceParameters.cpp model/ParameterText.cpp model/DevicePresets.cpp
                                       commands/DeviceCommands.cpp)

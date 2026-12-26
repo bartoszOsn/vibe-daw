@@ -272,7 +272,8 @@ void restoreWarpedClips (const std::vector<StoredWarpedClip>& clips)
 }
 
 //======================================================================================================================
-WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit, const std::optional<std::set<juce::String>>& trackIds)
+WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit, const std::optional<std::set<juce::String>>& trackIds,
+                                  const std::function<bool()>& serveOthers)
 {
     const auto isMeant = [&trackIds] (tracktion::WaveAudioClip& clip)
     {
@@ -296,7 +297,7 @@ WarpedAudioHold::WarpedAudioHold (tracktion::Edit& edit, const std::optional<std
     }
     user = std::make_unique<StretchedAudioCache::User> (*cache);
     user->setWanted (requests);
-    const auto outcome = user->waitUntilReady();
+    const auto outcome = user->waitUntilReady (serveOthers);
     problem = outcome.error;
     if (outcome.secondsLeft)
     {
@@ -456,6 +457,25 @@ bool WarpSync::shouldWaitBeforeRender (const std::optional<std::vector<std::stri
                           if (auto request = stretchRequest (clip))
                               requests.push_back (std::move (*request));
                       });
+    return shouldWaitFor (requests, retryFailed);
+}
+
+bool WarpSync::shouldWaitBeforeJoin (const std::set<std::string>& clipIds, bool retryFailed)
+{
+    std::vector<StretchRequest> requests;
+    forEachAudioClip (edit,
+                      [&] (tracktion::WaveAudioClip& clip)
+                      {
+                          if (clipIds.count (clip.itemID.toString().toStdString()) == 0)
+                              return;
+                          if (auto request = stretchRequest (clip))
+                              requests.push_back (std::move (*request));
+                      });
+    return shouldWaitFor (requests, retryFailed);
+}
+
+bool WarpSync::shouldWaitFor (const std::vector<StretchRequest>& requests, bool retryFailed)
+{
     if (retryFailed)
         for (const auto& request : requests)
             cache.retry (request);

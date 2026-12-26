@@ -94,8 +94,10 @@ public:
         void setWanted (const std::vector<StretchRequest>& requests);
         /** Blocks until every wanted copy is finished, running the message loop meanwhile. Copies that failed before
             are tried again. Gives up at once if that would take longer than the wait limit, when the limit is over, and
-            when the message loop quits. During a ScopedNoWaiting it only looks: it neither waits nor tries again. */
-        [[nodiscard]] StretchWait waitUntilReady();
+            when the message loop quits. During a ScopedNoWaiting it only looks: it neither waits nor tries again.
+            `serveOthers` (T-121): runs the message loop and what others need meanwhile, and returns false to give up;
+            with it the call waits during a ScopedNoWaiting, too. */
+        [[nodiscard]] StretchWait waitUntilReady (const std::function<bool()>& serveOthers = {});
 
     protected:
         /** Copies were finished, failed or are tried again (message thread, from the message loop). */

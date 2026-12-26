@@ -141,17 +141,18 @@ void StretchedAudioCache::User::setWanted (const std::vector<StretchRequest>& re
     owner.update();
 }
 
-StretchWait StretchedAudioCache::User::waitUntilReady()
+StretchWait StretchedAudioCache::User::waitUntilReady (const std::function<bool()>& serveOthers)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
     const auto requests = wanted; // the message loop may change the set
-    if (owner.mayWait)
+    const bool mayWait = owner.mayWait || serveOthers != nullptr;
+    if (mayWait)
         for (const auto& request : requests)
             owner.retry (request);
 
     const auto start = nowMs();
-    const auto limit = owner.mayWait ? owner.waitLimit : 0.0;
+    const auto limit = mayWait ? owner.waitLimit : 0.0;
     if (const auto seconds = owner.secondsUntilReady (requests); seconds > limit)
         return {"The audio of warped clips is still being stretched", seconds};
 
@@ -170,7 +171,7 @@ StretchWait StretchedAudioCache::User::waitUntilReady()
         if ((nowMs() - start) / 1000.0 > limit) // the estimate was too low
             return {"The audio of warped clips is still being stretched",
                     std::max (1.0, owner.secondsUntilReady (requests))};
-        if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))
+        if (!(serveOthers ? serveOthers() : juce::MessageManager::getInstance()->runDispatchLoopUntil (5)))
             return {"The engine is shutting down", std::nullopt};
     }
 }

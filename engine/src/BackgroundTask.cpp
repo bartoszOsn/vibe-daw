@@ -64,7 +64,7 @@ bool TaskControl::cleanUpOnMessageThread (const std::function<void()>& step) con
     return callOnMessageThread (step, thrown);
 }
 
-void runWithMessageLoop (const std::function<void (const TaskControl&)>& work)
+void runWithMessageLoop (const std::function<void (const TaskControl&)>& work, const std::function<bool()>& runMessages)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
@@ -101,7 +101,7 @@ void runWithMessageLoop (const std::function<void (const TaskControl&)>& work)
     if (!worker.startThread())
         throw std::runtime_error ("Cannot start a thread");
     while (!worker.finished.load (std::memory_order_acquire))
-        if (!juce::MessageManager::getInstance()->runDispatchLoopUntil (5))
+        if (!(runMessages ? runMessages() : juce::MessageManager::getInstance()->runDispatchLoopUntil (5)))
         {
             worker.cancelled = true;
             break;

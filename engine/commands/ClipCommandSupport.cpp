@@ -123,6 +123,17 @@ void requirePositive (double value, const std::string& path)
         throw invalidParam (path, "must be greater than 0");
 }
 
+CommandFailure overlapFailure (const std::string& what, tracktion::AudioTrack& track, tracktion::Clip& other)
+{
+    const auto otherSpan = model::clipSpan (other);
+    const auto trackId = track.itemID.toString().toStdString();
+    const auto otherId = other.itemID.toString().toStdString();
+    return CommandFailure (ErrorCode::clipOverlap,
+                           what + " would overlap clip \"" + otherId + "\" (beats " + std::to_string (otherSpan.start) +
+                               " to " + std::to_string (otherSpan.end) + ") on track \"" + trackId + "\"",
+                           nlohmann::json{{"trackId", trackId}, {"clipId", otherId}});
+}
+
 void requireFreeSpan (tracktion::AudioTrack& track, const model::BeatSpan& span, const tracktion::Clip* ignore,
                       const std::string& lengthPath)
 {
@@ -130,16 +141,7 @@ void requireFreeSpan (tracktion::AudioTrack& track, const model::BeatSpan& span,
         throw invalidParam (lengthPath, "the clip would end after the maximum project length (48 hours)");
 
     if (auto* other = model::findOverlappingClip (track, span, ignore))
-    {
-        const auto otherSpan = model::clipSpan (*other);
-        const auto trackId = track.itemID.toString().toStdString();
-        const auto otherId = other->itemID.toString().toStdString();
-        throw CommandFailure (ErrorCode::clipOverlap,
-                              "The clip would overlap clip \"" + otherId + "\" (beats " +
-                                  std::to_string (otherSpan.start) + " to " + std::to_string (otherSpan.end) +
-                                  ") on track \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}, {"clipId", otherId}});
-    }
+        throw overlapFailure ("The clip", track, *other);
 }
 
 void requireRoomForClip (tracktion::AudioTrack& track)

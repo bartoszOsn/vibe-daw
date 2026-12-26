@@ -47,6 +47,8 @@ private:
 };
 
 /** Message thread: runs `work` on a thread of its own and the message loop (nested) until it is done. Rethrows what it
-    throws; if the message loop is asked to quit, the work is cancelled. */
-void runWithMessageLoop (const std::function<void (const TaskControl&)>& work);
+    throws; if the message loop is asked to quit, the work is cancelled. `runMessages` runs the message loop for a
+   moment in place of the usual 5 ms and returns false to cancel. */
+void runWithMessageLoop (const std::function<void (const TaskControl&)>& work,
+                         const std::function<bool()>& runMessages = {});
 } // namespace vibe

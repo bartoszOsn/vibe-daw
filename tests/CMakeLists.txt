@@ -163,6 +163,8 @@ target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
 # T-119: clip looping
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
+# T-121: joining clips
+target_sources(vibe-tests PRIVATE unit/ClipJoinTests.cpp)
 # T-132: audio warp
 target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
 # T-120: edits of looped MIDI clips while they play

@@ -327,6 +327,31 @@ std::vector<UndoCase> undoCases()
              setup.push_back ({"clip.setPitch", {{"clipId", "$clip0"}, {"semitones", -12}}});
              return setup;
          }()},
+        // T-121: joined clips, MIDI, seamless audio and rendered audio.
+        {"clip.join",
+         {{"clipIds", {"$clip0", "$clip1"}}},
+         []
+         {
+             auto setup = clipWithNotesSetup();
+             setup.push_back ({"clip.duplicate", {{"clipId", "$clip0"}, {"start", 40}}});
+             return setup;
+         }()},
+        {"clip.join",
+         {{"clipIds", {"$clip0", "$clip1"}}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.split", {{"clipId", "$clip0"}, {"beat", 1}}});
+             return setup;
+         }()},
+        {"clip.join",
+         {{"clipIds", {"$clip0", "$clip1"}}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back ({"clip.duplicate", {{"clipId", "$clip0"}, {"start", 6}}});
+             return setup;
+         }()},
         // T-017: devices.
         {"device.addInstrument", {{"trackId", "$track0"}}, {{"track.create", {{"kind", "midi"}}}}},
         {"device.addInstrument",

@@ -3,6 +3,7 @@
 
 - test_quit_*: the engine ends soon after a quit request while a render runs, a render waits for stretched audio, or audio
   is stretched. A render used to wait forever once the message loop had quit.
+- test_quit_during_a_join (T-121): the same for clip.join, which renders inside its command.
 - test_stale_folders: stretched copies left by a killed engine are deleted by the next one, those of a running engine
   are not.
 
@@ -104,6 +105,22 @@ class WarpProcessTest(unittest.TestCase):
         time.sleep(1)
         self.assert_quits(engine)
         self.assertEqual(self.folders(), [])
+
+    def test_quit_during_a_join(self) -> None:  # T-121
+        engine, client = self.start()
+        source = self.home / "source.wav"
+        write_wav(source, 5)
+        track = call(client, "track.create", {"kind": "audio"})["track"]["id"]
+        clips = [call(client, "clip.importAudio", {"trackId": track, "filePath": str(source), "start": start})
+                 ["clip"]["id"] for start in (0, 3400)]
+        client.send_json({"jsonrpc": "2.0", "id": 900, "method": "clip.join", "params": {"clipIds": clips}})
+        deadline = time.monotonic() + 30
+        while not list(self.home.rglob("join-*.wav")):
+            self.assertLess(time.monotonic(), deadline, "the join has not started")
+            time.sleep(0.02)
+        time.sleep(0.5)
+        self.assert_quits(engine)
+        self.assertEqual(list(self.home.rglob("join-*.wav")), [])
 
     def test_stale_folders(self) -> None:
         crashed, client = self.start()

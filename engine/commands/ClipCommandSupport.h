@@ -46,6 +46,9 @@ tracktion::AudioTrack& requireTrackOf (tracktion::Clip& clip);
 /** invalid_params unless value > 0. */
 void requirePositive (double value, const std::string& path);
 
+/** clip_overlap: `what` ("The clip") would overlap `other` on `track`. */
+CommandFailure overlapFailure (const std::string& what, tracktion::AudioTrack& track, tracktion::Clip& other);
+
 /** Checks that `span` fits the Edit (invalid_params at `lengthPath`) and does not overlap another clip on
     `track` than `ignore` (clip_overlap). */
 void requireFreeSpan (tracktion::AudioTrack& track, const model::BeatSpan& span, const tracktion::Clip* ignore,

@@ -144,6 +144,15 @@ public:
         until it is done. Without an interlude it runs right here. Rethrows what `work` throws. */
     void runInBackground (const std::function<void()>& work);
 
+    /** T-121. Command handlers that wait for something: serves others for a moment like letOthersRun(), and in any case
+        runs the message loop, which work on another thread may need. False: give up. */
+    [[nodiscard]] bool serveWhileWaiting();
+
+    /** T-121. Command handlers: like runInBackground() for work that needs the message thread in between or can be
+       given up (TaskControl), e.g. a render of something that nothing else uses. Rethrows; TaskCancelled when the
+       engine shuts down. */
+    void runTask (const std::function<void (const TaskControl&)>& work);
+
     /** The dispatcher, when a client's command starts. */
     void restartInterludes() noexcept { lastInterlude = std::chrono::steady_clock::now(); }
     [[nodiscard]] bool hasInterlude() const noexcept { return interlude != nullptr; }
@@ -417,9 +426,9 @@ public:
     */
     std::vector<EngineChange> takeEngineChanges();
 
-    /** T-132: true if `method` (with `params`, an object) renders warped clips whose stretched audio will be ready
-        within the wait limit. The RPC server then keeps the request and runs other clients' commands; the command
-        itself would wait too, but block everything. `firstCheck`: also tries failed stretches again. */
+    /** T-132: true if `method` (with `params`, an object) renders or joins (T-121) warped clips whose stretched audio
+       will be ready within the wait limit. The RPC server then keeps the request and runs other clients' commands; the
+       command itself would wait too, but block everything. `firstCheck`: also tries failed stretches again. */
     [[nodiscard]] bool shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck);
 
     /** T-133: starts to detect the tempos of the audio files that `method` (with `params`, an object) needs. The RPC

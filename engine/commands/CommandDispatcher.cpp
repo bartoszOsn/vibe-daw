@@ -8,6 +8,7 @@
 #include "BatchReferences.h"
 #include "ClipCommands.h"
 #include "ClipEditCommands.h"
+#include "ClipJoinCommands.h"
 #include "CoreCommands.h"
 #include "DeviceCommands.h"
 #include "DrumSynthCommands.h"
@@ -40,6 +41,7 @@
 #include <future>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -261,6 +263,28 @@ void CommandContext::runInBackground (const std::function<void()>& work)
     result.get();
 }
 
+bool CommandContext::serveWhileWaiting()
+{
+    JUCE_ASSERT_MESSAGE_THREAD;
+    if (interlude != nullptr)
+    {
+        if (beforeInterludes)
+            beforeInterludes();
+        if (!letOthersRun (true))
+            return false;
+    }
+    // Not every interlude runs the message loop (RpcServer::runInterlude()).
+    std::optional<tracktion::Edit::UndoTransactionInhibitor> oneUndoStep;
+    if (openProject != nullptr)
+        oneUndoStep.emplace (openProject->edit());
+    return juce::MessageManager::getInstance()->runDispatchLoopUntil (interlude != nullptr ? 1 : 5);
+}
+
+void CommandContext::runTask (const std::function<void (const TaskControl&)>& work)
+{
+    runWithMessageLoop (work, [this] { return serveWhileWaiting(); });
+}
+
 CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     : commandContext (engine)
 {
@@ -272,6 +296,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerTrackCommands (*this);
     registerClipCommands (*this);
     registerClipEditCommands (*this);
+    registerClipJoinCommands (*this); // T-121
     registerDeviceCommands (*this);
     registerTransportCommands (*this);
     registerLiveNoteCommands (*this);
@@ -880,11 +905,47 @@ void CommandDispatcher::collectEngineChanges()
                                            std::chrono::steady_clock::now());
 }
 
+namespace
+{
+/** T-121: the clips that clip.join, alone or in a batch, names by their ids. A clip that the batch makes is not known
+    yet; the command waits for its audio itself. Invalid params add nothing: the command reports them. */
+std::set<std::string> clipsToJoin (std::string_view method, const nlohmann::json& params)
+{
+    namespace sc = schema::commands;
+    std::set<std::string> ids;
+    const auto add = [&ids] (const nlohmann::json& joinParams)
+    {
+        if (!joinParams.is_object())
+            return;
+        if (const auto list = joinParams.find ("clipIds"); list != joinParams.end() && list->is_array())
+            for (const auto& id : *list)
+                if (id.is_string())
+                    ids.insert (id.get<std::string>());
+    };
+    if (method == sc::ClipJoin::name)
+        add (params);
+    if (method != sc::EditBatch::name || !params.is_object())
+        return ids;
+    const auto commands = params.find ("commands");
+    if (commands == params.end() || !commands->is_array() || commands->size() > maxBatchCommands)
+        return ids;
+    for (const auto& command : *commands)
+        if (command.is_object() && command.contains ("params") &&
+            command.value ("method", nlohmann::json()) == nlohmann::json (std::string (sc::ClipJoin::name)))
+            add (command.at ("params"));
+    return ids;
+}
+} // namespace
+
 bool CommandDispatcher::shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
     auto* const project = commandContext.project();
-    if (project == nullptr || project->warpedAudio() == nullptr || !rendersProject (method))
+    if (project == nullptr || project->warpedAudio() == nullptr)
+        return false;
+    if (const auto joined = clipsToJoin (method, params); !joined.empty()) // T-121
+        return project->warpedAudio()->shouldWaitBeforeJoin (joined, firstCheck);
+    if (!rendersProject (method))
         return false;
     std::optional<std::vector<std::string>> trackIds; // of analysis.analyze and export.audio
     if (const auto ids = params.find ("trackIds"); ids != params.end() && ids->is_array())

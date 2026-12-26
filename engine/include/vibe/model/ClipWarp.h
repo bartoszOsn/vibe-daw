@@ -6,6 +6,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -119,9 +120,10 @@ struct PendingStretch
 class WarpedAudioHold final
 {
 public:
-    /** `trackIds`: only the clips directly on these tracks (EditItemIDs). */
+    /** `trackIds`: only the clips directly on these tracks (EditItemIDs). `serveOthers`: see waitUntilReady(). */
     explicit WarpedAudioHold (tracktion::Edit& edit,
-                              const std::optional<std::set<juce::String>>& trackIds = std::nullopt);
+                              const std::optional<std::set<juce::String>>& trackIds = std::nullopt,
+                              const std::function<bool()>& serveOthers = {});
     ~WarpedAudioHold();
     WarpedAudioHold (const WarpedAudioHold&) = delete;
     WarpedAudioHold& operator= (const WarpedAudioHold&) = delete;
@@ -160,6 +162,9 @@ public:
     [[nodiscard]] bool shouldWaitBeforeRender (const std::optional<std::vector<std::string>>& trackIds,
                                                bool retryFailed);
 
+    /** T-121: the same for a command that renders the clips with these ids. */
+    [[nodiscard]] bool shouldWaitBeforeJoin (const std::set<std::string>& clipIds, bool retryFailed);
+
     /** True once after the state of a clip's copy (Clip.warp.state) changed without a change of the clip or tempo. */
     [[nodiscard]] bool takeStateChange() noexcept { return std::exchange (stateChanged, false); }
 
@@ -173,6 +178,7 @@ private:
     };
 
     void stretchedAudioChanged() override;
+    [[nodiscard]] bool shouldWaitFor (const std::vector<StretchRequest>& requests, bool retryFailed);
     [[nodiscard]] std::map<std::string, ClipState> currentStates();
     void noteStates();
     [[nodiscard]] std::vector<juce::String> playedFiles();

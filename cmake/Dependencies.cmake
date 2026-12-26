@@ -434,6 +434,22 @@ vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
     }
 
     auto audioFileCacheReader = std::make_unique<AudioFileCacheReader> (std::move (fileCacheReader), isOfflineRender ? 5s : 0ms,")
+# Local patch (T-121): a clip that starts exactly between two samples (every odd beat at 96 BPM and 44.1 kHz) plays without
+# jumps. Each block calculates its place in the file anew and rounds it to a whole sample; there the rounding error
+# decided, so one block took the sample before and the next one the sample after: a click. 10 ns make it always the later.
+vibe_replace_exactly_once(tracktion_WaveNode.cpp _vibe_te_wave
+                          "setPosition (toSamples (t, getSampleRate()));
+    }
+
+    void setLoopRange (TimeRange loopRange)
+    {
+        exactLoop.set"
+                          "setPosition (toSamples (t + TimeDuration::fromSeconds (1.0e-8), getSampleRate())); // Vibe DAW patch (T-121)
+    }
+
+    void setLoopRange (TimeRange loopRange)
+    {
+        exactLoop.set")
 # Marker for tests (tests/unit/ClipLoopTests.cpp): the patched reader is the one compiled in.
 string(APPEND _vibe_te_wave "\n// Vibe DAW patch (T-119)\nextern \"C\" int vibeTracktionExactLoopsPatched() { return 1; }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_WaveNode.cpp" "${_vibe_te_wave}")
