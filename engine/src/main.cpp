@@ -102,7 +102,7 @@ bool installHangUpHandler()
     action = {};
     action.sa_handler = onHangUp;
     action.sa_flags = SA_RESTART;
-    ::sigemptyset (&action.sa_mask);
+    sigemptyset (&action.sa_mask); // a macro on macOS, so without ::
     return ::sigaction (SIGHUP, &action, nullptr) == 0;
 }
 #endif

@@ -1,0 +1,14 @@
+{
+  "title": "LiveDrumHit",
+  "description": "A drum of the built-in drum synth that was hit.",
+  "type": "object",
+  "properties": {
+    "drum": { "$ref": "DrumSynthDrum.json" },
+    "velocity": {
+      "description": "MIDI velocity 1..127 of its strongest hit.",
+      "type": "integer"
+    }
+  },
+  "required": ["drum", "velocity"],
+  "additionalProperties": false
+}

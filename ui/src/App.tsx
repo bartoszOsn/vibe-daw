@@ -1,5 +1,5 @@
 import type { Project } from "@vibe-daw/schema";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import appIcon from "../../app/icon/icon.svg";
 import { ArrangementView } from "./arrangement/ArrangementView";
 import { useAudioImport } from "./arrangement/useAudioImport";
@@ -14,6 +14,7 @@ import { ContextMenu, type ContextMenuItem } from "./components/ContextMenu";
 import { DETAIL_PANEL_ID, DetailPanel } from "./components/DetailPanel";
 import { TextFieldMenu } from "./components/TextFieldMenu";
 import { Transport } from "./components/Transport";
+import { ProjectReplacementContext } from "./engine/projectReplacement";
 import { useEngineProject } from "./engine/useEngineProject";
 import { useExportDialog } from "./export/ExportDialog";
 import { nativeAudioFilePicker, nativeProjectFilePicker } from "./files/filePicker";
@@ -31,7 +32,7 @@ import { useMeterStore } from "./mixer/meterStore";
 import { useDeviceFolding } from "./mixer/useDeviceFolding";
 import { useEditorAvailability } from "./devices/useEditorAvailability";
 import { MixerView } from "./mixer/MixerView";
-import { MixerContext, useMixer } from "./mixer/useMixer";
+import { type Mixer, MixerContext, useMixer } from "./mixer/useMixer";
 import { useProjectCommands } from "./menu/useProjectCommands";
 import { PianoRoll } from "./pianoroll/PianoRoll";
 import { usePreferencesDialog } from "./preferences/PreferencesDialog";
@@ -78,8 +79,25 @@ function trackMenuItems(
   return items;
 }
 
+/** What the controls of the mixer and of the devices read from the app. */
+function ControlContexts({
+  mixer,
+  projectReplacements,
+  children,
+}: {
+  mixer: Mixer;
+  projectReplacements: () => number;
+  children: ReactNode;
+}) {
+  return (
+    <ProjectReplacementContext.Provider value={projectReplacements}>
+      <MixerContext.Provider value={mixer}>{children}</MixerContext.Provider>
+    </ProjectReplacementContext.Provider>
+  );
+}
+
 export function App({ engineUrl }: { engineUrl: string }) {
-  const { client, status, project, error } = useEngineProject(engineUrl);
+  const { client, status, project, error, projectReplacements } = useEngineProject(engineUrl);
   const [commandError, setCommandError] = useState<string | null>(null);
   const connected = status === "open";
   const canEdit = connected && project !== null;
@@ -352,7 +370,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
             setPianoRollFocusRequest((value) => value + 1);
           }}
         >
-          <MixerContext.Provider value={mixer}>
+          <ControlContexts mixer={mixer} projectReplacements={projectReplacements}>
             <ArrangementView
               client={client}
               status={status}
@@ -459,7 +477,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
                 />
               )}
             </DetailPanel>
-          </MixerContext.Provider>
+          </ControlContexts>
         </div>
       </div>
 

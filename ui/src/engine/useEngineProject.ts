@@ -1,8 +1,9 @@
 // React state for the open project, derived only from the engine: an initial project.get on every
 // (re)connect, then the snapshots carried by project.changed notifications (re-fetched when absent).
 import type { Project } from "@vibe-daw/schema";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyShell } from "../shell/nativeShell";
+import { replacesProject } from "./projectReplacement";
 import { type ConnectionStatus, EngineClient, RpcError } from "./rpcClient";
 
 export interface EngineProjectState {
@@ -12,6 +13,8 @@ export interface EngineProjectState {
   project: Project | null;
   /** Last error from loading the project, for display. */
   error: string | null;
+  /** For ProjectReplacementContext; up to date as soon as a notification has arrived, before React renders it. */
+  projectReplacements: () => number;
 }
 
 export function useEngineProject(url: string): EngineProjectState {
@@ -19,6 +22,9 @@ export function useEngineProject(url: string): EngineProjectState {
   const [status, setStatus] = useState<ConnectionStatus>(client.connectionStatus);
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const replacements = useRef(0);
+  const projectReplacements = useCallback(() => replacements.current, []);
 
   // A new URL means a new engine: replace the client (the effect below closes the old one and starts
   // the new one) and drop state that belonged to the previous engine. Constructing a client opens
@@ -33,13 +39,21 @@ export function useEngineProject(url: string): EngineProjectState {
 
   useEffect(() => {
     let active = true;
+    // The folder of the audio files tells projects apart, also unsaved ones: a replacement while the connection was
+    // lost is not reported.
+    let audioFolder: string | undefined;
+    const show = (snapshot: Project): void => {
+      audioFolder = snapshot.audioFolder;
+      setProject(snapshot);
+    };
     // Responses and notifications arrive in the order the engine produced them on this socket, so
     // the last applied snapshot is always the newest one.
     const refresh = (): void => {
       client.call("project.get", {}).then(
         (snapshot) => {
           if (!active) return;
-          setProject(snapshot);
+          if (audioFolder !== undefined && snapshot.audioFolder !== audioFolder) replacements.current += 1;
+          show(snapshot);
           setError(null);
           notifyShell({ type: "projectLoaded", trackCount: snapshot.tracks.length });
         },
@@ -62,7 +76,8 @@ export function useEngineProject(url: string): EngineProjectState {
       if (next === "open") refresh();
     });
     const offChanged = client.onNotification("project.changed", (params) => {
-      if (params.project !== undefined) setProject(params.project);
+      if (replacesProject(params.cause)) replacements.current += 1;
+      if (params.project !== undefined) show(params.project);
       else refresh();
     });
     client.start();
@@ -74,5 +89,5 @@ export function useEngineProject(url: string): EngineProjectState {
     };
   }, [client]);
 
-  return { client, status, project, error };
+  return { client, status, project, error, projectReplacements };
 }

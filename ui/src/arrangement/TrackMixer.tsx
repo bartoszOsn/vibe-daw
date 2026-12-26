@@ -58,16 +58,16 @@ const volumeKeyValue = (next: number, from: number): number =>
 const spokenVolume = (text: string): string => (text === "-inf dB" ? "minus infinity dB" : text);
 
 /** Applies typed text: `parse` reads it, `hint` tells what is accepted when it cannot. */
-function applyTyped(
+async function applyTyped(
   typed: string,
   parse: (text: string) => number | null,
   hint: string,
-  apply: (value: number) => void,
+  apply: (value: number) => Promise<unknown>,
 ): Promise<string | null> {
   const value = parse(typed);
-  if (value === null) return Promise.resolve(hint);
-  apply(value);
-  return Promise.resolve(null);
+  if (value === null) return hint;
+  await apply(value); // a failure is reported by the mixer
+  return null;
 }
 
 /** What the volume slider, pan knob and meter act on: a track or the master (id "master"). */
@@ -94,10 +94,13 @@ const stopHeaderGesture = (event: { stopPropagation(): void }): void => event.st
 export function VolumeSlider({ channel, snapshot, mixer, testIdPrefix }: ChannelControlProps) {
   const enabled = mixer?.canEdit === true;
   const { value, preview, commit } = usePendingValue(channel.volumeDb, snapshot, mixer?.snapshots ?? null);
-  const send = (volumeDb: number, gesture?: Gesture): void => {
+  const change = async (volumeDb: number, gesture?: Gesture): Promise<void> => {
     if (mixer === null || !enabled) return;
-    commit(volumeDb, mixer.actions.setVolume(channel.id, volumeDb, gesture));
+    const sent = mixer.actions.setVolume(channel.id, volumeDb, gesture);
+    commit(volumeDb, sent);
+    await sent;
   };
+  const send = (volumeDb: number, gesture?: Gesture): void => void change(volumeDb, gesture);
   const text = formatVolumeDb(value);
   return (
     <ValueSlider
@@ -122,8 +125,8 @@ export function VolumeSlider({ channel, snapshot, mixer, testIdPrefix }: Channel
           : (volumeDb, gesture) => mixer.actions.setVolume(channel.id, volumeDb, gesture)
       }
       onText={(typed) =>
-        applyTyped(typed, parseVolumeDb, VOLUME_TEXT_HINT, (volumeDb) => {
-          if (volumeDb !== value) send(volumeDb);
+        applyTyped(typed, parseVolumeDb, VOLUME_TEXT_HINT, async (volumeDb) => {
+          if (volumeDb !== value) await change(volumeDb);
         })
       }
       onRefused={(message) => mixer?.actions.reportError(message)}
@@ -143,10 +146,13 @@ export function PanKnob({
 }) {
   const enabled = mixer?.canEdit === true;
   const { value, preview, commit } = usePendingValue(channel.pan, snapshot, mixer?.snapshots ?? null);
-  const send = (pan: number, gesture?: Gesture): void => {
+  const change = async (pan: number, gesture?: Gesture): Promise<void> => {
     if (mixer === null || !enabled) return;
-    commit(pan, mixer.actions.setPan(channel.id, pan, gesture));
+    const sent = mixer.actions.setPan(channel.id, pan, gesture);
+    commit(pan, sent);
+    await sent;
   };
+  const send = (pan: number, gesture?: Gesture): void => void change(pan, gesture);
   const text = formatPan(value);
   return (
     <ValueKnob
@@ -170,8 +176,8 @@ export function PanKnob({
       commit={send}
       live={mixer === null ? undefined : (pan, gesture) => mixer.actions.setPan(channel.id, pan, gesture)}
       onText={(typed) =>
-        applyTyped(typed, parsePan, PAN_TEXT_HINT, (pan) => {
-          if (pan !== value) send(pan);
+        applyTyped(typed, parsePan, PAN_TEXT_HINT, async (pan) => {
+          if (pan !== value) await change(pan);
         })
       }
       onRefused={(message) => mixer?.actions.reportError(message)}
@@ -210,11 +216,14 @@ export function SendKnob({
   const exists = existing !== undefined || pending;
   // The live gesture whose first call created the send (its later calls change the level).
   const addedBy = useRef<string | null>(null);
-  const send = (levelDb: number, gesture?: Gesture): void => {
+  const change = async (levelDb: number, gesture?: Gesture): Promise<void> => {
     if (mixer === null || !enabled) return;
     const added = gesture !== undefined && addedBy.current === gesture.id;
-    commit(levelDb, mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, exists || added, gesture));
+    const sent = mixer.actions.setSendLevel(track.id, returnTrack.id, levelDb, exists || added, gesture);
+    commit(levelDb, sent);
+    await sent;
   };
+  const send = (levelDb: number, gesture?: Gesture): void => void change(levelDb, gesture);
   const text = formatVolumeDb(value);
   return (
     <div className="mixer-send">
@@ -251,8 +260,8 @@ export function SendKnob({
               }
         }
         onText={(typed) =>
-          applyTyped(typed, parseVolumeDb, VOLUME_TEXT_HINT, (levelDb) => {
-            if (levelDb !== value) send(levelDb);
+          applyTyped(typed, parseVolumeDb, VOLUME_TEXT_HINT, async (levelDb) => {
+            if (levelDb !== value) await change(levelDb);
           })
         }
         onRefused={(message) => mixer?.actions.reportError(message)}

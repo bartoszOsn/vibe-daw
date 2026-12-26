@@ -132,6 +132,7 @@ export function GraphPoint({
   y,
   wheel,
   color,
+  showNumbers = true,
   onDrag,
 }: {
   /** Name of the point within the device, e.g. "Mid 1". */
@@ -147,6 +148,9 @@ export function GraphPoint({
   wheel?: SteppedParameter;
   /** CSS colour. */
   color: string;
+  /** False in a graph so narrow that the box with the point's numbers would hide what one works on (T-169). The numbers
+      then stand next to the graph. */
+  showNumbers?: boolean;
   /** Called with true when the button goes down on the point, with false when it is released or the point disappears. */
   onDrag?: (dragging: boolean) => void;
 }) {
@@ -290,14 +294,16 @@ export function GraphPoint({
         </span>
       </div>
       {/* In the corner away from the point, so that it never hides the curve where one works on it. */}
-      <span
-        className="graph-point-numbers"
-        aria-hidden="true"
-        data-side={left < 0.5 ? "right" : "left"}
-        data-below={top < 0.3}
-      >
-        {[...(title === "" ? [] : [title]), ...text].join("  ")}
-      </span>
+      {showNumbers ? (
+        <span
+          className="graph-point-numbers"
+          aria-hidden="true"
+          data-side={left < 0.5 ? "right" : "left"}
+          data-below={top < 0.3}
+        >
+          {[...(title === "" ? [] : [title]), ...text].join("  ")}
+        </span>
+      ) : null}
     </>
   );
 }

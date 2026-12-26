@@ -1,6 +1,7 @@
 #include "vibe/SettingsFile.h"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,8 @@ namespace vibe
 namespace
 {
 constexpr int saveDelayMilliseconds = 2000;
+/** Wait::briefly: normally the journal needs 0.1 ms. A command may block the message thread for 50 ms at most. */
+constexpr std::chrono::milliseconds longestBriefWait{20};
 
 juce::PropertiesFile::Options fileOptions()
 {
@@ -195,16 +198,30 @@ JournalContent readJournal (const juce::File& file)
 } // namespace
 
 //==============================================================================
-/** Adds records to the journal. Only one engine at a time has it open. */
-class SettingsFile::Journal
+/** Adds records to the journal. Only one engine at a time has it open.
+
+    A thread of its own does the writing: the operating system usually only copies the data, but it can also hold the
+    caller until the disk answers, e.g. on Linux while another thread flushes a file, and on Windows while the drive is
+    busy. In CI that took up to 0.2 s and 2.1 s (T-215). All functions are for the message thread. */
+class SettingsFile::Journal final : private juce::Thread
 {
 public:
     explicit Journal (juce::File fileToUse)
-        : file (std::move (fileToUse))
+        : juce::Thread ("Vibe settings journal")
+        , file (std::move (fileToUse))
     {
     }
 
-    ~Journal() { close(); }
+    ~Journal() override
+    {
+        close();
+        {
+            const std::scoped_lock lock (mutex);
+            stopping = true;
+        }
+        changed.notify_all();
+        stopThread (-1);
+    }
 
     Journal (const Journal&) = delete;
     Journal& operator= (const Journal&) = delete;
@@ -221,6 +238,7 @@ public:
     /** Fails if another engine has it open. */
     bool open()
     {
+        close();
         if (lock())
         {
             // No buffer: a record goes to the operating system in one call.
@@ -240,6 +258,7 @@ public:
 
     void close()
     {
+        waitUntilIdle();
         output.reset();
 #if !JUCE_WINDOWS
         if (lockHandle >= 0)
@@ -248,21 +267,140 @@ public:
 #endif
     }
 
-    bool append (const juce::StringPairArray& values)
+    /** Starts to add a record. Wait for it before the next one, or the next one replaces it. */
+    void append (const juce::StringPairArray& values)
     {
         if (!isOpen())
-            return false;
+            return;
         ++number; // also if this fails: Settings.xml gets the number then
-        juce::MemoryOutputStream content;
-        content.writeInt (values.size());
-        for (int i = 0; i < values.size(); ++i)
+        submit ({values, number});
+    }
+
+    enum class Result
+    {
+        written,
+        failed, ///< or the journal is not open
+        pending,
+    };
+    /** The result of the last append(), `pending` if it takes longer than `limit`. */
+    [[nodiscard]] Result waitForAppend (std::optional<std::chrono::milliseconds> limit)
+    {
+        if (!isOpen())
+            return Result::failed;
+        std::unique_lock lock (mutex);
+        const auto idle = [this] { return isIdle(); };
+        if (!limit)
+            changed.wait (lock, idle);
+        else if (!changed.wait_for (lock, *limit, idle))
+            return Result::pending;
+        return succeeded ? Result::written : Result::failed;
+    }
+
+    /** Settings.xml replaces all records up to `fileNumber`, which must include the last one. If the journal cannot be
+        cleared or a power cut undoes it, the number in Settings.xml still tells that the records are old. */
+    void clear (juce::int64 fileNumber)
+    {
+        jassert (fileNumber >= number);
+        number = fileNumber;
+        if (isOpen())
+            submit ({std::nullopt, fileNumber});
+    }
+
+    void waitUntilIdle()
+    {
+        std::unique_lock lock (mutex);
+        changed.wait (lock, [this] { return isIdle(); });
+    }
+
+    void deleteFile()
+    {
+        if (!isOpen())
+            return;     // may be another engine's
+        clear (number); // Windows may refuse to delete it
+        waitUntilIdle();
+        output.reset();
+        file.deleteFile(); // before the lock is released
+        close();
+    }
+
+    void setHook (std::function<void()> newHook)
+    {
+        const std::scoped_lock lock (mutex);
+        hook = std::move (newHook);
+    }
+
+private:
+    struct Job
+    {
+        std::optional<juce::StringPairArray> values; ///< nothing: clear the journal
+        juce::int64 number = 0;
+    };
+
+    [[nodiscard]] bool isIdle() const { return !next && !writing; }
+
+    /** A job replaces one that has not started: a newer record holds all settings, and only a journal whose last record
+        is in Settings.xml is cleared. */
+    void submit (Job job)
+    {
+        const std::unique_lock lock (mutex);
+        // High priority: the message thread waits for it, and it has little to do.
+        if (!isThreadRunning() && !startThread (juce::Thread::Priority::high))
         {
-            content.writeString (values.getAllKeys()[i]);
-            content.writeString (values.getAllValues()[i]);
+            succeeded = write (job); // no thread: write here
+            return;
+        }
+        next = std::move (job);
+        changed.notify_all();
+    }
+
+    void run() override
+    {
+        std::unique_lock lock (mutex);
+        for (;;)
+        {
+            changed.wait (lock, [this] { return next || stopping; });
+            if (!next)
+                return;
+            const auto job = std::move (*next);
+            next.reset();
+            writing = true;
+            const auto beforeWrite = hook;
+            lock.unlock();
+            if (beforeWrite)
+                beforeWrite();
+            const auto ok = write (job);
+            lock.lock();
+            writing = false;
+            succeeded = ok;
+            // Not with the lock: if the woken message thread takes over the core of this one, it would wait for the
+            // lock until this one gets a core again, longer than its limit (T-215).
+            lock.unlock();
+            changed.notify_all();
+            lock.lock();
+        }
+    }
+
+    [[nodiscard]] bool write (const Job& job)
+    {
+        if (!job.values)
+        {
+            // Only overwrites the first header, because truncating would wait for the disk.
+            constexpr char nothing[headerSize] = {};
+            if (end > 0 && output->setPosition (0))
+                output->write (nothing, headerSize);
+            end = 0;
+            return true;
+        }
+        juce::MemoryOutputStream content;
+        content.writeInt (job.values->size());
+        for (int i = 0; i < job.values->size(); ++i)
+        {
+            content.writeString (job.values->getAllKeys()[i]);
+            content.writeString (job.values->getAllValues()[i]);
         }
         juce::MemoryOutputStream record;
         record.writeInt (magicNumber);
-        record.writeInt64 (number);
+        record.writeInt64 (job.number);
         record.writeInt64 (static_cast<juce::int64> (content.getDataSize()));
         record.writeInt64 (checksum (content.getData(), content.getDataSize()));
         record.write (content.getData(), content.getDataSize());
@@ -274,32 +412,6 @@ public:
         return true;
     }
 
-    /** Settings.xml replaces all records up to `fileNumber`, which must include the last one. Only overwrites the first
-        header, because truncating would wait for the disk. If that fails or a power cut undoes it, the number in
-        Settings.xml still tells that the records are old. */
-    void clear (juce::int64 fileNumber)
-    {
-        jassert (fileNumber >= number);
-        number = fileNumber;
-        constexpr char nothing[headerSize] = {};
-        if (!isOpen() || end == 0)
-            return;
-        if (output->setPosition (0))
-            output->write (nothing, headerSize);
-        end = 0;
-    }
-
-    void deleteFile()
-    {
-        if (!isOpen())
-            return;     // may be another engine's
-        clear (number); // Windows may refuse to delete it
-        output.reset();
-        file.deleteFile(); // before the lock is released
-        close();
-    }
-
-private:
     /** On Windows the open stream is the lock: nobody else can open the file for writing. */
     bool lock()
     {
@@ -325,12 +437,22 @@ private:
     }
 
     const juce::File file;
+    juce::int64 number = 0; ///< the highest one used so far
+
+    // Used by the thread while it writes, otherwise by the message thread after waitUntilIdle().
     std::unique_ptr<juce::FileOutputStream> output; ///< null: not open
-    juce::int64 number = 0;                         ///< the highest one used so far
     juce::int64 end = 0;                            ///< of the last record in the file
 #if !JUCE_WINDOWS
     int lockHandle = -1;
 #endif
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::optional<Job> next;
+    bool writing = false;
+    bool succeeded = true;
+    bool stopping = false;
+    std::function<void()> hook;
 };
 
 //==============================================================================
@@ -514,6 +636,7 @@ SettingsFile::SettingsFile (const juce::File& file)
         return;
     const auto number = std::max (stored.number, content.number);
     journal->clear (number);
+    journal->waitUntilIdle();
     if (content.state == State::foreign) // the journal needs a file with a number
     {
         writer->submit (getAllProperties(), number);
@@ -532,7 +655,7 @@ SettingsFile::~SettingsFile()
 bool SettingsFile::store (Wait wait)
 {
     if (!needsToBeSaved() && writer->state() != Writer::State::failed)
-        return wait == Wait::no || writer->wait(); // written or being written
+        return wait != Wait::forFile || writer->wait(); // written or being written
 
     juce::StringPairArray values;
     {
@@ -540,9 +663,13 @@ bool SettingsFile::store (Wait wait)
         values = getAllProperties();
         setNeedsToBeSaved (false);
     }
-    const auto isInJournal = journal->append (values);
+    journal->append (values);
+    // Before the writer starts: its flush would slow down the journal. A record that is still pending gets there as
+    // soon as the disk answers, or Settings.xml with the same settings does.
+    const auto isInJournal = journal->waitForAppend (wait == Wait::briefly ? std::optional (longestBriefWait)
+                                                                           : std::nullopt) != Journal::Result::failed;
     writer->submit (std::move (values), journal->lastNumber());
-    if (isInJournal && wait == Wait::no)
+    if (isInJournal && wait != Wait::forFile)
         return true;
 
     const auto fileNumber = writer->wait();
@@ -557,7 +684,10 @@ bool SettingsFile::store (Wait wait)
     if (!journal->isOpen() && journal->open() && *journal->lastNumber() > *fileNumber)
         journal->close();
     if (journal->isOpen())
+    {
         journal->clear (*fileNumber);
+        journal->waitUntilIdle();
+    }
     return true;
 }
 
@@ -566,18 +696,28 @@ void SettingsFile::setWriteHookForTests (std::function<void()> hook)
     writer->setHook (std::move (hook));
 }
 
+void SettingsFile::setJournalHookForTests (std::function<void()> hook)
+{
+    journal->setHook (std::move (hook));
+}
+
+void SettingsFile::waitForJournalForTests()
+{
+    journal->waitUntilIdle();
+}
+
 void SettingsFile::timerCallback()
 {
     // The base class starts the timer at a change and never stops it, because it does not save itself.
     const auto state = writer->state();
     if (needsToBeSaved())
-        store (Wait::no);
+        store (Wait::briefly); // nobody waits for an answer, so a stuck disk must not stop the message thread (T-215)
     else if (state == Writer::State::written)
     {
         if (const auto number = journal->lastNumber())
             journal->clear (*number);
     }
-    else if (state == Writer::State::failed) // try again; the settings are in the journal already
+    else if (state == Writer::State::failed) // try again; the journal has the settings or gets them
     {
         const juce::ScopedLock lock (getLock());
         writer->submit (getAllProperties(), journal->lastNumber());
@@ -588,7 +728,7 @@ bool storeSettings (tracktion::Engine& engine)
 {
     auto& settings = engine.getPropertyStorage().getPropertiesFile();
     if (auto* file = dynamic_cast<SettingsFile*> (&settings))
-        return file->store (SettingsFile::Wait::no);
+        return file->store (SettingsFile::Wait::briefly);
     return settings.saveIfNeeded();
 }
 } // namespace vibe

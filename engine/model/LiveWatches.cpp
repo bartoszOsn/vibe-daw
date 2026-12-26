@@ -49,7 +49,7 @@ bool isSilent (const schema::LiveSignal& signal)
 bool isSilent (const schema::LiveDataParams& data)
 {
     return isSilent (data.output) && (!data.input || isSilent (*data.input)) &&
-           data.gainReductionDb.value_or (0.0) <= 0.0;
+           data.gainReductionDb.value_or (0.0) <= 0.0 && (!data.drumHits || data.drumHits->empty());
 }
 
 /** The highest absolute sample in both channels. */
@@ -66,6 +66,34 @@ float peakOf (std::span<const float> left, std::span<const float> right)
 audio::BuiltinCompressorPlugin* compressorOf (tracktion::Plugin* device)
 {
     return dynamic_cast<audio::BuiltinCompressorPlugin*> (device);
+}
+
+audio::BuiltinDrumSynthPlugin* drumSynthOf (tracktion::Plugin* device)
+{
+    return dynamic_cast<audio::BuiltinDrumSynthPlugin*> (device);
+}
+
+std::vector<schema::LiveDrumHit> drumHitsOf (const audio::BuiltinDrumSynthPlugin::Hits& hits)
+{
+    using schema::DrumSynthDrum;
+    // In the order of audio::Drum.
+    static constexpr std::array<DrumSynthDrum, audio::numDrums> drums{
+        DrumSynthDrum::kick,    DrumSynthDrum::snare,  DrumSynthDrum::clap,    DrumSynthDrum::closedHat,
+        DrumSynthDrum::openHat, DrumSynthDrum::lowTom, DrumSynthDrum::highTom, DrumSynthDrum::cymbal};
+    std::vector<schema::LiveDrumHit> result;
+    for (std::size_t i = 0; i < drums.size(); ++i)
+        if (hits[i] > 0.0f)
+            result.push_back ({drums[i], std::clamp<std::int64_t> (std::llround (hits[i] * 127.0f), 1, 127)});
+    return result;
+}
+
+/** Turns what a device notes for its watchers on or off. */
+void setNoting (tracktion::Plugin* device, bool on)
+{
+    if (auto* compressor = compressorOf (device))
+        compressor->watchGainReduction (on);
+    else if (auto* drumSynth = drumSynthOf (device))
+        drumSynth->watchHits (on);
 }
 } // namespace
 
@@ -118,8 +146,7 @@ bool LiveWatches::exists (const LiveTarget& target) const
 
 void LiveWatches::attach (Watch& watch, const Source& source)
 {
-    if (auto* compressor = compressorOf (source.device))
-        compressor->watchGainReduction (true);
+    setNoting (source.device, true);
     if (watch.tap == source.tap)
         return;
     if (watch.tap != nullptr)
@@ -134,8 +161,7 @@ void LiveWatches::end (const LiveTarget& target, Watch& watch) const
     if (watch.tap != nullptr)
         watch.tap->stop();
     if (const auto source = sourceOf (target))
-        if (auto* compressor = compressorOf (source->device))
-            compressor->watchGainReduction (false);
+        setNoting (source->device, false);
 }
 
 bool LiveWatches::watch (const LiveTarget& target, Owner owner)
@@ -257,6 +283,8 @@ bool LiveWatches::listen (Watch& watch, const Source& source)
     const auto dropped = watch.tap->takeDroppedPeaks();
     auto* const compressor = compressorOf (source.device);
     const auto reduction = compressor != nullptr ? compressor->takeGainReductionDb() : 0.0f;
+    auto* const drumSynth = drumSynthOf (source.device);
+    const auto hits = drumSynth != nullptr ? drumSynth->takeHits() : audio::BuiltinDrumSynthPlugin::Hits{};
     // One window for the output, and as much again for an input that the device delays.
     const auto kept = 2 * static_cast<std::size_t> (spectrum->fftSize());
 
@@ -286,6 +314,8 @@ bool LiveWatches::listen (Watch& watch, const Source& source)
         for (auto& channel : heard.history)
             channel.erase (channel.begin(), channel.end() - static_cast<std::ptrdiff_t> (kept));
         heard.gainReductionDb = std::max (heard.gainReductionDb, reduction);
+        for (std::size_t i = 0; i < hits.size(); ++i)
+            heard.drumHits[i] = std::max (heard.drumHits[i], hits[i]);
         heard.frames += frames;
     };
     add (watch.stream);
@@ -333,6 +363,8 @@ schema::LiveDataParams LiveWatches::measure (Heard& heard, const LiveTarget& tar
 
     if (compressorOf (source.device) != nullptr)
         data.gainReductionDb = rounded (static_cast<double> (heard.gainReductionDb));
+    if (drumSynthOf (source.device) != nullptr)
+        data.drumHits = drumHitsOf (heard.drumHits);
     if (target.kind == LiveTarget::Kind::device)
         data.deviceId = target.id;
     else
@@ -340,6 +372,7 @@ schema::LiveDataParams LiveWatches::measure (Heard& heard, const LiveTarget& tar
     heard.frames = 0;
     heard.peaks = {};
     heard.gainReductionDb = 0.0f;
+    heard.drumHits = {};
     return data;
 }
 

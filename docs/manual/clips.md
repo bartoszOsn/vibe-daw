@@ -62,5 +62,16 @@ Normally an audio clip keeps its speed when you change the tempo. A **warped** c
 pitch, so a 120 BPM drum loop also fits a song at 96 BPM.
 
 For now this is available through an [AI agent](ai-agent.md): "Warp the drum loop, it was recorded at 120 BPM."
+If you do not know the tempo, leave it out: Vibe DAW finds it in a recording with a clear beat. It may take half or double
+the real tempo, and with pads, speech or an uneven rhythm it cannot find one. Then it helps to say the number.
+
 After a change, the app needs a few seconds to stretch the audio. If you play the clip during that time, it is in time but
 at the wrong pitch.
+
+## Change the pitch of an audio clip
+
+An audio clip can be made up to two octaves higher or lower. Its length and its timing stay the same, whether it is warped or
+not. Small corrections in cents (hundredths of a semitone) are possible too, for a sample that is slightly out of tune.
+
+For now this is available through an [AI agent](ai-agent.md): "Make the vocal sample three semitones higher." The new
+sound takes a few seconds, longer for long clips. Until it is ready, you do not hear the new pitch yet.

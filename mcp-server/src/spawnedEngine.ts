@@ -20,9 +20,10 @@ import {
   EngineConnectionError,
   EngineExitedError,
   EngineTimeoutError,
+  type CommandTransport,
   type EngineAccess,
+  type RequestOptions,
 } from "./engineClient.js";
-import type { CommandTransport } from "./server.js";
 
 const ENGINE_STARTUP_TIMEOUT_MS = 60_000;
 /** After a lost connection, how long to wait for the engine's exit event before reporting a plain loss. */
@@ -148,7 +149,7 @@ export class SpawnedEngine implements CommandTransport {
     });
   }
 
-  async request(method: string, params: unknown): Promise<unknown> {
+  async request(method: string, params: unknown, options?: RequestOptions): Promise<unknown> {
     if (this.isClosed()) throw new EngineConnectionError("engine client is closed");
     if (this.exit) {
       this.restarting ??= this.restartAfterExit().finally(() => {
@@ -159,7 +160,7 @@ export class SpawnedEngine implements CommandTransport {
     const current = this.current;
     if (!current) throw new EngineConnectionError("the engine is not running");
     try {
-      return await current.client.request(method, params);
+      return await current.client.request(method, params, options);
     } catch (error) {
       if (!(error instanceof EngineConnectionError) || error instanceof EngineTimeoutError || this.isClosed())
         throw error;
