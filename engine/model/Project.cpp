@@ -6,6 +6,7 @@
 #include "vibe/model/Automation.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/KeyChanges.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Metronome.h"
 #include "vibe/model/ProjectFile.h"
@@ -272,6 +273,7 @@ schema::Project Project::snapshot() const
     result.timeSignature.denominator = timeSig->denominator.get();
 
     result.loop = loopOf (editRef);
+    result.keyChanges = keyChangesOf (editRef);
 
     // Display order, groups included (Tracks.h).
     result.tracks = trackList (editRef);

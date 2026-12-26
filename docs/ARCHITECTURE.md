@@ -53,6 +53,9 @@ RPC server on. Tests, the browser-hosted UI and the MCP server all use this mode
   `runInBackground()`. Meanwhile stop, pause, meters and short reads are served
   (`CommandDispatcher::duringCommand()`), and everything else waits in the queue. A stop that is not served within
   40 ms is carried out by the audio thread (`audio::PlaybackBrake`), except during a recording. See T-207.
+- Key: `project.keyChanges` (own child of the Edit, `model/KeyChanges.h`); empty means no key. A key never changes notes.
+  Scales, spelling and diatonic chords are in `engine/theory` and `ui/src/theory`, kept equal by
+  `tests/fixtures/theory-table.json`. See T-129.
 
 ## 4. Audio
 
@@ -75,6 +78,8 @@ Planned (T-142): commands for separate outputs. Details: `docs/decisions/T-137.m
 - Outputs: loudness (LUFS integrated/short-term), peak/true-peak, RMS, spectral balance per band, spectrogram PNG, short text description generated from the stats.
 - Plugin audition: render a reference MIDI phrase through an instrument/preset and analyse it.
 - Renders and analyses work on a copy of the project, made when it is the command's turn, on a background thread, one at a time. Commands, playback and recording go on meanwhile. See T-213.
+- Masking (`analysis.masking`): one render of all tracks, measured behind every fader, finds pairs that compete in a
+  critical band, per bar. The calculation is shared with the EQ panel through a table in `tests/fixtures`. See T-150.
 
 ## 6. Versioning
 

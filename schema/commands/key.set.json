@@ -1,0 +1,34 @@
+{
+  "name": "key.set",
+  "description": "Set the key of the song from `start` on: it holds until the next key change (project.get keyChanges), or to the end. If a key change begins at `start`, it gets the new root and scale and keeps its id; otherwise a key change is added. Without start this sets the key at the beginning of the song. A key only informs: it never changes notes or sound; compose with its notes and chords. A project has no key until one is set. A key name such as \"F# minor\" is root \"F#\" with scale \"minor\". A root that would need more than seven sharps or flats is stored under its other name (A# major as Bb major), so compare the result, not the text you sent. Setting the key that is there changes nothing and adds no undo step. Fails with invalid_params for a start beyond the timeline and with limit_exceeded for more than 1000 key changes. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "root": { "$ref": "../types/KeyRoot.json" },
+      "scale": { "$ref": "../types/Scale.json" },
+      "start": {
+        "description": "Where the key begins, in beats (quarter notes). Default: 0. In 4/4, bar 9 begins at beat 32.",
+        "type": "number",
+        "minimum": 0,
+        "default": 0,
+        "examples": [0, 32]
+      }
+    },
+    "required": ["root", "scale"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "keyChange": {
+        "$ref": "../types/KeyChange.json",
+        "description": "The key change at `start`."
+      }
+    },
+    "required": ["keyChange"],
+    "additionalProperties": false
+  }
+}

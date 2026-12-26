@@ -10,6 +10,7 @@ import {
   type DeviceParameter,
   type DevicePreset,
   type JsonSchema,
+  type KeyChange,
   type SamplerSound,
 } from "@vibe-daw/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -328,6 +329,30 @@ describe("MCP server against a headless engine", () => {
 
     expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description: "Rhythm section" });
     expect(await call(mcp(), "list_tracks")).toEqual(before);
+  });
+
+  it("T-129 AC1 set_key, move_key and remove_key change the key that get_project reports, one undo step each", async () => {
+    const keys = async (): Promise<string[]> => {
+      const { keyChanges } = (await call(mcp(), "get_project", { clips: false })) as { keyChanges: KeyChange[] };
+      return keyChanges.map(({ start, name }) => `${start} ${name}`);
+    };
+    expect(await keys()).toEqual([]);
+    const { keyChange } = (await call(mcp(), "set_key", { root: "A#", scale: "major" })) as { keyChange: KeyChange };
+    expect(keyChange).toMatchObject({ start: 0, root: "Bb", notes: ["Bb", "C", "D", "Eb", "F", "G", "A"] });
+    await call(mcp(), "set_key", { root: "G", scale: "minor", start: 32 });
+    await call(mcp(), "move_key", { keyChangeId: keyChange.id, start: 16 });
+    expect(await keys()).toEqual(["16 Bb major", "32 G minor"]);
+    const left = (await call(mcp(), "remove_key", { keyChangeId: keyChange.id })) as { keyChanges: KeyChange[] };
+    expect(left.keyChanges.map(({ name }) => name)).toEqual(["G minor"]);
+    for (const [description, expected] of [
+      ["key.remove", ["16 Bb major", "32 G minor"]],
+      ["key.move", ["0 Bb major", "32 G minor"]],
+      ["key.set", ["0 Bb major"]],
+      ["key.set", []],
+    ] as const) {
+      expect(await call(mcp(), "undo_edit")).toEqual({ applied: true, description });
+      expect(await keys()).toEqual(expected);
+    }
   });
 
   it("T-212 AC1 batch_edit builds a track with a clip, notes and a moved copy by reference", async () => {

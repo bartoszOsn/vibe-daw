@@ -356,6 +356,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
 target_sources(vibe-tests PRIVATE unit/LatentRenderTests.cpp)
 # T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
+# T-129: the key of the song and the scale and chord theory.
+target_sources(vibe-tests PRIVATE unit/KeyCommandsTests.cpp unit/TheoryTests.cpp)
 # T-150: analysis.masking (tracks that hide each other).
 target_sources(vibe-tests PRIVATE unit/MaskingTests.cpp)
 # T-064: text description of analysis results (rules, determinism, length, schema sync).

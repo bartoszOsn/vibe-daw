@@ -158,10 +158,14 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
                        {}}};                              // T-048
     project.master = {"master", {synth}, -3.5, -0.5, {}}; // T-049
     project.dirty = true;                                 // T-034
+    project.keyChanges = {
+        {"k1", 4.0, schema::KeyRoot::F_, schema::Scale::minorPentatonic, "F# minor pentatonic", {"F#", "A"}}}; // T-129
 
     const json j = project;
     CHECK (j == json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
-        "loop":{"enabled":true,"start":8.0,"length":4.0},"tracks":[{"id":"t1","name":"Drums","kind":"midi","clips":[{"id":"c1","trackId":"t1","kind":"midi",
+        "loop":{"enabled":true,"start":8.0,"length":4.0},
+        "keyChanges":[{"id":"k1","start":4.0,"root":"F#","scale":"minorPentatonic","name":"F# minor pentatonic","notes":["F#","A"]}],
+        "tracks":[{"id":"t1","name":"Drums","kind":"midi","clips":[{"id":"c1","trackId":"t1","kind":"midi",
         "name":"Beat","start":4.0,"length":2.5,"noteCount":3,"notesHash":"00ff","color":"#3FA9F5","muted":true}],
         "devices":[{"id":"d1","kind":"builtin","pluginId":"synth","name":"Synth","bypassed":true,"supportsSidechain":true,"sidechainSourceTrackId":"t2"}],"volumeDb":-6.5,"pan":0.25,"muted":true,"soloed":false,"monitor":"auto","armed":false,
         "sends":[{"returnTrackId":"t3","levelDb":-6.5,"preFader":true}],
@@ -207,7 +211,7 @@ TEST_CASE ("T-004 parsing rejects JSON that does not match the schema", "[schema
     CHECK_THAT (parseError<ProjectNewParams> (json::parse (R"({"timeSignature":{"numerator":4.5,"denominator":4}})")),
                 ContainsSubstring ("expected an integer"));
     CHECK_THAT (parseError<Project> (json::parse (R"({"tempoBpm":120,"timeSignature":{"numerator":4,"denominator":4},
-        "loop":{"enabled":false,"start":0,"length":16},"tracks":[{"id":"a","name":"A","kind":"video","clips":[],"devices":[]}]})")),
+        "loop":{"enabled":false,"start":0,"length":16},"keyChanges":[],"tracks":[{"id":"a","name":"A","kind":"video","clips":[],"devices":[]}]})")),
                 ContainsSubstring ("Project.tracks[0].kind: unknown value 'video'"));
 }
 

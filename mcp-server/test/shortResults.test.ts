@@ -232,6 +232,7 @@ describe('T-208 results: "ids"', () => {
         .map(([key]) => `${name} ${key}`);
     });
     expect(leftOut.sort()).toEqual([
+      "key.remove keyChanges",
       "mixer.adjust levels",
       "notes.humanize notes",
       "notes.quantize notes",

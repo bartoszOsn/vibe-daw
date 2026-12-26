@@ -137,7 +137,7 @@ describe("T-208 batch_edit names", () => {
 
   it("T-208 the description lists what is allowed, as the registry has it, and says that gesture is not", () => {
     const allowed = /Allowed are the undoable tools: (.*?)\. Everything else/.exec(description)?.[1] ?? "";
-    const groups = ["automation", "clip", "notes", "device", "mixer", "sampler", "send", "track"];
+    const groups = ["automation", "clip", "notes", "device", "key", "mixer", "sampler", "send", "track"];
     for (const group of groups) expect(allowed).toContain(group);
     for (const info of Object.values(commandRegistry)) {
       if (!info.mcp || info.name === "edit.batch") continue;

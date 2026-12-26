@@ -4,11 +4,12 @@ Edited only by the orchestrator of team B. "Now": at most 15 lines, always curre
 
 ## Now
 - Phase 2, areas of team B (docs/decisions/phase-2-plan.md): device parameters and panels, synths, sampler, piano roll, samples, ears.
-- Working on: T-209 and T-215 (review, verification). Move to Notion (PR 15): waits for the Notion tools in the team B session.
-- Next step: T-166 to T-169 and T-218 (panels), T-175, T-176, T-205, T-149 to T-151.
+- Working on: T-166 and T-149 (review findings), T-130 (development). T-149 AC2 needs the resampler of T-121.
+- Next step: T-171, T-168, T-176, T-174, T-175, T-155, T-205; then T-131, T-151, T-152 and the follow-ups (Notion).
 - Lesson: merge develop into open branches as soon as the other team merges, and integrate at once when CI is green; branches conflict within hours. Never run Playwright twice at the same time in one worktree (shared engine record): reviewer and tester take turns.
 
 ## Log
+- 2026-12-26 — T-129 done: project key with changes along the song, and one scale and chord theory for engine and UI, checked by a shared table.
 - 2026-12-26 — T-150 done: analysis.masking: pairs of tracks that hide each other, with band, bars, strength and the cut that helps; the same function for the EQ panel.
 - 2026-12-26 — T-156 done: notes.split and notes.humanize (1/f timing, accents, four characters, repeatable by seed) with a preview that is heard and never saved.
 - 2026-12-26 — T-215 done: causes of three Windows timing failures fixed (message queue, settings journal, sample library locks), a T-213 test corrected; the engine compiles on macOS again.

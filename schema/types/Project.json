@@ -14,6 +14,11 @@
       "$ref": "Loop.json",
       "description": "Arrangement loop: range in beats and whether looping is on (set with transport.setLoop)."
     },
+    "keyChanges": {
+      "description": "The key of the song with its changes, by start; each holds until the next one (key.set). Empty: no key is set, which does not mean C major. Before the first key change there is no key either.",
+      "type": "array",
+      "items": { "$ref": "KeyChange.json" }
+    },
     "tracks": {
       "description": "Tracks in arrangement order (top to bottom).",
       "type": "array",
@@ -48,6 +53,7 @@
     "tempoBpm",
     "timeSignature",
     "loop",
+    "keyChanges",
     "tracks",
     "master",
     "dirty"

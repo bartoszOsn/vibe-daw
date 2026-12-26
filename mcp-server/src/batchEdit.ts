@@ -15,8 +15,8 @@ export const BATCH_DESCRIPTION =
   "before. If one fails, everything already applied is rolled back and its error is returned with data.index (position " +
   "in commands) and data.method added; a data.path of that call is prefixed with " +
   '"params.commands[i]." (e.g. "params.commands[1].params.start"). ' +
-  "Allowed are the undoable tools: everything that changes automation, clips, notes, devices, the mixer, samplers, sends " +
-  "and tracks (not open_editor_device, close_editor_device, set_armed_track, note_on_track, note_off_track, " +
+  "Allowed are the undoable tools: everything that changes automation, clips, notes, devices, the key, the mixer, samplers, " +
+  "sends and tracks (not open_editor_device, close_editor_device, set_armed_track, note_on_track, note_off_track, " +
   "play_note_track), and set_tempo_transport, set_time_signature_transport and set_loop_transport. Everything else, also " +
   "tools that only read and a batch in a batch, fails with invalid_params, an unknown name with unknown_command. " +
   'To use what an earlier command of the batch returned, e.g. a new id, pass {"$result": 0, "path": "clip.id"} in place ' +
