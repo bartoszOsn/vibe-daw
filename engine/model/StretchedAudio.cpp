@@ -19,12 +19,39 @@ namespace vibe::model
 {
 namespace
 {
+/** Two FNV-1a hashes (64 bits each) of the points, rounded to a nanosecond: a map can have thousands of points and
+    this is asked for often. */
+std::string hashOf (const std::vector<audio::TimeMapPoint>& map)
+{
+    std::uint64_t first = 14695981039346656037u, second = 1099511628211u;
+    const auto add = [&] (double seconds)
+    {
+        const auto value = static_cast<std::uint64_t> (std::llround (seconds * 1.0e9));
+        for (int shift = 0; shift < 64; shift += 8)
+        {
+            const auto byte = (value >> shift) & 0xFFu;
+            first = (first ^ byte) * 1099511628211u;
+            second = (second ^ (byte + 1u)) * 1099511628211u;
+        }
+    };
+    for (const auto& point : map)
+    {
+        add (point.source);
+        add (point.target);
+    }
+    char text[40];
+    std::snprintf (text, sizeof (text), "|%016llx%016llx", static_cast<unsigned long long> (first),
+                   static_cast<unsigned long long> (second));
+    return text;
+}
+
 /** Identifies the content of the source and the stretch. */
 std::string keyOf (const StretchRequest& request)
 {
     char settings[64];
-    std::snprintf (settings, sizeof (settings), "|%.12g|%.12g", request.timeRatio, request.semitones);
-    return audioFileIdentity (request.source) + settings;
+    std::snprintf (settings, sizeof (settings), "|%.12g|%.12g", request.map.empty() ? request.timeRatio : 0.0,
+                   request.semitones);
+    return audioFileIdentity (request.source) + settings + (request.map.empty() ? "" : hashOf (request.map));
 }
 
 int workerCount()
@@ -494,16 +521,14 @@ void StretchedAudioCache::start (const std::string& key, const StretchRequest& r
     entry.job = std::make_shared<Job>();
     entry.job->source = request.source;
     entry.job->destination = entry.file;
-    entry.job->settings = {request.timeRatio, request.semitones};
+    entry.job->settings = {request.timeRatio, request.semitones, request.map};
     entry.job->stretch = hooks.stretch ? hooks.stretch : StretchFunction (audio::stretchAudioFile);
     if (const auto info = probeAudioFile (request.source); std::holds_alternative<AudioFileInfo> (info))
     {
         const auto& source = std::get<AudioFileInfo> (info);
         entry.job->sourceSamples = source.lengthInSamples;
-        // To raise the pitch, the audio is made that much longer and then played that much faster.
-        const auto stretched = request.timeRatio * std::exp2 (request.semitones / 12.0);
-        entry.job->work = static_cast<double> (source.lengthInSamples) *
-                          std::max ({1.0, request.timeRatio, stretched}) * static_cast<double> (source.numChannels);
+        entry.job->work = audio::stretchWork (entry.job->settings, source.lengthInSamples, source.sampleRate) *
+                          static_cast<double> (source.numChannels);
     }
     {
         const std::lock_guard lock (queueLock);

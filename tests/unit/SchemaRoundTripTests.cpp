@@ -98,11 +98,11 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         0.5,
         0.25,
         schema::ClipLoop{0.0, 1.5, 0.25},
-        schema::ClipWarp{97.5, schema::ClipWarpState::failed, "disk full"},
+        schema::ClipWarp{97.5, schema::ClipWarpState::failed, "disk full", 3, "00ff"},
         schema::ClipPitch{-3,
                           12.5,
                           schema::ClipWarpState::ready,
-                          {}}}; // T-022: gain, fades, offset; T-119: loop; T-132: warp; T-133: pitch
+                          {}}}; // T-022: gain, fades, offset; T-119: loop; T-132, T-134: warp; T-133: pitch
     const schema::Device synth{"d1", schema::DeviceKind::builtin, "synth", "Synth", true, std::nullopt, true,
                                "t2"};          // T-040: bypassed; T-136: sidechain
     const schema::Send send{"t3", -6.5, true}; // T-048
@@ -168,7 +168,7 @@ TEST_CASE ("T-004 AC3 project.get result with nested objects, arrays and enums r
         "automation":[{"target":"volume","enabled":false,"pointCount":2,"pointsHash":"0123456789abcdef"}],"color":"#3FA9F5"},
         {"id":"t2","name":"Vocals","kind":"audio","parentId":"g1","clips":[{"id":"c2","trackId":"t2","kind":"audio","name":"Take",
         "start":0.0,"length":2.0,"color":"#FF0000","muted":false,"audioFile":"audio/ab.wav","gainDb":-6.0,"fadeIn":1.0,
-        "fadeOut":0.5,"offset":0.25,"loop":{"start":0.0,"length":1.5,"offset":0.25},"warp":{"sourceBpm":97.5,"state":"failed","error":"disk full"},"pitch":{"semitones":-3,"cents":12.5,"state":"ready"}}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,
+        "fadeOut":0.5,"offset":0.25,"loop":{"start":0.0,"length":1.5,"offset":0.25},"warp":{"sourceBpm":97.5,"state":"failed","error":"disk full","markerCount":3,"markersHash":"00ff"},"pitch":{"semitones":-3,"cents":12.5,"state":"ready"}}],"devices":[],"volumeDb":-100.0,"pan":-1.0,"muted":false,"soloed":true,
         "input":{"audioChannels":["In 1","In 2"],"available":true},"monitor":"in","armed":true,"sends":[],"automation":[]},
         {"id":"t3","name":"Reverb","kind":"return","clips":[],"devices":[],"volumeDb":0.0,"pan":0.0,"muted":false,
         "soloed":false,"monitor":"auto","armed":false,"sends":[],"automation":[]}],

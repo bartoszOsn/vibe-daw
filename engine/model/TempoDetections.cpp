@@ -31,6 +31,7 @@ TempoDetections::Outcome detectFileTempo (const juce::File& file, const std::ato
 
     const auto channels = std::min (2, static_cast<int> (reader->numChannels));
     analysis::OnsetAnalyser analyser (reader->sampleRate, channels);
+    analysis::TransientFinder hits (reader->sampleRate, channels);
     juce::AudioBuffer<float> block (channels, blockSize);
     for (std::int64_t position = 0; position < reader->lengthInSamples; position += blockSize)
     {
@@ -40,10 +41,13 @@ TempoDetections::Outcome detectFileTempo (const juce::File& file, const std::ato
         if (!reader->read (block.getArrayOfWritePointers(), channels, position, count))
             return failure (AudioFileError::ioError, "Cannot read the audio file", file);
         analyser.process (block.getArrayOfReadPointers(), count);
+        hits.process (block.getArrayOfReadPointers(), count);
     }
-    auto detection = analysis::detectTempo (analyser.finish(), &cancel);
+    const auto onsets = analyser.finish();
+    auto detection = analysis::detectTempo (onsets, &cancel);
     if (cancel)
         return failure (AudioFileError::ioError, "The engine is shutting down", file);
+    detection.transients = hits.find (onsets);
     return detection;
 }
 

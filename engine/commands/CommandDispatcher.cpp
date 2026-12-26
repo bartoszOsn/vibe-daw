@@ -26,6 +26,7 @@
 #include "TrackCommands.h"
 #include "TransportCommands.h"
 #include "VersionCommands.h"
+#include "WarpMarkerCommands.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/ProjectFile.h"
 #include "vibe/model/Recording.h"
@@ -279,6 +280,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerRenderCommands (*this);    // T-089
 
     registerAudioClipCommands (*this);    // T-021
+    registerWarpMarkerCommands (*this);   // T-134
     registerMixerCommands (*this);        // T-047
     registerPluginCommands (*this);       // T-039
     registerSendCommands (*this);         // T-048
@@ -925,7 +927,7 @@ public:
                 addFor (methodOf (index), paramsOf (index));
             return;
         }
-        const bool detects = method == sc::AnalysisDetectTempo::name;
+        const bool detects = method == sc::AnalysisDetectTempo::name || method == sc::AnalysisDetectTransients::name;
         if (!detects && method != sc::ClipSetWarp::name)
             return;
         if (const auto path = text (params, "filePath"); detects && !path.empty())

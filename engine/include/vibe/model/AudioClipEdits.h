@@ -40,7 +40,8 @@ void setClipGainDb (tracktion::WaveAudioClip& clip, double gainDb, ChangeMode mo
 [[nodiscard]] double beatsPerSecondAt (tracktion::Clip& clip);
 
 /** Song time the clip's whole source file takes, in seconds: its length, stretched if the clip is warped (T-132,
-    ClipWarp.h); nullopt if the file cannot be read. */
+    ClipWarp.h), or the end of the file if warp markers let it begin later or earlier (T-134); nullopt if the file
+   cannot be read. */
 [[nodiscard]] std::optional<double> sourceLengthSeconds (tracktion::WaveAudioClip& clip);
 
 /** Offset of the clip start into its source, in beats (unrounded). */

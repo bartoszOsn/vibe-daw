@@ -2,8 +2,8 @@
 
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipLoops.h"
-#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/WarpMarkers.h"
 
 #include <algorithm>
 #include <cmath>
@@ -135,8 +135,8 @@ public:
         : summary (summaryToRead)
         , startSeconds (contentStartSeconds)
         , beatsPerSecond (beatsPerSecondAt (clip))
-        // Song time is `stretch` times file time in a warped clip (T-132).
-        , samplesPerSecond (summaryToRead.sampleRate / contentStretch (clip))
+        // Song time is not file time in a warped clip (T-132, T-134).
+        , toContent (contentMap (clip))
         , gain (static_cast<double> (juce::Decibels::decibelsToGain (clipGainDb (clip), -1000.0)))
         , extents (static_cast<std::size_t> (summaryToRead.numChannels()))
     {
@@ -196,11 +196,13 @@ private:
     /** Sample position in the file of a beat position in the content (single tempo, ADR-040). */
     [[nodiscard]] double sampleAt (double beat) const
     {
-        return (startSeconds + beat / beatsPerSecond) * samplesPerSecond;
+        return toContent.sourceAt (startSeconds + beat / beatsPerSecond) * summary.sampleRate;
     }
 
     const PeakSummary& summary;
-    double startSeconds, beatsPerSecond, samplesPerSecond, gain;
+    double startSeconds, beatsPerSecond;
+    audio::TimeMap toContent;
+    double gain;
     std::vector<Extent> extents; // by channel
 };
 

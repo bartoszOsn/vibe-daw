@@ -1,0 +1,80 @@
+{
+  "name": "analysis.detectTransients",
+  "description": "Find where the hits and notes of a recording start (hits to within 5 ms, soft notes and low notes over others that still ring up to 25 ms late, notes of ringing chords can be missed), e.g. to place warp markers (clip.setWarpMarkers) or cuts. Pass either filePath (any WAV, AIFF or FLAC file, no project needed) or the clipId of an audio clip. time is in seconds from the start of the file, whatever the clip's warp or trim; with clipId each hit also has beat, where it plays now, counted as clip.offset is (song beat = clip.start - clip.offset + beat). For a drifting recording number the hits one after the other by the distance to the one before: the distance to the grid grows along the file, and rounding beat alone goes wrong once it exceeds half a step. start and end limit the range. minStrength leaves out weaker ones, e.g. 0.3 without ghost notes and noise. Pads and swells are not found. Takes about a second per 5 minutes of audio the first time; other clients are not held up. Read-only query, not undoable. Fails with invalid_params unless exactly one of filePath and clipId is given, for a MIDI clip, for a file that is not readable audio and if end is not after start, with not_found if the file does not exist, clip_not_found for an unknown clipId, and still_detecting if a very long file takes more than 30 s: ask again.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "filePath": {
+        "description": "Absolute path of an audio file.",
+        "type": "string"
+      },
+      "clipId": {
+        "description": "Id of an audio clip, to listen to its file.",
+        "type": "string"
+      },
+      "start": {
+        "description": "Seconds in the file from which on hits are listed. Default: the start of the file, or of the part that the clip plays.",
+        "type": "number",
+        "minimum": 0
+      },
+      "end": {
+        "description": "Seconds in the file before which hits are listed. Default: the end of the file, or of the part that the clip plays.",
+        "type": "number",
+        "minimum": 0
+      },
+      "minStrength": {
+        "description": "Only hits of at least this strength. Default: 0.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "examples": [
+          0.3
+        ]
+      }
+    },
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "transients": {
+        "description": "The hits in order, at most 5000.",
+        "type": "array",
+        "items": {
+          "title": "Transient",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Seconds from the start of the file.",
+              "type": "number"
+            },
+            "strength": {
+              "description": "How suddenly the sound starts, 0 to 1 = the clearest hit of the file. Not its loudness.",
+              "type": "number"
+            },
+            "beat": {
+              "description": "Only with clipId: the beat where it plays now. Can be negative for audio before beat 0, which is not heard.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "time",
+            "strength"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "nextStart": {
+        "description": "Only if there are more than 5000: pass it as start to get the rest.",
+        "type": "number"
+      }
+    },
+    "required": [
+      "transients"
+    ],
+    "additionalProperties": false
+  }
+}

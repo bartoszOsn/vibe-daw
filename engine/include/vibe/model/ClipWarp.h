@@ -32,6 +32,9 @@ namespace vibe::model
 
     Stored in the clip's state as `vibeWarpSourceBpm`; absent = not warped, so older projects are unchanged.
 
+    Warp markers (T-134, WarpMarkers.h) pin moments of the file to beats. The copy is then stretched unevenly; the rest
+    stays as described. Until it is ready the clip plays the file at one speed, so it is only roughly in time.
+
     Pitch (T-133). Any audio clip, warped or not, can have another pitch: the copy it plays is then also shifted. A clip
     that is not warped gets a copy of the file's own length, so nothing else about the clip changes. Until that copy is
     ready it plays the file at its own pitch. Stored as `vibePitchSemitones` and `vibePitchCents`; absent = 0.
@@ -75,7 +78,11 @@ void setClipPitch (tracktion::WaveAudioClip& clip, const ClipPitch& pitch, Chang
 /** The warp as reported by project.get, with the state of the stretched copy. */
 [[nodiscard]] std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip);
 
-/** Song seconds per second of the clip's file at the current tempo: 1 for a clip that is not warped. */
+/** Stores the source tempo and changes nothing else (WarpMarkers.h). */
+void setWarpSourceBpm (tracktion::WaveAudioClip& clip, std::optional<double> sourceBpm);
+
+/** Song seconds per second of the clip's file at the current tempo: 1 for a clip that is not warped. With warp markers
+    it only holds outside them, see contentMap() (WarpMarkers.h). */
 [[nodiscard]] double contentStretch (tracktion::WaveAudioClip& clip);
 
 /** What setClipWarp() would multiply the clip's content by, in beats (1 = nothing moves). */
@@ -83,7 +90,8 @@ void setClipPitch (tracktion::WaveAudioClip& clip, const ClipPitch& pitch, Chang
 
 /** Warps the clip with this source tempo, or stops warping it (nullopt). The clip keeps its start and the part of the
     file it plays, so its length in beats changes by warpBeatsFactor(). A looped clip keeps its length; its loop keeps
-    the part of the file that repeats. Fades keep their length. */
+    the part of the file that repeats. Fades keep their length. Not for a clip with warp markers: setWarpWithMarkers().
+   */
 void setClipWarp (tracktion::WaveAudioClip& clip, std::optional<double> sourceBpm);
 
 /** A warped clip's place and content in beats, taken before a tempo map change. */
@@ -167,7 +175,7 @@ private:
     /** What is known of a clip that needs a stretched copy. */
     struct ClipState
     {
-        double timeRatio = 0.0, semitones = 0.0;
+        StretchRequest request;
         std::vector<double> place; ///< position, offset, loop: a change is a reason to try a failed copy again
         StretchStatus status;
     };

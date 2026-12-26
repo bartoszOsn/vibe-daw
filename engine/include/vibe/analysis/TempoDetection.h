@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/analysis/OnsetEnvelope.h"
+#include "vibe/analysis/Transients.h"
 
 #include <atomic>
 #include <cmath>
@@ -37,6 +38,8 @@ struct TempoDetection
      */
     double slowestBpm = 0.0;
     double fastestBpm = 0.0;
+    /** T-134: the hits. detectTempo() leaves them empty; model::detectFileTempo() finds them in the same pass. */
+    std::vector<Transient> transients = {};
 
     /** How far the tempo drifts: fastest minus slowest, in percent of bpm. */
     [[nodiscard]] double driftPercent() const noexcept

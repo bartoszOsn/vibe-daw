@@ -1,0 +1,40 @@
+{
+  "name": "clip.removeWarpMarkers",
+  "description": "Remove warp markers of an audio clip (see clip.setWarpMarkers): those at the given times, or all. The audio around a removed marker is then stretched evenly between the markers that are left; without any it plays at clip.warp.sourceBpm again. The clip stays warped, and keeps its start, offset and length (a clip that played to the end of its file still does). Fails with clip_not_found for an unknown clipId, with invalid_params for a MIDI clip and for a time without a marker (data.path = \"params.sourceTimes[i]\"), and with clip_overlap if the clip would get longer and run into the next one. Removing all from a clip without markers changes nothing. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the audio clip.",
+        "type": "string"
+      },
+      "sourceTimes": {
+        "description": "sourceTime of each marker to remove, from clip.getWarpMarkers. Default: all markers.",
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "required": [
+      "clipId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "clip": {
+        "$ref": "../types/Clip.json",
+        "description": "The clip after the change."
+      }
+    },
+    "required": [
+      "clip"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -4,6 +4,7 @@
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Tracks.h"
+#include "vibe/model/WarpMarkers.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,8 +54,24 @@ std::optional<StretchRequest> stretchRequest (tracktion::WaveAudioClip& clip)
     auto stretch = contentStretch (clip);
     if (!(stretch > 0.0) || !std::isfinite (stretch))
         return std::nullopt;
+    std::vector<audio::TimeMapPoint> map;
+    if (!warpMarkers (clip).empty())
+    {
+        const auto length = clip.getAudioFile().getLength();
+        if (!(length > 0.0))
+            return std::nullopt; // cannot be read
+        // Markers that change nothing need no copy of their own. 1 microsecond is a small part of a sample.
+        constexpr double tolerance = 1.0e-6;
+        map = contentMap (clip).simplified (length, tolerance);
+        if (map.size() == 2 && std::abs (map.front().target) <= tolerance)
+        {
+            if (std::abs (map.back().target - length * stretch) > tolerance)
+                stretch = map.back().target / length;
+            map.clear();
+        }
+    }
     // Tempo arithmetic is inexact; 1e-9 is far below one sample over the longest clip.
-    if (std::abs (stretch - 1.0) < 1.0e-9)
+    if (map.empty() && std::abs (stretch - 1.0) < 1.0e-9)
     {
         if (!pitch.isShifted())
             return std::nullopt;
@@ -63,7 +80,7 @@ std::optional<StretchRequest> stretchRequest (tracktion::WaveAudioClip& clip)
     const auto file = clip.getOriginalFile();
     if (!file.existsAsFile())
         return std::nullopt; // plays silence, as without warp
-    return StretchRequest{file, stretch, pitch.semitones + pitch.cents / 100.0};
+    return StretchRequest{file, stretch, pitch.semitones + pitch.cents / 100.0, std::move (map)};
 }
 
 template <typename Callback>
@@ -126,6 +143,14 @@ std::optional<double> warpSourceBpm (const tracktion::Clip& clip)
     return bpm;
 }
 
+void setWarpSourceBpm (tracktion::WaveAudioClip& clip, std::optional<double> sourceBpm)
+{
+    if (sourceBpm)
+        clip.state.setProperty (sourceBpmProperty(), *sourceBpm, &clip.edit.getUndoManager());
+    else
+        clip.state.removeProperty (sourceBpmProperty(), &clip.edit.getUndoManager());
+}
+
 std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip)
 {
     const auto bpm = warpSourceBpm (clip);
@@ -133,6 +158,11 @@ std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip)
         return std::nullopt;
     schema::ClipWarp result;
     result.sourceBpm = *bpm;
+    if (const auto markers = warpMarkers (clip); !markers.empty())
+    {
+        result.markerCount = static_cast<std::int64_t> (markers.size());
+        result.markersHash = warpMarkersHash (markers);
+    }
     addStretchState (clip, result);
     return result;
 }
@@ -200,10 +230,7 @@ void setClipWarp (tracktion::WaveAudioClip& clip, std::optional<double> sourceBp
 {
     const auto factor = warpBeatsFactor (clip, sourceBpm);
     auto* undoManager = &clip.edit.getUndoManager();
-    if (sourceBpm)
-        clip.state.setProperty (sourceBpmProperty(), *sourceBpm, undoManager);
-    else
-        clip.state.removeProperty (sourceBpmProperty(), undoManager);
+    setWarpSourceBpm (clip, sourceBpm);
 
     if (std::abs (factor - 1.0) < 1.0e-12)
         return; // nothing moves, e.g. switched on with the project tempo
@@ -327,11 +354,11 @@ std::vector<juce::String> WarpSync::playedFiles()
     forEachAudioClip (edit,
                       [&] (tracktion::WaveAudioClip& clip)
                       {
-                          if (const auto request = stretchRequest (clip))
-                              played.push_back (clip.itemID.toString() + "|" +
-                                                cache.find (*request).value_or (juce::File()).getFullPathName() + "|" +
-                                                juce::String (request->timeRatio, 12) + "|" +
-                                                juce::String (request->semitones, 12));
+                          if (!stretchRequest (clip))
+                              return;
+                          const auto playback = vibeWarpedPlayback (clip); // what the graph would play now
+                          played.push_back (clip.itemID.toString() + "|" + playback.file.getFile().getFullPathName() +
+                                            "|" + juce::String (playback.speedRatio, 12));
                       });
     return played;
 }
@@ -380,8 +407,7 @@ std::map<std::string, WarpSync::ClipState> WarpSync::currentStates()
                           const auto position = clip.getPosition();
                           const auto loop = clip.getLoopRange();
                           states[clip.itemID.toString().toStdString()] = {
-                              request->timeRatio,
-                              request->semitones,
+                              *request,
                               {position.getStart().inSeconds(), position.getEnd().inSeconds(),
                                position.getOffset().inSeconds(), loop.getStart().inSeconds(),
                                loop.getLength().inSeconds()},
@@ -395,8 +421,7 @@ void WarpSync::noteStates()
     auto states = currentStates();
     for (const auto& [id, now] : states)
         if (const auto last = lastStates.find (id);
-            last != lastStates.end() && last->second.timeRatio == now.timeRatio &&
-            last->second.semitones == now.semitones &&
+            last != lastStates.end() && last->second.request == now.request &&
             (last->second.status.state != now.status.state || last->second.status.error != now.status.error))
             stateChanged = true;
     lastStates = std::move (states);
@@ -493,9 +518,24 @@ VibeWarpedPlayback vibeWarpedPlayback (tracktion::engine::AudioClipBase& clip)
 
     // Not ready yet: the file itself at the speed that keeps it on the beat, so the pitch is shifted meanwhile. The
     // loop starts at a file position, its length is song time (WaveNodeRealTime multiplies the length by the speed).
-    playback.speedRatio = 1.0 / request->timeRatio;
-    const auto loop = playback.loopRange;
-    playback.loopRange = {tracktion::TimePosition::fromSeconds (loop.getStart().inSeconds() * playback.speedRatio),
-                          loop.getLength()};
+    const auto map = vibe::model::contentMap (*waveClip);
+    const auto loopStart = playback.loopRange.getStart().inSeconds();
+    const auto loopLength = playback.loopRange.getLength().inSeconds();
+    if (request->map.empty())
+        playback.speedRatio = 1.0 / request->timeRatio;
+    else if (loopLength > 0.0)
+        playback.speedRatio = (map.sourceAt (loopStart + loopLength) - map.sourceAt (loopStart)) / loopLength;
+    else
+    {
+        // T-134: one speed cannot follow the markers. This one is right in the middle of the clip.
+        const auto position = clip.getPosition();
+        const auto middle = position.getOffset().inSeconds() + position.getLength().inSeconds() / 2.0;
+        playback.speedRatio = map.sourceAt (middle) / middle;
+    }
+    if (!(playback.speedRatio > 0.0) || !std::isfinite (playback.speedRatio))
+        playback.speedRatio = 1.0;
+    if (loopLength > 0.0)
+        playback.loopRange = {tracktion::TimePosition::fromSeconds (std::max (0.0, map.sourceAt (loopStart))),
+                              playback.loopRange.getLength()};
     return playback;
 }

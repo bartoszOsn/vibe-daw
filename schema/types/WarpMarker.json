@@ -1,0 +1,22 @@
+{
+  "title": "WarpMarker",
+  "description": "A moment of an audio clip's file that is pinned to a beat (warp marker).",
+  "type": "object",
+  "properties": {
+    "sourceTime": {
+      "description": "Seconds from the start of the file.",
+      "type": "number",
+      "minimum": 0
+    },
+    "beat": {
+      "description": "Where it plays, in beats counted as clip.offset is: song beat = clip.start - clip.offset + beat.",
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "sourceTime",
+    "beat"
+  ],
+  "additionalProperties": false
+}

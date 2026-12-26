@@ -2,6 +2,7 @@
 
 #include "ClipCommandSupport.h"
 #include "GestureSupport.h"
+#include "WarpMarkerCommands.h"
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioClipEdits.h"
@@ -15,11 +16,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace vibe::commands
 {
@@ -33,6 +36,9 @@ const std::string filePathParam = "params.filePath";
 /** clip.getPeaks limits: pointsPerBeat in (0, maxPointsPerBeat], at most maxPeakPoints buckets per call. */
 constexpr double maxPointsPerBeat = 1024.0;
 constexpr std::int64_t maxPeakPoints = 65536;
+
+/** Most hits in one answer of analysis.detectTransients. */
+constexpr std::size_t maxTransients = 5000;
 
 /** Maps an audio file failure: missing file -> not_found and I/O -> io_error (data.path = the file system path);
     unsupported content -> invalid_params (data.path = the parameter, dispatcher convention). */
@@ -103,6 +109,90 @@ schema::AnalysisDetectTempoResult toSchema (const analysis::TempoDetection& dete
         result.beats.emplace();
         for (const auto beat : detection.beats)
             result.beats->push_back (roundTo (beat, 10000.0));
+    }
+    return result;
+}
+
+/** A file to listen to, and what was heard. */
+struct Recording
+{
+    tracktion::WaveAudioClip* clip = nullptr; ///< if it was given
+    std::shared_ptr<const model::TempoDetections::Outcome> outcome;
+
+    [[nodiscard]] const analysis::TempoDetection& detection() const
+    {
+        return std::get<analysis::TempoDetection> (*outcome);
+    }
+};
+
+/** Of either a file or a clip; fails if it could not be listened to. */
+Recording requireRecording (CommandContext& context, const std::optional<std::string>& filePath,
+                            const std::optional<std::string>& clipId)
+{
+    if (filePath.has_value() == clipId.has_value())
+        throw invalidParam (filePath ? "params.clipId" : filePathParam, "give either filePath or clipId");
+    Recording recording;
+    juce::File file;
+    if (filePath)
+        file = requireAbsoluteFile (*filePath);
+    else
+    {
+        // T-132: these commands do not need a project in general, so the dispatcher does not check it.
+        if (const auto expected = context.expectedProjectGeneration();
+            expected && *expected != context.projectGeneration())
+            throw CommandFailure (ErrorCode::projectChanged,
+                                  "Another project or version was opened before the clip's file was analysed");
+        recording.clip = &requireAudioClip (context.requireProject().edit(), *clipId);
+        file = recording.clip->getOriginalFile();
+    }
+    recording.outcome = requireTempo (context, file);
+    if (const auto* problem = std::get_if<model::AudioFileFailure> (recording.outcome.get()))
+        fail (*problem);
+    return recording;
+}
+
+/** T-134: the hits in the asked range; for a clip by default those in the part of the file it plays. */
+schema::AnalysisDetectTransientsResult transientsOf (const Recording& recording,
+                                                     const schema::AnalysisDetectTransientsParams& params)
+{
+    constexpr double tolerance = 1.0e-6; // seconds; a hit at the very start of the clip belongs to it
+    auto start = 0.0, end = std::numeric_limits<double>::infinity();
+    std::optional<audio::TimeMap> toContent;
+    double beatsPerSecond = 0.0;
+    if (auto* const clip = recording.clip)
+    {
+        toContent = model::contentMap (*clip);
+        beatsPerSecond = model::beatsPerSecondAt (*clip);
+        const auto loop = model::clipLoop (*clip);
+        const auto span = model::clipSpan (*clip);
+        const auto from = loop ? loop->start : model::offsetBeats (*clip);
+        const auto to = from + (loop ? loop->length : span.end - span.start);
+        start = toContent->sourceAt (from / beatsPerSecond) - tolerance;
+        end = toContent->sourceAt (to / beatsPerSecond) - tolerance;
+    }
+    start = params.start.value_or (start);
+    end = params.end.value_or (end);
+    if (!(end > start))
+        throw invalidParam (params.end ? "params.end" : "params.start",
+                            "the range is empty: end must be greater than start");
+
+    schema::AnalysisDetectTransientsResult result;
+    for (const auto& hit : recording.detection().transients)
+    {
+        const auto time = roundTo (hit.time, 10000.0);
+        if (time < start || time >= end || roundTo (hit.strength, 100.0) < params.minStrength.value_or (0.0))
+            continue;
+        if (result.transients.size() >= maxTransients)
+        {
+            result.nextStart = time;
+            break;
+        }
+        schema::Transient item;
+        item.time = time;
+        item.strength = roundTo (hit.strength, 100.0);
+        if (toContent)
+            item.beat = roundTo (toContent->targetAt (hit.time) * beatsPerSecond, 10000.0);
+        result.transients.push_back (item);
     }
     return result;
 }
@@ -311,6 +401,11 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             }
 
             const std::string path = params.sourceBpm ? "params.sourceBpm" : "params.enabled";
+            if (const auto markers = model::warpMarkers (clip); !markers.empty()) // T-134
+            {
+                changeMarkedWarp (clip, sourceBpm, sourceBpm ? markers : std::vector<model::WarpMarker>{}, path);
+                return schema::ClipSetWarpResult{model::toSchemaClip (clip)};
+            }
             const auto factor = model::warpBeatsFactor (clip, sourceBpm);
             if (const auto loop = model::clipLoop (clip))
             {
@@ -380,26 +475,17 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
     dispatcher.registerHandler<sc::AnalysisDetectTempo> (
         [] (CommandContext& context, const schema::AnalysisDetectTempoParams& params)
         {
-            if (params.filePath.has_value() == params.clipId.has_value())
-                throw invalidParam (params.filePath ? "params.clipId" : filePathParam,
-                                    "give either filePath or clipId");
-            juce::File file;
-            if (params.filePath)
-                file = requireAbsoluteFile (*params.filePath);
-            else
-            {
-                // T-132: this command does not need a project in general, so the dispatcher does not check it.
-                if (const auto expected = context.expectedProjectGeneration();
-                    expected && *expected != context.projectGeneration())
-                    throw CommandFailure (ErrorCode::projectChanged,
-                                          "Another project or version was opened before the clip's tempo was found");
-                file = requireAudioClip (context.requireProject().edit(), *params.clipId).getOriginalFile();
-            }
+            const auto recording = requireRecording (context, params.filePath, params.clipId);
+            return toSchema (recording.detection(), params.includeBeats.value_or (true));
+        },
+        ProjectRequirement::none);
 
-            const auto outcome = requireTempo (context, file);
-            if (const auto* problem = std::get_if<model::AudioFileFailure> (outcome.get()))
-                fail (*problem);
-            return toSchema (std::get<analysis::TempoDetection> (*outcome), params.includeBeats.value_or (true));
+    // T-134: the hits of a file (query), found together with its tempo.
+    dispatcher.registerHandler<sc::AnalysisDetectTransients> (
+        [] (CommandContext& context, const schema::AnalysisDetectTransientsParams& params)
+        {
+            const auto recording = requireRecording (context, params.filePath, params.clipId);
+            return transientsOf (recording, params);
         },
         ProjectRequirement::none);
 

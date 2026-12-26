@@ -1212,9 +1212,10 @@ TEST_CASE ("T-133 a client that waits for a tempo does not hold up others", "[rp
     const std::vector<std::pair<std::string, json>> requests{
         {"analysis.detectTempo", json{{"filePath", s.path ("sine.wav")}}},
         {"analysis.detectTempo", json{{"clipId", s.clip}}},
+        {"analysis.detectTransients", json{{"clipId", s.clip}}}, // T-134
         {"clip.setWarp", warp},
         {"edit.batch", json{{"commands", json::array ({json{{"method", "clip.setWarp"}, {"params", warp}}})}}}};
-    const auto [method, params] = requests[static_cast<std::size_t> (GENERATE (0, 1, 2, 3))];
+    const auto [method, params] = requests[static_cast<std::size_t> (GENERATE (0, 1, 2, 3, 4))];
     CAPTURE (method);
     s.send (*s.agent, 1, method, params);
     s.send (*s.agent, 2, "transport.get");
@@ -1230,6 +1231,8 @@ TEST_CASE ("T-133 a client that waits for a tempo does not hold up others", "[rp
     REQUIRE (response.contains ("result"));
     if (method == "analysis.detectTempo")
         CHECK (response["result"]["bpm"] == 77.0);
+    else if (method == "analysis.detectTransients")
+        CHECK (response["result"]["transients"].empty());
     else
         CHECK (s.run ("project.get")["tracks"][0]["clips"][0]["warp"]["sourceBpm"] == 77.0);
     CHECK (s.detections == 1);

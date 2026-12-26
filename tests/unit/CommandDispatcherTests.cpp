@@ -317,6 +317,20 @@ std::vector<UndoCase> undoCases()
              setup.push_back ({"clip.setWarp", {{"clipId", "$clip0"}, {"enabled", true}, {"sourceBpm", 90}}});
              return setup;
          }()},
+        // T-134: warp markers, on a clip without warp and removed again.
+        {"clip.setWarpMarkers",
+         {{"clipId", "$clip0"}, {"markers", json::array ({{{"sourceTime", 0.1}, {"beat", 0.5}}})}},
+         audioClipSetup()},
+        {"clip.removeWarpMarkers",
+         {{"clipId", "$clip0"}},
+         []
+         {
+             auto setup = audioClipSetup();
+             setup.push_back (
+                 {"clip.setWarpMarkers",
+                  {{"clipId", "$clip0"}, {"markers", json::array ({{{"sourceTime", 0.1}, {"beat", 0.5}}})}}});
+             return setup;
+         }()},
         // T-133: pitch, changed and back to the file's own.
         {"clip.setPitch", {{"clipId", "$clip0"}, {"semitones", 7}, {"cents", -20}}, audioClipSetup()},
         {"clip.setPitch",

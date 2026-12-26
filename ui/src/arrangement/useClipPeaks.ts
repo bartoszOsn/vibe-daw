@@ -35,7 +35,7 @@ const DEFAULT_TEMPO = 120;
 
 /** Everything clip.getPeaks depends on, besides the resolution. */
 function contentKey(clip: Clip, tempoBpm: number): string {
-  const warp = clip.warp?.sourceBpm ?? "";
+  const warp = `${String(clip.warp?.sourceBpm ?? "")} ${clip.warp?.markersHash ?? ""}`;
   const content =
     clip.loop === undefined ? [clip.offset ?? 0, clip.length] : ["loop", clip.loop.start, clip.loop.length];
   return [clip.audioFile ?? "", ...content, clip.gainDb ?? 0, tempoBpm, warp].join("|");

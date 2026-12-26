@@ -1,6 +1,6 @@
 {
   "title": "ClipWarp",
-  "description": "Warp of an audio clip: its file is stretched so that one beat of the file lasts one beat of the project, at any project tempo and without changing the pitch.",
+  "description": "Warp of an audio clip: its file is stretched so that one beat of the file lasts one beat of the project, at any project tempo and without changing the pitch. Warp markers (clip.setWarpMarkers) pin moments of the file to beats; the tempo of the file then only counts before the first and after the last one.",
   "type": "object",
   "properties": {
     "sourceBpm": {
@@ -16,8 +16,20 @@
     "error": {
       "description": "Only with state \"failed\": the reason. The stretch is tried again when the clip or the tempo changes, when disk space becomes free, by a render, and by clip.setWarp with the same values.",
       "type": "string"
+    },
+    "markerCount": {
+      "description": "Number of warp markers; absent if there are none. List them with clip.getWarpMarkers.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "markersHash": {
+      "description": "Opaque fingerprint of the warp markers, present with markerCount: it changes whenever one of them does.",
+      "type": "string"
     }
   },
-  "required": ["sourceBpm", "state"],
+  "required": [
+    "sourceBpm",
+    "state"
+  ],
   "additionalProperties": false
 }

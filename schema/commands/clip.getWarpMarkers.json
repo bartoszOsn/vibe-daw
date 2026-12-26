@@ -1,0 +1,36 @@
+{
+  "name": "clip.getWarpMarkers",
+  "description": "List the warp markers of an audio clip in order (see clip.setWarpMarkers); empty if it has none. Read-only query, not undoable. Fails with clip_not_found for an unknown clipId and with invalid_params for a MIDI clip.",
+  "undoable": false,
+  "mutates": false,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the audio clip.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "clipId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "markers": {
+        "description": "The markers, the earliest first.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/WarpMarker.json"
+        }
+      }
+    },
+    "required": [
+      "markers"
+    ],
+    "additionalProperties": false
+  }
+}

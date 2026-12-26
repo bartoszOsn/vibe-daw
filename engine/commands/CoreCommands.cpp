@@ -2,6 +2,7 @@
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Automation.h"
+#include "vibe/model/ClipWarp.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Transport.h"
 
@@ -87,6 +88,9 @@ Result undoOrRedo (CommandContext& context, bool isUndo)
     model::refreshAutomation (project.edit());
     // T-071: track inputs changed by the undo/redo are assigned at once.
     project.inputs().applyIfPending();
+    // T-134: stretched audio that a clip needs again is made, and playback changes to it. Records nothing.
+    if (auto* const warp = project.warpedAudio())
+        warp->update();
 
     result.applied = true;
     if (description.isNotEmpty())

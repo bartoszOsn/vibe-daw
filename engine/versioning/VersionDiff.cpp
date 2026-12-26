@@ -592,6 +592,26 @@ private:
         return text;
     }
 
+    /** T-134. */
+    void warpMarkerChange (const schema::Clip& before, const schema::Clip& clip, const std::string& where,
+                           const Channel& channel)
+    {
+        const auto hash = [] (const schema::Clip& c) { return c.warp ? c.warp->markersHash : std::nullopt; };
+        const auto count = [] (const schema::Clip& c) { return c.warp ? c.warp->markerCount.value_or (0) : 0; };
+        if (hash (before) == hash (clip))
+            return;
+        const auto a = count (before), b = count (clip);
+        auto item = withClip (
+            change (Kind::clipChanged, &channel,
+                    where + (a == b ? "warp markers moved (" + std::to_string (b) + ")"
+                                    : "warp markers changed from " + std::to_string (a) + " to " + std::to_string (b))),
+            clip);
+        item.property = "warpMarkers";
+        item.from = static_cast<double> (a);
+        item.to = static_cast<double> (b);
+        add (std::move (item));
+    }
+
     void singleClipChanges (const schema::Clip& before, const schema::Clip& clip, const Channel& channel)
     {
         const auto label = "Clip " + quoted (clip.name);
@@ -667,6 +687,7 @@ private:
             textChange ("loop", "loop changed from " + a + " to " + b, a, b);
         if (const auto a = warpText (before), b = warpText (clip); a != b)
             textChange ("warp", "warp changed from " + a + " to " + b, a, b);
+        warpMarkerChange (before, clip, where, channel);
         if (const auto a = pitchText (before), b = pitchText (clip); a != b)
             textChange ("pitch", "pitch changed from " + a + " to " + b, a, b);
 

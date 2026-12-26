@@ -21,8 +21,8 @@
 namespace vibe::model
 {
 /**
-    The tempo of audio files (T-133, docs/decisions/T-133.md), found on a low priority thread and kept, so asking again
-    for the same content is immediate.
+    The tempo of audio files (T-133, docs/decisions/T-133.md) and their hits (T-134), found on a low priority thread and
+   kept, so asking again for the same content is immediate.
 
     A command that needs a tempo calls get(), which waits for it. The RPC server does the waiting in its queue instead
     (hold(), as for stretched audio, T-132), so that other clients' commands run meanwhile.
@@ -124,6 +124,6 @@ private:
     std::unique_ptr<Worker> worker;    ///< made with the first job
 };
 
-/** Reads `file` (WAV, AIFF or FLAC) in blocks and detects its tempo. Any thread but the audio thread. */
+/** Reads `file` (WAV, AIFF or FLAC) in blocks and detects its tempo and its hits. Any thread but the audio thread. */
 [[nodiscard]] TempoDetections::Outcome detectFileTempo (const juce::File& file, const std::atomic<bool>& cancel);
 } // namespace vibe::model

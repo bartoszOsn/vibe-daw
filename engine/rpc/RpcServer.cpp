@@ -298,7 +298,8 @@ bool RpcServer::shouldHold (PendingRequest& request)
     const auto mentions = [&request] (std::string_view method)
     { return request.message.find (method) != std::string::npos; };
     const bool mayNeedTempo = // of the message or of a command in its batch
-        mentions (schema::commands::AnalysisDetectTempo::name) || mentions (schema::commands::ClipSetWarp::name);
+        mentions (schema::commands::AnalysisDetectTempo::name) ||
+        mentions (schema::commands::AnalysisDetectTransients::name) || mentions (schema::commands::ClipSetWarp::name);
     if (!lacksCopies && !mayNeedTempo)
         return false;
 
@@ -321,7 +322,9 @@ bool RpcServer::shouldHold (PendingRequest& request)
 
     // It fails now (project_changed), unless it is only about a file.
     const bool otherProject = request.wait && request.wait->projectGeneration != context.projectGeneration();
-    const bool needsProject = method != schema::commands::AnalysisDetectTempo::name || params.contains ("clipId");
+    const bool detects = method == schema::commands::AnalysisDetectTempo::name ||
+                         method == schema::commands::AnalysisDetectTransients::name;
+    const bool needsProject = !detects || params.contains ("clipId");
     if (otherProject && needsProject)
         return false;
 

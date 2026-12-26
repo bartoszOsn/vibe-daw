@@ -22,7 +22,9 @@ struct StretchRequest
 {
     juce::File source;
     double timeRatio = 1.0;
-    double semitones = 0.0; ///< T-133
+    double semitones = 0.0;                    ///< T-133
+    std::vector<audio::TimeMapPoint> map = {}; ///< T-134: replaces timeRatio, see audio::StretchSettings::map
+    bool operator== (const StretchRequest&) const = default;
 };
 
 /** Whether the stretched copy of a request exists. */

@@ -86,6 +86,7 @@ describe("T-208 batch_edit names", () => {
       ["delete_note", "remove_notes"],
       ["set_clip_gain", "set_gain_clip"],
       ["add_effect", "add_effect_device"],
+      ["add_marker", "set_warp_markers_clip"], // T-134: no tool had to do with markers before
     ] as const) {
       const { requests, result, value } = await batch({ commands: [{ method: "move_clip" }, { method }] });
       expect(requests).toEqual([]);
@@ -99,7 +100,7 @@ describe("T-208 batch_edit names", () => {
       expect(first?.split(/ or |\?/)[0], message).toBe(similar);
     }
     // Only the verb matches, or a word that half of the tools have: no suggestion is better than a wrong one (T-209).
-    for (const method of ["xyz", "add_marker", "delete_version", "duplicate_region", "track", "clip.freeze"]) {
+    for (const method of ["xyz", "add_scene", "delete_version", "duplicate_region", "track", "clip.freeze"]) {
       const { value } = await batch({ commands: [{ method }] });
       expect(JSON.stringify(value), method).toContain("write the name of an undoable tool");
       expect(JSON.stringify(value), method).not.toContain("did you mean");

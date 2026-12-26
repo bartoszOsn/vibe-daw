@@ -164,7 +164,7 @@ The server refuses to start if two commands map to the same tool name (also chec
 
 Exceptions (T-066), because the generated names read badly: `analysis.analyze` is `analyze_audio` (not
 `analyze_analysis`) and `analysis.audition` is `audition_plugin` (not `audition_analysis`); likewise
-`analysis.detectTempo` is `detect_tempo` (T-133),
+`analysis.detectTempo` is `detect_tempo` (T-133), `analysis.detectTransients` is `detect_transients` (T-134),
 `export.audio` is `export_audio` (T-083), `recovery.list` is `list_recoveries` (T-086), and the device settings
 tools (T-070) are `get_audio_devices`, `set_audio_device`, `list_midi_inputs`, `set_midi_input_enabled` and
 `set_midi_input_controller` (T-190); the sample folder tools (T-148) are `get_sample_folders`, `add_sample_folder`,
