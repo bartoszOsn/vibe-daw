@@ -70,6 +70,82 @@ struct Section
     bool plainCopy = false; ///< neither stretched nor pitched: one part, as in the file
 };
 
+/** How a stretched section is joined to the file's own samples, in samples (ADR T-134-3). */
+struct JoinLengths
+{
+    explicit JoinLengths (double sampleRate)
+        : intoStretch (toSamples (0.005, sampleRate))
+        , fade (toSamples (0.01, sampleRate))
+        , turn (toSamples (0.15, sampleRate))
+        , window (juce::nextPowerOfTwo (toSamples (0.05, sampleRate)))
+        , margin (toSamples (0.002, sampleRate))
+        , closest (fade / 2 + margin)
+        , farthest (window / 2 + closest)
+        , total (window + turn + farthest)
+    {
+    }
+
+    /** How long before the end of a part with this ratio the middle of the fade back to the file lies. */
+    [[nodiscard]] std::int64_t beforeMarker (double ratio) const
+    {
+        // The sound there is moved by distance * |ratio - 1|: closer to the marker if that would be over 10 ms
+        // (at the smallest distance it is more again, from 2.4 times as long on).
+        const auto strength = std::max (1.0, std::abs (ratio - 1.0) / 0.2);
+        return std::max<std::int64_t> (closest, std::llround (farthest / (strength * strength)));
+    }
+
+    const int intoStretch; ///< crossfade before the first marker; the stretcher starts in phase
+    const int fade;        ///< crossfade back to the file
+    const int turn;        ///< the phases are turned before it for this long
+    const int window;      ///< 85 ms at 48 kHz
+    const int margin;      ///< from the end of the fade to the marker: the hit there is not touched
+    const int closest;     ///< the least and
+    const int farthest;    ///< the most that the middle of the fade lies before the marker
+    const int total;       ///< all that the join looks at
+
+private:
+    static int toSamples (double seconds, double sampleRate) { return juce::roundToInt (seconds * sampleRate); }
+};
+
+/** Lets the stretcher arrive where the file goes on: at the join, and not only at the marker, both are at the same
+    place of the file, so nothing between is lost or heard twice. The last of the parts becomes up to three: as it was,
+    a little faster or slower for a short time, and from the join to the marker as long as in the file. */
+void arriveAtJoin (std::vector<Part>& parts, const JoinLengths& lengths)
+{
+    const auto shorter = [] (const Part& part)
+    { return std::min (part.to - part.from, part.targetTo - part.targetFrom); };
+    // A marker very close to the last one gives way to the join.
+    while (parts.size() > 1 && shorter (parts.back()) < 2 * lengths.closest)
+    {
+        const auto end = parts.back();
+        parts.pop_back();
+        auto& part = parts.back();
+        part.to = end.to;
+        part.targetTo = end.targetTo;
+        part.ratio = static_cast<double> (part.targetTo - part.targetFrom) / static_cast<double> (part.to - part.from);
+    }
+    const auto last = parts.back();
+    // Other markers stay where they are.
+    const auto distance = std::min (lengths.beforeMarker (last.ratio), shorter (last) / 2);
+    if (distance <= 0)
+        return;
+    parts.pop_back();
+    auto from = last.from, targetFrom = last.targetFrom;
+    const auto add = [&] (std::int64_t to, std::int64_t targetTo)
+    {
+        parts.push_back ({from, to, targetFrom, targetTo,
+                          static_cast<double> (targetTo - targetFrom) / static_cast<double> (to - from)});
+        from = to;
+        targetFrom = targetTo;
+    };
+    // Sound farther away stays where the map puts it.
+    const auto change = static_cast<double> (4 * distance) / std::min (1.0, last.ratio);
+    if (2.0 * change < static_cast<double> (last.to - last.from))
+        add (last.to - std::llround (change), last.targetTo - std::llround (change * last.ratio));
+    add (last.to - distance, last.targetTo - distance);
+    add (last.to, last.targetTo);
+}
+
 /** Unstretched parts shorter than this do not interrupt the stretcher. */
 constexpr double minPlainSeconds = 1.0;
 
@@ -101,6 +177,8 @@ std::vector<Section> sectionsOf (const StretchSettings& settings, std::int64_t s
         const auto change = (end.target - start.target) - (end.source - start.source);
         const auto plainCopy = std::abs (change) * sampleRate < 0.5 && juce::exactlyEqual (settings.semitones, 0.0) &&
                                end.source - start.source >= minPlainSeconds;
+        if (plainCopy && !sections.empty() && !sections.back().plainCopy)
+            arriveAtJoin (sections.back().parts, JoinLengths (sampleRate));
         if (plainCopy || sections.empty() || sections.back().plainCopy)
             sections.push_back ({{}, plainCopy});
         sections.back().parts.push_back (part);
@@ -192,30 +270,6 @@ private:
     juce::AudioBuffer<float> held;
     const int capacity;
     int numInHeld = 0, fade = 0, faded = 0;
-};
-
-/** How a stretched section is joined to the file's own samples, in samples (ADR T-134-3). */
-struct JoinLengths
-{
-    explicit JoinLengths (double sampleRate)
-        : intoStretch (toSamples (0.005, sampleRate))
-        , fade (toSamples (0.01, sampleRate))
-        , turn (toSamples (0.15, sampleRate))
-        , window (juce::nextPowerOfTwo (toSamples (0.05, sampleRate)))
-        , beforeMarker (window / 2 + toSamples (0.007, sampleRate))
-        , total (window + turn + beforeMarker)
-    {
-    }
-
-    const int intoStretch;  ///< crossfade before the first marker; the stretcher starts in phase
-    const int fade;         ///< crossfade back to the file
-    const int turn;         ///< the phases are turned before it for this long
-    const int window;       ///< 85 ms at 48 kHz
-    const int beforeMarker; ///< the middle of the fade lies this much before the marker: the hit there is not touched
-    const int total;        ///< all that the join looks at
-
-private:
-    static int toSamples (double seconds, double sampleRate) { return juce::roundToInt (seconds * sampleRate); }
 };
 
 /** The ratio that brings a stretcher from where it is to where the map wants it one step later. The step depends on
@@ -341,20 +395,15 @@ private:
     bool joinToFile (const Part& part, const Section& before)
     {
         const auto length = before.parts.back().targetTo - before.parts.front().targetFrom;
+        const auto& last = before.parts.back(); // from the join to the marker, see arriveAtJoin()
+        const auto beforeMarker = static_cast<int> (
+            std::min<std::int64_t> (std::min (last.to - last.from, last.targetTo - last.targetFrom), lengths.farthest));
         PhaseJoin join;
         join.window = lengths.window;
-        join.fade = lengths.fade;
-        auto beforeMarker = lengths.beforeMarker;
-        if (std::min (length, part.from) >= beforeMarker + lengths.fade)
-            // As long as the section, which must not be changed before its first marker, is long enough.
-            join.turn = static_cast<int> (
-                std::clamp<std::int64_t> (length - beforeMarker - lengths.window / 2, 0, lengths.turn));
-        else
-        {
-            join.fade = static_cast<int> (std::min ({static_cast<std::int64_t> (lengths.intoStretch), length / 2,
-                                                     part.from, static_cast<std::int64_t> (output.numHeld())}));
-            beforeMarker = join.fade - join.fade / 2;
-        }
+        join.fade = std::min (lengths.fade, 2 * (beforeMarker - std::min (lengths.margin, beforeMarker / 4)));
+        // Nothing before the section's first marker must be changed.
+        join.turn =
+            static_cast<int> (std::clamp<std::int64_t> (length - beforeMarker - lengths.window / 2, 0, lengths.turn));
         join.at = lengths.total - beforeMarker;
 
         juce::AudioBuffer<float> file (input.getNumChannels(), lengths.total);

@@ -405,6 +405,43 @@ juce::AudioBuffer<float> steadyTones (double seconds, const std::vector<double>&
     return buffer;
 }
 
+/** A short click, over after 10 ms. */
+void addClick (juce::AudioBuffer<float>& buffer, double seconds)
+{
+    const auto start = static_cast<int> (std::llround (seconds * rate));
+    for (int i = 0; i < 480; ++i)
+        buffer.addSample (0, start + i,
+                          static_cast<float> (0.5 * std::sin (twoPi * 3000.0 * i / rate) * std::exp (-i / 96.0)));
+}
+
+struct HeardClick
+{
+    double time = 0.0;  ///< of its loudest sample
+    double level = 0.0; ///< dB: the energy within 12 ms of it
+    double rest = 0.0;  ///< the same for the loudest place 25 ms and more away: a second click, if there is one
+};
+
+HeardClick clickBetween (const juce::AudioBuffer<float>& buffer, double from, double to)
+{
+    const auto* data = buffer.getReadPointer (0);
+    const auto first = static_cast<int> (from * rate), last = static_cast<int> (to * rate);
+    const auto loudest = static_cast<int> (
+        std::max_element (data + first, data + last, [] (float a, float b) { return std::abs (a) < std::abs (b); }) -
+        data);
+    const auto energyAround = [&] (int middle)
+    {
+        double sum = 1.0e-12;
+        for (int i = std::max (0, middle - 576); i < std::min (buffer.getNumSamples(), middle + 576); ++i)
+            sum += static_cast<double> (data[i]) * data[i];
+        return std::sqrt (sum);
+    };
+    double rest = 1.0e-6;
+    for (int i = first; i < last; i += 48)
+        if (std::abs (i - loudest) >= 1200)
+            rest = std::max (rest, energyAround (i));
+    return {loudest / rate, decibels (energyAround (loudest)), decibels (rest)};
+}
+
 /** From the clip's hits to a marker for each: numbers them by the distance to the one before, in eighths. */
 json markersForEighths (const json& transients, double bpm)
 {
@@ -774,6 +811,104 @@ TEST_CASE ("T-134 steady tones go on where a stretched part meets the untouched 
     CHECK (largest < 1.0e-6f);
 }
 
+TEST_CASE ("T-134 hits near markers where the untouched file begins or ends are heard once",
+           "[warp-markers][warp-joins]")
+{
+    const auto ratio = GENERATE (0.5, 0.75, 1.33, 2.0);
+    const std::vector<double> distances{0.02, 0.04, 0.055, 0.07, 0.09};
+    Fixture f;
+    // For each distance 1 s that is stretched, between 1.5 s that only move. Clicks at the distance from both markers.
+    const auto begin = [] (std::size_t i) { return 1.5 + 2.5 * static_cast<double> (i); };
+    juce::AudioBuffer<float> source (1, static_cast<int> (begin (distances.size()) * rate));
+    source.clear();
+    for (std::size_t i = 0; i < distances.size(); ++i)
+        for (const auto time : {-distances[i], distances[i], 1.0 - distances[i], 1.0 + distances[i]})
+            addClick (source, begin (i) + time);
+    const auto id = f.audioClip (0, source);
+    const auto original = clickBetween (source, begin (0) - 0.2, begin (0));
+    const auto peakDelay = original.time - (begin (0) - distances[0]);
+
+    // `outside`: the ratio of the other parts. If it is not exactly 1, all is stretched and there are no joins.
+    const auto beginTarget = [&] (std::size_t i, double outside)
+    { return 1.5 + (1.5 * outside + ratio) * static_cast<double> (i); };
+    const auto renderWith = [&] (double outside)
+    {
+        json markers = json::array();
+        for (std::size_t i = 0; i < distances.size(); ++i)
+        {
+            markers.push_back (marker (begin (i), beginTarget (i, outside) * 2.0));
+            markers.push_back (marker (begin (i) + 1.0, (beginTarget (i, outside) + ratio) * 2.0));
+        }
+        f.run ("clip.setWarpMarkers", {{"clipId", id}, {"markers", markers}});
+        return f.render (beginTarget (distances.size(), outside) - 0.5);
+    };
+    const auto rendered = renderWith (1.0), stretchedOnly = renderWith (1.002);
+
+    for (std::size_t i = 0; i < distances.size(); ++i)
+    {
+        const auto distance = distances[i], start = beginTarget (i, 1.0), end = start + ratio;
+        const auto check = [&] (const char* where, const HeardClick& heard, double expected, double level,
+                                double levelTolerance, double timeTolerance)
+        {
+            const auto late = (heard.time - peakDelay - expected) * 1000.0;
+            const auto louder = heard.level - level, second = heard.rest - heard.level;
+            CAPTURE (ratio, where, distance, late, louder, second);
+            CHECK (std::abs (late) < timeTolerance);
+            CHECK (std::abs (louder) < levelTolerance);
+            CHECK (second < -8.0);
+        };
+        const auto pad = 0.005; // the markers' own surroundings
+        check ("before the first marker", clickBetween (rendered, start - 0.3, start), start - distance, original.level,
+               0.1, 0.1);
+        check ("after the last marker", clickBetween (rendered, end + pad, end + 0.3), end + distance, original.level,
+               0.1, 0.1);
+        // Stretching itself makes short clicks up to 10 dB quieter. The joins must not add to that.
+        const auto alone = beginTarget (i, 1.002);
+        check ("after the first marker", clickBetween (rendered, start + pad, start + 0.3), start + distance * ratio,
+               clickBetween (stretchedOnly, alone + pad, alone + 0.3).level, 6.0, 8.0);
+        check ("before the last marker", clickBetween (rendered, end - 0.3, end), end - distance * ratio,
+               clickBetween (stretchedOnly, alone + ratio - 0.3, alone + ratio).level, 6.0, 9.0);
+    }
+}
+
+TEST_CASE ("T-134 steady tones go on from markers close together into the untouched file", "[warp-markers][warp-tones]")
+{
+    const auto gap = GENERATE (0.1, 0.03, 0.01, 0.002);
+    const auto tone = GENERATE (110.0, 440.0);
+    CAPTURE (gap, tone);
+    Fixture f;
+    const auto id = f.audioClip (0, steadyTones (6.0, {tone}));
+    juce::Random random (3);
+    json markers = json::array ({marker (2.0)});
+    for (int i = 1; i * gap < 0.999; ++i)
+        markers.push_back (marker (2.0 + i * gap, (2.0 + (i + 0.2 * random.nextDouble()) * gap) * 2.0));
+    markers.push_back (marker (3.0, 3.0137 * 2.0));
+    f.run ("clip.setWarpMarkers", {{"clipId", id}, {"markers", markers}});
+    const auto quality = toneQuality (f.render (4.0), {tone}, {2.75, 2.85, 2.95, 3.0137, 3.1});
+    CAPTURE (quality.dip, quality.click, quality.clickBetween);
+    CHECK (quality.dip < 2.0);
+    CHECK (quality.click < -50.0);
+}
+
+TEST_CASE ("T-134 steady tones go on into the untouched file after strong stretches", "[warp-markers][warp-tones]")
+{
+    // Not 1000 Hz: at twice the length the stretcher alone lets it dip by 2 dB, without any join.
+    const auto tones = GENERATE (std::vector<double>{55.0}, std::vector<double>{110.0}, std::vector<double>{220.0},
+                                 std::vector<double>{440.0}, std::vector<double>{196.0, 246.94, 293.66, 440.0});
+    const auto ratio = GENERATE (0.5, 0.75, 1.33, 2.0);
+    const auto length = GENERATE (1.0, 1.0037); // seconds: another phase
+    CAPTURE (tones, ratio, length);
+    Fixture f;
+    const auto id = f.audioClip (0, steadyTones (6.0, tones));
+    const auto end = 2.0 + length * ratio;
+    f.run ("clip.setWarpMarkers",
+           {{"clipId", id}, {"markers", list ({marker (2.0), marker (2.0 + length, end * 2.0)})}});
+    const auto quality = toneQuality (f.render (end + 1.0), tones, {end - 0.2, end - 0.1, end, end + 0.1});
+    CAPTURE (quality.dip, quality.click, quality.clickBetween);
+    CHECK (quality.dip < 1.5);
+    CHECK (quality.click < -50.0);
+}
+
 TEST_CASE ("T-134 what follows from the markers is calculated once", "[warp-markers]")
 {
     Fixture f;
@@ -996,7 +1131,10 @@ TEST_CASE ("T-134 the strongest stretches allowed between markers do not break t
     f.setMarkers (id, list ({marker (1.0), marker (1.02, 3.6), marker (3.0, 3.8), marker (3.0006, 3.805)}));
     const auto rendered = f.render (8.0);
     CHECK (rendered.getMagnitude (0, rendered.getNumSamples()) < 2.0f);
-    CHECK (errorMs (rendered, 1.9) < 10.0); // the hit at 3 s, on beat 3.8
+    // 2 s of the file are squeezed into 0.1 s: the hits at 2.5 and 3 s, on beats 3.749 and 3.8, 25 ms apart. Both are
+    // heard (hitTime() finds the first one within 30 ms of the time it is given).
+    CHECK (hitTime (rendered, 1.86) == Approx (1.8747).margin (0.005));
+    CHECK (hitTime (rendered, 1.925) == Approx (1.9).margin (0.005));
     // The hit at 3.5 s of the file, 0.9988 beats after the last marker.
     const auto later = (3.805 + (3.5 - 3.0006) * 2.0) * 0.5;
     CHECK (errorMs (rendered, later) < 5.0);

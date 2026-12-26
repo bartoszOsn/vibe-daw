@@ -20,6 +20,7 @@ struct PhaseJoin
 };
 
 /** Replaces `signal` by `other` from `join.at` on. Both have the same size and time axis. Changes nothing before
-    at - turn - window / 2, and uses nothing of either after at + window / 2. Allocates. */
+    at - turn - window / 2, and uses nothing of either after at + window / 2. `at` may be closer to the end than that.
+   Allocates. */
 void joinInPhase (juce::AudioBuffer<float>& signal, const juce::AudioBuffer<float>& other, const PhaseJoin& join);
 } // namespace vibe::audio

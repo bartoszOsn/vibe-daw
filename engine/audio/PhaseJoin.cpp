@@ -70,20 +70,22 @@ private:
     std::vector<float> window;
 };
 
-/** For each bin the angle by which `other` is ahead of `signal` at `join.at`. All bins of a tone get the angle of its
-    peak, so that it stays one tone. What is not a steady tone in both (drums, noise) gets 0. */
+/** For each bin the angle by which `other` is ahead of `signal` at `join.at`, or shortly before it if the window would
+    reach beyond the end there: the angle between steady tones is the same everywhere. All bins of a tone get the angle
+   of its peak, so that it stays one tone. What is not a steady tone in both (drums, noise) gets 0. */
 std::vector<float> anglesBetween (const Spectra& spectra, const juce::AudioBuffer<float>& signal,
                                   const juce::AudioBuffer<float>& other, const PhaseJoin& join)
 {
     const auto numBins = static_cast<std::size_t> (spectra.numBins());
     std::vector<float> level (numBins), angles (numBins);
-    // Of `other` against `signal`, at the join and before it.
+    const auto centre = std::min (join.at, signal.getNumSamples() - join.window / 2);
+    // Of `other` against `signal`, there and before it.
     std::vector<Bin> now (numBins), earlier (numBins);
     for (int ch = 0; ch < signal.getNumChannels(); ++ch)
     {
-        const auto a = spectra.at (signal, ch, join.at), b = spectra.at (other, ch, join.at);
-        const auto c = spectra.at (signal, ch, join.at - join.window / 2),
-                   d = spectra.at (other, ch, join.at - join.window / 2);
+        const auto a = spectra.at (signal, ch, centre), b = spectra.at (other, ch, centre);
+        const auto c = spectra.at (signal, ch, centre - join.window / 2),
+                   d = spectra.at (other, ch, centre - join.window / 2);
         for (std::size_t i = 0; i < numBins; ++i)
         {
             level[i] += std::norm (a[i]);
@@ -99,6 +101,27 @@ std::vector<float> anglesBetween (const Spectra& spectra, const juce::AudioBuffe
         const auto last = level.begin() + static_cast<std::ptrdiff_t> (std::min (numBins, i + 3));
         if (level[i] > 0.0f && level[i] >= *std::max_element (first, last))
             peaks.push_back (i);
+    }
+
+    // The last frames that turnPhases() turns are cut off where the buffer ends. That spreads each tone over all bins,
+    // by 1 / distance: weaker peaks than that belong to the tone, or their part of it would be heard as a click.
+    const auto afterJoin = static_cast<float> (signal.getNumSamples() - join.at) / static_cast<float> (join.window);
+    if (afterJoin < 0.5f)
+    {
+        const auto cutAt = 0.5f + 0.5f * std::cos (juce::MathConstants<float>::twoPi * afterJoin); // of the window
+        const auto all = peaks;
+        const auto isPartOfAnother = [&] (std::size_t peak)
+        {
+            return std::any_of (
+                all.begin(), all.end(),
+                [&] (std::size_t other)
+                {
+                    const auto distance = juce::MathConstants<float>::pi *
+                                          std::abs (static_cast<float> (other) - static_cast<float> (peak));
+                    return other != peak && level[peak] * distance * distance < level[other] * cutAt * cutAt;
+                });
+        };
+        peaks.erase (std::remove_if (peaks.begin(), peaks.end(), isPartOfAnother), peaks.end());
     }
 
     constexpr float sameAngle = 0.8f; // cosine
