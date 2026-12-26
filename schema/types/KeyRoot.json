@@ -1,0 +1,24 @@
+{
+  "title": "KeyRoot",
+  "description": "The root note of a key: a natural note, or one with a sharp (#) or a flat (b).",
+  "type": "string",
+  "enum": [
+    "C",
+    "C#",
+    "Db",
+    "D",
+    "D#",
+    "Eb",
+    "E",
+    "F",
+    "F#",
+    "Gb",
+    "G",
+    "G#",
+    "Ab",
+    "A",
+    "A#",
+    "Bb",
+    "B"
+  ]
+}

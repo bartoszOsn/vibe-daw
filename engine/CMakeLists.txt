@@ -273,3 +273,5 @@ add_test(NAME "T-001 AC2 vibe-engine --version prints semver"
          COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:vibe-engine>
                  -DEXPECTED_VERSION=${PROJECT_VERSION} -P
                  "${PROJECT_SOURCE_DIR}/cmake/tests/CheckVersion.cmake")
+# T-129: the key of the song (key.*) and the scale and chord theory.
+target_sources(vibe_engine_lib PRIVATE theory/Theory.cpp model/KeyChanges.cpp commands/KeyCommands.cpp)

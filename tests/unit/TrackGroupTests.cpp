@@ -464,6 +464,7 @@ TEST_CASE ("T-122 AC4 a project saved by the MVP opens unchanged", "[tracks][gro
     auto& compressor = saved.at ("master").at ("devices").at (0);
     REQUIRE (compressor.at ("pluginId") == "compressor");
     compressor["supportsSidechain"] = true;
+    saved["keyChanges"] = json::array(); // T-129: a project from before keys has none
     const auto folder = f.testEngine.tempDir().file ("Mvp.vibe"); // a copy: opening must not touch the fixture
     REQUIRE (fixtures.getChildFile ("mvp").getChildFile ("Mvp.vibe").copyDirectoryTo (folder));
 

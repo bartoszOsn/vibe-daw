@@ -300,6 +300,60 @@ private:
             item.to = b.loop.length;
             add (std::move (item));
         }
+        keyChanges (a.keyChanges, b.keyChanges);
+    }
+
+    /** T-129. */
+    void keyChanges (const std::vector<schema::KeyChange>& before, const std::vector<schema::KeyChange>& after)
+    {
+        const auto find = [] (const std::vector<schema::KeyChange>& list, const std::string& id)
+        {
+            const auto it = std::find_if (list.begin(), list.end(), [&] (const auto& entry) { return entry.id == id; });
+            return it == list.end() ? nullptr : &*it;
+        };
+        for (const auto& old : before)
+        {
+            if (find (after, old.id) != nullptr)
+                continue;
+            auto item =
+                change (Kind::keyRemoved, nullptr, "Key " + old.name + " at beat " + number (old.start) + " removed");
+            item.from = old.start;
+            item.fromText = old.name;
+            add (std::move (item));
+        }
+        for (const auto& now : after)
+        {
+            const auto* old = find (before, now.id);
+            if (old == nullptr)
+            {
+                auto item =
+                    change (Kind::keyAdded, nullptr, "Key " + now.name + " added at beat " + number (now.start));
+                item.to = now.start;
+                item.toText = now.name;
+                add (std::move (item));
+                continue;
+            }
+            if (old->name != now.name)
+            {
+                auto item =
+                    change (Kind::keyChanged, nullptr,
+                            "Key at beat " + number (now.start) + " changed from " + old->name + " to " + now.name);
+                item.property = "key";
+                item.fromText = old->name;
+                item.toText = now.name;
+                add (std::move (item));
+            }
+            if (differs (old->start, now.start))
+            {
+                auto item = change (Kind::keyChanged, nullptr,
+                                    "Key " + now.name + " moved from beat " + number (old->start) + " to beat " +
+                                        number (now.start));
+                item.property = "start";
+                item.from = old->start;
+                item.to = now.start;
+                add (std::move (item));
+            }
+        }
     }
 
     /** ", with 2 clips, 1 device" (clips that exist only in this state), or "". */
@@ -1066,6 +1120,9 @@ std::string summaryOf (const std::vector<schema::VersionChange>& changes)
         const char* pluralForm;
     };
     static const Phrase phrases[] = {
+        {"keyAdded", "key added", "keys added"},
+        {"keyRemoved", "key removed", "keys removed"},
+        {"keyChanged", "key change", "key changes"},
         {"trackAdded", "track added", "tracks added"},
         {"trackRemoved", "track removed", "tracks removed"},
         {"trackRenamed", "track renamed", "tracks renamed"},

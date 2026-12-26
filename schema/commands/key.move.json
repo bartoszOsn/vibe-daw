@@ -1,0 +1,35 @@
+{
+  "name": "key.move",
+  "description": "Move a key change to another place in the song; it may pass other key changes. Notes and clips do not move. The stretch before the first key change has no key. Moving it to where it is changes nothing and adds no undo step. Fails with invalid_params for an unknown keyChangeId, a start beyond the timeline, or a start where another key change begins (key.remove that one first). Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "keyChangeId": {
+        "description": "Id of the key change (project.get keyChanges).",
+        "type": "string"
+      },
+      "start": {
+        "description": "The new start, in beats (quarter notes).",
+        "type": "number",
+        "minimum": 0,
+        "examples": [64]
+      }
+    },
+    "required": ["keyChangeId", "start"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "keyChange": {
+        "$ref": "../types/KeyChange.json",
+        "description": "The key change after the move."
+      }
+    },
+    "required": ["keyChange"],
+    "additionalProperties": false
+  }
+}
