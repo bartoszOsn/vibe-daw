@@ -54,24 +54,16 @@ std::optional<StretchRequest> stretchRequest (tracktion::WaveAudioClip& clip)
     auto stretch = contentStretch (clip);
     if (!(stretch > 0.0) || !std::isfinite (stretch))
         return std::nullopt;
-    std::vector<audio::TimeMapPoint> map;
-    if (!warpMarkers (clip).empty())
+    std::shared_ptr<const StretchMap> map;
+    if (const auto content = warpContent (clip))
     {
-        const auto length = clip.getAudioFile().getLength();
-        if (!(length > 0.0))
-            return std::nullopt; // cannot be read
-        // Markers that change nothing need no copy of their own. 1 microsecond is a small part of a sample.
-        constexpr double tolerance = 1.0e-6;
-        map = contentMap (clip).simplified (length, tolerance);
-        if (map.size() == 2 && std::abs (map.front().target) <= tolerance)
-        {
-            if (std::abs (map.back().target - length * stretch) > tolerance)
-                stretch = map.back().target / length;
-            map.clear();
-        }
+        stretch = content->timeRatio;
+        map = content->stretchMap;
     }
+    else if (!warpMarkers (clip).empty())
+        return std::nullopt; // the file cannot be read
     // Tempo arithmetic is inexact; 1e-9 is far below one sample over the longest clip.
-    if (map.empty() && std::abs (stretch - 1.0) < 1.0e-9)
+    if (map == nullptr && std::abs (stretch - 1.0) < 1.0e-9)
     {
         if (!pitch.isShifted())
             return std::nullopt;
@@ -158,7 +150,12 @@ std::optional<schema::ClipWarp> toSchemaWarp (tracktion::WaveAudioClip& clip)
         return std::nullopt;
     schema::ClipWarp result;
     result.sourceBpm = *bpm;
-    if (const auto markers = warpMarkers (clip); !markers.empty())
+    if (const auto content = warpContent (clip))
+    {
+        result.markerCount = static_cast<std::int64_t> (content->markers.size());
+        result.markersHash = content->markersHash;
+    }
+    else if (const auto markers = warpMarkers (clip); !markers.empty()) // the file cannot be read
     {
         result.markerCount = static_cast<std::int64_t> (markers.size());
         result.markersHash = warpMarkersHash (markers);
@@ -521,7 +518,7 @@ VibeWarpedPlayback vibeWarpedPlayback (tracktion::engine::AudioClipBase& clip)
     const auto map = vibe::model::contentMap (*waveClip);
     const auto loopStart = playback.loopRange.getStart().inSeconds();
     const auto loopLength = playback.loopRange.getLength().inSeconds();
-    if (request->map.empty())
+    if (request->map == nullptr)
         playback.speedRatio = 1.0 / request->timeRatio;
     else if (loopLength > 0.0)
         playback.speedRatio = (map.sourceAt (loopStart + loopLength) - map.sourceAt (loopStart)) / loopLength;

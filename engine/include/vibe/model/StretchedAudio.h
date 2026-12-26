@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/audio/TimeStretch.h"
+#include "vibe/model/WarpMarkers.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
@@ -17,14 +18,29 @@
 
 namespace vibe::model
 {
+/** Where each moment of a file is heard (T-134), with its hash: maps can have thousands of points and are compared and
+    looked up often. Shared by the requests of all clips with the same markers. */
+struct StretchMap
+{
+    explicit StretchMap (std::vector<audio::TimeMapPoint> pointsToUse);
+
+    const std::vector<audio::TimeMapPoint> points; ///< see audio::StretchSettings::map
+    const std::string hash;                        ///< 128 bits of the points
+};
+
 /** A stretched copy of an audio file: `source` made `timeRatio` times as long and `semitones` higher. */
 struct StretchRequest
 {
     juce::File source;
     double timeRatio = 1.0;
-    double semitones = 0.0;                    ///< T-133
-    std::vector<audio::TimeMapPoint> map = {}; ///< T-134: replaces timeRatio, see audio::StretchSettings::map
-    bool operator== (const StretchRequest&) const = default;
+    double semitones = 0.0;                     ///< T-133
+    std::shared_ptr<const StretchMap> map = {}; ///< T-134: replaces timeRatio; nullptr: the same ratio everywhere
+    bool operator== (const StretchRequest& other) const
+    {
+        return source == other.source && juce::exactlyEqual (timeRatio, other.timeRatio) &&
+               juce::exactlyEqual (semitones, other.semitones) &&
+               (map == other.map || (map != nullptr && other.map != nullptr && map->hash == other.map->hash));
+    }
 };
 
 /** Whether the stretched copy of a request exists. */
@@ -161,6 +177,8 @@ public:
     };
     void setHooksForTests (TestHooks newHooks) { hooks = std::move (newHooks); }
 
+    [[nodiscard]] WarpContentCache& warpContents() noexcept { return contents; }
+
     /** Number of stretches finished successfully so far (for tests). */
     [[nodiscard]] int completedCount() const noexcept { return completed; }
     /** Number of finished copies on disk (for tests). */
@@ -233,6 +251,7 @@ private:
     TestHooks hooks;
     std::vector<User*> users;
     std::map<std::string, Entry> entries;
+    WarpContentCache contents; ///< T-134
     std::uint64_t useCounter = 0;
     std::uint64_t fileCounter = 0;
     int completed = 0;

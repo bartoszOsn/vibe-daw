@@ -19,8 +19,7 @@ namespace vibe::model
 {
 namespace
 {
-/** Two FNV-1a hashes (64 bits each) of the points, rounded to a nanosecond: a map can have thousands of points and
-    this is asked for often. */
+/** Two FNV-1a hashes (64 bits each) of the points, rounded to a nanosecond. */
 std::string hashOf (const std::vector<audio::TimeMapPoint>& map)
 {
     std::uint64_t first = 14695981039346656037u, second = 1099511628211u;
@@ -49,9 +48,9 @@ std::string hashOf (const std::vector<audio::TimeMapPoint>& map)
 std::string keyOf (const StretchRequest& request)
 {
     char settings[64];
-    std::snprintf (settings, sizeof (settings), "|%.12g|%.12g", request.map.empty() ? request.timeRatio : 0.0,
+    std::snprintf (settings, sizeof (settings), "|%.12g|%.12g", request.map == nullptr ? request.timeRatio : 0.0,
                    request.semitones);
-    return audioFileIdentity (request.source) + settings + (request.map.empty() ? "" : hashOf (request.map));
+    return audioFileIdentity (request.source) + settings + (request.map == nullptr ? "" : request.map->hash);
 }
 
 int workerCount()
@@ -101,6 +100,12 @@ void deleteStaleFolders()
     }
 }
 } // namespace
+
+StretchMap::StretchMap (std::vector<audio::TimeMapPoint> pointsToUse)
+    : points (std::move (pointsToUse))
+    , hash (hashOf (points))
+{
+}
 
 class StretchedAudioCache::Worker final : public juce::Thread
 {
@@ -521,7 +526,8 @@ void StretchedAudioCache::start (const std::string& key, const StretchRequest& r
     entry.job = std::make_shared<Job>();
     entry.job->source = request.source;
     entry.job->destination = entry.file;
-    entry.job->settings = {request.timeRatio, request.semitones, request.map};
+    entry.job->settings = {request.timeRatio, request.semitones,
+                           request.map == nullptr ? std::vector<audio::TimeMapPoint>{} : request.map->points};
     entry.job->stretch = hooks.stretch ? hooks.stretch : StretchFunction (audio::stretchAudioFile);
     if (const auto info = probeAudioFile (request.source); std::holds_alternative<AudioFileInfo> (info))
     {

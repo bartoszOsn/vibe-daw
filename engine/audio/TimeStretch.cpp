@@ -1,5 +1,7 @@
 #include "vibe/audio/TimeStretch.h"
 
+#include "vibe/audio/PhaseJoin.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <rubberband/RubberBandStretcher.h>
 
@@ -52,32 +54,34 @@ std::unique_ptr<juce::AudioFormatWriter> makeWriter (const juce::File& file, dou
         juce::ignoreUnused (stream.release()); // owned by the writer now
     return writer;
 }
-/** With a map: how much more of the source each part is stretched with on both sides, so that it begins and ends like a
-    part of the whole; more than half of the stretcher's window. */
-constexpr double surroundSeconds = 0.05;
-constexpr double crossfadeSeconds = 0.005;
 
-/** A part of the source with one ratio, in samples. */
+/** A piece of the source with one ratio, in samples. */
 struct Part
 {
     std::int64_t from = 0, to = 0;             ///< source
     std::int64_t targetFrom = 0, targetTo = 0; ///< copy
     double ratio = 1.0;
-    std::int64_t feedFrom = 0, feedTo = 0; ///< what the stretcher gets of the source
-    bool plainCopy = false;                ///< neither stretched nor pitched
 };
 
-/** The parts of the copy, in order and without gaps from the first one on. */
-std::vector<Part> partsOf (const StretchSettings& settings, std::int64_t sourceSamples, double sampleRate)
+/** Neighbouring parts that are made in one go. */
+struct Section
+{
+    std::vector<Part> parts;
+    bool plainCopy = false; ///< neither stretched nor pitched: one part, as in the file
+};
+
+/** Unstretched parts shorter than this do not interrupt the stretcher. */
+constexpr double minPlainSeconds = 1.0;
+
+/** The copy from the first section on, in order and without gaps. */
+std::vector<Section> sectionsOf (const StretchSettings& settings, std::int64_t sourceSamples, double sampleRate)
 {
     if (settings.map.empty())
-        return {{0, sourceSamples, 0, stretchedLength (sourceSamples, settings.timeRatio), settings.timeRatio, 0,
-                 sourceSamples, false}};
+        return {{{{0, sourceSamples, 0, stretchedLength (sourceSamples, settings.timeRatio), settings.timeRatio}}}};
 
     const auto toSamples = [sampleRate] (double seconds)
     { return static_cast<std::int64_t> (std::llround (seconds * sampleRate)); };
-    const auto surround = toSamples (surroundSeconds);
-    std::vector<Part> parts;
+    std::vector<Section> sections;
     for (std::size_t i = 1; i < settings.map.size(); ++i)
     {
         auto start = settings.map[i - 1];
@@ -95,33 +99,53 @@ std::vector<Part> partsOf (const StretchSettings& settings, std::int64_t sourceS
         if (part.to <= part.from || part.targetTo <= part.targetFrom)
             continue; // before target 0, or shorter than a sample
         const auto change = (end.target - start.target) - (end.source - start.source);
-        part.plainCopy = std::abs (change) * sampleRate < 0.5 && juce::exactlyEqual (settings.semitones, 0.0);
-        part.feedFrom = std::max<std::int64_t> (0, part.from - surround);
-        part.feedTo = std::min (sourceSamples, part.to + surround);
-        parts.push_back (part);
+        const auto plainCopy = std::abs (change) * sampleRate < 0.5 && juce::exactlyEqual (settings.semitones, 0.0) &&
+                               end.source - start.source >= minPlainSeconds;
+        if (plainCopy || sections.empty() || sections.back().plainCopy)
+            sections.push_back ({{}, plainCopy});
+        sections.back().parts.push_back (part);
     }
-    return parts;
+    return sections;
 }
 
-/** Writes the parts of a copy one after the other, each crossfaded with the end of the one before. */
+/** Writes the sections of a copy one after the other and keeps the last samples to join the next one to. */
 class JoinedOutput
 {
 public:
-    JoinedOutput (juce::AudioFormatWriter& writerToUse, int channels, int longestFade)
+    JoinedOutput (juce::AudioFormatWriter& writerToUse, int channels, int samplesToKeep)
         : writer (writerToUse)
-        , held (channels, longestFade + blockSize)
-        , fadeCapacity (longestFade)
+        , held (channels, samplesToKeep + blockSize)
+        , capacity (samplesToKeep)
     {
     }
 
-    /** The next part starts with `count` samples that overlap the end of the last one; count <= numHeld(). */
-    void beginPart (int count)
+    /** What comes next starts with `count` samples that are crossfaded with the last ones; count <= numHeld(). */
+    void crossfadeNext (int count)
     {
         fade = count;
         faded = 0;
     }
 
+    /** The last samples: at least as many as the constructor was given, unless fewer were added. */
     [[nodiscard]] int numHeld() const noexcept { return numInHeld; }
+
+    /** The last samples, silence before the first one. */
+    [[nodiscard]] juce::AudioBuffer<float> last (int count) const
+    {
+        juce::AudioBuffer<float> samples (held.getNumChannels(), count);
+        samples.clear();
+        const auto known = std::min (count, numInHeld);
+        for (int ch = 0; ch < held.getNumChannels(); ++ch)
+            samples.copyFrom (ch, count - known, held, ch, numInHeld - known, known);
+        return samples;
+    }
+
+    void replaceLast (const juce::AudioBuffer<float>& samples)
+    {
+        const auto known = std::min (samples.getNumSamples(), numInHeld);
+        for (int ch = 0; ch < held.getNumChannels(); ++ch)
+            held.copyFrom (ch, numInHeld - known, samples, ch, samples.getNumSamples() - known, known);
+    }
 
     /** False if the file cannot be written. */
     bool add (const juce::AudioBuffer<float>& samples, int start, int count)
@@ -142,7 +166,7 @@ public:
             numInHeld += now;
             start += now;
             count -= now;
-            if (!write (numInHeld - fadeCapacity))
+            if (!write (numInHeld - capacity))
                 return false;
         }
         return true;
@@ -166,11 +190,94 @@ private:
 
     juce::AudioFormatWriter& writer;
     juce::AudioBuffer<float> held;
-    const int fadeCapacity;
+    const int capacity;
     int numInHeld = 0, fade = 0, faded = 0;
 };
 
-enum class PartResult
+/** How a stretched section is joined to the file's own samples, in samples (ADR T-134-3). */
+struct JoinLengths
+{
+    explicit JoinLengths (double sampleRate)
+        : intoStretch (toSamples (0.005, sampleRate))
+        , fade (toSamples (0.01, sampleRate))
+        , turn (toSamples (0.15, sampleRate))
+        , window (juce::nextPowerOfTwo (toSamples (0.05, sampleRate)))
+        , beforeMarker (window / 2 + toSamples (0.007, sampleRate))
+        , total (window + turn + beforeMarker)
+    {
+    }
+
+    const int intoStretch;  ///< crossfade before the first marker; the stretcher starts in phase
+    const int fade;         ///< crossfade back to the file
+    const int turn;         ///< the phases are turned before it for this long
+    const int window;       ///< 85 ms at 48 kHz
+    const int beforeMarker; ///< the middle of the fade lies this much before the marker: the hit there is not touched
+    const int total;        ///< all that the join looks at
+
+private:
+    static int toSamples (double seconds, double sampleRate) { return juce::roundToInt (seconds * sampleRate); }
+};
+
+/** The ratio that brings a stretcher from where it is to where the map wants it one step later. The step depends on
+    the ratio as in R3Stretcher::calculateHop(); if that ever differs, the next step corrects the error. */
+class RatioControl
+{
+public:
+    RatioControl (const std::vector<Part>& partsToFollow, double sampleRate, double pitch)
+        : parts (partsToFollow)
+        , pitchScale (pitch)
+        , minOut (powerOfTwo (sampleRate / 512.0))
+        , maxOut (powerOfTwo (sampleRate / 128.0))
+        , maxIn (powerOfTwo (sampleRate / 32.0))
+    {
+    }
+
+    /** `source` and `target`: the middle of the stretcher's current frame. `source` must not decrease. */
+    double next (double source, double target)
+    {
+        auto ratio = 1.0;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto step = stepFor (ratio);
+            if (source + step <= static_cast<double> (parts.front().from))
+                return 1.0; // it plays the file as it is, with the phases of the file
+            ratio = std::clamp ((targetAt (source + step) - target) / step, 0.02, 60.0);
+        }
+        // At exactly 1 the stretcher returns to the phases of the file at once, which is heard in a steady tone.
+        constexpr double tooClose = 1.0e-6;
+        return std::abs (ratio * pitchScale - 1.0) < tooClose ? (1.0 + tooClose) / pitchScale : ratio;
+    }
+
+private:
+    static double powerOfTwo (double value) { return juce::nextPowerOfTwo (static_cast<int> (std::ceil (value))); }
+
+    [[nodiscard]] double stepFor (double ratio) const
+    {
+        const auto effective = ratio * pitchScale;
+        auto out = 256.0;
+        if (effective > 1.5)
+            out = std::exp2 (8.0 + 2.0 * std::log10 (effective - 0.5));
+        else if (effective < 1.0)
+            out = std::exp2 (8.0 + 2.0 * std::log10 (effective));
+        return std::floor (std::clamp (std::clamp (out, minOut, maxOut) / effective, 1.0, maxIn));
+    }
+
+    [[nodiscard]] double targetAt (double source)
+    {
+        while (index + 1 < parts.size() && source >= static_cast<double> (parts[index + 1].from))
+            ++index;
+        const auto& part = parts[index];
+        return static_cast<double> (part.targetFrom) + (source - static_cast<double> (part.from)) *
+                                                           static_cast<double> (part.targetTo - part.targetFrom) /
+                                                           static_cast<double> (part.to - part.from);
+    }
+
+    const std::vector<Part>& parts;
+    const double pitchScale, minOut, maxOut, maxIn;
+    std::size_t index = 0;
+};
+
+enum class SectionResult
 {
     ok,
     cancelled,
@@ -178,14 +285,15 @@ enum class PartResult
     cannotWrite,
 };
 
-/** Makes one part of the copy, beginning `fade` samples early. */
-class PartRenderer
+/** Makes the sections of the copy. */
+class SectionRenderer
 {
 public:
-    PartRenderer (juce::AudioFormatReader& readerToUse, JoinedOutput& outputToUse, double semitones,
-                  const std::atomic<bool>& cancelFlag, std::atomic<std::int64_t>& progress)
+    SectionRenderer (juce::AudioFormatReader& readerToUse, JoinedOutput& outputToUse, const JoinLengths& joinLengths,
+                     double semitones, const std::atomic<bool>& cancelFlag, std::atomic<std::int64_t>& progress)
         : reader (readerToUse)
         , output (outputToUse)
+        , lengths (joinLengths)
         , pitchScale (std::exp2 (semitones / 12.0))
         , cancel (cancelFlag)
         , samplesDone (progress)
@@ -194,97 +302,207 @@ public:
     {
     }
 
-    PartResult render (const Part& part, int fade)
+    /** `before`: the section before this one, if any. */
+    SectionResult render (const Section& section, const Section* before)
     {
-        const auto result = part.plainCopy ? copy (part, fade) : stretch (part, fade);
-        if (result == PartResult::ok)
-            samplesDone.store (part.to, std::memory_order_relaxed);
+        auto result = SectionResult::ok;
+        if (section.plainCopy)
+            result = copy (section.parts.front(), before);
+        else if (section.parts.size() == 1 && before == nullptr && section.parts.front().from == 0 &&
+                 section.parts.front().targetFrom == 0)
+            result = stretchEvenly (section.parts.front());
+        else
+            result = stretch (section.parts, before);
+        if (result == SectionResult::ok)
+            samplesDone.store (section.parts.back().to, std::memory_order_relaxed);
         return result;
     }
 
 private:
-    PartResult copy (const Part& part, int fade)
+    SectionResult copy (const Part& part, const Section* before)
     {
-        const auto total = part.targetTo - part.targetFrom + fade;
+        if (before != nullptr && !joinToFile (part, *before))
+            return SectionResult::cannotRead;
+        const auto total = part.targetTo - part.targetFrom;
         for (std::int64_t done = 0; done < total; done += blockSize)
         {
             if (cancel.load (std::memory_order_relaxed))
-                return PartResult::cancelled;
+                return SectionResult::cancelled;
             const auto count = static_cast<int> (std::min<std::int64_t> (blockSize, total - done));
-            if (!reader.read (&input, 0, count, part.from - fade + done, true, true))
-                return PartResult::cannotRead;
+            if (!reader.read (&input, 0, count, part.from + done, true, true))
+                return SectionResult::cannotRead;
             if (!output.add (input, 0, count))
-                return PartResult::cannotWrite;
+                return SectionResult::cannotWrite;
         }
-        return PartResult::ok;
+        return SectionResult::ok;
     }
 
-    PartResult stretch (const Part& part, int fade)
+    /** Lets the end of the stretched section `before` go over into what the file has before `part`. */
+    bool joinToFile (const Part& part, const Section& before)
     {
-        using Stretcher = RubberBand::RubberBandStretcher;
-        // The rate only tunes the analysis; the library supports this range.
-        const auto tuningRate = std::clamp (reader.sampleRate, 8000.0, 192000.0);
-        Stretcher stretcher (static_cast<size_t> (std::llround (tuningRate)), static_cast<size_t> (reader.numChannels),
-                             std::make_shared<SilentLogger>(),
+        const auto length = before.parts.back().targetTo - before.parts.front().targetFrom;
+        PhaseJoin join;
+        join.window = lengths.window;
+        join.fade = lengths.fade;
+        auto beforeMarker = lengths.beforeMarker;
+        if (std::min (length, part.from) >= beforeMarker + lengths.fade)
+            // As long as the section, which must not be changed before its first marker, is long enough.
+            join.turn = static_cast<int> (
+                std::clamp<std::int64_t> (length - beforeMarker - lengths.window / 2, 0, lengths.turn));
+        else
+        {
+            join.fade = static_cast<int> (std::min ({static_cast<std::int64_t> (lengths.intoStretch), length / 2,
+                                                     part.from, static_cast<std::int64_t> (output.numHeld())}));
+            beforeMarker = join.fade - join.fade / 2;
+        }
+        join.at = lengths.total - beforeMarker;
+
+        juce::AudioBuffer<float> file (input.getNumChannels(), lengths.total);
+        if (!reader.read (&file, 0, lengths.total, part.from - lengths.total, true, true))
+            return false;
+        auto joined = output.last (lengths.total);
+        joinInPhase (joined, file, join);
+        output.replaceLast (joined);
+        return true;
+    }
+
+    /** With one ratio for the whole file. */
+    SectionResult stretchEvenly (const Part& part)
+    {
+        Stretcher stretcher (tuningRate(), static_cast<size_t> (reader.numChannels), std::make_shared<SilentLogger>(),
                              Stretcher::OptionProcessOffline | Stretcher::OptionEngineFiner, part.ratio, pitchScale);
-        stretcher.setExpectedInputDuration (static_cast<size_t> (part.feedTo - part.feedFrom));
+        stretcher.setExpectedInputDuration (static_cast<size_t> (part.to));
         stretcher.setMaxProcessSize (static_cast<size_t> (blockSize));
 
-        auto toSkip = stretchedLength (part.from - part.feedFrom, part.ratio) - fade;
-        auto toWrite = part.targetTo - part.targetFrom + fade;
-
-        // Writes what the stretcher has ready, never more than the length of the part.
-        const auto writeAvailable = [&]
-        {
-            for (int ready = stretcher.available(); ready > 0; ready = stretcher.available())
-            {
-                const auto got = static_cast<int> (stretcher.retrieve (
-                    stretched.getArrayOfWritePointers(), static_cast<size_t> (std::min (ready, blockSize))));
-                if (got <= 0)
-                    break;
-                const auto skip = static_cast<int> (std::min<std::int64_t> (got, toSkip));
-                toSkip -= skip;
-                const auto use = static_cast<int> (std::min<std::int64_t> (got - skip, toWrite));
-                if (use > 0 && !output.add (stretched, skip, use))
-                    return false;
-                toWrite -= use;
-            }
-            return true;
-        };
-
+        std::int64_t toSkip = 0;
+        auto toWrite = part.targetTo;
         // The R3 engine needs no study pass: the ratio is constant and it knows the expected length.
-        for (auto position = part.feedFrom; position < part.feedTo && toWrite > 0; position += blockSize)
+        for (std::int64_t position = 0; position < part.to && toWrite > 0; position += blockSize)
         {
             if (cancel.load (std::memory_order_relaxed))
-                return PartResult::cancelled;
-            const auto count = static_cast<int> (std::min<std::int64_t> (blockSize, part.feedTo - position));
+                return SectionResult::cancelled;
+            const auto count = static_cast<int> (std::min<std::int64_t> (blockSize, part.to - position));
             if (!reader.read (&input, 0, count, position, true, true))
-                return PartResult::cannotRead;
+                return SectionResult::cannotRead;
             stretcher.process (input.getArrayOfReadPointers(), static_cast<size_t> (count),
-                               position + count >= part.feedTo);
-            samplesDone.store (std::clamp (position + count, part.from, part.to), std::memory_order_relaxed);
-            if (!writeAvailable())
-                return PartResult::cannotWrite;
+                               position + count >= part.to);
+            samplesDone.store (position + count, std::memory_order_relaxed);
+            if (!writeAvailable (stretcher, toSkip, toWrite))
+                return SectionResult::cannotWrite;
         }
+        return addSilence (toWrite) ? SectionResult::ok : SectionResult::cannotWrite;
+    }
 
-        // Exactly the target length, so positions in the copy never depend on the stretcher's rounding.
-        stretched.clear();
+    /** One stretcher for all parts, so the tones go on through the markers. Its ratio is set anew for every step (about
+        5 ms), from where it is and where the map wants it to be, so that errors do not add up. */
+    SectionResult stretch (const std::vector<Part>& parts, const Section* before)
+    {
+        const auto& first = parts.front();
+        Stretcher stretcher (tuningRate(), static_cast<size_t> (reader.numChannels), std::make_shared<SilentLogger>(),
+                             Stretcher::OptionProcessRealTime | Stretcher::OptionEngineFiner |
+                                 (juce::exactlyEqual (pitchScale, 1.0) ? 0 : Stretcher::OptionPitchHighConsistency),
+                             1.0, pitchScale);
+        // In real-time mode the first frame begins with the first sample, and its middle is what sounds in the middle
+        // of the first frame of the output.
+        const auto half = static_cast<int> (stretcher.getPreferredStartPad());
+        const auto window = 2 * half;
+        const auto halfOut = half / pitchScale;
+        stretcher.setMaxProcessSize (static_cast<size_t> (window));
+        if (input.getNumSamples() < window)
+            input.setSize (input.getNumChannels(), window);
+
+        // It starts early, unstretched, to sound like the file when the first part begins.
+        const auto feedStart = first.from - window - half;
+        const auto outputStart = static_cast<double> (first.targetFrom) - window - halfOut;
+        const auto fade = before == nullptr || !before->plainCopy ? 0 : lengths.intoStretch;
+        output.crossfadeNext (fade);
+        auto toSkip = first.targetFrom - fade - static_cast<std::int64_t> (std::llround (outputStart));
+        auto toWrite = parts.back().targetTo - first.targetFrom + fade;
+
+        RatioControl control (parts, reader.sampleRate, pitchScale);
+        std::int64_t fed = 0, made = 0;
         while (toWrite > 0)
         {
-            const auto count = static_cast<int> (std::min<std::int64_t> (blockSize, toWrite));
-            if (!output.add (stretched, 0, count))
-                return PartResult::cannotWrite;
-            toWrite -= count;
+            if (cancel.load (std::memory_order_relaxed))
+                return SectionResult::cancelled;
+            const auto needed = static_cast<int> (stretcher.getSamplesRequired());
+            const auto middle = static_cast<double> (feedStart + fed + needed - half);
+            stretcher.setTimeRatio (control.next (middle, outputStart + static_cast<double> (made) + halfOut));
+            const auto count = std::clamp (needed, 1, window);
+            if (!readForStretcher (feedStart + fed, count))
+                return SectionResult::cannotRead;
+            stretcher.process (input.getArrayOfReadPointers(), static_cast<size_t> (count), false);
+            fed += count;
+            made += std::max (0, stretcher.available());
+            samplesDone.store (std::clamp (feedStart + fed - window, first.from, parts.back().to),
+                               std::memory_order_relaxed);
+            if (!writeAvailable (stretcher, toSkip, toWrite))
+                return SectionResult::cannotWrite;
         }
-        return PartResult::ok;
+        return SectionResult::ok;
+    }
+
+    /** Silence before and after the file. Digitally pure tones get noise at -100 dBFS, as 16-bit files have it: without
+        any, the stretcher takes rounding errors for drums and interrupts the tones (ADR T-134-3). */
+    bool readForStretcher (std::int64_t position, int count)
+    {
+        if (!reader.read (&input, 0, count, position, true, true))
+            return false;
+        constexpr float noise = 2.0e-5f;
+        for (int ch = 0; ch < input.getNumChannels(); ++ch)
+        {
+            auto* const samples = input.getWritePointer (ch);
+            for (int i = 0; i < count; ++i)
+                if (!juce::exactlyEqual (samples[i], 0.0f))
+                    samples[i] += noise * (2.0f * random.nextFloat() - 1.0f);
+        }
+        return true;
+    }
+
+    /** Takes all that the stretcher has ready, leaves out the first `toSkip` samples and writes `toWrite` at most. */
+    bool writeAvailable (RubberBand::RubberBandStretcher& stretcher, std::int64_t& toSkip, std::int64_t& toWrite)
+    {
+        for (int ready = stretcher.available(); ready > 0; ready = stretcher.available())
+        {
+            const auto got = static_cast<int> (stretcher.retrieve (stretched.getArrayOfWritePointers(),
+                                                                   static_cast<size_t> (std::min (ready, blockSize))));
+            if (got <= 0)
+                break;
+            const auto skip = static_cast<int> (std::min<std::int64_t> (got, toSkip));
+            toSkip -= skip;
+            const auto use = static_cast<int> (std::min<std::int64_t> (got - skip, toWrite));
+            if (use > 0 && !output.add (stretched, skip, use))
+                return false;
+            toWrite -= use;
+        }
+        return true;
+    }
+
+    /** Fills up to exactly the target length, so positions in the copy never depend on the stretcher's rounding. */
+    bool addSilence (std::int64_t count)
+    {
+        stretched.clear();
+        for (; count > 0; count -= blockSize)
+            if (!output.add (stretched, 0, static_cast<int> (std::min<std::int64_t> (blockSize, count))))
+                return false;
+        return true;
+    }
+
+    using Stretcher = RubberBand::RubberBandStretcher;
+    /** The rate only tunes the analysis; the library supports this range. */
+    [[nodiscard]] size_t tuningRate() const
+    {
+        return static_cast<size_t> (std::llround (std::clamp (reader.sampleRate, 8000.0, 192000.0)));
     }
 
     juce::AudioFormatReader& reader;
     JoinedOutput& output;
+    const JoinLengths& lengths;
     const double pitchScale;
     const std::atomic<bool>& cancel;
     std::atomic<std::int64_t>& samplesDone;
     juce::AudioBuffer<float> input, stretched;
+    juce::Random random{134}; // the same noise every time
 };
 
 bool isValidMap (const std::vector<TimeMapPoint>& map)
@@ -309,13 +527,14 @@ std::int64_t stretchedLength (std::int64_t sourceSamples, double timeRatio) noex
 double stretchWork (const StretchSettings& settings, std::int64_t sourceSamples, double sampleRate)
 {
     double work = 0.0;
-    for (const auto& part : partsOf (settings, sourceSamples, sampleRate))
-    {
-        // To raise the pitch, the audio is made that much longer and then played that much faster.
-        const auto stretched = part.ratio * std::exp2 (settings.semitones / 12.0);
-        if (!part.plainCopy)
-            work += static_cast<double> (part.feedTo - part.feedFrom) * std::max ({1.0, part.ratio, stretched});
-    }
+    for (const auto& section : sectionsOf (settings, sourceSamples, sampleRate))
+        for (const auto& part : section.parts)
+        {
+            // To raise the pitch, the audio is made that much longer and then played that much faster.
+            const auto stretched = part.ratio * std::exp2 (settings.semitones / 12.0);
+            if (!section.plainCopy)
+                work += static_cast<double> (part.to - part.from) * std::max ({1.0, part.ratio, stretched});
+        }
     return work;
 }
 
@@ -334,8 +553,9 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
         return failure ("Cannot read " + source.getFullPathName().toStdString());
 
     const auto channels = static_cast<int> (reader->numChannels);
-    const auto parts = partsOf (settings, static_cast<std::int64_t> (reader->lengthInSamples), reader->sampleRate);
-    const auto targetSamples = parts.empty() ? 0 : parts.back().targetTo;
+    const auto sections =
+        sectionsOf (settings, static_cast<std::int64_t> (reader->lengthInSamples), reader->sampleRate);
+    const auto targetSamples = sections.empty() ? 0 : sections.back().parts.back().targetTo;
 
     const auto bytesNeeded = targetSamples * channels * static_cast<std::int64_t> (sizeof (float));
     const auto writeFailure = [bytesNeeded] (std::string message)
@@ -355,13 +575,13 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
     if (writer == nullptr)
         return writeFailure ("Cannot write " + destination.getFullPathName().toStdString());
 
-    const auto longestFade = static_cast<int> (std::lround (crossfadeSeconds * reader->sampleRate));
-    JoinedOutput output (*writer, channels, longestFade);
-    if (!parts.empty() && parts.front().targetFrom > 0) // the source begins later
+    const JoinLengths lengths (reader->sampleRate);
+    JoinedOutput output (*writer, channels, lengths.total);
+    if (!sections.empty() && sections.front().parts.front().targetFrom > 0) // the source begins later
     {
         juce::AudioBuffer<float> silence (channels, blockSize);
         silence.clear();
-        for (auto left = parts.front().targetFrom; left > 0; left -= blockSize)
+        for (auto left = sections.front().parts.front().targetFrom; left > 0; left -= blockSize)
         {
             if (cancel.load (std::memory_order_relaxed))
                 return cancelledResult();
@@ -370,26 +590,22 @@ StretchResult stretchAudioFile (const juce::File& source, const juce::File& dest
         }
     }
 
-    PartRenderer renderer (*reader, output, settings.semitones, cancel, samplesDone);
-    std::int64_t lengthBefore = 0; // of the part before
-    for (const auto& part : parts)
+    SectionRenderer renderer (*reader, output, lengths, settings.semitones, cancel, samplesDone);
+    const Section* before = nullptr;
+    for (const auto& section : sections)
     {
-        const auto early = part.plainCopy ? part.from : stretchedLength (part.from - part.feedFrom, part.ratio);
-        const auto fade = static_cast<int> (
-            std::min ({static_cast<std::int64_t> (std::min (longestFade, output.numHeld())), lengthBefore / 2, early}));
-        output.beginPart (fade);
-        switch (renderer.render (part, fade))
+        switch (renderer.render (section, before))
         {
-        case PartResult::ok:
+        case SectionResult::ok:
             break;
-        case PartResult::cancelled:
+        case SectionResult::cancelled:
             return cancelledResult();
-        case PartResult::cannotRead:
+        case SectionResult::cannotRead:
             return failure ("Cannot read " + source.getFullPathName().toStdString());
-        case PartResult::cannotWrite:
+        case SectionResult::cannotWrite:
             return writeFailure ("Cannot write the stretched copy (disk full?)");
         }
-        lengthBefore = part.targetTo - part.targetFrom;
+        before = &section;
     }
 
     if (!output.finish())

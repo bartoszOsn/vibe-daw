@@ -47,8 +47,8 @@ struct StretchResult
 
 /** Writes `source` (WAV, AIFF or FLAC) stretched by `settings` to `destination`: a 32-bit float WAV with the
    same sample rate and channels and exactly stretchedLength() samples, in which source position t is at t * timeRatio.
-    With a map each part between two points is stretched on its own, with a crossfade of 5 ms before the point, so a hit
-   at a point keeps its attack and is not moved by what is around it (ADR T-134-3). `destination` appears only when it
+    With a map one stretcher makes all parts, steered so that each point is where the map says; pieces of 1 s and more
+   that keep their length are copied from the source, sample by sample (ADR T-134-3). `destination` appears only when it
    is complete. Any thread; returns early when `cancel` becomes true. Counts the source samples it has processed in
    `samplesDone`. */
 [[nodiscard]] StretchResult stretchAudioFile (const juce::File& source, const juce::File& destination,

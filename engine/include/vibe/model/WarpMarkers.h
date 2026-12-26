@@ -4,6 +4,9 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <cstddef>
+#include <list>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,6 +49,46 @@ inline constexpr double maxMarkerBpm = 5000.0;
 
 /** From seconds of the clip's file to seconds of its content, at the current tempo. For clips without warp, too. */
 [[nodiscard]] audio::TimeMap contentMap (tracktion::WaveAudioClip& clip);
+
+struct StretchMap;
+
+/** What follows from a clip's markers, its source tempo, the project tempo and the length of its file. */
+struct WarpContent
+{
+    std::vector<WarpMarker> markers;
+    std::string markersHash; ///< warpMarkersHash()
+    audio::TimeMap map;      ///< contentMap()
+    /** The copy the clip needs: one ratio, or a map if that is not enough. */
+    double timeRatio = 1.0;
+    std::shared_ptr<const StretchMap> stretchMap;
+};
+
+/** Remembers WarpContents: they are needed several times after every command, for every clip, and a clip can have
+    thousands of markers. Clips with the same markers (the parts of a split clip, copies) share one. Owned by the
+    StretchedAudioCache. Message thread only. */
+class WarpContentCache final
+{
+public:
+    /** Of a clip with markers whose file can be read; nullptr for others. */
+    [[nodiscard]] std::shared_ptr<const WarpContent> find (tracktion::WaveAudioClip& clip);
+
+    /** Number of contents calculated so far (for tests). */
+    [[nodiscard]] int calculatedCount() const noexcept { return calculated; }
+
+private:
+    struct Entry
+    {
+        juce::MemoryBlock stored; ///< the markers as they are stored in the clip
+        double sourceBpm = 0.0, beatsPerSecond = 0.0, fileLength = 0.0;
+        std::shared_ptr<const WarpContent> content;
+    };
+    static constexpr std::size_t maxEntries = 256;
+    std::list<Entry> entries; ///< the most recently used first
+    int calculated = 0;
+};
+
+/** The clip's content from its engine's cache; nullptr for a clip without markers or whose file cannot be read. */
+[[nodiscard]] std::shared_ptr<const WarpContent> warpContent (tracktion::WaveAudioClip& clip);
 
 /** New values of a clip in beats; those that are not set stay. */
 struct ContentChange

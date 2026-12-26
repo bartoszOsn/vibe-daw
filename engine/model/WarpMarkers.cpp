@@ -1,9 +1,12 @@
 #include "vibe/model/WarpMarkers.h"
 
+#include "vibe/EngineHost.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/StretchedAudio.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +33,16 @@ juce::MemoryBlock toBinary (const std::vector<WarpMarker>& markers)
         stream.writeDouble (marker.beat);
     }
     return stream.getMemoryBlock();
+}
+
+audio::TimeMap calculatedMap (tracktion::WaveAudioClip& clip, const std::vector<WarpMarker>& markers)
+{
+    const auto beatsPerSecond = beatsPerSecondAt (clip);
+    std::vector<audio::TimeMapPoint> points;
+    points.reserve (markers.size());
+    for (const auto& marker : markers)
+        points.push_back ({marker.sourceTime, marker.beat / beatsPerSecond});
+    return audio::TimeMap (contentStretch (clip), std::move (points));
 }
 } // namespace
 
@@ -78,15 +91,63 @@ audio::TimeMap beatMap (double sourceBpm, const std::vector<WarpMarker>& markers
 
 audio::TimeMap contentMap (tracktion::WaveAudioClip& clip)
 {
-    std::vector<audio::TimeMapPoint> points;
-    if (const auto markers = warpMarkers (clip); !markers.empty())
+    if (const auto content = warpContent (clip))
+        return content->map;
+    return calculatedMap (clip, warpMarkers (clip));
+}
+
+std::shared_ptr<const WarpContent> WarpContentCache::find (tracktion::WaveAudioClip& clip)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    const auto* const stored = clip.state.getProperty (markersProperty()).getBinaryData();
+    const auto sourceBpm = stored == nullptr ? std::nullopt : warpSourceBpm (clip);
+    if (!sourceBpm)
+        return nullptr;
+    const auto length = clip.getAudioFile().getLength();
+    if (!(length > 0.0))
+        return nullptr;
+    const auto beatsPerSecond = beatsPerSecondAt (clip);
+    const auto known = std::find_if (entries.begin(), entries.end(),
+                                     [&] (const Entry& entry)
+                                     {
+                                         return juce::exactlyEqual (entry.sourceBpm, *sourceBpm) &&
+                                                juce::exactlyEqual (entry.beatsPerSecond, beatsPerSecond) &&
+                                                juce::exactlyEqual (entry.fileLength, length) &&
+                                                entry.stored == *stored;
+                                     });
+    if (known != entries.end())
     {
-        const auto beatsPerSecond = beatsPerSecondAt (clip);
-        points.reserve (markers.size());
-        for (const auto& marker : markers)
-            points.push_back ({marker.sourceTime, marker.beat / beatsPerSecond});
+        entries.splice (entries.begin(), entries, known);
+        return known->content;
     }
-    return audio::TimeMap (contentStretch (clip), std::move (points));
+
+    auto content = std::make_shared<WarpContent>();
+    content->markers = warpMarkers (clip);
+    if (content->markers.empty())
+        return nullptr;
+    ++calculated;
+    content->markersHash = warpMarkersHash (content->markers);
+    content->map = calculatedMap (clip, content->markers);
+    content->timeRatio = contentStretch (clip);
+    // Markers that change nothing need no copy of their own. 1 microsecond is a small part of a sample.
+    constexpr double tolerance = 1.0e-6;
+    auto points = content->map.simplified (length, tolerance);
+    if (points.size() > 2 || std::abs (points.front().target) > tolerance)
+        content->stretchMap = std::make_shared<const StretchMap> (std::move (points));
+    else if (std::abs (points.back().target - length * content->timeRatio) > tolerance)
+        content->timeRatio = points.back().target / length;
+
+    entries.push_front ({*stored, *sourceBpm, beatsPerSecond, length, std::move (content)});
+    if (entries.size() > maxEntries)
+        entries.pop_back();
+    return entries.front().content;
+}
+
+std::shared_ptr<const WarpContent> warpContent (tracktion::WaveAudioClip& clip)
+{
+    if (auto* const cache = stretchedAudioCache (clip.edit.engine))
+        return cache->warpContents().find (clip);
+    return WarpContentCache().find (clip);
 }
 
 void setWarpWithMarkers (tracktion::WaveAudioClip& clip, std::optional<double> sourceBpm,

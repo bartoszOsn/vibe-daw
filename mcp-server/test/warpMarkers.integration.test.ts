@@ -84,7 +84,7 @@ it("T-134 AC4 an agent puts a drifting recording of 4:43 on the grid with one qu
 
   await call("new_project", { tempoBpm: 100 });
   const { track } = await call<{ track: { id: string } }>("create_track", { kind: "audio" });
-  const { clip } = await call<{ clip: Clip }>("import_audio_clip", { trackId: track.id, filePath: wav, start: 0 });
+  const { clip } = await call<{ clip: Clip }>("import_audio_clip", { trackId: track.id, filePath: wav, start: 4 });
 
   // The query. Its hits are numbered by the distance to the one before.
   const { transients } = await call<{ transients: { time: number; beat: number }[] }>("detect_transients", {
@@ -105,10 +105,13 @@ it("T-134 AC4 an agent puts a drifting recording of 4:43 on the grid with one qu
     (await call<Project>("get_project")).tracks[0]?.clips[0]?.warp?.state;
   await expect.poll(warpState, { timeout: 150_000, interval: 500 }).toBe("ready");
   const mix = join(folder, "mix.wav");
-  await call("render_project", { path: mix, start: 0, end: hits.length, sampleRate: RATE });
+  await call("render_project", { path: mix, start: 0, end: 4 + hits.length, sampleRate: RATE });
   const rendered = firstChannel(mix);
   let worst = 0;
-  for (let i = 1; i < hits.length; ++i) worst = Math.max(worst, Math.abs(hitTime(rendered, i * 0.6) - i * 0.6) * 1000);
+  for (let i = 0; i < hits.length; ++i) {
+    const expected = (4 + i) * 0.6;
+    worst = Math.max(worst, Math.abs(hitTime(rendered, expected) - expected) * 1000);
+  }
   expect(worst).toBeLessThan(10);
 
   // One undo takes all of it back.

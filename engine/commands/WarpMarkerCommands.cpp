@@ -7,6 +7,7 @@
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/ClipWarp.h"
+#include "vibe/model/Clips.h"
 
 #include <algorithm>
 #include <cmath>
@@ -74,6 +75,8 @@ std::vector<MarkerToSet> mergedMarkers (tracktion::WaveAudioClip& clip, double s
             throw invalidParam (pathOf ("markers", i) + ".beat",
                                 given[i].beat ? "must be >= 0"
                                               : "is needed: this audio lies before beat 0 of the clip now");
+        if (!model::fitsInEdit (clip.edit, {0.0, beat}))
+            throw invalidParam (pathOf ("markers", i) + ".beat", "lies beyond the maximum project length (48 hours)");
 
         // The clip's own markers are sorted by time; at most one is as close as this.
         const auto end = result.begin() + static_cast<std::ptrdiff_t> (existing);
@@ -136,6 +139,9 @@ model::ContentChange changeOfWarped (tracktion::WaveAudioClip& clip, const audio
 {
     const auto fileLength = requireFileLength (clip);
     const auto contentEnd = next.targetAt (fileLength);
+    // Also for a trimmed clip: the stretched copy is made of the whole file.
+    if (!model::fitsInEdit (clip.edit, {0.0, contentEnd}))
+        throw invalidParam (path, "the clip's audio would end after the maximum project length (48 hours)");
     if (const auto loop = model::clipLoop (clip))
     {
         if (!(loop->start < contentEnd - model::clipOverlapTolerance))

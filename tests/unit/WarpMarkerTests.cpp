@@ -3,6 +3,7 @@
 // AC1: a hit that is 80 ms late lands on the grid within 5 ms, hits outside the neighbouring markers do not move.
 // AC2: the hits of generated drum loops are found within 5 ms.
 // AC3: markers cannot cross, undo in one step, survive save and open.
+// Sound that goes on at a marker (ADR T-134-3): "steady tones ...".
 // AC4: a drifting recording of 4:43 is put on the grid with one query and one call; every hit within 10 ms, one undo
 //      step (through the MCP server: mcp-server/test/warpMarkers.integration.test.ts).
 // Also: markers with tempo changes, clip.setWarp, the other clip commands, peaks, pitch, version.diff and playback
@@ -22,6 +23,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <juce_dsp/juce_dsp.h>
 
 #include <algorithm>
 #include <cmath>
@@ -301,6 +303,108 @@ double errorMs (const juce::AudioBuffer<float>& buffer, double seconds)
     return std::abs (hitTime (buffer, seconds) - seconds) * 1000.0;
 }
 
+double decibels (double ratio)
+{
+    return 20.0 * std::log10 (std::max (ratio, 1.0e-9));
+}
+
+/** What a join does to steady tones. */
+struct ToneQuality
+{
+    double dip = 0.0;          ///< dB: the lowest level of a tone near the places, against its median
+    double click = -200.0;     ///< dB: the most energy above the tones near a place, against all energy there
+    double clickBetween = 0.0; ///< the median of that between the places
+};
+
+/** Checks 50 ms on both sides of `places` (seconds). A single tone is measured from moment to moment, those of a chord
+   in windows of 50 ms, which tell its notes apart. */
+ToneQuality toneQuality (const juce::AudioBuffer<float>& buffer, const std::vector<double>& tones,
+                         const std::vector<double>& places)
+{
+    const auto* const data = buffer.getReadPointer (0);
+    const auto half = static_cast<int> (0.05 * rate);
+    const auto levelAt = [&] (double tone, int sample)
+    {
+        if (tones.size() == 1) // sin and cos: a quarter of a period later
+        {
+            const auto quarter = rate / tone / 4.0;
+            const auto whole = static_cast<int> (quarter);
+            const auto later =
+                data[sample + whole] + (quarter - whole) * (data[sample + whole + 1] - data[sample + whole]);
+            return std::hypot (static_cast<double> (data[sample]), later);
+        }
+        constexpr int window = 2400;
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < window; ++i)
+        {
+            const auto value = (1.0 - std::cos (twoPi * i / window)) * data[sample - window / 2 + i];
+            re += value * std::cos (twoPi * tone * i / rate);
+            im += value * std::sin (twoPi * tone * i / rate);
+        }
+        return std::hypot (re, im) * 2.0 / window;
+    };
+    const juce::dsp::FFT fft (10);
+    juce::dsp::WindowingFunction<float> window (1024, juce::dsp::WindowingFunction<float>::blackmanHarris, false);
+    const auto clickAt = [&] (int sample)
+    {
+        std::vector<float> bins (2048);
+        std::copy_n (data + sample - 512, 1024, bins.begin());
+        window.multiplyWithWindowingTable (bins.data(), 1024);
+        fft.performFrequencyOnlyForwardTransform (bins.data());
+        double all = 0.0, above = 0.0;
+        for (int i = 0; i <= 512; ++i)
+        {
+            const auto energy = std::pow (static_cast<double> (bins[static_cast<std::size_t> (i)]), 2.0);
+            all += energy;
+            if (i * rate / 1024.0 > *std::max_element (tones.begin(), tones.end()) + 300.0)
+                above += energy;
+        }
+        return decibels (std::sqrt (above / all));
+    };
+    const auto median = [] (std::vector<double> values)
+    {
+        std::sort (values.begin(), values.end());
+        return values[values.size() / 2];
+    };
+
+    ToneQuality result;
+    const auto step = tones.size() == 1 ? 12 : 240;
+    for (const auto tone : tones)
+    {
+        std::vector<double> levels;
+        double lowest = 1.0e9;
+        for (const auto place : places)
+            for (int i = -half; i <= half; i += step)
+            {
+                levels.push_back (levelAt (tone, static_cast<int> (place * rate) + i));
+                lowest = std::min (lowest, levels.back());
+            }
+        result.dip = std::max (result.dip, decibels (median (levels) / lowest));
+    }
+    std::vector<double> between;
+    for (const auto place : places)
+    {
+        for (int i = -half; i <= half; i += 240)
+            result.click = std::max (result.click, clickAt (static_cast<int> (place * rate) + i));
+        between.push_back (clickAt (static_cast<int> ((place + 0.25) * rate)));
+    }
+    result.clickBetween = median (between);
+    return result;
+}
+
+juce::AudioBuffer<float> steadyTones (double seconds, const std::vector<double>& tones)
+{
+    juce::AudioBuffer<float> buffer (1, static_cast<int> (seconds * rate));
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    {
+        double value = 0.0;
+        for (const auto tone : tones)
+            value += 0.5 / static_cast<double> (tones.size()) * std::sin (twoPi * tone * i / rate);
+        buffer.setSample (0, i, static_cast<float> (value));
+    }
+    return buffer;
+}
+
 /** From the clip's hits to a marker for each: numbers them by the distance to the one before, in eighths. */
 json markersForEighths (const json& transients, double bpm)
 {
@@ -352,6 +456,7 @@ TEST_CASE ("T-134 AC1 a hit 80 ms late lands on the grid, hits outside the neigh
         // Audio that is not stretched is the file, sample by sample, up to the crossfade of 5 ms before the marker.
         CHECK (largestDifference (before, after, 0.0, 1.994) < 1.0e-6f);
         CHECK (largestDifference (before, after, 3.0, 8.0) < 1.0e-6f);
+        CHECK (largestDifference (before, after, 2.96, 3.0) < 1.0e-6f); // nothing of the hit is heard before it
     }
     SECTION ("at another tempo, or with another pitch")
     {
@@ -546,6 +651,16 @@ TEST_CASE ("T-134 AC3 markers cannot cross", "[warp-markers]")
              ErrorCode::clipNotFound);
     f.fails ("clip.removeWarpMarkers", {{"clipId", id}, {"sourceTimes", {1.0, 1.5}}}, "params.sourceTimes[1]");
 
+    // Beyond the maximum project length (48 hours = 345600 beats), also if the clip itself stays short.
+    f.run ("clip.removeWarpMarkers", {{"clipId", id}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 4}});
+    for (const auto beat : {345601.0, 1.0e9, 1.0e16, 1.0e300})
+        f.fails ("clip.setWarpMarkers", set (list ({marker (0.0, 1.0), marker (1.0, beat)})), beatOf (1));
+    f.fails ("clip.setWarpMarkers", set (list ({marker (1.0, 1.0e16)})), beatOf (0));
+    f.fails ("clip.setWarpMarkers", set (list ({marker (1.0, 345599.0)})), "params.markers"); // the rest of the file
+    CHECK (f.cache().readyCount() == 0);
+    f.run ("clip.setWarpMarkers", set (list ({marker (1.0, 2.0), marker (3.0, 7.0)})));
+
     // No change, no undo step.
     const auto steps = f.undoSteps();
     f.run ("clip.setWarpMarkers", set (list ({marker (1.0, 2.0), marker (3.0002)})));
@@ -588,7 +703,7 @@ TEST_CASE ("T-134 AC4 a drifting recording of 4:43 is put on the grid with one q
 {
     Fixture f;
     const auto recording = driftingRecording (283.0, 97.0);
-    const auto id = f.audioClip (0, recording.buffer);
+    const auto id = f.audioClip (4, recording.buffer); // room for the first hit
     const auto found = f.run ("analysis.detectTransients", {{"clipId", id}}).at ("transients");
     REQUIRE (found.size() == recording.hits.size());
 
@@ -596,15 +711,88 @@ TEST_CASE ("T-134 AC4 a drifting recording of 4:43 is put on the grid with one q
     REQUIRE (markers.back().at ("beat") == 0.5 * static_cast<double> (recording.hits.size() - 1));
     const auto clip = f.setMarkers (id, markers); // checks that it is one undo step
     CHECK (clip.at ("warp").at ("markerCount") == markers.size());
-    CHECK (clip.at ("start") == 0.0);
+    CHECK (clip.at ("start") == 4.0);
     CHECK (clip.at ("length").get<double>() > markers.back().at ("beat").get<double>()); // to the end of the file
 
-    const auto rendered = f.render (0.25 * static_cast<double> (recording.hits.size()));
+    const auto rendered = f.render (2.0 + 0.25 * static_cast<double> (recording.hits.size()));
     double worst = 0.0;
-    for (std::size_t i = 1; i < recording.hits.size(); ++i) // the first one: see T-132 AC2
-        worst = std::max (worst, errorMs (rendered, 0.25 * static_cast<double> (i)));
+    for (std::size_t i = 0; i < recording.hits.size(); ++i)
+        worst = std::max (worst, errorMs (rendered, 2.0 + 0.25 * static_cast<double> (i)));
     CAPTURE (recording.hits.size(), worst);
     CHECK (worst < 10.0);
+}
+
+TEST_CASE ("T-134 steady tones and chords go on through 37 markers", "[warp-markers][warp-tones]")
+{
+    const auto tones = GENERATE (std::vector<double>{55.0}, std::vector<double>{110.0}, std::vector<double>{220.0},
+                                 std::vector<double>{440.0}, std::vector<double>{1000.0},
+                                 std::vector<double>{196.0, 246.94, 293.66, 440.0});
+    const auto [jitter, tempo] = GENERATE (std::pair{0.005, 120.0}, std::pair{0.02, 120.0}, std::pair{0.02, 90.0});
+    CAPTURE (tones, jitter, tempo);
+    Fixture f;
+    const auto id = f.audioClip (0, steadyTones (19.5, tones)); // no noise at all, which is harder for the stretcher
+    juce::Random random (static_cast<int> (tones.front()));
+    json markers = json::array();
+    std::vector<double> places;
+    for (int i = 1; i <= 37; ++i)
+    {
+        markers.push_back (marker (i * 0.5 + jitter * (random.nextDouble() * 2.0 - 1.0), i));
+        places.push_back (i * 60.0 / tempo);
+    }
+    f.run ("clip.setWarpMarkers", {{"clipId", id}, {"markers", markers}});
+    f.run ("transport.setTempo", {{"tempoBpm", tempo}});
+    const auto quality = toneQuality (f.render (38.2 * 60.0 / tempo), tones, places);
+    CAPTURE (quality.dip, quality.click, quality.clickBetween);
+    CHECK (quality.dip < (tones.size() == 1 ? 0.3 : 1.0));
+    CHECK (quality.click < -55.0);
+}
+
+TEST_CASE ("T-134 steady tones go on where a stretched part meets the untouched file", "[warp-markers][warp-tones]")
+{
+    const auto tones = GENERATE (std::vector<double>{55.0}, std::vector<double>{110.0}, std::vector<double>{220.0},
+                                 std::vector<double>{440.0}, std::vector<double>{1000.0},
+                                 std::vector<double>{196.0, 246.94, 293.66, 440.0});
+    const auto shift = GENERATE (0.0137, -0.0311, 0.2071); // seconds: any phase
+    CAPTURE (tones, shift);
+    Fixture f;
+    const auto source = steadyTones (8.0, tones);
+    const auto id = f.audioClip (0, source);
+    // As it is up to 2 s, then stretched, and from 4 s on only moved.
+    f.run ("clip.setWarpMarkers",
+           {{"clipId", id}, {"markers", list ({marker (2.0), marker (4.0, 8.0 + 2.0 * shift)})}});
+    const auto rendered = f.render (7.5);
+    const auto quality = toneQuality (rendered, tones, {2.0, 3.75 + shift, 3.85 + shift, 3.95 + shift, 4.0 + shift});
+    CAPTURE (quality.dip, quality.click, quality.clickBetween);
+    CHECK (quality.dip < 1.0);
+    CHECK (quality.click < -50.0);
+
+    // The file itself from shortly before the marker on, so that a hit there keeps its attack.
+    const auto moved = static_cast<int> (std::llround (shift * rate));
+    float largest = 0.0f;
+    for (int i = static_cast<int> (3.96 * rate); i < static_cast<int> (7.0 * rate); ++i)
+        largest = std::max (largest, std::abs (rendered.getSample (0, i + moved) - source.getSample (0, i)));
+    CHECK (largest < 1.0e-6f);
+}
+
+TEST_CASE ("T-134 what follows from the markers is calculated once", "[warp-markers]")
+{
+    Fixture f;
+    const auto id = f.audioClip (0, loopWithLateHit (16, 0.08));
+    f.run ("clip.setWarpMarkers", {{"clipId", id}, {"markers", list ({marker (2.0), marker (2.58, 5.0)})}});
+    const auto& contents = f.cache().warpContents();
+    const auto count = contents.calculatedCount();
+    CHECK (count == 1);
+    f.run ("clip.setGain", {{"clipId", id}, {"gainDb", -3}});
+    f.run ("clip.split", {{"clipId", id}, {"beat", 8}});
+    f.run ("project.get");
+    CHECK (contents.calculatedCount() == count);
+    // Not used for other markers, another tempo or another source tempo.
+    f.run ("clip.setWarpMarkers", {{"clipId", id}, {"markers", list ({marker (2.58, 5.1)})}});
+    CHECK (contents.calculatedCount() == count + 1);
+    f.run ("transport.setTempo", {{"tempoBpm", 100}}); // two clips with different markers
+    CHECK (contents.calculatedCount() == count + 3);
+    f.run ("clip.setWarp", {{"clipId", id}, {"enabled", true}, {"sourceBpm", 119}});
+    CHECK (contents.calculatedCount() == count + 4);
 }
 
 TEST_CASE ("T-134 the length and place of a clip with markers", "[warp-markers]")
@@ -808,7 +996,7 @@ TEST_CASE ("T-134 the strongest stretches allowed between markers do not break t
     f.setMarkers (id, list ({marker (1.0), marker (1.02, 3.6), marker (3.0, 3.8), marker (3.0006, 3.805)}));
     const auto rendered = f.render (8.0);
     CHECK (rendered.getMagnitude (0, rendered.getNumSamples()) < 2.0f);
-    CHECK (errorMs (rendered, 3.0 + 0.0) >= 0.0); // rendered at all
+    CHECK (errorMs (rendered, 1.9) < 10.0); // the hit at 3 s, on beat 3.8
     // The hit at 3.5 s of the file, 0.9988 beats after the last marker.
     const auto later = (3.805 + (3.5 - 3.0006) * 2.0) * 0.5;
     CHECK (errorMs (rendered, later) < 5.0);
