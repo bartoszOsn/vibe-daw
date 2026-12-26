@@ -907,6 +907,42 @@ vibe_replace_exactly_once(tracktion_AudioTrack.cpp _vibe_te_track "if (areAnyTra
 string(PREPEND _vibe_te_track "namespace vibe { bool instrumentLayerPlays (const tracktion::AudioTrack&); }\n")
 vibe_write_if_different("${_vibe_te_patched_dir}/tracktion_AudioTrack.cpp" "${_vibe_te_track}")
 
+# Local patch (T-233), same technique: stopping a recording never deadlocks. The recording contexts of an input are guarded by
+# a std::shared_mutex. getContextForID() takes it shared, but some of its callers hold it shared already, among them
+# shouldTrackContentsBeMuted(), which the audio thread calls in every block. If the message thread asks for the mutex
+# exclusively between the two (stopRecording()), Windows lets the second shared lock wait behind it: neither goes on, and
+# the application freezes. Taking a shared_mutex twice in one thread is undefined behaviour anyway. Patched, those callers
+# use findContextForID(), which takes no lock. (Tests: tests/unit/RecordingLockTests.cpp.)
+foreach(_vibe_te_kind Wave Midi)
+  set(_vibe_te_name tracktion_${_vibe_te_kind}InputDevice.cpp)
+  file(READ "${_vibe_te_module_dir}/playback/devices/${_vibe_te_name}" _vibe_te_input)
+  string(REPLACE "\r\n" "\n" _vibe_te_input "${_vibe_te_input}")
+  vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input
+                            "RecordingContext* getContextForID (EditItemID targetID) const
+    {
+        const std::shared_lock sl (contextLock);
+"
+                            "RecordingContext* getContextForID (EditItemID targetID) const
+    {
+        const std::shared_lock sl (contextLock);
+        return findContextForID (targetID);
+    }
+
+    // Vibe DAW patch (T-233), see cmake/Dependencies.cmake: for callers that hold contextLock
+    ${_vibe_te_kind}RecordingContext* findContextForID (EditItemID targetID) const
+    {
+")
+  vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input "if (auto rc = getContextForID (targetID))"
+                            "if (auto rc = findContextForID (targetID)) // Vibe DAW patch (T-233)")
+  vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input "if (auto recContext = getContextForID (targetID))"
+                            "if (auto recContext = findContextForID (targetID)) // Vibe DAW patch (T-233)")
+  if(_vibe_te_kind STREQUAL "Wave")
+    vibe_replace_exactly_once(${_vibe_te_name} _vibe_te_input "if (auto recContext = getContextForID (t.itemID))"
+                              "if (auto recContext = findContextForID (t.itemID)) // Vibe DAW patch (T-233)")
+  endif()
+  vibe_write_if_different("${_vibe_te_patched_dir}/${_vibe_te_name}" "${_vibe_te_input}")
+endforeach()
+
 # Compile the patched copies: one call per unity file, one line per patched file. A patch of another file adds its line
 # here; another patch of a file that is already listed only adds its replacements above, before that file is written.
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_utils.cpp
@@ -920,7 +956,9 @@ vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engin
                        playback/graph/tracktion_AuxSendNode.cpp
                        playback/graph/tracktion_NodeRenderContext.cpp
                        playback/tracktion_EditPlaybackContext.cpp
-                       playback/tracktion_TransportControl.cpp)
+                       playback/tracktion_TransportControl.cpp
+                       playback/devices/tracktion_MidiInputDevice.cpp
+                       playback/devices/tracktion_WaveInputDevice.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_model_1.cpp
                        model/automation/tracktion_AutomatableParameter.cpp)
 vibe_use_patched_files(tracktion_engine "${_vibe_te_module_dir}" tracktion_engine_plugins.cpp
@@ -967,7 +1005,8 @@ foreach(_vibe_te_var module_dir patched_dir tracer loop_code wave cache buffered
                      midi midi_code
                      parameter automation
                      sidechain_code mute_h mute_cpp send_cpp
-                     layer_code track transport render render_code threads)
+                     layer_code track transport render render_code threads
+                     kind name input)
   unset(_vibe_te_${_vibe_te_var})
 endforeach()
 unset(_vibe_te_var)
