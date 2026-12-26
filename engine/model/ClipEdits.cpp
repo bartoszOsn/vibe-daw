@@ -39,6 +39,27 @@ tracktion::MidiClip::Ptr insertCopy (juce::ValueTree state, tracktion::AudioTrac
         clip->setColour (colourSource.getColour());
     return clip;
 }
+/** A detached copy of the clip's state whose notes have the ids n1, n2, ... in notes.list order. */
+juce::ValueTree stateWithNewNoteIds (tracktion::MidiClip& source)
+{
+    std::map<juce::String, juce::String> newIds;
+    std::int64_t number = 1;
+    for (const auto& note : noteList (source))
+        newIds[juce::String::fromUTF8 (note.id.c_str())] = makeNoteId (number++);
+
+    auto state = source.state.createCopy();
+    auto sequence = sequenceOf (state);
+    for (auto child : sequence)
+    {
+        if (!child.hasType (tracktion::IDs::NOTE))
+            continue;
+        const auto found = newIds.find (child.getProperty (noteIdProperty()).toString());
+        if (found != newIds.end())
+            child.setProperty (noteIdProperty(), found->second, nullptr);
+    }
+    state.setProperty (nextNoteIdProperty(), static_cast<juce::int64> (number), nullptr);
+    return state;
+}
 } // namespace
 
 std::string clipColourString (const tracktion::Clip& clip)
@@ -76,25 +97,7 @@ tracktion::MidiClip::Ptr duplicateMidiClip (tracktion::MidiClip& source, trackti
     auto& edit = source.edit;
     const auto span = clipSpan (source);
 
-    // New note ids in notes.list order.
-    std::map<juce::String, juce::String> newIds;
-    std::int64_t number = 1;
-    for (const auto& note : noteList (source))
-        newIds[juce::String::fromUTF8 (note.id.c_str())] = makeNoteId (number++);
-
-    auto state = source.state.createCopy();
-    auto sequence = sequenceOf (state);
-    for (auto child : sequence)
-    {
-        if (!child.hasType (tracktion::IDs::NOTE))
-            continue;
-        const auto found = newIds.find (child.getProperty (noteIdProperty()).toString());
-        if (found != newIds.end())
-            child.setProperty (noteIdProperty(), found->second, nullptr);
-    }
-    state.setProperty (nextNoteIdProperty(), static_cast<juce::int64> (number), nullptr);
-
-    return insertCopy (state, target, source, beatsToTime (edit, startBeats),
+    return insertCopy (stateWithNewNoteIds (source), target, source, beatsToTime (edit, startBeats),
                        beatsToTime (edit, startBeats + (span.end - span.start)), source.getPosition().getOffset());
 }
 
@@ -105,6 +108,19 @@ tracktion::MidiClip::Ptr splitMidiClip (tracktion::MidiClip& clip, double beat)
     auto* track = trackOf (clip);
     if (track == nullptr)
         return {};
+
+    if (clip.isLooping())
+    {
+        // Both parts loop the same notes; the second one goes on where the first stops (T-120).
+        const auto original = clip.getPosition();
+        const auto splitTime = beatsToTime (edit, beat);
+        auto state = stateWithNewNoteIds (clip);
+        auto position = original;
+        position.time = position.time.withEnd (splitTime);
+        clip.setPosition (position);
+        return insertCopy (state, *track, clip, splitTime, original.getEnd(),
+                           original.getOffset() + (splitTime - original.getStart()));
+    }
 
     // Split point in note coordinates (beats from the clip's content start). The subtraction is inexact for
     // non-dyadic positions (8.3 - 8 != 0.3), so notes are classified with a tolerance: a note starting within

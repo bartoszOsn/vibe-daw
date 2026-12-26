@@ -24,6 +24,9 @@ namespace vibe::model
     A warped audio clip (ClipWarp.h) stores the same three values in seconds of its stretched file; all of them keep
     their beats (restoreWarpedClips()).
 
+    The stored offset can be more than one loop length (after clip.split): repeats are counted from where they began
+    before the split. clipLoop() wraps it.
+
     The offset of a clip that is not looped keeps its old meaning (audio: position in the file; MIDI: always 0).
 
     Like the helpers in Clips.h, mutating functions record their changes in the Edit's UndoManager and do not
@@ -52,6 +55,10 @@ struct ClipLoop
 
 /** End of the clip's content range that can sound, in note beats: the loop end, or the clip length without a loop. */
 [[nodiscard]] double playedNotesEnd (tracktion::MidiClip& clip);
+
+/** Song position of note beat 0 on the grid of the first repeat (the next one if it begins before the song), or the
+   clip start without a loop. The piano roll shows the notes there (contentOrigin in ui/src/pianoroll/noteRange.ts). */
+[[nodiscard]] double noteGridOrigin (tracktion::MidiClip& clip);
 
 /** Loops [startBeats, startBeats + lengthBeats) of the content, or changes the loop. The clip keeps its start and
     length, and content inside the loop that played at the clip start keeps its song position. */

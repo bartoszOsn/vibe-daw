@@ -5,6 +5,7 @@
 import type { Clip, Note, NoteInput } from "@vibe-daw/schema";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SetStateAction,
@@ -15,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { selectionForMenu } from "../components/menuModel";
 import type { EngineClient } from "../engine/rpcClient";
 import { isEditableTarget } from "../keyboard/isEditableTarget";
 import type { TransportStore } from "../transport/transportStore";
@@ -88,6 +90,8 @@ export interface NoteEditing {
   notice: string | null;
   quantize: () => void;
   onGridPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
+  /** A right-click in the grid: selects the note under the mouse unless it is already in the selection (T-157). */
+  onGridContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
   onVelocityPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -299,6 +303,17 @@ export function useNoteEditing({
     [editorRef, begin],
   );
 
+  const onGridContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLElement>) => {
+      const note =
+        event.target instanceof Element ? event.target.closest<HTMLElement>("[data-note-id]") : null;
+      const noteId = note?.dataset["noteId"];
+      if (noteId === undefined || active.current !== null) return;
+      selectByUser((current) => selectionForMenu(current, noteId));
+    },
+    [selectByUser],
+  );
+
   const onVelocityPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       const context = contextRef.current;
@@ -422,6 +437,7 @@ export function useNoteEditing({
     notice,
     quantize: commands.quantize,
     onGridPointerDown,
+    onGridContextMenu,
     onVelocityPointerDown,
     onPointerMove,
     onPointerUp,

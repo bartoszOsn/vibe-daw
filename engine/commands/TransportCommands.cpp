@@ -1,5 +1,6 @@
 #include "TransportCommands.h"
 
+#include "BatchReferences.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Metronome.h"
 #include "vibe/model/Recording.h"
@@ -85,7 +86,12 @@ bool commandEndsRecording (std::string_view command, const nlohmann::json& param
     if (command == schema::commands::TrackDelete::name)
     {
         const auto id = params.is_object() ? params.find ("trackId") : params.end();
-        return id != params.end() && id->is_string() && recorder.isRecordingTrack (id->get<std::string>());
+        if (id == params.end())
+            return false;
+        // T-212: in a batch this may be the recorded track or a new group around it, so a reference counts as that.
+        if (isBatchReference (*id))
+            return recorder.isActive();
+        return id->is_string() && recorder.isRecordingTrack (id->get<std::string>());
     }
     // A batch ends the take only if one of its commands would (a group drag of clips or mixer edits does not).
     if (command == schema::commands::EditBatch::name)

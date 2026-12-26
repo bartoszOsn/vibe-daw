@@ -54,7 +54,7 @@ There are two kinds of the app, chosen with the CMake variable `VIBE_CHANNEL` (d
 
 | Kind | Command on Windows (Ninja, from a VS developer shell) | Differences |
 |---|---|---|
-| staging, for testing | `cmake --preset windows-ninja-staging && cmake --build --preset windows-ninja-staging` | **Help → Developer Tools** (or F12) opens DevTools; warnings and errors of the C++ engine are in their console, marked `[engine]`; the version says "(staging)" |
+| staging, for testing | `cmake --preset windows-ninja-staging && cmake --build --preset windows-ninja-staging` | **Help → Developer Tools** (or F12) opens DevTools; the browser's own menu, reload and other shortcuts are off, as in production; warnings and errors of the C++ engine are in their console, marked `[engine]`; the version says "(staging)" |
 | production, for users | `cmake --preset windows-ninja-production && cmake --build --preset windows-ninja-production` | no DevTools |
 
 Both are optimised builds, in `build/<preset>/app/VibeDAW_artefacts/Release`. The debug presets build the staging kind; other

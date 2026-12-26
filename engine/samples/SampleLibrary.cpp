@@ -345,7 +345,7 @@ enum class Slot
 };
 } // namespace
 
-/** One sample folder. Everything that is not const or atomic is guarded by ScanShared::mutex. */
+/** One sample folder. Everything that is not const or atomic is guarded by ScanShared::mutex, except `thread`. */
 struct ScanState
 {
     explicit ScanState (const juce::File& folderToScan)
@@ -362,8 +362,10 @@ struct ScanState
 
     bool requested = false; ///< to be scanned (once more)
     bool running = false;   ///< the scan thread is working on this folder
-    Slot slot = Slot::none;
-    Clock::time_point lastProgress;
+    // The scan thread writes `lastProgress` and reads `slot` for every item it finds, without the lock: the message
+    // thread would wait for that lock while the scan thread has it but no core (T-215). `slot` changes with the lock.
+    std::atomic<Slot> slot{Slot::none};
+    std::atomic<Clock::time_point> lastProgress{Clock::time_point{}};
     std::size_t reservedFiles = 0; ///< part of ScanShared::reservedFiles
     ReadHook readHook;
     std::shared_ptr<const FolderIndex> index = std::make_shared<FolderIndex>();
@@ -406,10 +408,14 @@ struct MergedIndex
     thread that hangs in a file system call may outlive everything else. */
 struct ScanShared
 {
-    std::mutex mutex; ///< held only for short, bounded work: the message thread takes it
+    /** Held only for short, bounded work, because the message thread takes it. Whoever may wake a thread takes it with
+        ScanLock. */
+    std::mutex mutex;
     std::condition_variable coordinatorWakeUp;
     std::condition_variable scansChanged; ///< a scan ended, got a slot or was cancelled
     bool wakeUp = false;
+    bool notifyCoordinator = false; ///< by ScanLock, when it unlocks
+    bool notifyScans = false;       ///< the same
     bool stopping = false;
     bool mergeWanted = false;
     bool namesIgnoreCase = false;
@@ -418,13 +424,15 @@ struct ScanShared
     std::vector<std::shared_ptr<ScanState>> scans; ///< also cancelled ones until their thread has ended
     std::shared_ptr<const MergedIndex> merged = std::make_shared<MergedIndex>(); ///< never null
 
-    // Call these with the mutex locked.
+    // Call these with the mutex locked by a ScanLock.
 
     void wakeCoordinator()
     {
         wakeUp = true;
-        coordinatorWakeUp.notify_one();
+        notifyCoordinator = true;
     }
+
+    void wakeScans() { notifyScans = true; }
 
     void releaseFiles (ScanState& scan, std::size_t keep)
     {
@@ -451,9 +459,68 @@ struct ScanShared
         scan.cancelled = true;
         releaseFiles (scan, 0);
         mergeWanted = true; // without its files
-        scansChanged.notify_all();
+        wakeScans();
         wakeCoordinator();
     }
+};
+
+/** Locks ScanShared::mutex and wakes other threads only after it has unlocked it. On a busy machine the woken thread
+    often takes over the core at once; if this one still had the lock then, the message thread would wait for it until
+    it gets a core again (T-215: up to 31 ms). */
+class ScanLock final
+{
+public:
+    explicit ScanLock (ScanShared& sharedToLock)
+        : shared (sharedToLock)
+        , mutexLock (sharedToLock.mutex)
+    {
+    }
+    ~ScanLock()
+    {
+        if (mutexLock.owns_lock())
+            unlock();
+    }
+    ScanLock (const ScanLock&) = delete;
+    ScanLock& operator= (const ScanLock&) = delete;
+
+    void lock() { mutexLock.lock(); }
+
+    void unlock()
+    {
+        const auto coordinator = std::exchange (shared.notifyCoordinator, false);
+        const auto scans = std::exchange (shared.notifyScans, false);
+        mutexLock.unlock();
+        if (coordinator)
+            shared.coordinatorWakeUp.notify_one();
+        if (scans)
+            shared.scansChanged.notify_all();
+    }
+
+    template <typename Predicate>
+    void wait (std::condition_variable& condition, Predicate ready)
+    {
+        wakeOthers();
+        condition.wait (mutexLock, ready);
+    }
+
+    template <typename Predicate>
+    void waitFor (std::condition_variable& condition, std::chrono::milliseconds limit, Predicate ready)
+    {
+        wakeOthers();
+        condition.wait_for (mutexLock, limit, ready);
+    }
+
+private:
+    void wakeOthers()
+    {
+        if (!shared.notifyCoordinator && !shared.notifyScans)
+            return;
+        unlock();
+        lock();
+    }
+
+    ScanShared& shared;
+    std::unique_lock<std::mutex> mutexLock;
 };
 
 namespace
@@ -540,13 +607,13 @@ private:
     /** Call this between accesses to the disk. After a stall it waits until the scan may work again. */
     void progress()
     {
-        std::unique_lock lock (shared.mutex);
         state.lastProgress = Clock::now();
-        if (state.slot != Slot::lost)
+        if (state.slot != Slot::lost) // if it is lost right after this, the next call notices
             return;
+        ScanLock lock (shared);
         state.slot = Slot::wanted;
         shared.wakeCoordinator();
-        shared.scansChanged.wait (lock, [this] { return state.cancelled || state.slot == Slot::held; });
+        lock.wait (shared.scansChanged, [this] { return state.cancelled || state.slot == Slot::held; });
     }
 
     /** False if all sample folders together hold the largest number of files. The files of the previous index stay
@@ -568,7 +635,7 @@ private:
     {
         index.finish (state.rootText, namesIgnoreCase);
         auto shareable = std::make_shared<const FolderIndex> (std::move (index));
-        std::unique_lock lock (shared.mutex);
+        ScanLock lock (shared);
         const auto previousIndex = shared.publish (state, std::move (shareable));
         lock.unlock(); // before the previous index is freed
     }
@@ -759,7 +826,7 @@ private:
 /** The scan thread: scans the folder once. */
 void runScan (ScanShared& shared, ScanState& state)
 {
-    std::unique_lock lock (shared.mutex);
+    ScanLock lock (shared);
     auto previous = state.index;
     auto hook = state.readHook;
     const auto namesIgnoreCase = shared.namesIgnoreCase;
@@ -779,7 +846,7 @@ void runScan (ScanShared& shared, ScanState& state)
     lock.lock();
     state.running = false;
     state.slot = Slot::none;
-    shared.scansChanged.notify_all();
+    shared.wakeScans();
     shared.wakeCoordinator();
 }
 
@@ -800,12 +867,13 @@ public:
 
     void run()
     {
-        std::unique_lock lock (shared.mutex);
+        ScanLock lock (shared);
         while (!shared.stopping)
         {
             shared.wakeUp = false;
             auto removed = takeEndedRemovedScans();
-            assignSlots();
+            if (auto scans = assignSlots(); !scans.empty())
+                start (std::move (scans), lock);
             if (shared.mergeWanted && (Clock::now() >= nextMerge || !isBusy()))
                 merge (lock);
 
@@ -815,9 +883,9 @@ public:
 
             const auto ready = [this] { return shared.wakeUp || shared.stopping; };
             if (shared.mergeWanted || isBusy() || !retired.empty())
-                shared.coordinatorWakeUp.wait_for (lock, coordinatorPollInterval, ready);
+                lock.waitFor (shared.coordinatorWakeUp, coordinatorPollInterval, ready);
             else
-                shared.coordinatorWakeUp.wait (lock, ready);
+                lock.wait (shared.coordinatorWakeUp, ready);
         }
     }
 
@@ -841,13 +909,14 @@ private:
         return removed;
     }
 
-    void assignSlots()
+    /** Returns the scans that got a slot and need a thread. */
+    [[nodiscard]] Scans assignSlots()
     {
         const auto now = Clock::now();
         std::size_t active = 0;
         for (const auto& scan : shared.scans)
         {
-            if (scan->slot == Slot::held && now - scan->lastProgress > stallLimit)
+            if (scan->slot == Slot::held && now - scan->lastProgress.load() > stallLimit)
                 scan->slot = Slot::lost;
             if (scan->slot == Slot::held)
                 ++active;
@@ -858,37 +927,56 @@ private:
                 scan->slot = Slot::held;
                 scan->lastProgress = now;
                 ++active;
-                shared.scansChanged.notify_all();
+                shared.wakeScans();
             }
+        Scans toStart;
         for (const auto& scan : shared.scans)
-            if (scan->requested && !scan->running && !scan->cancelled && active < maxActiveScans && start (scan))
+            if (scan->requested && !scan->running && !scan->cancelled && active < maxActiveScans)
+            {
+                scan->requested = false;
+                scan->running = true;
+                scan->slot = Slot::held;
+                scan->lastProgress = now;
+                toStart.push_back (scan);
                 ++active;
+            }
+        return toStart;
     }
 
-    [[nodiscard]] bool start (const std::shared_ptr<ScanState>& scan)
+    /** Without the lock: a new thread may take over the core at once, and the join waits until the thread of the
+        previous scan, which is not `running` any more, has really ended. */
+    void start (Scans scans, ScanLock& lock)
+    {
+        lock.unlock();
+        std::erase_if (scans, [this] (const auto& scan) { return startThread (scan); });
+        lock.lock();
+        for (const auto& scan : scans) // no thread available
+        {
+            scan->running = false;
+            scan->slot = Slot::none;
+            unusedIndexes.push_back (shared.publish (*scan, failedIndex (scan->rootText, noThreadReason)));
+        }
+    }
+
+    [[nodiscard]] bool startThread (const std::shared_ptr<ScanState>& scan) const
     {
         if (scan->thread.joinable())
-            scan->thread.join(); // has ended (`running` is false), so this does not wait
-        scan->requested = false;
+            scan->thread.join();
         try
         {
             if (beforeThreadStart)
                 beforeThreadStart();
             scan->thread = std::thread ([owner = sharedOwner, scan] { runScan (*owner, *scan); });
+            return true;
         }
         catch (const std::system_error&)
         {
-            unusedIndexes.push_back (shared.publish (*scan, failedIndex (scan->rootText, noThreadReason)));
             return false;
         }
-        scan->running = true; // before the thread can take the lock
-        scan->slot = Slot::held;
-        scan->lastProgress = Clock::now();
-        return true;
     }
 
     /** Builds the merged index without the lock and publishes it. */
-    void merge (std::unique_lock<std::mutex>& lock)
+    void merge (ScanLock& lock)
     {
         shared.mergeWanted = false;
         auto fresh = std::make_shared<MergedIndex>();
@@ -1034,7 +1122,7 @@ SampleLibrary::SampleLibrary (tracktion::Engine& engineToUse)
 
 SampleLibrary::~SampleLibrary()
 {
-    std::unique_lock lock (shared->mutex);
+    ScanLock lock (*shared);
     shared->stopping = true;
     shared->wakeCoordinator(); // cancel() does not if no folder is left
     for (const auto& scan : shared->scans)
@@ -1048,7 +1136,7 @@ SampleLibrary::~SampleLibrary()
         return std::none_of (shared->scans.begin(), shared->scans.end(),
                              [] (const auto& scan) { return scan->running; });
     };
-    shared->scansChanged.wait_for (lock, shutdownTimeout, ended);
+    lock.waitFor (shared->scansChanged, shutdownTimeout, ended);
     const auto remaining = std::exchange (shared->scans, {});
     const auto merged = std::exchange (shared->merged, std::make_shared<MergedIndex>());
     std::vector<std::thread> endedThreads;
@@ -1096,7 +1184,7 @@ bool SampleLibrary::store (const std::vector<juce::File>& folders)
         settings.setValue (sampleFoldersKey, &xml);
     };
     write (folders);
-    if (storeSettings (engine)) // now: a kill right after the command must not lose the change
+    if (storeSettings (engine)) // now: a kill after the command loses the change only if storing it takes over 20 ms
         return true;
     write (folderList()); // the state before
     return false;
@@ -1127,7 +1215,7 @@ bool SampleLibrary::remove (const juce::File& folder)
         return false;
 
     // Drops this reference before the coordinator can drop the others: the index must not be freed here.
-    const std::scoped_lock lock (shared->mutex);
+    const ScanLock lock (*shared);
     shared->cancel (*scans[static_cast<std::size_t> (index)]);
     scans.erase (scans.begin() + index);
     return true;
@@ -1136,7 +1224,7 @@ bool SampleLibrary::remove (const juce::File& folder)
 void SampleLibrary::rescan (const std::optional<juce::File>& folder)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
-    std::unique_lock lock (shared->mutex);
+    ScanLock lock (*shared);
     shared->maxFiles = maxFiles;
     shared->namesIgnoreCase = namesIgnoreCase;
     for (const auto& scan : scans)

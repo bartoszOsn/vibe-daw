@@ -24,6 +24,8 @@ inline constexpr const char* chooseProjectToOpenFunction = "vibeNative_choosePro
 inline constexpr const char* chooseProjectSaveLocationFunction = "vibeNative_chooseProjectSaveLocation";
 /** T-085: native save dialog for File > Export Audio (arguments: suggested path, format "wav" or "mp3"). */
 inline constexpr const char* chooseExportLocationFunction = "vibeNative_chooseExportLocation";
+/** T-157: the text on the system's clipboard, for Paste in the menu of text fields. */
+inline constexpr const char* readClipboardTextFunction = "vibeNative_readClipboardText";
 
 /** Event sent to the WebView when files are dropped on the window: { paths: string[], x?: number, y?: number }
     (x, y in CSS pixels of the page, when known). */
