@@ -633,6 +633,9 @@ TEST_CASE ("T-213 AC1 reads pass an analysis that waits because there are too ma
     const int count = static_cast<int> (BackgroundJobs::maxJobs);
     for (int id = 1; id <= count; ++id)
         rig.agent->send (id, "analysis.analyze", {{"start", 0.0}, {"end", 1.0}});
+    // While an analysis is being started, reads are answered between the steps of its copy, too: that is another case.
+    // Once all places are taken, the last analysis waits, or will before the read behind it in the queue has its turn.
+    REQUIRE (rig.pumpUntil ([&] { return rig.dispatcher.backgroundJobs().isFull(); }));
     rig.agent->send (50, "project.get");
     REQUIRE (rig.pumpUntil ([&] { return rig.agent->response (50).has_value(); }));
     CHECK (rig.agent->response (50)->content.contains ("result"));
