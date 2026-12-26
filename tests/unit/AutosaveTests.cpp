@@ -473,6 +473,47 @@ TEST_CASE ("T-086 autosave waits while a live gesture is open", "[autosave]")
     CHECK (dispatcher.runAutosave (later) == AutosaveOutcome::written);
 }
 
+TEST_CASE ("T-156 a recovery copy does not wait for a preview and does not contain it", "[autosave][humanize]")
+{
+    vibe::test::TestEngine testEngine;
+    vibe::test::TempDir stateDir;
+    std::string clip;
+    const auto notesOf = [&] (CommandDispatcher& dispatcher)
+    { return call (dispatcher, "notes.list", {{"clipId", clip}}).at ("notes"); };
+    json original;
+    {
+        Session crashed (testEngine.engine(), stateDir);
+        auto& dispatcher = *crashed;
+        call (dispatcher, "project.new");
+        const auto track = trackId (call (dispatcher, "track.create", {{"kind", "midi"}}));
+        clip = call (dispatcher, "clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", 4}})
+                   .at ("clip")
+                   .at ("id")
+                   .get<std::string>();
+        call (dispatcher, "notes.add",
+              {{"clipId", clip}, {"notes", json::array ({{{"pitch", 60}, {"start", 1}, {"length", 1}}})}});
+        original = notesOf (dispatcher);
+
+        const auto preview = [&] (double amount, const char* phase)
+        {
+            call (dispatcher, "notes.humanize",
+                  {{"clipId", clip}, {"amount", amount}, {"gesture", {{"id", "h"}, {"phase", phase}}}});
+        };
+        preview (1, "begin");
+        const auto shown = notesOf (dispatcher);
+        REQUIRE (shown != original);
+        CHECK (dispatcher.runAutosave (Clock::now() + 121s) == AutosaveOutcome::written);
+        CHECK (notesOf (dispatcher) == shown);
+        preview (0, "end");
+        preview (1, "begin"); // open when the session ends
+    }
+
+    Session restarted (testEngine.engine(), stateDir);
+    const auto id = onlyEntry (*restarted).at ("id");
+    call (*restarted, "recovery.restore", {{"id", id}});
+    CHECK (notesOf (*restarted) == original);
+}
+
 TEST_CASE ("T-086 without enableAutosave nothing is written", "[autosave]")
 {
     vibe::test::TestEngine testEngine;

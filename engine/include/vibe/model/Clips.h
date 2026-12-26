@@ -121,6 +121,12 @@ void resizeClip (tracktion::Clip& clip, double lengthBeats);
 /** Adds `notes` (validated by the caller; velocity default 100) and returns their new ids in order. */
 std::vector<std::string> addNotes (tracktion::MidiClip& clip, const std::vector<schema::NoteInput>& notes);
 
+/** Splits each of `notes` (notes of `clip` that start before `beat` and end after it) at `beat`: the note keeps its id
+    and ends there, a new note with everything else the same goes on from there to the old end. Returns the ids of the
+    new notes in the order of `notes`. */
+std::vector<std::string> splitNotes (tracktion::MidiClip& clip, const std::vector<tracktion::MidiNote*>& notes,
+                                     double beat);
+
 /** Gives every note without an id (e.g. from a foreign Edit) a new one, without recording undo actions.
     For freshly loaded Edits only. */
 void assignMissingNoteIds (tracktion::Edit& edit);

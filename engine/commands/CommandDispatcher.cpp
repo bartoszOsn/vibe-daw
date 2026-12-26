@@ -187,7 +187,8 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
 {
     // Gestures hold values of the old Edit (T-101); forget them before it goes. Their later calls are ignored (T-080).
     openGestures.closeForReplacement (std::chrono::steady_clock::now());
-    if (openProject != nullptr) // T-127
+    openPreviews.closeForReplacement (std::chrono::steady_clock::now()); // T-156
+    if (openProject != nullptr)                                          // T-127
     {
         auto ended = openProject->liveWatches().endAll();
         endedLiveWatches.insert (endedLiveWatches.end(), std::make_move_iterator (ended.begin()),
@@ -200,6 +201,9 @@ void CommandContext::setProject (std::unique_ptr<model::Project> newProject)
     parameterGestureStarts.clear(); // device ids belong to the old project
     if (openProject != nullptr && takesChangedHandler)
         openProject->recorder().setTakesChangedCallback (takesChangedHandler); // T-108
+    if (openProject != nullptr)
+        openProject->recorder().setTakeEndingCallback (
+            [this] { return std::make_shared<PreviewRegistry::Pause> (openPreviews); });
 }
 
 std::vector<model::LiveWatches::Ended> CommandContext::takeEndedLiveWatches()
@@ -308,6 +312,8 @@ CommandDispatcher::~CommandDispatcher()
     // T-086: a clean shutdown leaves the last state recoverable (the project is destroyed with commandContext).
     if (!commandRunning)
     {
+        [[maybe_unused]] const auto withdrawn =
+            commandContext.previews().removeIf ([] (const Preview&) { return true; }); // T-156
         // T-073: a take in progress first becomes its own undo step, so the final copy holds it (ADR-094).
         collectEngineChanges();
         if (finishRecording())
@@ -617,6 +623,57 @@ bool CommandDispatcher::UndoFingerprint::unchangedSince (const UndoFingerprint& 
            (actionsInCurrentTransaction == earlier.actionsInCurrentTransaction || actionsInCurrentTransaction == 0);
 }
 
+namespace
+{
+/** T-102: what a command call means for open gestures. */
+struct GestureCallKind
+{
+    bool live = false; ///< a gesture's "begin"/"update" call: the dispatcher splits nothing before it
+    /** The gesture an "end" call ends (records its own step; split only together with others). */
+    std::optional<std::pair<GestureOwner, std::string>> ends;
+};
+
+GestureCallKind gestureCallKindOf (const nlohmann::json& params, GestureOwner caller)
+{
+    const auto it = params.find ("gesture");
+    if (it == params.end() || !it->is_object())
+        return {};
+    const auto phase = it->find ("phase");
+    if (phase != it->end() && phase->is_string() && (*phase == "begin" || *phase == "update"))
+        return {true, std::nullopt};
+    const auto id = it->find ("id");
+    if (id != it->end() && id->is_string())
+        return {false, std::make_pair (caller, id->get<std::string>())};
+    return {};
+}
+} // namespace
+
+namespace
+{
+/** T-156: commands that must not see or store previews (Previews.h). */
+bool needsProjectWithoutPreviews (const CommandSpec& spec, const nlohmann::json& params)
+{
+    namespace sc = schema::commands;
+    if (spec.undoable)
+        return !gestureCallKindOf (params, 0).live; // a live call records nothing about notes
+    static constexpr std::array names{sc::EditUndo::name,       sc::EditRedo::name,     sc::ProjectNew::name,
+                                      sc::ProjectOpen::name,    sc::ProjectSave::name,  sc::RecoveryRestore::name,
+                                      sc::VersionSave::name,    sc::VersionSetAB::name, sc::VersionSwitch::name,
+                                      sc::VersionToggleAB::name};
+    return std::find (names.begin(), names.end(), spec.name) != names.end();
+}
+
+/** T-156: the id of the gesture a call ends, also if the rest of the call is wrong. */
+std::optional<std::string> endedGestureId (const nlohmann::json& params)
+{
+    const auto gesture = params.find ("gesture");
+    if (gesture == params.end() || !gesture->is_object() || gesture->value ("phase", nlohmann::json()) != "end")
+        return std::nullopt;
+    const auto id = gesture->find ("id");
+    return id != gesture->end() && id->is_string() ? std::optional (id->get<std::string>()) : std::nullopt;
+}
+} // namespace
+
 CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& params)
 {
     collectEngineChanges(); // T-073: a step the recorder added on its own between commands
@@ -638,9 +695,23 @@ CommandResult CommandDispatcher::run (const Entry& entry, const nlohmann::json& 
     auto result = [&]
     {
         const RunningFlag running{commandRunning};
+        std::optional<PreviewRegistry::Pause> withoutPreviews; // T-156
+        if (!commandContext.previews().empty() && needsProjectWithoutPreviews (entry.spec, params))
+            withoutPreviews.emplace (commandContext.previews());
         finishRecordingBefore (entry.spec, params);
         const RecorderCommandScope recorderScope{commandContext};
-        return runInTransaction (entry, params);
+        auto commandResult = runInTransaction (entry, params);
+        if (!commandResult.ok() && !commandContext.previews().empty())
+            if (const auto id = endedGestureId (params))
+            {
+                // T-156: "end" ends the preview also if it fails. The clients that saw it learn that it is gone.
+                auto ended = commandContext.previews().removeIf (
+                    [&, owner = commandContext.caller()] (const Preview& preview)
+                    { return preview.owner == owner && preview.id == *id && preview.method == entry.spec.name; });
+                for (auto& method : ended)
+                    engineChanges.push_back ({std::move (method), std::nullopt});
+            }
+        return commandResult;
     }();
     if (outermost)
         committed.reset();
@@ -676,6 +747,9 @@ void CommandDispatcher::noteTakesChanged()
 void CommandDispatcher::applyTakesChanged()
 {
     takesChangedPending = false;
+    std::optional<PreviewRegistry::Pause> withoutPreviews; // T-156: it may write a recovery copy
+    if (!commandContext.previews().empty())
+        withoutPreviews.emplace (commandContext.previews());
     // Like runAutosave: only a written copy (its flush reverts its own transaction) may move the between-commands
     // fingerprint; anything else must still trip the check in run().
     if (commandContext.autosave().takesChanged (commandContext.project(), commandContext.projectGeneration()))
@@ -715,8 +789,18 @@ recovery::AutosaveOutcome CommandDispatcher::runAutosave (std::chrono::steady_cl
         return recovery::AutosaveOutcome::idle;
     if (takesChangedPending)
         applyTakesChanged(); // T-108: noted during a command (e.g. a take started inside a nested message loop)
-    const auto outcome = commandContext.autosave().tick (commandContext.project(), commandContext.projectGeneration(),
-                                                         commandContext.gestures().size() > 0, now);
+    const bool gesturesOpen = commandContext.gestures().size() > 0;
+    const bool previewsOpen = !commandContext.previews().empty();
+    const auto tick = [&] (bool wait) {
+        return commandContext.autosave().tick (commandContext.project(), commandContext.projectGeneration(), wait, now);
+    };
+    auto outcome = tick (gesturesOpen || previewsOpen);
+    if (outcome == recovery::AutosaveOutcome::waitingForGesture && !gesturesOpen)
+    {
+        // T-156: a copy is due. Not before that, because taking a preview back each second could be heard.
+        const PreviewRegistry::Pause withoutPreviews (commandContext.previews());
+        outcome = tick (false);
+    }
     // The snapshot (flushedEditXml) reverts its own transaction; keep the between-commands check exact anyway.
     if (outcome == recovery::AutosaveOutcome::written)
         fingerprintAfterLastCommand = undoFingerprint();
@@ -726,8 +810,12 @@ recovery::AutosaveOutcome CommandDispatcher::runAutosave (std::chrono::steady_cl
 std::vector<std::string> CommandDispatcher::closeGesturesOf (GestureOwner owner)
 {
     commandContext.gestures().forgetStartValuesOf (owner); // T-124
-    return closeGestures (
+    auto changed = commandContext.previews().removeIf ([owner] (const Preview& preview)
+                                                       { return preview.owner == owner; }); // T-156
+    const auto recorded = closeGestures (
         commandContext.gestures().takeIf ([owner] (const OpenGesture& gesture) { return gesture.owner == owner; }));
+    changed.insert (changed.end(), recorded.begin(), recorded.end());
+    return changed;
 }
 
 void CommandDispatcher::releaseLiveNotesOf (GestureOwner owner)
@@ -751,7 +839,12 @@ std::vector<std::string> CommandDispatcher::closeIdleGestures (std::chrono::stea
                                                     { return now - gesture.lastCall >= idle; });
     for (const auto& gesture : closed)
         commandContext.gestures().keepStartValues (gesture); // T-124
-    return closeGestures (std::move (closed));
+    const auto idleForPreviews = std::max<std::chrono::milliseconds> (idle, previewIdleTimeout);
+    auto changed = commandContext.previews().removeIf ([now, idleForPreviews] (const Preview& preview)
+                                                       { return now - preview.lastCall >= idleForPreviews; }); // T-156
+    const auto recorded = closeGestures (std::move (closed));
+    changed.insert (changed.end(), recorded.begin(), recorded.end());
+    return changed;
 }
 
 std::vector<std::string> CommandDispatcher::closeGestures (std::vector<OpenGesture> gestures)
@@ -819,7 +912,8 @@ bool CommandDispatcher::finishRecording()
     if (project == nullptr || !project->recorder().isActive())
         return false;
 
-    snapshot.reset(); // T-207
+    const PreviewRegistry::Pause withoutPreviews (commandContext.previews()); // T-156: the take is an undo step
+    snapshot.reset();                                                         // T-207
     // T-213: what others read while the rest of the command runs has the take.
     const juce::ScopeGuard showTake{[this, keptBefore = committed.has_value()]
                                     {
@@ -1060,31 +1154,6 @@ void CommandDispatcher::splitGestures (const std::optional<std::pair<GestureOwne
     model::GestureRecording recording;
     gesture_support::recordGestureSteps (commandContext, split, recording);
 }
-
-namespace
-{
-/** T-102: what a command call means for open gestures. */
-struct GestureCallKind
-{
-    bool live = false; ///< a gesture's "begin"/"update" call: the dispatcher splits nothing before it
-    /** The gesture an "end" call ends (records its own step; split only together with others). */
-    std::optional<std::pair<GestureOwner, std::string>> ends;
-};
-
-GestureCallKind gestureCallKindOf (const nlohmann::json& params, GestureOwner caller)
-{
-    const auto it = params.find ("gesture");
-    if (it == params.end() || !it->is_object())
-        return {};
-    const auto phase = it->find ("phase");
-    if (phase != it->end() && phase->is_string() && (*phase == "begin" || *phase == "update"))
-        return {true, std::nullopt};
-    const auto id = it->find ("id");
-    if (id != it->end() && id->is_string())
-        return {false, std::make_pair (caller, id->get<std::string>())};
-    return {};
-}
-} // namespace
 
 CommandResult CommandDispatcher::runInTransaction (const Entry& entry, const nlohmann::json& params)
 {

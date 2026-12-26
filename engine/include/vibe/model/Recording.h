@@ -203,6 +203,10 @@ public:
         finishTake()). The CommandDispatcher uses it to keep crash recovery's record of the take up to date. */
     void setTakesChangedCallback (std::function<void()> callback) { takesChanged = std::move (callback); }
 
+    /** T-156: `callback` runs (message thread) when Tracktion ends a take on its own, before the Edit changes. What it
+        returns is kept until the take's clips are in place. finishTake() does not call it: its caller knows. */
+    void setTakeEndingCallback (std::function<std::shared_ptr<void>()> callback) { takeEnding = std::move (callback); }
+
     /** True if the recording track ids include `trackId` or a track in the group `trackId` (T-123; also during the
      * count-in / before Tracktion started). */
     [[nodiscard]] bool isRecordingTrack (const std::string& trackId) const;
@@ -288,6 +292,8 @@ private:
     void resumeMidiDeviceScan();
     /** Ends the take Tracktion stopped on its own (recordingStopped) and sets unannouncedChange. */
     void takeEndedByEngine();
+    /** Calls takeEnding, once per take. */
+    void noteTakeEnding();
     [[nodiscard]] double startBeat() const;
     [[nodiscard]] double currentBeat() const;
 
@@ -303,9 +309,11 @@ private:
     /** Tracktion stopped the inputs' recordings while its transport still recorded (a device-list rebuild discarded
         the take, see the class comment). */
     bool discardedByEngine = false;
-    std::function<void()> beforeDeferredRecord; ///< setBeforeDeferredRecordForTesting()
-    std::function<void()> takesChanged;         ///< setTakesChangedCallback()
-    bool inDeferredRecord = false;              ///< Tracktion's record() runs (its punch-ins are the take start)
+    std::function<void()> beforeDeferredRecord;        ///< setBeforeDeferredRecordForTesting()
+    std::function<void()> takesChanged;                ///< setTakesChangedCallback()
+    std::function<std::shared_ptr<void>()> takeEnding; ///< setTakeEndingCallback()
+    std::shared_ptr<void> takeEndingGuard;             ///< what takeEnding returned, while the take ends
+    bool inDeferredRecord = false;                     ///< Tracktion's record() runs (its punch-ins are the take start)
     /** Tracktion's MIDI scan interval before pauseMidiDeviceScan(), nothing while not paused. */
     std::optional<int> pausedMidiScanInterval;
     std::optional<schema::ProjectChangeReason> unannouncedChange; ///< see takeUnannouncedChange()
