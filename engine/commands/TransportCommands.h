@@ -18,7 +18,7 @@ class CommandDispatcher;
 [[nodiscard]] bool commandEndsRecording (std::string_view command) noexcept;
 
 /** T-073: commandEndsRecording (command), and also track.delete of a recorded track and an edit.batch with a command
-    that ends the recording (including such a track.delete). */
+    that ends the recording (including such a track.delete, or one whose trackId is a reference, T-212). */
 [[nodiscard]] bool commandEndsRecording (std::string_view command, const nlohmann::json& params,
                                          const model::Recorder& recorder);
 

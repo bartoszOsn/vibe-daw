@@ -20,6 +20,7 @@ target_sources(
           model/Project.cpp
           model/ProjectFile.cpp
           commands/CommandDispatcher.cpp
+          commands/BatchReferences.cpp
           commands/CoreCommands.cpp
           commands/ProjectFileCommands.cpp
           model/TrackColours.cpp
