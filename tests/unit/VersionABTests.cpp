@@ -2,7 +2,9 @@
 // T-104: the playhead keeps running through a toggle, however long the version load takes.
 
 #include "support/AudioFixtures.h"
+#include "support/OwnTime.h"
 #include "support/TestEngine.h"
+#include "vibe/FolderDeleter.h"
 #include "vibe/audio/NullAudioDevice.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Transport.h"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -424,12 +427,15 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
         REQUIRE (call (dispatcher, "transport.play").at ("playing") == true);
         pumpFor (0.3);
 
+        const vibe::test::OwnTime ownTime; // T-215: not the time in which other programs have the CPU
         std::vector<double> millis;
+        std::vector<double> wallMillis;
         for (int i = 0; i < 6; ++i)
         {
-            const auto started = Clock::now();
+            const auto span = ownTime.start();
             const auto toggled = call (dispatcher, "version.toggleAB");
-            millis.push_back (secondsSince (started) * 1000.0);
+            millis.push_back (span.milliseconds());
+            wallMillis.push_back (span.wallMilliseconds());
             phases.print ("T-080 AC2 toggle " + std::to_string (i + 1) + ", " + std::to_string (millis.back()) + " ms");
             CHECK (toggled.at ("transport").at ("playing") == true);
             CHECK (toggled.at ("project").at ("tempoBpm") == (i % 2 == 0 ? 120.0 : 124.0));
@@ -441,10 +447,49 @@ TEST_CASE ("T-080 AC2 a toggle on a 16-track project completes in less than 500 
         std::cout << "T-080 AC2 measurement: toggle times (ms):";
         for (const auto ms : millis)
             std::cout << " " << ms;
+        std::cout << "; wall times (ms):";
+        for (const auto ms : wallMillis)
+            std::cout << " " << ms;
         std::cout << std::endl;
         for (const auto ms : millis)
             CHECK (ms < 500.0);
     }
+}
+
+TEST_CASE ("T-215 AC1 a toggle does not wait until the disk has deleted the temporary folder of the old project",
+           "[versions][ab]")
+{
+    vibe::test::TempDir dir;
+    juce::File staging;
+    std::promise<void> diskAnswers; // outlives the engine, whose thread waits for it
+    {
+        vibe::test::TestEngine testEngine;
+        CommandDispatcher dispatcher (testEngine.engine());
+        const auto wav = dir.file ("sine.wav");
+        REQUIRE (vibe::test::writeSineWav (wav, 0.5, 220.0, 48000.0, 2));
+        call (dispatcher, "project.new");
+        const auto track = call (dispatcher, "track.create", {{"kind", "audio"}}).at ("track").at ("id");
+        call (dispatcher, "clip.importAudio", {{"trackId", track}, {"filePath", pathOf (wav)}, {"start", 0.0}});
+        call (dispatcher, "project.save", {{"path", pathOf (dir.file ("Song.vibe"))}});
+        call (dispatcher, "version.save", {{"name", "A"}});
+        call (dispatcher, "version.save", {{"name", "B"}});
+        call (dispatcher, "version.setAB", {{"a", "v1"}, {"b", "v2"}});
+        staging = dispatcher.context().project()->stagingRoot();
+        REQUIRE (staging.isDirectory()); // from before the first save
+
+        auto* deleter = vibe::folderDeleter (testEngine.engine());
+        REQUIRE (deleter != nullptr);
+        // A stuck disk, until this test releases it; a toggle that waited for it would take 10 s.
+        deleter->setHookForTests ([released = diskAnswers.get_future().share()]
+                                  { (void)released.wait_for (std::chrono::seconds (10)); });
+        const vibe::test::OwnTime ownTime;
+        const auto span = ownTime.start();
+        call (dispatcher, "version.toggleAB");
+        CHECK (span.milliseconds() < 500.0);
+        CHECK (staging.isDirectory());
+        diskAnswers.set_value();
+    }
+    CHECK_FALSE (staging.exists()); // quitting waits for it
 }
 
 TEST_CASE ("T-080 AC3 toggling never loses unsaved edits: they are saved as an automatic version first",
