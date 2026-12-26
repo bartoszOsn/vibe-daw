@@ -248,6 +248,8 @@ export interface RawMcpServer {
   stdoutLines: string[];
   /** Sends a request and resolves with the response object (matched by id). */
   request(method: string, params?: unknown): Promise<Record<string, unknown>>;
+  /** The id of the last request, e.g. to cancel it. */
+  lastId(): number;
   notify(method: string, params?: unknown): void;
   /**
    * Ends stdin and waits for the server and its engine to exit. Fails if the engine did not stop by itself and the
@@ -307,6 +309,7 @@ export function startRawMcp(args: string[], options: { ownProcessGroup?: boolean
         });
         send({ id, method, ...(params === undefined ? {} : { params }) });
       }),
+    lastId: () => nextId - 1,
     notify: (method, params) => {
       send({ method, ...(params === undefined ? {} : { params }) });
     },
