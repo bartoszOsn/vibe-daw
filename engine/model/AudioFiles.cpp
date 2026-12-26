@@ -123,6 +123,15 @@ bool isStoreFileName (const juce::String& name)
            (extension == "wav" || extension == "aiff" || extension == "flac");
 }
 
+std::string audioFileIdentity (const juce::File& file)
+{
+    if (isStoreFileName (file.getFileName())) // named after its content (ADR-037)
+        return file.getFileName().toStdString();
+    return (file.getFullPathName() + "|" + juce::String (file.getSize()) + "|" +
+            juce::String (file.getLastModificationTime().toMilliseconds()))
+        .toStdString();
+}
+
 namespace
 {
 /** storeAudioFile() with the store's folder. Files only: runs on any thread. */
@@ -175,7 +184,8 @@ std::variant<StoredAudioFile, AudioFileFailure> storeAudioFile (Project& project
     return std::move (*stored);
 }
 
-std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project, const juce::File& recorded)
+std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project, const juce::File& recorded,
+                                                                        const WorkRunner& runFileWork)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
@@ -183,7 +193,7 @@ std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project&
     if (recorded.getParentDirectory() != folder)
     {
         // Recorded before the store moved (first save during the take): copy it into the new store.
-        auto stored = storeAudioFile (project, recorded);
+        auto stored = storeAudioFile (project, recorded, runFileWork);
         if (std::holds_alternative<StoredAudioFile> (stored))
             recorded.deleteFile();
         return stored;
@@ -194,7 +204,12 @@ std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project&
         return *problem;
     const auto info = std::get<AudioFileInfo> (probed);
 
-    const auto hash = sha256Hex (recorded);
+    std::optional<juce::String> hash;
+    const auto readFile = [&] { hash = sha256Hex (recorded); };
+    if (runFileWork)
+        runFileWork (readFile); // T-213
+    else
+        readFile();
     if (!hash)
         return audioFailure (AudioFileError::ioError, "Cannot read the recorded audio file", recorded);
 
@@ -320,6 +335,7 @@ schema::Clip toSchemaClip (tracktion::WaveAudioClip& clip)
     result.offset = roundBeats (contentAtClipStart (clip));
     result.loop = toSchemaLoop (clip);
     result.warp = toSchemaWarp (clip);
+    result.pitch = toSchemaPitch (clip);
     return result;
 }
 } // namespace vibe::model

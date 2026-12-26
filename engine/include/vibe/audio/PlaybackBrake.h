@@ -19,8 +19,12 @@ namespace vibe::audio
 
     A stop that is served in time never gets here, so the brake changes nothing in the normal case.
 
-    One per engine, for all its playback contexts (a version switch replaces the Edit while a stop waits). Does not act
-    during a recording: a stopped play head makes Tracktion end the take, inside whatever command runs then.
+    One per engine, for all its playback contexts (a version switch replaces the Edit while a stop waits).
+
+    It stops a recording too (T-213): the take ends where the play head stopped. It becomes clips, as one undo
+    step of its own, when the stop itself runs; clients see the recording as active until then. Until then Tracktion
+   must not end the take on its own, which would be inside whatever command runs: a patch in cmake/Dependencies.cmake
+   asks isPlayHeadBraked().
 */
 class PlaybackBrake final
 {
@@ -76,9 +80,6 @@ public:
     /** Playback that the user starts now is not meant by the stops that wait already. Message thread. */
     void playbackRequested() noexcept { answered.store (latest.load()); }
 
-    /** Message thread. */
-    void setRecording (bool isRecording) noexcept { recording.store (isRecording); }
-
 private:
     std::atomic<int> waiting{0};
     std::atomic<std::uint32_t> latest{0};   ///< number of the latest token
@@ -86,7 +87,6 @@ private:
     std::atomic<std::uint32_t> since{0};    ///< juce::Time::getMillisecondCounter() of the oldest waiting token
     std::atomic<bool> playing{false};
     std::atomic<std::uint32_t> lastBlock{0}; ///< time of the last shouldStop()
-    std::atomic<bool> recording{false};
 
     static_assert (std::atomic<int>::is_always_lock_free);
     static_assert (std::atomic<std::uint32_t>::is_always_lock_free);

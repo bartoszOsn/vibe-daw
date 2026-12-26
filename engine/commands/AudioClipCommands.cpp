@@ -10,12 +10,15 @@
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/ClipWarp.h"
 #include "vibe/model/ProjectFile.h"
+#include "vibe/model/TempoDetections.h"
 #include "vibe/model/Tracks.h"
 
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <variant>
 
 namespace vibe::commands
 {
@@ -61,6 +64,77 @@ juce::String clipNameFor (const juce::File& file, const juce::String& fallback)
 {
     const auto name = file.getFileNameWithoutExtension().substring (0, model::maxClipNameLength);
     return model::clipNameProblem (name) ? fallback : name;
+}
+
+/** The outcome of the tempo detection of `file`: still_detecting if it is not known yet and must not be waited for. */
+std::shared_ptr<const model::TempoDetections::Outcome> requireTempo (CommandContext& context, const juce::File& file)
+{
+    auto outcome = context.tempoDetections().get (file);
+    if (outcome == nullptr)
+        throw CommandFailure (ErrorCode::stillDetecting,
+                              "The tempo of the audio file is still being detected; try again in some seconds",
+                              nlohmann::json{{"path", file.getFullPathName().toStdString()}});
+    return outcome;
+}
+
+double roundTo (double value, double steps)
+{
+    return std::round (value * steps) / steps;
+}
+
+schema::AnalysisDetectTempoResult toSchema (const analysis::TempoDetection& detection, bool includeBeats)
+{
+    schema::AnalysisDetectTempoResult result;
+    result.confidence = roundTo (detection.confidence, 100.0);
+    if (detection.bpm > 0.0)
+    {
+        result.bpm = roundTo (detection.bpm, 1000.0);
+        result.alternatives.emplace();
+        for (const auto& other : detection.alternatives)
+            result.alternatives->push_back (
+                schema::TempoAlternative{roundTo (other.bpm, 1000.0), roundTo (other.confidence, 100.0)});
+        result.drift =
+            schema::TempoDrift{roundTo (detection.driftPercent(), 100.0), roundTo (detection.slowestBpm, 1000.0),
+                               roundTo (detection.fastestBpm, 1000.0)};
+    }
+    if (includeBeats)
+    {
+        result.beats.emplace();
+        for (const auto beat : detection.beats)
+            result.beats->push_back (roundTo (beat, 10000.0));
+    }
+    return result;
+}
+
+/** The source tempo of a clip that is warped for the first time without one. */
+struct DefaultSourceBpm
+{
+    double bpm = 0.0;
+    bool detected = false; ///< in its file; otherwise it is the project's tempo
+};
+
+/** The tempo detected in the clip's file, or the project's if there is none to rely on. Which of the detected tempo,
+   its half and its double is right cannot be told, so the one closest to the project's tempo is taken: the beats stay
+   on the grid with each of them, and the audio is stretched least (ADR T-133-4). */
+DefaultSourceBpm defaultSourceBpm (CommandContext& context, tracktion::WaveAudioClip& clip)
+{
+    const auto projectBpm = clip.edit.tempoSequence.getTempo (0)->getBpm();
+    const auto outcome = requireTempo (context, clip.getOriginalFile());
+    const auto* detection = std::get_if<analysis::TempoDetection> (outcome.get());
+    if (detection == nullptr || detection->confidence < analysis::reliableConfidence)
+        return {projectBpm, false};
+    auto best = detection->bpm;
+    for (const auto factor : {0.5, 2.0})
+    {
+        const auto octaves = [projectBpm] (double bpm) { return std::abs (std::log2 (bpm / projectBpm)); };
+        constexpr double tie = 1.0e-6; // then the detected one
+        if (octaves (detection->bpm * factor) < octaves (best) - tie)
+            best = detection->bpm * factor;
+    }
+    // If the project's tempo fits the beats as well, the clip was made for it.
+    if (detection->fits (projectBpm * detection->bpm / best))
+        return {projectBpm, false};
+    return {best, true};
 }
 } // namespace
 
@@ -201,9 +275,17 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             const auto current = model::warpSourceBpm (clip);
 
             std::optional<double> sourceBpm;
+            bool detected = false;
             if (params.enabled)
             {
-                sourceBpm = params.sourceBpm.value_or (current.value_or (edit.tempoSequence.getTempo (0)->getBpm()));
+                if (params.sourceBpm || current)
+                    sourceBpm = params.sourceBpm ? params.sourceBpm : current;
+                else
+                {
+                    const auto found = defaultSourceBpm (context, clip);
+                    sourceBpm = found.bpm;
+                    detected = found.detected;
+                }
                 // Enforced by the schema; checked again so the model never sees another value (also rejects NaN).
                 if (!(*sourceBpm >= model::minSourceBpm && *sourceBpm <= model::maxSourceBpm))
                     throw invalidParam ("params.sourceBpm", "must be between 20 and 999 BPM");
@@ -231,12 +313,83 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
                 const auto length = (span.end - span.start) * factor;
                 if (!(length > model::minClipLengthBeats))
                     throw invalidParam (path, "the clip would become too short");
-                requireFreeSpan (requireTrackOf (clip), {span.start, span.start + length}, &clip, path);
+                try
+                {
+                    requireFreeSpan (requireTrackOf (clip), {span.start, span.start + length}, &clip, path);
+                }
+                catch (CommandFailure& failure)
+                {
+                    if (!detected)
+                        throw;
+                    // The caller did not ask for this tempo and could not know why the clip gets longer.
+                    const nlohmann::json bpm = roundTo (*sourceBpm, 1000.0);
+                    failure.data["detectedBpm"] = bpm;
+                    failure.data["newLength"] = length;
+                    throw CommandFailure (failure.code,
+                                          std::string (failure.what()) + ". The tempo detected in the file is " +
+                                              bpm.dump() + " BPM, which makes the clip " +
+                                              nlohmann::json (roundTo (length, 1000.0)).dump() +
+                                              " beats long: make room for it, or pass another sourceBpm",
+                                          failure.data);
+                }
             }
 
             model::setClipWarp (clip, sourceBpm);
             return schema::ClipSetWarpResult{model::toSchemaClip (clip)};
         });
+
+    // T-133: the clip's pitch.
+    dispatcher.registerHandler<sc::ClipSetPitch> (
+        [] (CommandContext& context, const schema::ClipSetPitchParams& params)
+        {
+            auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
+            const auto cents = params.cents.value_or (0.0);
+            // Enforced by the schema; checked again so the model never sees another value (also rejects NaN).
+            if (!(std::abs (static_cast<double> (params.semitones)) <= model::maxPitchSemitones))
+                throw invalidParam ("params.semitones", "must be between -24 and 24");
+            if (!(std::abs (cents) <= model::maxPitchCents))
+                throw invalidParam ("params.cents", "must be between -50 and 50");
+            const model::ClipPitch pitch{static_cast<int> (params.semitones), cents};
+
+            gesture_support::applyChange (
+                context, params.gesture, sc::ClipSetPitch::name, "clip:" + params.clipId + ":pitch",
+                [&] { return model::storedValuesUndoRecorder (clip.edit, model::pitchValues (clip)); },
+                [&] (model::ChangeMode mode)
+                {
+                    if (pitch != model::clipPitch (clip))
+                        model::setClipPitch (clip, pitch, mode);
+                    else
+                        model::retryFailedStretch (clip);
+                });
+            return schema::ClipSetPitchResult{model::toSchemaClip (clip)};
+        });
+
+    // T-133: the tempo of a file (query). The work is done on a thread of its own, see TempoDetections.
+    dispatcher.registerHandler<sc::AnalysisDetectTempo> (
+        [] (CommandContext& context, const schema::AnalysisDetectTempoParams& params)
+        {
+            if (params.filePath.has_value() == params.clipId.has_value())
+                throw invalidParam (params.filePath ? "params.clipId" : filePathParam,
+                                    "give either filePath or clipId");
+            juce::File file;
+            if (params.filePath)
+                file = requireAbsoluteFile (*params.filePath);
+            else
+            {
+                // T-132: this command does not need a project in general, so the dispatcher does not check it.
+                if (const auto expected = context.expectedProjectGeneration();
+                    expected && *expected != context.projectGeneration())
+                    throw CommandFailure (ErrorCode::projectChanged,
+                                          "Another project or version was opened before the clip's tempo was found");
+                file = requireAudioClip (context.requireProject().edit(), *params.clipId).getOriginalFile();
+            }
+
+            const auto outcome = requireTempo (context, file);
+            if (const auto* problem = std::get_if<model::AudioFileFailure> (outcome.get()))
+                fail (*problem);
+            return toSchema (std::get<analysis::TempoDetection> (*outcome), params.includeBeats.value_or (true));
+        },
+        ProjectRequirement::none);
 
     // T-023: waveform peaks (query). The file is read once into the engine's in-memory peak cache.
     dispatcher.registerHandler<sc::ClipGetPeaks> (

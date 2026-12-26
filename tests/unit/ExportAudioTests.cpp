@@ -535,7 +535,7 @@ TEST_CASE ("T-083 AC4 an invalid path or an existing folder returns a structured
         };
         expectInvalid ({{"format", "flac"}}, "params.format");
         expectInvalid ({{"format", "mp3"}}, "params.path"); // T-084: mp3 exists, but needs a .mp3 path
-        expectInvalid (json::object(), "params"); // missing required format
+        expectInvalid (json::object(), "params");           // missing required format
         expectInvalid ({{"format", "wav"}, {"bitDepth", "8"}}, "params.bitDepth");
         expectInvalid ({{"format", "wav"}, {"bitDepth", 24}}, "params.bitDepth");
         expectInvalid ({{"format", "wav"}, {"sampleRate", 44800}}, "params.sampleRate");
@@ -571,7 +571,7 @@ TEST_CASE ("T-083 export.audio replaces an existing file and leaves the project 
     pumpMessageLoop();
     call (d, "export.audio", {{"path", pathOf (file)}, {"format", "wav"}, {"start", 0}, {"end", 1}});
     pumpMessageLoop (100);
-    CHECK_FALSE (call (d, "transport.get").at ("playing").get<bool>());
+    CHECK (call (d, "transport.get").at ("playing").get<bool>()); // T-213: playback goes on
 
     const auto reader = readerFor (file);
     REQUIRE (reader != nullptr);

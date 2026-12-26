@@ -25,7 +25,7 @@ void PlaybackBrake::Token::release() noexcept
 
 bool PlaybackBrake::isEngaged() const noexcept
 {
-    return waiting.load() > 0 && latest.load() != answered.load() && !recording.load() &&
+    return waiting.load() > 0 && latest.load() != answered.load() &&
            juce::Time::getMillisecondCounter() - since.load() >= delayMilliseconds;
 }
 

@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "active": {
-      "description": "True from transport.record until the take is finished (transport.pause, transport.stop or another command that ends a recording, see transport.record), including the count-in.",
+      "description": "True from transport.record until the take is finished (transport.pause, transport.stop or another command that ends a recording, see transport.record), including the count-in. When playing is false and this is still true, the take has ended and is being stored: once this is false, its clips are in the project.",
       "type": "boolean"
     },
     "startBeat": {

@@ -3,11 +3,13 @@
 #include "vibe/McpInfo.h"
 #include "vibe/analysis/AnalysisOutputs.h"
 #include "vibe/commands/AccessLevel.h"
+#include "vibe/commands/BackgroundJobs.h"
 #include "vibe/commands/CommandResult.h"
 #include "vibe/commands/Gestures.h"
 #include "vibe/model/AudioPeaks.h"
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Project.h"
+#include "vibe/model/TempoDetections.h"
 #include "vibe/plugins/PluginScanner.h"
 #include "vibe/recovery/Autosave.h"
 #include "vibe/samples/SampleLibrary.h"
@@ -58,6 +60,9 @@ public:
 
     /** Waveform peak summaries by audio file (clip.getPeaks, T-023); kept across projects. */
     [[nodiscard]] model::AudioPeakCache& peakCache() noexcept { return peaks; }
+
+    /** T-133: the tempo of audio files (analysis.detectTempo, clip.setWarp); kept across projects. */
+    [[nodiscard]] model::TempoDetections& tempoDetections() noexcept { return tempos; }
 
     /** Engine-owned folder for analysis output files such as spectrogram PNGs (analysis.analyze, T-063); deleted
         with this context (engine exit). */
@@ -176,6 +181,7 @@ private:
     tracktion::Engine& trackEngine;
     std::unique_ptr<model::Project> openProject;
     model::AudioPeakCache peaks;
+    model::TempoDetections tempos; // T-133
     analysis::AnalysisOutputs analysisFiles;
     plugins::ScannerOptions scannerOptions;
     std::vector<juce::File> presetRoots = model::standardVst3PresetRoots();
@@ -260,6 +266,9 @@ public:
         dispatch() converts exceptions into error results. */
     using Handler = std::function<nlohmann::json (CommandContext&, const nlohmann::json& params)>;
 
+    /** T-213: the long part of a command, with its result as JSON. */
+    using LongPart = std::function<nlohmann::json (const TaskControl&)>;
+
     /** Creates a dispatcher with all built-in command handlers and no open project. */
     explicit CommandDispatcher (tracktion::Engine& engine);
     ~CommandDispatcher();
@@ -311,6 +320,44 @@ public:
                         });
         jassert (added); // each schema command has exactly one handler
     }
+
+    /**
+        T-213: registers a command whose long part runs in the background. `prepare` runs like a handler (on the message
+        thread, between other commands): it checks the params and copies what the rest needs. What it returns does the
+        long part on a thread of its own, while other commands run and may change or replace the project: it must not
+       use the CommandContext or the project except through what `prepare` copied. It may throw like a handler.
+    */
+    template <typename Cmd>
+    void registerBackgroundHandler (std::function<std::function<typename Cmd::Result (const TaskControl&)> (
+                                        CommandContext&, const typename Cmd::Params&)>
+                                        prepare,
+                                    ProjectRequirement requirement = ProjectRequirement::required)
+    {
+        static_assert (!Cmd::undoable, "the long part cannot change the project");
+        [[maybe_unused]] const bool added = addBackgroundHandler (
+            CommandSpec{std::string (Cmd::name), Cmd::undoable, requirement, Cmd::mutates},
+            [fn = std::move (prepare)] (CommandContext& context, const nlohmann::json& params) -> LongPart
+            {
+                return [work = fn (context, params.template get<typename Cmd::Params>())] (const TaskControl& control)
+                { return nlohmann::json (work (control)); };
+            });
+        jassert (added);
+    }
+
+    /** T-213: whether `method` was registered with registerBackgroundHandler(). dispatch() runs such a command to its
+        end, with the message loop; dispatchInBackground() returns before. */
+    [[nodiscard]] bool runsInBackground (std::string_view method) const;
+
+    /** T-213: starts such a command: dispatch() of its first part, then a background job of `owner`. `done` gets the
+        result later, on the message thread; never if the job is cancelled. Returns the result if nothing was started:
+        a failure, or that of a command without a long part (then `done` is not called). */
+    [[nodiscard]] std::optional<CommandResult> dispatchInBackground (std::string_view method,
+                                                                     const nlohmann::json& params, AccessLevel access,
+                                                                     GestureOwner owner,
+                                                                     std::function<void (CommandResult)> done);
+
+    /** T-213: the renders and analyses that run now. */
+    [[nodiscard]] BackgroundJobs& backgroundJobs() noexcept { return jobs; }
 
     /** Registers a command that is not part of the schema (tests, internal tooling). Not exposed in
         the generated TS/MCP types. Returns false (and registers nothing) if the name is a schema
@@ -375,14 +422,22 @@ public:
         itself would wait too, but block everything. `firstCheck`: also tries failed stretches again. */
     [[nodiscard]] bool shouldWaitForStretching (std::string_view method, const nlohmann::json& params, bool firstCheck);
 
+    /** T-133: starts to detect the tempos of the audio files that `method` (with `params`, an object) needs. The RPC
+        server keeps the request as above until they are finished, and holds them until it has run, so that none is
+        forgotten in between. */
+    [[nodiscard]] model::TempoDetections::Hold holdTemposFor (std::string_view method, const nlohmann::json& params);
+
 private:
     struct Entry
     {
         CommandSpec spec;
         Handler handler;
+        bool inBackground = false; ///< T-213: see registerBackgroundHandler()
     };
 
     bool addHandler (CommandSpec spec, Handler handler);
+    bool addBackgroundHandler (CommandSpec spec,
+                               std::function<LongPart (CommandContext&, const nlohmann::json& params)> prepare);
     std::vector<std::string> closeGestures (std::vector<OpenGesture> gestures);
     /** T-102 / T-107: before an ordinary undo step: records the step so far of every open gesture (OpenGesture) as
         one undo step of its own. `ends` (the gesture the command ends) is split only
@@ -403,6 +458,9 @@ private:
     void applyTakesChanged();
     CommandResult runHandler (const Entry& entry, const nlohmann::json& params,
                               const std::function<void()>& rollBackOnFailure);
+    /** Runs a handler and turns what it throws into a failure, after `rollBackOnFailure`. Any thread. */
+    static CommandResult resultOf (const std::string& name, const std::function<nlohmann::json()>& run,
+                                   const std::function<void()>& rollBackOnFailure);
     /** T-207: before a command that may be interrupted changes anything: keeps what readers get meanwhile. */
     void keepCommittedState();
     /** edit.batch (T-028): runs undoable commands in the caller's undo transaction, all-or-nothing. */
@@ -427,6 +485,7 @@ private:
 
     CommandContext commandContext;
     std::map<std::string, Entry, std::less<>> handlers;
+    LongPart* longPart = nullptr; ///< T-213: where dispatchInBackground() wants what the command prepares
     UndoFingerprint fingerprintAfterLastCommand;
     std::shared_ptr<const nlohmann::json> snapshot; ///< T-207: see projectSnapshot(); nullptr: not known
     /** T-207: what readers get while the running command is interrupted. */
@@ -441,5 +500,6 @@ private:
     bool takesChangedPending = false;           // T-108: see noteTakesChanged()
     std::vector<EngineChange> engineChanges;    // T-073: see takeEngineChanges()
     std::unique_ptr<juce::Timer> autosaveTimer; // T-086
+    BackgroundJobs jobs;                        // T-213; destroyed first
 };
 } // namespace vibe::commands

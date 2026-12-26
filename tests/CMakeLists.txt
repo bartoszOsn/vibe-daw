@@ -89,6 +89,9 @@ set_target_properties(vibe-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_
 # must be the same in every job: otherwise the parts overlap and some tests run in none of them.
 set(VIBE_TEST_LIST_ORDER "--order=decl")
 catch_discover_tests(vibe-tests TEST_SPEC ${VIBE_TEST_LIST_ORDER} DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 120)
+# T-213: tests that run alone. After the discovery above, which adds them. (Not with a TEST_SPEC of their own: Catch2 uses
+# only the first item of TEST_SPEC, so the order would be lost.)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AloneTests.cmake")
 
 # Command schema tests (T-004): generated types and (de)serializers. Links only vibe_schema (no JUCE),
 # so it builds in seconds.
@@ -150,6 +153,8 @@ target_sources(vibe-tests PRIVATE unit/AccessLevelTests.cpp)
 target_sources(vibe-tests PRIVATE unit/EditBatchTests.cpp)
 # T-207: everybody else during a long batch
 target_sources(vibe-tests PRIVATE unit/BatchResponsivenessTests.cpp)
+# T-213: everybody else during a render or an analysis
+target_sources(vibe-tests PRIVATE unit/RenderResponsivenessTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipSetStartTests.cpp)
 # T-137: layers of an instrument (prototype)
 target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
@@ -157,6 +162,8 @@ target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp
 target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
+# T-133: tempo detection (the pitch of clips is tested in ClipWarpTests.cpp)
+target_sources(vibe-tests PRIVATE unit/TempoDetectionTests.cpp)
 # T-132: quitting during a render or a stretch, and stretched copies left by a crash.
 add_test(NAME "T-132 quitting during renders and stale stretched audio (RPC integration)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_warp.py" $<TARGET_FILE:vibe-engine>)
