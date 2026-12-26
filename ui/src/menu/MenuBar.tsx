@@ -170,7 +170,7 @@ export function MenuBar({
   }, [openName]);
 
   const close = (reason: MenuCloseReason): void => {
-    if (open !== null && reason === "escape") buttons.current[open.name]?.focus();
+    if (open !== null && reason === "cancel") buttons.current[open.name]?.focus();
     request.current += 1;
     setOpen(null);
   };

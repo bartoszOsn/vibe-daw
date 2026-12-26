@@ -103,8 +103,8 @@ export function firstPosition(
   return positionAt(items, parents, nextEnabled(level, 0, 1));
 }
 
-/** What a key does: a new position, the active item is chosen, or the menu closes ("leave": as if clicked outside). */
-export type MenuKeyResult = MenuPosition | "choose" | "escape" | "leave" | null;
+/** What a key does: a new position, the active item is chosen, or the menu closes without a choice ("cancel"). */
+export type MenuKeyResult = MenuPosition | "choose" | "cancel" | null;
 
 export function pressKey(
   items: readonly ContextMenuItem[],
@@ -140,9 +140,9 @@ export function pressKey(
       if (!isEnabled(item)) return null;
       return isSubmenu(item) ? firstPosition(items, position.path) : "choose";
     case "Escape":
-      return closeSubmenu() ?? "escape";
+      return closeSubmenu() ?? "cancel";
     case "Tab":
-      return "leave";
+      return "cancel";
     default:
       return null;
   }

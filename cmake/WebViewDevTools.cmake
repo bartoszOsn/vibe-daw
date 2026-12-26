@@ -1,8 +1,8 @@
 # Local patches of JUCE's WebView code (T-221, T-157).
 #
 # The browser's own functions are off in both channels (T-157): the context menu, the shortcuts (reload, print, find, zoom,
-# DevTools, back ...) and zooming the page with Ctrl and the wheel, which no shortcut could undo any more. The page still
-# gets all of these keys. WKWebView (macOS) has no such shortcuts and no setting for the menu: it opens empty, which
+# DevTools, back ...) and zooming the page with Ctrl and the wheel or by pinching a touchpad, which no shortcut could undo
+# any more. The page still gets all of these keys. WKWebView (macOS) has no such shortcuts and no setting for the menu: it opens empty, which
 # shows nothing. WebKitGTK (Linux, development only) is left alone; there the page alone prevents the menu.
 #
 # WebView2: VIBE_CHANNEL decides about DevTools. Unpatched, JUCE switches them off in
@@ -42,6 +42,10 @@ extern \"C\" int vibeOpenWebViewDevTools()
                 settings.QueryInterface (settings3);
                 if (settings3 != nullptr)
                     settings3->put_AreBrowserAcceleratorKeysEnabled (FALSE);
+                ComSmartPtr<ICoreWebView2Settings5> settings5;
+                settings.QueryInterface (settings5);
+                if (settings5 != nullptr)
+                    settings5->put_IsPinchZoomEnabled (FALSE);
             }")
   vibe_replace_exactly_once(${_name} _code "webViewHandle.environment = nullptr;"
                             "webViewHandle.environment = nullptr; vibeWebView = nullptr; // Vibe DAW patch (T-221)")
@@ -65,25 +69,32 @@ extern \"C\" int vibeWebViewDevToolsSetting()
     return FAILED (result) ? -1 : (enabled ? 1 : 0);
 }
 
-// T-157: whether the browser's context menu, shortcuts or zoom are on in the app's WebView: 1 or 0, -1 if there is no
-// WebView or it cannot tell.
+// T-157: whether the browser's context menu, shortcuts or zoom (Ctrl and the wheel, pinching) are on in the app's WebView:
+// 1 or 0, -1 if there is no WebView or it cannot tell.
 extern \"C\" int vibeWebViewBrowserFunctions()
 {
     ICoreWebView2Settings* settings = nullptr;
     if (vibeWebView == nullptr || FAILED (vibeWebView->get_Settings (&settings)) || settings == nullptr)
         return -1;
-    BOOL menu = TRUE, zoom = TRUE, shortcuts = TRUE;
+    BOOL menu = TRUE, zoom = TRUE, shortcuts = TRUE, pinchZoom = TRUE;
     ICoreWebView2Settings3* settings3 = nullptr;
+    ICoreWebView2Settings5* settings5 = nullptr;
     auto known = SUCCEEDED (settings->get_AreDefaultContextMenusEnabled (&menu))
                  && SUCCEEDED (settings->get_IsZoomControlEnabled (&zoom))
-                 && SUCCEEDED (settings->QueryInterface (__uuidof (ICoreWebView2Settings3), (void**) &settings3));
+                 && SUCCEEDED (settings->QueryInterface (__uuidof (ICoreWebView2Settings3), (void**) &settings3))
+                 && SUCCEEDED (settings->QueryInterface (__uuidof (ICoreWebView2Settings5), (void**) &settings5));
     if (settings3 != nullptr)
     {
         known = SUCCEEDED (settings3->get_AreBrowserAcceleratorKeysEnabled (&shortcuts)) && known;
         settings3->Release();
     }
+    if (settings5 != nullptr)
+    {
+        known = SUCCEEDED (settings5->get_IsPinchZoomEnabled (&pinchZoom)) && known;
+        settings5->Release();
+    }
     settings->Release();
-    return ! known ? -1 : (menu || zoom || shortcuts ? 1 : 0);
+    return ! known ? -1 : (menu || zoom || shortcuts || pinchZoom ? 1 : 0);
 }
 ${_open}#endif
 ")

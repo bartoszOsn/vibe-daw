@@ -12,7 +12,8 @@ endfunction()
 
 foreach(_channel staging production)
   set(_windows "${_channel}/juce_WebBrowserComponent_windows.cpp")
-  foreach(_setting put_AreDefaultContextMenusEnabled put_AreBrowserAcceleratorKeysEnabled put_IsZoomControlEnabled)
+  foreach(_setting put_AreDefaultContextMenusEnabled put_AreBrowserAcceleratorKeysEnabled put_IsZoomControlEnabled
+                   put_IsPinchZoomEnabled)
     expect(${_windows} "${_setting} (FALSE)" TRUE)
     expect(${_windows} "${_setting} (TRUE)" FALSE)
   endforeach()

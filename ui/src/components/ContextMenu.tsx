@@ -20,8 +20,11 @@ import {
 
 export type { ContextMenuItem } from "./menuModel";
 
-/** Why a menu closed: Escape, an item was chosen (its onSelect runs next), or the user went on to something else. */
-export type MenuCloseReason = "escape" | "select" | "leave";
+/**
+ * Why a menu closed: an item was chosen ("select", its onSelect runs next), a click elsewhere ("leave", what was clicked
+ * gets the focus), or anything else ("cancel": Escape, Tab, a scroll, another window; the focus goes back).
+ */
+export type MenuCloseReason = "cancel" | "select" | "leave";
 
 /** How long the mouse rests on an item before a submenu opens or closes, so that it can cut the corner to one. */
 const SUBMENU_DELAY_MS = 200;
@@ -227,9 +230,9 @@ export function ContextMenu({
       if (!isInside(event.target)) latest.current.onClose("leave");
     };
     const onScroll = (event: Event): void => {
-      if (!isInside(event.target)) latest.current.onClose("leave");
+      if (!isInside(event.target)) latest.current.onClose("cancel");
     };
-    const onBlur = (): void => latest.current.onClose("leave");
+    const onBlur = (): void => latest.current.onClose("cancel");
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);

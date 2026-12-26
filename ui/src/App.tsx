@@ -469,7 +469,7 @@ export function App({ engineUrl }: { engineUrl: string }) {
           y={trackMenu.y}
           label="Track"
           items={trackMenuItems(trackEditing, canEdit, project?.tracks ?? NO_TRACKS, importAudio)}
-          onClose={(reason) => trackActions.closeMenu(reason === "escape")}
+          onClose={(reason) => trackActions.closeMenu(reason === "cancel")}
         />
       )}
       <TextFieldMenu onError={showCommandError} />

@@ -39,7 +39,8 @@ describe("T-157 AC3 menu keys", () => {
       expect(pressKey(items, sub, key)).toMatchObject({ path: [3, 1] });
     for (const key of ["ArrowLeft", "Escape"])
       expect(pressKey(items, { path: [3, 1], color: 0 }, key)).toMatchObject({ path: [3] });
-    expect(pressKey(items, sub, "Escape")).toBe("escape");
+    expect(pressKey(items, sub, "Escape")).toBe("cancel");
+    for (const path of [[3], [3, 1]]) expect(pressKey(items, { path, color: 0 }, "Tab")).toBe("cancel");
     expect(pressKey(items, sub, "ArrowLeft")).toBeNull();
     expect(pressKey(items, { path: [3, 1], color: 0 }, "Enter")).toBe("choose");
   });

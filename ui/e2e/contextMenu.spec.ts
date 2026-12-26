@@ -32,6 +32,11 @@ async function watchMenuEvents(page: Page): Promise<void> {
   });
 }
 
+/** What the page gets when the user goes to another window; a headless browser has only one. */
+async function switchWindow(page: Page): Promise<void> {
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+}
+
 /** Right-clicks a grid of points over the whole window. Each shows one of our menus or nothing. */
 async function rightClickEverywhere(page: Page, view: string): Promise<void> {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
@@ -165,6 +170,38 @@ test("T-157 AC3 the app's shortcuts do nothing while a menu is open", async ({ p
   const state = await agent.call("transport.get", {});
   expect([state.playing, state.recording.active]).toEqual([false, false]);
   expect((await agent.call("project.get", {})).tracks.map((each) => each.name)).toContain("Bass");
+});
+
+test("T-157 closing a menu gives the focus back, except by a click elsewhere", async ({ page, agent }) => {
+  const { track } = await agent.call("track.create", { kind: "midi", name: "Bass" });
+  await openUi(page);
+  const header = page.getByTestId(`track-header-${track.id}`);
+  const file = page
+    .getByRole("navigation", { name: "Application menu" })
+    .getByRole("button", { name: "File" });
+  const search = page.getByRole("searchbox");
+  for (const [owner, key] of [
+    [header, "Shift+F10"],
+    [file, "Enter"],
+  ] as const) {
+    const open = async (): Promise<void> => {
+      await owner.focus();
+      await page.keyboard.press(key);
+      await expect(page.getByRole("menuitem").first()).toBeFocused();
+    };
+    await open();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(owner).toBeFocused();
+    await open();
+    await switchWindow(page);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(owner).toBeFocused();
+    await open();
+    await search.click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(search).toBeFocused();
+  }
 });
 
 /** Opens the text menu of `field` with the mouse and chooses `item`. */
@@ -353,6 +390,23 @@ test.describe("menu page", () => {
     await press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(one).toBeFocused();
+
+    // Tab, also in a submenu, and another window close it all and give the focus back; a click elsewhere does not.
+    await press("Shift+F10", "ArrowDown", "ArrowDown", "ArrowRight");
+    await expect(item(page, "MIDI")).toBeFocused();
+    await press("Tab");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(one).toBeFocused();
+    await press("Shift+F10");
+    await expect(item(page, "Cut")).toBeFocused();
+    await switchWindow(page);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(one).toBeFocused();
+    await press("Shift+F10");
+    await expect(item(page, "Cut")).toBeFocused();
+    await page.getByRole("button", { name: "two" }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "two" })).toBeFocused();
   });
 
   test("T-157 mouse: submenus open beside their item, inside the window", async ({ page }) => {

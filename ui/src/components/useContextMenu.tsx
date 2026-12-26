@@ -1,15 +1,20 @@
 // A right-click menu for one kind of target (T-157), e.g. a clip:
 //
-//   const clipMenu = useContextMenu("Clip", (clip: Clip) => [
-//     { label: "Rename", shortcut: "F2", onSelect: () => rename(clip) },
-//     "separator",
-//     { label: "Loop", checked: clip.loop !== undefined, onSelect: () => toggleLoop(clip) },
-//   ]);
-//   <div onContextMenu={(event) => clipMenu.open(event, clip)} />
+//   const clipMenu = useContextMenu("Clip", (clipId: string) => {
+//     const clip = clips.find(({ id }) => id === clipId);
+//     return [
+//       { label: "Rename", shortcut: "F2", disabled: clip === undefined, onSelect: () => rename(clipId) },
+//       "separator",
+//       { label: "Loop", checked: clip?.loop !== undefined, onSelect: () => toggleLoop(clipId) },
+//     ];
+//   });
+//   <div onContextMenu={(event) => clipMenu.open(event, clip.id)} />
 //   {clipMenu.element}
 //
-// The items are made again on every render, so they follow the project while the menu is open. After Escape or a choice
-// the focus is back where it was, before the chosen item runs. Items that act on a selection use selectionForMenu().
+// The target is kept from the moment the menu opened, while the items are made again on every render. So the target is an
+// id, and itemsFor looks up what it needs: then the items follow the project, e.g. an agent's change, while the menu is
+// open. When the menu closes, the focus goes back to where it was (before a chosen item runs), except after a click
+// elsewhere. Items that act on a selection use selectionForMenu().
 import { type ReactNode, useCallback, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
@@ -42,7 +47,7 @@ export function useContextMenu<T>(
   itemsFor: (target: T) => readonly ContextMenuItem[],
   { keepFocus = false }: { keepFocus?: boolean } = {},
 ): {
-  /** Opens the menu for `target`; no menu of an element around it opens. */
+  /** Opens the menu for `target`, an id (see above); no menu of an element around it opens. */
   open: (event: MenuEvent, target: T) => void;
   /** Render this anywhere: the menu is drawn on top of the page. */
   element: ReactNode;
