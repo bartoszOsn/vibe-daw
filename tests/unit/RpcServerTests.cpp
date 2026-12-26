@@ -1405,6 +1405,48 @@ TEST_CASE ("T-212 AC3 a read-only client starts nothing with a batch with refere
     CHECK (s.detections == 0);
 }
 
+TEST_CASE ("T-212 a long chain of references cannot overflow the stack or hold up the engine",
+           "[rpc][server][tempo][references]")
+{
+    DetectingServer s;
+    s.detected = true;
+    s.start();
+    const auto warp = [] (int command)
+    { return batchEntry ("clip.setWarp", {{"clipId", resultRef (command, "clip.id")}, {"enabled", true}}); };
+
+    SECTION ("a batch that is far too long is refused before anything is followed")
+    {
+        const int count = 90000; // the request stays below the limit of 4 MiB
+        std::vector<json> commands{{{"params", {{"clipId", s.clip}}}}};
+        for (int i = 0; i < count; ++i)
+            commands.push_back ({{"params", {{"clipId", {{"$result", i}}}}}});
+        commands.push_back (warp (count));
+        s.send (*s.agent, 1, "edit.batch", {{"commands", commands}});
+        REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 1; }));
+        CHECK (s.errorCode (s.responses (*s.agent).front()) == "invalid_params"); // no method
+        CHECK (s.detections == 0);
+    }
+    SECTION ("the longest chain that is allowed works, with many ways into it")
+    {
+        // 128 copies, each of the one before, and 128 commands that warp one of them.
+        auto commands = json::array ({batchEntry ("clip.duplicate", {{"clipId", s.clip}, {"start", 200}})});
+        for (int i = 1; i < 128; ++i)
+            commands.push_back (
+                batchEntry ("clip.duplicate", {{"clipId", resultRef (i - 1, "clip.id")}, {"start", 200 + 100 * i}}));
+        for (int i = 127; i >= 0; --i)
+            commands.push_back (warp (i));
+        REQUIRE (commands.size() == 256);
+        s.send (*s.agent, 1, "edit.batch", {{"commands", commands}});
+        REQUIRE (pumpUntil ([&] { return s.responses (*s.agent).size() == 1; }, std::chrono::seconds (60)));
+        const auto response = s.responses (*s.agent).front();
+        INFO (response.dump().substr (0, 1000));
+        REQUIRE (response.contains ("result"));
+        for (std::size_t i = 128; i < 256; ++i)
+            CHECK (response["result"]["results"][i]["clip"]["warp"]["sourceBpm"] == 77.0);
+        CHECK (s.detections == 1);
+    }
+}
+
 TEST_CASE ("T-133 a batch may warp clips of many files, and of missing ones", "[rpc][server][tempo]")
 {
     DetectingServer s;

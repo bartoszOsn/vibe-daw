@@ -44,36 +44,100 @@ bool containsReference (const nlohmann::json& value)
            (value.is_structured() && std::any_of (value.begin(), value.end(), containsReference));
 }
 
+/** About the length of `value` as JSON text. Stops counting above `limit`. */
+std::size_t textSize (const nlohmann::json& value, std::size_t limit)
+{
+    constexpr std::size_t scalar = 8;
+    constexpr std::size_t punctuation = 2;
+    if (value.is_string())
+        return value.get_ref<const std::string&>().size() + punctuation;
+    if (!value.is_structured())
+        return scalar;
+    std::size_t size = punctuation;
+    for (auto item = value.begin(); item != value.end() && size <= limit; ++item)
+        size += (value.is_object() ? item.key().size() + 2 * punctuation : 1) + textSize (*item, limit - size);
+    return size;
+}
+
 class Resolver
 {
 public:
-    Resolver (const std::vector<BatchStep>& stepsBefore, std::size_t commandsInBatch)
+    Resolver (const std::vector<BatchStep>& stepsBefore, std::size_t commandsInBatch, ReferenceUse& useOfBatch)
         : earlier (stepsBefore)
         , batchSize (commandsInBatch)
+        , use (useOfBatch)
     {
     }
 
-    void resolveIn (nlohmann::json& value, const std::string& paramPath)
+    void resolveIn (nlohmann::json& value)
     {
         if (isBatchReference (value))
         {
-            value = valueOf (value, paramPath); // a copy: never searched for references itself
+            const auto paramPath = currentPath();
+            const auto& found = valueOf (value, paramPath);
+            countUse (found, paramPath);
+            value = nlohmann::json (found); // a copy: never searched for references itself
             return;
         }
         if (value.is_object())
-            for (auto& item : value.items())
-                resolveIn (item.value(), paramPath + "." + item.key());
+            for (auto item = value.begin(); item != value.end(); ++item)
+                resolveBelow (item.value(), {&item.key(), 0});
         else if (value.is_array())
             for (std::size_t i = 0; i < value.size(); ++i)
-                resolveIn (value[i], paramPath + "[" + std::to_string (i) + "]");
+                resolveBelow (value[i], {nullptr, i});
     }
 
     std::vector<ResolvedReference> resolved;
 
 private:
-    [[noreturn]] static void fail (const std::string& paramPath, const std::string& reason)
+    /** A field name, or a position in a list. */
+    struct PathPart
     {
-        throw CommandFailure (ErrorCode::invalidParams, paramPath + ": " + reason, nlohmann::json{{"path", paramPath}});
+        const std::string* name;
+        std::size_t position;
+    };
+
+    void resolveBelow (nlohmann::json& value, PathPart part)
+    {
+        if (!value.is_structured())
+            return;
+        path.push_back (part);
+        resolveIn (value);
+        path.pop_back();
+    }
+
+    /** Written only for a reference: params can have many values, and names of any length. */
+    std::string currentPath() const
+    {
+        std::string text = "params";
+        for (const auto& part : path)
+            text += part.name != nullptr ? "." + *part.name : "[" + std::to_string (part.position) + "]";
+        return text;
+    }
+
+    [[noreturn]] static void fail (const std::string& paramPath, const std::string& reason,
+                                   nlohmann::json data = nlohmann::json::object())
+    {
+        data["path"] = paramPath;
+        throw CommandFailure (ErrorCode::invalidParams, paramPath + ": " + reason, std::move (data));
+    }
+
+    /** Before the value is copied. The path counts, too: it is kept for error messages. */
+    void countUse (const nlohmann::json& value, const std::string& paramPath)
+    {
+        if (++use.references > maxBatchReferences)
+            fail (paramPath,
+                  "too many references: at most " + std::to_string (maxBatchReferences) +
+                      " in one batch; use several batches",
+                  {{"limit", maxBatchReferences}});
+        const auto left = maxReferencedBytes - use.bytes;
+        const auto size = paramPath.size() + textSize (value, left);
+        if (size > left)
+            fail (paramPath,
+                  "the references of this batch insert too much: at most " + std::to_string (maxReferencedBytes) +
+                      " bytes of JSON in all; refer to single fields instead of whole objects, or use several batches",
+                  {{"limit", maxReferencedBytes}});
+        use.bytes += size;
     }
 
     const BatchStep& stepOf (const nlohmann::json& reference, const std::string& paramPath) const
@@ -139,7 +203,8 @@ private:
         auto meaning = "\"" + text + "\" in " + name + " is " + describe (*value);
         if (parent != value && parent->is_object())
             meaning += ", next to it: " + describe (*parent);
-        resolved.push_back ({paramPath, std::move (meaning)});
+        resolved.push_back (
+            {paramPath, std::move (meaning), value->is_string() ? value->get<std::string>() : std::string()});
         return *value;
     }
 
@@ -177,7 +242,47 @@ private:
 
     const std::vector<BatchStep>& earlier;
     const std::size_t batchSize;
+    ReferenceUse& use;
+    std::vector<PathPart> path; ///< to the value that is looked at
 };
+
+/** The field of the error's data with the id that was not found. */
+const char* missingIdKey (ErrorCode code)
+{
+    switch (code)
+    {
+    case ErrorCode::trackNotFound:
+        return "trackId";
+    case ErrorCode::clipNotFound:
+        return "clipId";
+    case ErrorCode::noteNotFound:
+        return "noteId";
+    case ErrorCode::deviceNotFound:
+        return "deviceId";
+    default:
+        return nullptr;
+    }
+}
+
+/** T-212: "No clip with id ..." does not say which param it was, nor that the reference led to e.g. a track. */
+void explainMissingId (CommandError& error, const char* key, const std::vector<ResolvedReference>& references)
+{
+    const auto id = error.data.find (key);
+    if (id == error.data.end() || !id->is_string() || id->get_ref<const std::string&>().empty())
+        return;
+    const ResolvedReference* wrong = nullptr;
+    for (const auto& reference : references)
+    {
+        if (reference.id != id->get_ref<const std::string&>())
+            continue;
+        // The same id can be in several params: the one with the name of the error's field is meant.
+        const bool sameName = reference.paramPath == std::string ("params.") + key;
+        if (wrong == nullptr || sameName)
+            wrong = &reference;
+    }
+    if (wrong != nullptr)
+        error.message += " (" + wrong->paramPath + ": " + wrong->meaning + ")";
+}
 } // namespace
 
 bool isBatchReference (const nlohmann::json& value)
@@ -201,7 +306,7 @@ std::optional<std::size_t> referencedCommand (const nlohmann::json& value)
 }
 
 std::vector<ResolvedReference> resolveBatchReferences (nlohmann::json& params, const std::vector<BatchStep>& earlier,
-                                                       std::size_t batchSize)
+                                                       std::size_t batchSize, ReferenceUse& use)
 {
     if (isBatchReference (params))
         throw CommandFailure (ErrorCode::invalidParams,
@@ -209,14 +314,21 @@ std::vector<ResolvedReference> resolveBatchReferences (nlohmann::json& params, c
                               nlohmann::json{{"path", "params"}});
     if (!containsReference (params))
         return {};
-    Resolver resolver (earlier, batchSize);
-    resolver.resolveIn (params, "params");
+    Resolver resolver (earlier, batchSize, use);
+    resolver.resolveIn (params);
     return std::move (resolver.resolved);
 }
 
 void explainBatchReference (CommandError& error, const std::vector<ResolvedReference>& references)
 {
-    if (error.code != ErrorCode::invalidParams || !error.data.is_object())
+    if (!error.data.is_object())
+        return;
+    if (const auto* const key = missingIdKey (error.code))
+    {
+        explainMissingId (error, key, references);
+        return;
+    }
+    if (error.code != ErrorCode::invalidParams)
         return;
     const auto path = error.data.find ("path");
     if (path == error.data.end() || !path->is_string())

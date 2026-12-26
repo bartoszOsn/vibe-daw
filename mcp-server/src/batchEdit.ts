@@ -21,7 +21,7 @@ export const BATCH_DESCRIPTION =
   "tools that only read and a batch in a batch, fails with invalid_params, an unknown name with unknown_command. " +
   'To use what an earlier command of the batch returned, e.g. a new id, pass {"$result": 0, "path": "clip.id"} in place ' +
   'of any value in params, also in lists: here clip.id in the full result of commands[0]. "noteIds" is a whole list, ' +
-  '"tracks[0].clips[1].id" one item. ' +
+  '"tracks[0].clips[1].id" one item; describe_tool shows the result fields of each tool. ' +
   "At most 256 commands (limit_exceeded). A batch that changes nothing (e.g. an empty list) adds no undo step. " +
   'Undoable: undo_edit reports the label (default "edit.batch") as its description.\n\n' +
   'With many commands use results: "ids" (values the engine limited or rounded are not reported then). "full" can be ' +

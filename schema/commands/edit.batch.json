@@ -26,7 +26,7 @@
               "examples": ["clip.move"]
             },
             "params": {
-              "description": "Params of the command, as for a single call. Any value in them, also in arrays, can be a reference to the result of an earlier command of this batch: {\"$result\": 0, \"path\": \"clip.id\"} is clip.id in the result of commands[0]; \"tracks[0].clips[1].id\" and \"noteIds\" (the whole list) work too. A wrong reference fails with invalid_params and says what the result contains. Default: {}.",
+              "description": "Params of the command, as for a single call. Any value in them, also in arrays, can be a reference to the result of an earlier command of this batch: {\"$result\": 0, \"path\": \"clip.id\"} is clip.id in the result of commands[0]; \"tracks[0].clips[1].id\" and \"noteIds\" (the whole list) work too. A wrong reference fails with invalid_params and says what the result contains. The references of a batch may insert at most 10000 values and 4 MiB of JSON (invalid_params). Default: {}.",
               "type": "object",
               "additionalProperties": true
             }

@@ -916,9 +916,11 @@ public:
         if (method == sc::EditBatch::name && commands == nullptr)
         {
             const auto list = params.find ("commands");
-            if (list == params.end() || !list->is_array())
+            // Without the limit a request could keep the message thread busy; such a batch fails anyway.
+            if (list == params.end() || !list->is_array() || list->size() > maxBatchCommands)
                 return;
             commands = &*list;
+            followed.assign (commands->size(), false);
             for (std::size_t index = 0; index < commands->size(); ++index)
                 addFor (methodOf (index), paramsOf (index));
             return;
@@ -969,30 +971,43 @@ private:
             files.emplace_back (juce::String::fromUTF8 (path.data(), static_cast<int> (path.size())));
     }
 
+    static const nlohmann::json* find (const nlohmann::json& params, const char* name)
+    {
+        const auto found = params.find (name);
+        return found != params.end() ? &*found : nullptr;
+    }
+
     /** Adds the file of the clip that params.clipId names. T-212: a reference in a batch leads to the clip it was made
-        from or to the file it is imported from. Only commands before `limit` count, so this ends. */
+        from or to the file it is imported from, over as many commands as it takes. Every command is followed once per
+        request, and only one before `limit`. */
     void addClip (const nlohmann::json& params, std::size_t limit, bool alsoWarped)
     {
-        const auto clipId = params.find ("clipId");
-        if (edit == nullptr || clipId == params.end())
+        if (edit == nullptr)
             return;
-        if (clipId->is_string())
+        const auto* from = find (params, "clipId");
+        while (from != nullptr && !from->is_string())
         {
-            auto* const clip = model::findAudioClip (*edit, clipId->get<std::string>());
-            if (clip != nullptr && (alsoWarped || !model::warpSourceBpm (*clip)))
-                files.push_back (clip->getOriginalFile());
-            return;
+            const auto source = referencedCommand (*from);
+            if (!source || *source >= limit || followed[*source])
+                return;
+            followed[*source] = true;
+            limit = *source;
+            const auto& sourceParams = paramsOf (*source);
+            if (methodOf (*source) == schema::commands::ClipImportAudio::name)
+            {
+                // Not if it is a reference: no command of a batch returns an absolute path (ADR T-212-2).
+                addPath (text (sourceParams, "filePath"));
+                return;
+            }
+            from = find (sourceParams, "clipId");
+            if (from == nullptr)
+                addAll();
         }
-        const auto source = referencedCommand (*clipId);
-        if (!source || *source >= limit || commands == nullptr)
+        if (from == nullptr)
             return;
-        const auto& sourceParams = paramsOf (*source);
-        if (methodOf (*source) == schema::commands::ClipImportAudio::name)
-            addPath (text (sourceParams, "filePath"));
-        else if (sourceParams.contains ("clipId"))
-            addClip (sourceParams, *source, alsoWarped);
-        else
-            addAll();
+        auto* const clip = model::findAudioClip (*edit, from->get<std::string>());
+        if (clip != nullptr && (alsoWarped || !model::warpSourceBpm (*clip)))
+            files.push_back (clip->getOriginalFile());
     }
 
     /** The result lists whole tracks (track.duplicate, track.move, ...): it can be any clip of the project or batch. */
@@ -1011,6 +1026,7 @@ private:
 
     tracktion::Edit* const edit;
     const nlohmann::json* commands = nullptr; ///< of the batch
+    std::vector<bool> followed;               ///< per command of the batch: addClip() was there
     bool allAdded = false;
 };
 } // namespace
@@ -1225,6 +1241,7 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
 
     std::vector<BatchStep> done;
     done.reserve (entries.size());
+    ReferenceUse referenceUse; // T-212
     for (std::size_t index = 0; index < entries.size(); ++index)
     {
         const auto& entry = *entries[index];
@@ -1242,7 +1259,7 @@ nlohmann::json CommandDispatcher::runBatch (CommandContext& context, const nlohm
             std::vector<ResolvedReference> references; // T-212
             try
             {
-                references = resolveBatchReferences (subParams, done, entries.size());
+                references = resolveBatchReferences (subParams, done, entries.size(), referenceUse);
             }
             catch (const CommandFailure& failure)
             {
