@@ -28,6 +28,7 @@ export const QUEUED_COMMANDS: ReadonlySet<string> = new Set([
   "analysis.analyze",
   "analysis.analyzeFile",
   "analysis.audition",
+  "analysis.masking",
   "export.audio",
   "project.render",
 ]);

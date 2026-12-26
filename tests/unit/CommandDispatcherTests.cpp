@@ -241,6 +241,9 @@ std::vector<UndoCase> undoCases()
          {{"clipId", "$clip0"}, {"grid", 1.5}, {"strength", 0.5}, {"quantizeEnds", true}},
          clipWithNotesSetup()},
         {"notes.transpose", {{"clipId", "$clip0"}, {"semitones", 5}}, clipWithNotesSetup()},
+        // T-156
+        {"notes.split", {{"clipId", "$clip0"}, {"noteIds", {"$note1"}}, {"at", 2.25}}, clipWithNotesSetup()},
+        {"notes.humanize", {{"clipId", "$clip0"}, {"amount", 1}, {"seed", 7}}, clipWithNotesSetup()},
         // T-020: clip editing.
         {"clip.duplicate", {{"clipId", "$clip0"}}, clipWithNotesSetup()},
         {"clip.duplicate", {{"clipId", "$clip0"}, {"trackId", "$track1"}, {"start", 2}}, clipWithNotesSetup()},

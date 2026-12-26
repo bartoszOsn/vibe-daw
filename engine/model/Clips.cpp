@@ -333,6 +333,36 @@ std::vector<std::string> addNotes (tracktion::MidiClip& clip, const std::vector<
     return ids;
 }
 
+std::vector<std::string> splitNotes (tracktion::MidiClip& clip, const std::vector<tracktion::MidiNote*>& notes,
+                                     double beat)
+{
+    std::vector<std::string> ids;
+    if (notes.empty())
+        return ids;
+
+    auto* undoManager = &clip.edit.getUndoManager();
+    auto number = nextNoteNumber (clip);
+
+    std::vector<juce::ValueTree> rests;
+    for (auto* note : notes)
+    {
+        const auto id = makeNoteId (number++);
+        const auto start = note->getStartBeat().inBeats();
+        const auto end = start + note->getLengthBeats().inBeats();
+        auto rest = tracktion::MidiNote::createNote (*note, tracktion::BeatPosition::fromBeats (beat),
+                                                     tracktion::BeatDuration::fromBeats (end - beat));
+        rest.setProperty (noteIdProperty(), id, nullptr);
+        rests.push_back (std::move (rest));
+        ids.push_back (id.toStdString());
+        note->setStartAndLength (note->getStartBeat(), tracktion::BeatDuration::fromBeats (beat - start), undoManager);
+    }
+    for (const auto& rest : rests)
+        clip.getSequence().addNote (tracktion::MidiNote (rest), undoManager);
+
+    clip.state.setProperty (nextNoteIdProperty(), static_cast<juce::int64> (number), undoManager);
+    return ids;
+}
+
 void sortClipsLikeTracktion (tracktion::Edit& edit, juce::UndoManager* undoManager)
 {
     // Mirrors tracktion::ClipOwner::ClipList::sortClips (tracktion_ClipOwner.cpp, Tracktion v3.2.0), which is

@@ -49,9 +49,11 @@ public:
         WarpedAudioHold does; if it has an error, do not render. */
     [[nodiscard]] const model::WarpedAudioHold& warpedAudio() const noexcept { return stretched; }
 
-    /** Once, on the task's thread. OfflineRender::run() of the copy. */
+    /** Once, on the task's thread. OfflineRender::run() of the copy. `prepare` gets the temporary Edit on the message
+        thread before it is rendered (T-150). */
     [[nodiscard]] RenderResult render (tracktion::TimeRange range, const juce::File& destination,
-                                       const RenderOptions& options, const TaskControl& control);
+                                       const RenderOptions& options, const TaskControl& control,
+                                       const std::function<void (tracktion::Edit&)>& prepare = {});
 
     /** The temporary Edit, built with `runStep`; the caller owns it. nullptr if Tracktion cannot create it. Once. */
     [[nodiscard]] std::unique_ptr<tracktion::Edit> build (const StepRunner& runStep);

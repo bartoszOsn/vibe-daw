@@ -97,14 +97,20 @@ std::vector<double> LiveSpectrum::measure (std::span<const float> left, std::spa
     if (left.size() < size || right.size() < size)
         return levels;
 
+    // Raw pointers: a debug build does not inline the operators of vector and span, and analysis.masking measures
+    // tens of thousands of spectra (T-150).
+    const auto* const leftIn = left.data();
+    const auto* const rightIn = right.data();
+    const auto* const shape = window.data();
+    auto* const complex = data.data();
     bool silent = true;
     for (std::size_t n = 0; n < size; ++n)
     {
-        const auto l = finite (left[n]);
-        const auto r = finite (right[n]);
-        silent = silent && std::abs (l) + std::abs (r) <= 0.0f;
-        data[2 * n] = l * window[n];
-        data[2 * n + 1] = r * window[n];
+        const auto l = finite (leftIn[n]);
+        const auto r = finite (rightIn[n]);
+        silent = silent && l <= 0.0f && l >= 0.0f && r <= 0.0f && r >= 0.0f;
+        complex[2 * n] = l * shape[n];
+        complex[2 * n + 1] = r * shape[n];
     }
     if (silent)
         return levels;
@@ -115,12 +121,13 @@ std::vector<double> LiveSpectrum::measure (std::span<const float> left, std::spa
     const auto scale = 4.0 / static_cast<double> (size);
     const auto squared = [&] (std::size_t k)
     {
-        const auto re = static_cast<double> (data[2 * k]);
-        const auto im = static_cast<double> (data[2 * k + 1]);
+        const auto re = static_cast<double> (complex[2 * k]);
+        const auto im = static_cast<double> (complex[2 * k + 1]);
         return re * re + im * im;
     };
-    for (std::size_t k = 0; k < power.size(); ++k)
-        power[k] = 0.25 * scale * scale * (squared (k) + squared ((size - k) % size));
+    auto* const powers = power.data();
+    for (std::size_t k = 0, count = power.size(); k < count; ++k)
+        powers[k] = 0.25 * scale * scale * (squared (k) + squared ((size - k) % size));
 
     for (std::size_t i = 0; i < bins.size(); ++i)
     {

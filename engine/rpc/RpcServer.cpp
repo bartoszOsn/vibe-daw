@@ -231,7 +231,7 @@ void RpcServer::timerCallback()
     }
 
     // T-101: abandoned gestures (no call for a while) are closed.
-    if (dispatcher.context().gestures().size() > 0)
+    if (dispatcher.context().gestures().size() > 0 || !dispatcher.context().previews().empty())
         broadcastClosedGestures (dispatcher.closeIdleGestures (
             std::chrono::steady_clock::now(), std::chrono::milliseconds (options.gestureIdleTimeoutMilliseconds)));
 

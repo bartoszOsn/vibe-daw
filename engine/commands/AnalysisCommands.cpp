@@ -1,5 +1,6 @@
 #include "AnalysisCommands.h"
 
+#include "AnalysisCommandSupport.h"
 #include "DeviceCommandSupport.h"
 #include "SampleFileSupport.h"
 #include "StretchSupport.h"
@@ -37,27 +38,91 @@
 
 namespace vibe::commands
 {
+namespace analysis_support
+{
+CommandFailure invalidParam (const std::string& path, const std::string& reason)
+{
+    return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
+}
+
+BeatRange analysisRange (tracktion::Edit& edit, std::optional<double> start, std::optional<double> end)
+{
+    const auto seconds = [&edit] (double beats) { return model::beatsToTime (edit, beats).inSeconds(); };
+    const auto maxSeconds = tracktion::Edit::getMaximumEditEnd().inSeconds();
+
+    BeatRange range;
+    std::string path = "params.end";
+    if (start || end)
+    {
+        if (!start)
+            throw invalidParam ("params.start", "is required together with end");
+        if (!end)
+            throw invalidParam ("params.end", "is required together with start");
+        range = {*start, *end};
+        for (const auto& [value, where] : {std::pair{range.start, "params.start"}, std::pair{range.end, "params.end"}})
+        {
+            if (!std::isfinite (value) || value < 0.0)
+                throw invalidParam (where, "must be a finite number of beats >= 0");
+            if (seconds (value) > maxSeconds)
+                throw invalidParam (where, "is beyond the end of the timeline");
+        }
+        if (!(range.end > range.start))
+            throw invalidParam ("params.end", "must be greater than start (the range is empty)");
+    }
+    else
+    {
+        const auto last = model::songEnd (edit);
+        if (!last || *last <= tracktion::TimePosition())
+            throw invalidParam ("params", "the song is empty (no clips), so there is nothing to analyse; pass start "
+                                          "and end (beats) for a custom range");
+        range = {0.0, edit.tempoSequence.toBeats (*last).inBeats()};
+        path = "params";
+    }
+
+    const auto lengthSeconds = seconds (range.end) - seconds (range.start);
+    if (std::llround (lengthSeconds * analyzeSampleRate) < 1)
+        throw invalidParam (path, "the range is shorter than one sample");
+    if (lengthSeconds > maxAnalyzeRangeSeconds)
+        throw invalidParam (path, "the range is " +
+                                      std::to_string (static_cast<long long> (std::ceil (lengthSeconds))) +
+                                      " s long; at most 300 s (5 minutes) can be analysed at once, pass start and "
+                                      "end to analyse it in parts");
+    return range;
+}
+
+void requireRendered (const analysis::AnalysisRenderResult& rendered)
+{
+    switch (rendered.error)
+    {
+    case analysis::AnalysisRenderError::none:
+        return;
+    case analysis::AnalysisRenderError::invalidTarget:
+        throw invalidParam ("params.trackIds", rendered.message);
+    case analysis::AnalysisRenderError::invalidRange:
+    case analysis::AnalysisRenderError::invalidArgument:
+        throw invalidParam ("params", rendered.message);
+    case analysis::AnalysisRenderError::stretching:
+        failIfStretching (rendered.pendingStretch);
+        [[fallthrough]];
+    case analysis::AnalysisRenderError::renderFailed:
+        throw CommandFailure (ErrorCode::internalError, "The analysis render failed: " + rendered.message);
+    }
+}
+} // namespace analysis_support
+
 namespace
 {
+using analysis_support::analysisRange;
+using analysis_support::analyzeSampleRate;
+using analysis_support::invalidParam;
+using analysis_support::requireRendered;
+
 namespace sc = vibe::schema::commands;
-
-/** Sample rate of every analysis render (T-063). */
-constexpr double analyzeSampleRate = 48000.0;
-
-/** Longest range a client may analyse, in seconds of song time; longer material is analysed in parts. T-066: 5 minutes
-    keeps one call well inside the MCP server's 55 s request timeout (measured in a Linux Debug build, 3 synth+reverb
-    tracks, with a spectrogram: 60 s -> 6.3 s, 300 s -> 31 s, 600 s -> 68 s). */
-constexpr double maxAnalyzeRangeSeconds = 5.0 * 60.0;
 
 /** Spectrogram size limits for clients: the T-062 suggested per-side cap keeps the PNG well under 1 MB. */
 constexpr int defaultSpectrogramWidth = 1024;
 constexpr int defaultSpectrogramHeight = 512;
 static_assert (analysis::spectrogramDefaultMaxAgentSize == 1024, "keep the SpectrogramRequest schema limits in sync");
-
-CommandFailure invalidParam (const std::string& path, const std::string& reason)
-{
-    return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
-}
 
 /** 10 log10(power), floored at levelFloorDb (-160) for no power. */
 double powerToDb (double power)
@@ -100,79 +165,6 @@ Target targetFromParams (tracktion::Edit& edit, const schema::AnalysisAnalyzePar
             ids.push_back (id);
     }
     return {analysis::AnalysisTarget::tracks (ids), ids};
-}
-
-struct BeatRange
-{
-    double start = 0.0;
-    double end = 0.0;
-};
-
-/** The beat range to analyse: params.start/end, or the whole song. Throws invalid_params for an empty, reversed,
-    too short (under one sample) or too long range. */
-BeatRange rangeFromParams (tracktion::Edit& edit, const schema::AnalysisAnalyzeParams& params)
-{
-    const auto seconds = [&edit] (double beats) { return model::beatsToTime (edit, beats).inSeconds(); };
-    const auto maxSeconds = tracktion::Edit::getMaximumEditEnd().inSeconds();
-
-    BeatRange range;
-    std::string path = "params.end";
-    if (params.start.has_value() || params.end.has_value())
-    {
-        if (!params.start)
-            throw invalidParam ("params.start", "is required together with end");
-        if (!params.end)
-            throw invalidParam ("params.end", "is required together with start");
-        range = {*params.start, *params.end};
-        for (const auto& [value, where] : {std::pair{range.start, "params.start"}, std::pair{range.end, "params.end"}})
-        {
-            if (!std::isfinite (value) || value < 0.0)
-                throw invalidParam (where, "must be a finite number of beats >= 0");
-            if (seconds (value) > maxSeconds)
-                throw invalidParam (where, "is beyond the end of the timeline");
-        }
-        if (!(range.end > range.start))
-            throw invalidParam ("params.end", "must be greater than start (the range is empty)");
-    }
-    else
-    {
-        const auto end = model::songEnd (edit);
-        if (!end || *end <= tracktion::TimePosition())
-            throw invalidParam ("params", "the song is empty (no clips), so there is nothing to analyse; pass start "
-                                          "and end (beats) for a custom range");
-        range = {0.0, edit.tempoSequence.toBeats (*end).inBeats()};
-        path = "params";
-    }
-
-    const auto lengthSeconds = seconds (range.end) - seconds (range.start);
-    if (std::llround (lengthSeconds * analyzeSampleRate) < 1)
-        throw invalidParam (path, "the range is shorter than one sample");
-    if (lengthSeconds > maxAnalyzeRangeSeconds)
-        throw invalidParam (path, "the range is " +
-                                      std::to_string (static_cast<long long> (std::ceil (lengthSeconds))) +
-                                      " s long; at most 300 s (5 minutes) can be analysed at once, pass start and "
-                                      "end to analyse it in parts");
-    return range;
-}
-
-/** Throws the failure of an analysis render. */
-void requireRendered (const analysis::AnalysisRenderResult& rendered)
-{
-    switch (rendered.error)
-    {
-    case analysis::AnalysisRenderError::none:
-        return;
-    case analysis::AnalysisRenderError::invalidTarget:
-        throw invalidParam ("params.trackIds", rendered.message);
-    case analysis::AnalysisRenderError::invalidRange:
-    case analysis::AnalysisRenderError::invalidArgument:
-        throw invalidParam ("params", rendered.message);
-    case analysis::AnalysisRenderError::stretching:
-        failIfStretching (rendered.pendingStretch);
-        [[fallthrough]];
-    case analysis::AnalysisRenderError::renderFailed:
-        throw CommandFailure (ErrorCode::internalError, "The analysis render failed: " + rendered.message);
-    }
 }
 
 /** The analysis of one render: levels, spectrum and (optionally) the spectrogram PNG. Computed on worker threads. */
@@ -441,7 +433,7 @@ void registerAnalysisCommands (CommandDispatcher& dispatcher)
             auto& edit = project.edit();
 
             const auto target = targetFromParams (edit, params);
-            const auto range = rangeFromParams (edit, params);
+            const auto range = analysisRange (edit, params.start, params.end);
 
             std::optional<analysis::SpectrogramOptions> spectrogram;
             if (params.spectrogram)

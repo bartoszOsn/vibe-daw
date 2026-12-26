@@ -29,6 +29,7 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   "analysis.analyzeFile": "analyze_file", // generated: analyze_file_analysis (T-149)
   "analysis.audition": "audition_plugin", // generated: audition_analysis
   "analysis.detectTempo": "detect_tempo", // generated: detect_tempo_analysis (T-133)
+  "analysis.masking": "detect_masking", // generated: masking_analysis (T-150)
   "export.audio": "export_audio", // generated: audio_export (T-083)
   "version.diff": "diff_versions", // generated: diff_version (T-081)
   "recovery.list": "list_recoveries", // generated: list_recoverys (T-086)

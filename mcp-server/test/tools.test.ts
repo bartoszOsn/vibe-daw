@@ -155,6 +155,13 @@ describe("tool name mapping", () => {
     expect(buildTools(undefined, { readOnly: true }).map((t) => t.name)).toContain("analyze_audio");
   });
 
+  it("T-150 exposes analysis.masking as the read-only tool detect_masking", () => {
+    const tool = buildTools(undefined, { readOnly: true }).find((t) => t.name === "detect_masking");
+    expect(tool?.command).toBe("analysis.masking");
+    expect(tool?.annotations.readOnlyHint).toBe(true);
+    expect(tool?.description).toContain("Returns {description, ");
+  });
+
   it("T-065 exposes analysis.audition as the read-only tool audition_plugin (T-066 name)", () => {
     const tool = buildTools().find((t) => t.name === "audition_plugin");
     expect(tool?.command).toBe("analysis.audition");

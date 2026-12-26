@@ -17,6 +17,8 @@ target_sources(vibe-tests PRIVATE unit/TrackCommandsTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipCommandsTests.cpp)
 # T-019: note editing commands (notes.update, notes.quantize, notes.transpose).
 target_sources(vibe-tests PRIVATE unit/NoteEditCommandsTests.cpp)
+# T-156: notes.split, notes.humanize and its preview.
+target_sources(vibe-tests PRIVATE unit/HumanizeTests.cpp)
 # T-020: clip editing commands.
 target_sources(vibe-tests PRIVATE unit/ClipEditCommandsTests.cpp)
 # T-018: per-process temp root (support/ProcessTempRoot) and its tests.
@@ -356,6 +358,8 @@ target_sources(vibe-tests PRIVATE unit/AnalysisRenderTests.cpp)
 target_sources(vibe-tests PRIVATE unit/LatentRenderTests.cpp)
 # T-063: analysis.analyze (levels, bands, spectrogram of the master or tracks; output folder; errors).
 target_sources(vibe-tests PRIVATE unit/AnalyzeCommandTests.cpp)
+# T-150: analysis.masking (tracks that hide each other).
+target_sources(vibe-tests PRIVATE unit/MaskingTests.cpp)
 # T-064: text description of analysis results (rules, determinism, length, schema sync).
 target_sources(vibe-tests PRIVATE unit/AnalysisDescriptionTests.cpp)
 # T-065: analysis.audition (a plugin or preset alone in a temporary edit; reference phrase and signal).
@@ -375,6 +379,8 @@ target_sources(vibe-tests PRIVATE unit/AutomationGestureTests.cpp)
 target_sources(vibe-tests PRIVATE unit/MetronomeTests.cpp)
 # T-073: audio recording (AC1-AC3, AC4 engine side; AC4 notifications over RPC below).
 target_sources(vibe-tests PRIVATE unit/RecordingTests.cpp)
+# T-233: the locks of the recording inputs
+target_sources(vibe-tests PRIVATE unit/RecordingLockTests.cpp support/NestedSharedLocks.cpp)
 add_test(NAME "T-073 recording progress RPC integration (AC4)"
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/rpc/test_recording.py"
                  $<TARGET_FILE:vibe-engine> -k test_ac4)
@@ -447,7 +453,7 @@ add_test(NAME "T-051 AC3 benchmark workflow runs only on schedule and workflow_d
                  "${PROJECT_SOURCE_DIR}")
 set_tests_properties("T-051 AC3 benchmark workflow runs only on schedule and workflow_dispatch" PROPERTIES TIMEOUT 60)
 if(VIBE_BUILD_BENCHMARKS)
-  add_executable(vibe-benchmarks benchmark/PlaybackBenchmark.cpp support/ProcessTempRoot.cpp
+  add_executable(vibe-benchmarks benchmark/PlaybackBenchmark.cpp benchmark/MaskingBenchmark.cpp support/ProcessTempRoot.cpp
                                  support/JuceAssertionListener.cpp)
   target_include_directories(vibe-benchmarks PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(vibe-benchmarks PRIVATE vibe::engine Catch2::Catch2WithMain juce::juce_recommended_warning_flags)

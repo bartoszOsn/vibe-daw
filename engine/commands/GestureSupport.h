@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/commands/Gestures.h"
+#include "vibe/commands/Previews.h"
 #include "vibe/schema/Commands.h"
 
 #include <functional>
@@ -32,6 +33,33 @@ namespace gesture_support
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
                   const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {});
+
+/** invalid_params if `id` cannot be a gesture id. */
+void checkId (const std::string& id);
+
+/** T-156: a call of a command whose `gesture` is a preview. */
+struct PreviewedChange
+{
+    std::string_view method;
+    /** Preview::target and Preview::variant (the parameters as text). */
+    std::string target;
+    std::string variant;
+    /** The parameters change nothing: "end" only takes the preview back and `check` does not run. */
+    bool cancels = false;
+    /** Throws CommandFailure if the change cannot be made, e.g. because a note does not exist. */
+    std::function<void()> check;
+    /** Changes the project and returns what takes a live change back. Gets ChangeMode::undoable for a call without a
+        gesture or with phase "end", ChangeMode::live for the others. A live one is kept and runs again after other
+        commands, so it must capture ids, not objects, and cope with a clip that is gone. */
+    std::function<Preview::Restore (model::ChangeMode)> apply;
+};
+
+/**
+    T-156: runs `change` (Previews.h). Calls that change nothing do not fail for objects that are gone: a cancel, a
+    repeated call with the same parameters, and calls of a preview whose project was replaced. The dispatcher removes
+    the preview of an "end" that fails (CommandDispatcher::run).
+*/
+void applyPreviewed (CommandContext& context, const std::optional<schema::Gesture>& gesture, PreviewedChange change);
 
 /** Records the steps of `gestures` (oldest start first) as one undo step; split gestures (OpenGesture) restart at their
     next call. Returns the gestures that recorded anything (none if recording failed). Several undo steps recorded one

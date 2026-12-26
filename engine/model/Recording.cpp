@@ -437,6 +437,8 @@ void Recorder::recordingAboutToStop (tracktion::InputDeviceInstance&, tracktion:
     // discards their recordings (see the header); the Recorder never punches a track out during a take.
     if (active && !finishing && project.edit().getTransport().isRecording())
         discardedByEngine = true;
+    if (active && !finishing && !project.edit().getTransport().isRecording())
+        noteTakeEnding(); // also inside a command: it need not be one that expects a take to end
     // Before Tracktion inserts the clips of a take it ends on its own (the transport stopped: not a single input
     // punched out while the take goes on): they go into a transport.record step of their own (see the header).
     if (finishing || !active || ownTransaction || runningCommands > 0 || project.edit().getTransport().isRecording())
@@ -514,9 +516,17 @@ void Recorder::recordingStopped (tracktion::SyncPoint syncPoint, bool discardRec
     takeEndedByEngine();
 }
 
+void Recorder::noteTakeEnding()
+{
+    if (takeEnding && takeEndingGuard == nullptr)
+        takeEndingGuard = takeEnding();
+}
+
 void Recorder::takeEndedByEngine()
 {
     // Tracktion ended the recording on its own (see the class comment).
+    noteTakeEnding(); // if no input was recording any more
+    const auto guard = std::exchange (takeEndingGuard, nullptr);
     stopTimer();
     setActive (false);
     resumeMidiDeviceScan();
