@@ -464,6 +464,19 @@ std::vector<UndoCase> undoCases()
         {"transport.setTimeSignature", {{"numerator", 7}, {"denominator", 8}}, clipWithNotesSetup()},
         {"transport.setLoop", {{"enabled", true}}, {}},
         {"transport.setLoop", {{"start", 3.5}, {"length", 0.25}}, {{"transport.setLoop", {{"enabled", true}}}}},
+        // T-129: the key of the song.
+        {"key.set", {{"root", "F#"}, {"scale", "minor"}}, clipWithNotesSetup()},
+        {"key.set",
+         {{"root", "A"}, {"scale", "dorian"}, {"start", 16}},
+         {{"key.set", {{"root", "C"}, {"scale", "major"}, {"start", 16}}}}},
+        {"key.move",
+         {{"keyChangeId", "$key0"}, {"start", 32}},
+         {{"key.set", {{"root", "C"}, {"scale", "major"}}},
+          {"key.set", {{"root", "D"}, {"scale", "blues"}, {"start", 16}}}}},
+        {"key.remove",
+         {{"keyChangeId", "$key0"}},
+         {{"key.set", {{"root", "C"}, {"scale", "major"}}},
+          {"key.set", {{"root", "D"}, {"scale", "blues"}, {"start", 16}}}}},
         // T-047: mixer channel (volume, pan, mute, solo).
         {"mixer.setVolume", {{"trackId", "$track0"}, {"volumeDb", -6}}, audioClipSetup()},
         {"mixer.setVolume", {{"trackId", "$track1"}, {"volumeDb", -100}}, clipWithNotesSetup()},
@@ -561,10 +574,12 @@ std::vector<UndoCase> undoCases()
     };
 }
 
-/** Replaces "$track<N>", "$clip<N>" and "$note<N>" string values anywhere in `params` (see UndoCase). */
+/** Replaces "$track<N>", "$clip<N>", "$note<N>" and "$key<N>" (T-129: a key change) string values anywhere in `params`
+ * (see UndoCase). */
 json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
 {
-    const auto tracks = call (dispatcher, "project.get").at ("tracks");
+    const auto project = call (dispatcher, "project.get");
+    const auto& tracks = project.at ("tracks");
     json clips = json::array();
     json devices = json::array();
     for (const auto& track : tracks)
@@ -593,6 +608,8 @@ json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
             value = clips.at (std::stoul (text.substr (5))).at ("id");
         else if (text.rfind ("$device", 0) == 0)
             value = devices.at (std::stoul (text.substr (7))).at ("id");
+        else if (text.rfind ("$key", 0) == 0)
+            value = project.at ("keyChanges").at (std::stoul (text.substr (4))).at ("id");
         else if (text.rfind ("$plugin:", 0) == 0)
         {
             const auto plugins = call (dispatcher, "plugins.list").at ("plugins");
@@ -637,13 +654,13 @@ TEST_CASE ("T-005 AC2 project.new then project.get returns an empty project at 1
     const auto project = call (dispatcher, "project.get");
 
     auto expected = json::parse (R"({"tempoBpm":120.0,"timeSignature":{"numerator":4,"denominator":4},
-            "loop":{"enabled":false,"start":0.0,"length":16.0},"tracks":[],
+            "loop":{"enabled":false,"start":0.0,"length":16.0},"keyChanges":[],"tracks":[],
             "master":{"id":"master","devices":[],"volumeDb":0.0,"pan":0.0,"automation":[]},"dirty":false})"); // T-049
     expected["audioFolder"] = project.at ("audioFolder"); // T-210: a temporary folder with a random name
     CHECK (project == expected);
     CHECK (project.dump() ==
            R"({"audioFolder":)" + project.at ("audioFolder").dump() +
-               R"(,"dirty":false,"loop":{"enabled":false,"length":16.0,"start":0.0},)"
+               R"(,"dirty":false,"keyChanges":[],"loop":{"enabled":false,"length":16.0,"start":0.0},)"
                R"("master":{"automation":[],"devices":[],"id":"master","pan":0.0,"volumeDb":0.0},"tempoBpm":120.0,)"
                R"("timeSignature":{"denominator":4,"numerator":4},"tracks":[]})");
     CHECK (created.at ("project") == project);

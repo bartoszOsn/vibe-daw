@@ -1,0 +1,31 @@
+{
+  "title": "KeyChange",
+  "description": "The key of the song from `start` to the next key change, or to the end.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Id for key.move and key.remove; stays when the key changes or moves.",
+      "type": "string"
+    },
+    "start": {
+      "description": "Where the key begins, in beats (quarter notes).",
+      "type": "number",
+      "minimum": 0
+    },
+    "root": { "$ref": "KeyRoot.json" },
+    "scale": { "$ref": "Scale.json" },
+    "name": {
+      "description": "Root and scale as text, e.g. \"F# minor\", \"Eb harmonic minor\".",
+      "type": "string"
+    },
+    "notes": {
+      "description": "The notes of the scale from the root up, spelled for this key, e.g. [\"D\", \"E\", \"F\", \"G\", \"A\", \"Bb\", \"C\"] for D minor.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": ["id", "start", "root", "scale", "name", "notes"],
+  "additionalProperties": false
+}

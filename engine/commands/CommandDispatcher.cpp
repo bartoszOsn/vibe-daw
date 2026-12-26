@@ -12,6 +12,7 @@
 #include "DeviceCommands.h"
 #include "DrumSynthCommands.h"
 #include "GestureSupport.h"
+#include "KeyCommands.h"
 #include "LiveNoteCommands.h"
 #include "LiveWatchCommands.h"
 #include "MixerCommands.h"
@@ -278,6 +279,7 @@ CommandDispatcher::CommandDispatcher (tracktion::Engine& engine)
     registerClipEditCommands (*this);
     registerDeviceCommands (*this);
     registerTransportCommands (*this);
+    registerKeyCommands (*this); // T-129
     registerLiveNoteCommands (*this);
     registerLiveWatchCommands (*this); // T-127
     registerRenderCommands (*this);    // T-089

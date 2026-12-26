@@ -1,0 +1,30 @@
+{
+  "name": "key.remove",
+  "description": "Remove a key change: the key before it then holds up to the next key change. Removing the first one leaves its stretch without a key, removing the only one the whole project. Notes do not change. Fails with invalid_params for an unknown keyChangeId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "keyChangeId": {
+        "description": "Id of the key change (project.get keyChanges).",
+        "type": "string"
+      }
+    },
+    "required": ["keyChangeId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "keyChanges": {
+        "description": "The key changes that are left, by start.",
+        "type": "array",
+        "items": { "$ref": "../types/KeyChange.json" }
+      }
+    },
+    "required": ["keyChanges"],
+    "additionalProperties": false
+  }
+}

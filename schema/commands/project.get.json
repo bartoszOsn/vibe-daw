@@ -1,6 +1,6 @@
 {
   "name": "project.get",
-  "description": "Return the current project: tempo, time signature, loop, master and all tracks, each with its clips (their notes: notes.list), devices (their parameters: device.listParameters), sends, volume, pan, mute, solo and automated targets (their points: automation.get). audioFolder is the absolute folder of the project's audio files: read them there, never change them by hand; it changes on the first save and on save as.",
+  "description": "Return the current project: tempo, time signature, loop, key changes (none: no key is set), master and all tracks, each with its clips (their notes: notes.list), devices (their parameters: device.listParameters), sends, volume, pan, mute, solo and automated targets (their points: automation.get). audioFolder is the absolute folder of the project's audio files: read them there, never change them by hand; it changes on the first save and on save as.",
   "undoable": false,
   "mutates": false,
   "mcp": true,

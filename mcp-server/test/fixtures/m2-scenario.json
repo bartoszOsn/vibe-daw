@@ -1,6 +1,7 @@
 {
   "project": {
     "dirty": false,
+    "keyChanges": [],
     "loop": { "enabled": false, "length": 16, "start": 0 },
     "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": -1.5 },
     "name": "mix",

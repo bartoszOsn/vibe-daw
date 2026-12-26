@@ -1,6 +1,7 @@
 {
   "project": {
     "dirty": false,
+    "keyChanges": [],
     "loop": { "enabled": true, "length": 8, "start": 0 },
     "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": 0 },
     "name": "demo",

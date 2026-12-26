@@ -2,6 +2,7 @@
   "project": {
     "ab": { "a": "v2", "active": "b", "b": "v3" },
     "dirty": true,
+    "keyChanges": [],
     "loop": { "enabled": false, "length": 16, "start": 0 },
     "master": { "automation": [], "devices": [], "id": "master", "pan": 0, "volumeDb": 0 },
     "name": "song",
