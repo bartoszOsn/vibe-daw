@@ -77,7 +77,31 @@ public:
 
     /** The rest of the notes that began before the clip start. They are not played. */
     const juce::MidiMessageSequence& getSilencedInFirstRepeat() const   { return silencedInFirst; }
-    double getOffset() const                                            { return offset; }
+
+    /** True if both keep the same notes silent, at the same time from the clip start. */
+    bool silencesTheSameAs (const VibeRepeatedMidi& other) const
+    {
+        const auto& a = silencedInFirst;
+        const auto& b = other.silencedInFirst;
+
+        if (offset != other.offset || a.getNumEvents() != b.getNumEvents())
+            return false;
+
+        for (int i = 0; i < a.getNumEvents(); ++i)
+        {
+            const auto& m1 = a.getEventPointer (i)->message;
+            const auto& m2 = b.getEventPointer (i)->message;
+
+            if (m1.getTimeStamp() != m2.getTimeStamp() || m1.isNoteOn() != m2.isNoteOn()
+                 || m1.getNoteNumber() != m2.getNoteNumber() || m1.getChannel() != m2.getChannel())
+                return false;
+        }
+
+        return true;
+    }
+
+    /** When the clip starts, for comparisons with block edges: as late as the events are. */
+    static double getClipStart()                                        { return lateness; }
 
     int64_t getRepeatAt (double time) const
     {
@@ -202,7 +226,12 @@ public:
             const auto* replaced = findNodeWithID<VibeLoopedMidiNode> (*info.nodeGraphToReplace, nodeID);
             shouldCreateMessagesForTime = replaced == nullptr
                                            && findNodeWithID<MidiNode> (*info.nodeGraphToReplace, nodeID) == nullptr;
-            shouldEndSilencedNotes = replaced == nullptr || replaced->repeats.getOffset() != repeats.getOffset();
+
+            // Not after every rebuild: if this clip plays what it did, a note of these pitches comes from elsewhere (live).
+            // The replaced node may not have run yet. If it runs just now, the note-offs are sent twice, which is harmless.
+            shouldEndSilencedNotes = replaced == nullptr || replaced->shouldEndSilencedNotes
+                                      || replaced->editRange.getStart() != editRange.getStart()
+                                      || ! replaced->repeats.silencesTheSameAs (repeats);
         }
     }
 
@@ -235,8 +264,11 @@ public:
 
         wasMute = false;
 
-        if (std::exchange (shouldEndSilencedNotes, false))
+        if (shouldEndSilencedNotes && localTime.getEnd() > VibeRepeatedMidi::getClipStart())
+        {
+            shouldEndSilencedNotes = false;
             endSilencedNotes (pc.buffers.midi, localTime.getStart());
+        }
 
         // MidiNode also does this in a block that begins up to 10 us after the clip start. The block before has then played
         // the notes at the clip start already, and they would start twice.
@@ -261,16 +293,20 @@ private:
     const EditItemID editItemID;
     const std::function<bool()> shouldBeMutedDelegate;
     const MPESourceID midiSourceID = createUniqueMPESourceID();
-    bool wasMute = false, shouldCreateMessagesForTime = false, shouldEndSilencedNotes = false;
+    bool wasMute = false, shouldCreateMessagesForTime = false;
+    std::atomic<bool> shouldEndSilencedNotes { false }; // the node that replaces this one reads it on the message thread
 
     /** Ends the notes that an edit during playback (a split, a new clip start) has silenced while they sounded: neither
-        part of the clip has their note-off after `time`. */
+        part of the clip has their note-off after `time`. In a block that begins before the clip they end at the clip
+        start, as the clip before may play them up to there. */
     void endSilencedNotes (MidiMessageArray& destination, double time)
     {
+        const auto delay = std::max (0.0, VibeRepeatedMidi::getClipStart() - time);
+
         if (repeats.getRepeatAt (time) == 0)
             for (const auto* event : repeats.getSilencedInFirstRepeat())
                 if (event->message.isNoteOff() && repeats.getEventTime (0, event->message) >= time)
-                    destination.addMidiMessage (event->message, 0.0, midiSourceID);
+                    destination.addMidiMessage (event->message, delay, midiSourceID);
     }
 
     /** Starts the notes that began before `time` and go on after it, like MidiNodeHelpers::createMessagesForTime(). */

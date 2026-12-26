@@ -157,6 +157,8 @@ target_sources(vibe-tests PRIVATE unit/InstrumentLayerTests.cpp)
 target_sources(vibe-tests PRIVATE unit/ClipLoopTests.cpp)
 # T-132: audio warp
 target_sources(vibe-tests PRIVATE unit/ClipWarpTests.cpp)
+# T-120: edits of looped MIDI clips while they play
+target_sources(vibe-tests PRIVATE unit/ClipLoopPlaybackTests.cpp)
 # T-133: tempo detection (the pitch of clips is tested in ClipWarpTests.cpp)
 target_sources(vibe-tests PRIVATE unit/TempoDetectionTests.cpp)
 # T-132: quitting during a render or a stretch, and stretched copies left by a crash.
