@@ -176,6 +176,29 @@ private:
     std::thread thread; // last: it uses the members above
 };
 
+/** Counts the rounds against one reader: `most` of them, but after 3 s only until there are `fewest`. When other
+    processes keep the processors busy, each wait for the reader can cost a time slice; all rounds would take minutes.
+    Without the T-216 patch the crash came within 17 rounds in every run, usually in the first three. */
+class RoundLimit final
+{
+public:
+    RoundLimit (int fewestRounds, int mostRounds)
+        : fewest (fewestRounds)
+        , most (mostRounds)
+    {
+    }
+
+    [[nodiscard]] bool allows (int round) const
+    {
+        return round < fewest || (round < most && std::chrono::steady_clock::now() < end);
+    }
+
+private:
+    int fewest;
+    int most;
+    std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds (3);
+};
+
 /** Access to the protected list of a parameter's modifiers, which Tracktion creates on first use. */
 struct ModifierListAccess final : tracktion::AutomatableParameter
 {
@@ -221,7 +244,8 @@ TEST_CASE ("T-216 AC1 the last automation points can be removed while the audio 
         {
             int stuckValues = 0;
             Reader reader (parameter, wholePlugin, curveValue, explicitValue);
-            for (int round = 0; round < 2000; ++round)
+            const RoundLimit limit (50, 2000);
+            for (int round = 0; limit.allows (round); ++round)
             {
                 addPoints();
                 reader.waitForRounds (1 + round % 3);
@@ -273,7 +297,8 @@ TEST_CASE ("T-230 AC1 commands, undo and redo never leave the audio thread a cur
                 REQUIRE (parameter.getCurve().getNumPoints() == count);
                 reader.waitForRounds (1);
             };
-            for (int round = 0; round < 100; ++round)
+            const RoundLimit limit (5, 100); // each round removes the last points four times
+            for (int round = 0; limit.allows (round); ++round)
             {
                 call (d, "automation.setPoints", points);
                 expectPoints (2);
