@@ -83,7 +83,7 @@ while stopped); its params are the `mixer.getMeters` result (`MixerMeters`: a po
 the master output meter, levels in dBFS with -160 = -inf). Clients that do not show meters can ignore it.
 
 `transport.recordingProgress` (T-073) is sent at the same rate while a recording runs (transport.record until the take
-is finished, including the count-in; never otherwise): `startBeat`, `currentBeat` (the playhead; below startBeat during
+is stopped, including the count-in; never otherwise): `startBeat`, `currentBeat` (the playhead; below startBeat during
 the count-in) and `takes` (per recorded track `{trackId, start, end}`: the range recorded so far; MIDI tracks also carry `notes`, the
 notes recorded so far, T-074), so a client can draw the clips growing. The finished clips arrive with the project.changed of the command that finished the take; a
 take the engine ended by itself (or a recording that could not start) is announced by a project.changed with cause

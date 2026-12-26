@@ -15,6 +15,7 @@
 // T-123 x T-073: moving a recorded track into and out of a group, and deleting its group.
 
 #include "support/AudioFixtures.h"
+#include "support/ScopedLogCapture.h"
 #include "support/TestEngine.h"
 #include "vibe/EngineHost.h"
 #include "vibe/audio/NullAudioDevice.h"
@@ -1348,12 +1349,15 @@ TEST_CASE ("T-073 commands that would end a recording finish the take first as i
         CHECK (rig.clipsOf (track).empty());
     }
 
-    SECTION ("project.render")
+    SECTION ("project.render does not end the take (T-213)")
     {
         call (rig.dispatcher, "transport.record");
         REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("currentBeat").get<double>() >= 1.0; }));
         call (rig.dispatcher, "project.render",
               {{"path", pathOf (rig.files.file ("render.wav"))}, {"start", 0.0}, {"end", 1.0}});
+        CHECK (rig.transport().at ("recording").at ("active") == true);
+        CHECK (rig.clipsOf (track).empty());
+        call (rig.dispatcher, "transport.stop");
         CHECK (rig.clipsOf (track).size() == 1);
         CHECK (call (rig.dispatcher, "edit.getHistory").at ("undoDescription") == "transport.record");
     }
@@ -1547,26 +1551,11 @@ TEST_CASE ("T-073 commandEndsRecording lists only schema commands", "[recording]
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher (testEngine.engine());
-    for (const auto* name : {"audio.setDevice",
-                             "edit.redo",
-                             "edit.undo",
-                             "export.audio",
-                             "midi.setInputController",
-                             "midi.setInputEnabled",
-                             "plugins.scan",
-                             "project.new",
-                             "project.open",
-                             "project.render",
-                             "recovery.restore",
-                             "transport.pause",
-                             "transport.setLoop",
-                             "transport.setPosition",
-                             "transport.setTempo",
-                             "transport.setTimeSignature",
-                             "transport.stop",
-                             "version.setAB",
-                             "version.switch",
-                             "version.toggleAB"})
+    for (const auto* name :
+         {"audio.setDevice", "edit.redo", "edit.undo", "midi.setInputController", "midi.setInputEnabled",
+          "plugins.scan", "project.new", "project.open", "recovery.restore", "transport.pause", "transport.setLoop",
+          "transport.setPosition", "transport.setTempo", "transport.setTimeSignature", "transport.stop",
+          "version.setAB", "version.switch", "version.toggleAB"})
         CHECK (dispatcher.hasHandler (name));
 }
 
@@ -2709,44 +2698,6 @@ TEST_CASE ("T-074 a MIDI take keeps only notes with a length that start inside t
 // MIDI device-list update after start-up) is covered by the start-up test below.
 namespace
 {
-/** Collects the log lines written while it exists (Tracktion's TRACKTION_LOG) and passes them on to the logger
-    that was installed before (the test run's, which fails on JUCE assertions). */
-class ScopedLogCapture final : public juce::Logger
-{
-public:
-    ScopedLogCapture()
-        : previous (juce::Logger::getCurrentLogger())
-    {
-        juce::Logger::setCurrentLogger (this);
-    }
-    ~ScopedLogCapture() override { juce::Logger::setCurrentLogger (previous); }
-    ScopedLogCapture (const ScopedLogCapture&) = delete;
-    ScopedLogCapture& operator= (const ScopedLogCapture&) = delete;
-
-    [[nodiscard]] int count (const juce::String& line) const
-    {
-        const std::scoped_lock lock (mutex);
-        return static_cast<int> (std::count (lines.begin(), lines.end(), line));
-    }
-
-private:
-    void logMessage (const juce::String& message) override
-    {
-        {
-            const std::scoped_lock lock (mutex);
-            lines.push_back (message);
-        }
-        // Logger::writeToLog writes to the current logger (this): hand the line to the previous one around it.
-        juce::Logger::setCurrentLogger (previous);
-        juce::Logger::writeToLog (message);
-        juce::Logger::setCurrentLogger (this);
-    }
-
-    juce::Logger* previous = nullptr;
-    mutable std::mutex mutex;
-    std::vector<juce::String> lines;
-};
-
 constexpr const char* midiDeviceUpdateLog = "Updating MIDI I/O devices"; // DeviceManager::applyNewMidiDeviceList
 } // namespace
 
@@ -2774,7 +2725,7 @@ TEST_CASE ("T-110 AC2 a device-list rebuild during a recording ends the take and
 
     // A MIDI device is plugged in: Tracktion rebuilds its device lists (DeviceManager::applyNewMidiDeviceList ->
     // clearAllContextDevices), which discards the recordings in progress.
-    ScopedLogCapture log;
+    vibe::test::ScopedLogCapture log;
     auto& devices = rig.host.engine().getDeviceManager();
     REQUIRE (devices.createVirtualMidiDevice ("T-110 hotplug").wasOk());
     REQUIRE (waitFor ([&] { return rig.transport().at ("recording").at ("active") == false; }));
@@ -2878,7 +2829,7 @@ TEST_CASE ("T-110 start-up makes one MIDI device-list update and leaves the MIDI
     // Every MIDI device-list update discards a recording in progress. Tracktion used to update a second time, late,
     // after start-up: when it picked a default MIDI input (all platforms) and when a MIDI output failed to open
     // (Windows CI: "Microsoft GS Wavetable Synth"), so a recording started right after start-up could be lost.
-    ScopedLogCapture log;
+    vibe::test::ScopedLogCapture log;
     RecordingRig rig;
     auto& devices = rig.host.engine().getDeviceManager();
     vibe::test::pumpMessageLoop (500); // a second update would follow the first within a few ms

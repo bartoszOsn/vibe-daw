@@ -271,9 +271,10 @@ bool AuditionEdit::setAudio (const juce::AudioBuffer<float>& audio, double sampl
                                       tracktion::DeleteExistingClips::no) != nullptr;
 }
 
-AnalysisRenderResult AuditionEdit::render (double lengthSeconds, const AnalysisRenderOptions& options)
+AnalysisRenderResult AuditionEdit::render (double lengthSeconds, const AnalysisRenderOptions& options,
+                                           const TaskControl& control)
 {
     const tracktion::TimeRange range (tracktion::TimePosition(), tracktion::TimeDuration::fromSeconds (lengthSeconds));
-    return renderEditForAnalysis (*temporary, range, options, false);
+    return renderEditForAnalysis (offlineRender, *temporary, range, options, false, control);
 }
 } // namespace vibe::analysis

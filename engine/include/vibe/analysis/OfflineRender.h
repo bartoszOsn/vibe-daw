@@ -1,10 +1,12 @@
 #pragma once
 
+#include "vibe/BackgroundTask.h"
 #include "vibe/model/ClipWarp.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -44,6 +46,32 @@ struct RenderResult
     std::int64_t numSamples = 0; ///< Length of the written file in samples per channel.
     double sampleRate = 0.0;     ///< Sample rate of the written file.
     int numChannels = 0;         ///< Always 2 (stereo master) when ok.
+};
+
+/**
+    T-213: one offline render of an Edit that nothing else uses (a copy of the project, analysis::RenderCopy), on a
+   thread of its own. The message thread only does short steps for it, so commands, playback and the window go on. The
+   threads that render have normal priority, unlike those of live playback (local patch, cmake/Dependencies.cmake).
+
+    Create and destroy on the message thread; destroy it before the Edit, and after the thread that called run() has
+    ended or returned from it.
+*/
+class OfflineRender final
+{
+public:
+    OfflineRender();
+    ~OfflineRender();
+    OfflineRender (const OfflineRender&) = delete;
+    OfflineRender& operator= (const OfflineRender&) = delete;
+
+    /** Renders as renderToWav() does; the Edit must have no playback context, and the stretched audio of its warped
+        clips must be ready. On the task's thread (a juce::Thread). Throws TaskCancelled; `destination` is gone then. */
+    [[nodiscard]] RenderResult run (tracktion::Edit& edit, tracktion::TimeRange range, const juce::File& destination,
+                                    const RenderOptions& options, const TaskControl& control);
+
+private:
+    struct Session;
+    std::unique_ptr<Session> session; ///< what only the message thread may destroy
 };
 
 /**
