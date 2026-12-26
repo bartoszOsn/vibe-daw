@@ -27,6 +27,7 @@ import { asObject } from "./shortResults.js";
 export const QUEUED_COMMANDS: ReadonlySet<string> = new Set([
   "analysis.analyze",
   "analysis.audition",
+  "analysis.masking",
   "export.audio",
   "project.render",
 ]);

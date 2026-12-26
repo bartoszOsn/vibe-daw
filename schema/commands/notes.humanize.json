@@ -1,0 +1,86 @@
+{
+  "name": "notes.humanize",
+  "description": "Make notes sound as if a musician had played them. Not independent random shifts: the timing drifts, so neighbouring notes are late or early together; strong beats of the bar are accented; fast repeats of one pitch are uneven; the notes of a chord start slightly apart; lengths vary a little. The result is written into the notes, so it always sounds the same. Same notes, settings and seed: same result; another seed: another variant. It adds to what the notes have now, so to try other settings call edit.undo first. With amount, timing, velocity and length all 1, a start moves by at most 35 ms, a velocity changes by at most 25 and a length by at most 12% and 60 ms; amount 0.5 halves this. No note changes its order with the notes before and after it or leaves the clip or its loop; a note is shortened more where it would run into the next one of its pitch. Best on quantized notes. Unknown clip: clip_not_found; unknown note id: note_not_found (data.noteId), nothing changes. An audio clip id fails with invalid_params (data.path = \"params.clipId\"). One undo step; amount 0 changes nothing and adds none.",
+  "details": "Characters: drums = tight timing, clear accents, a strong backbeat, alternating strokes; keys = loose timing, chords mostly rolled from the low to the high note, lengths vary most; bass = moderate timing, weak accents; general = in between.\n\nFast repeats are three or more notes of one pitch less than 0.22 s apart. Notes that start within 20 ms are one chord. In a looped clip the bar positions are those of the first repeat.\n\nPreview (`gesture`): \"begin\" and \"update\" play and show the change in the notes (also notes.list and project.get report it), always starting from the notes without the preview. It is not in the undo history, does not mark the project as changed (dirty) and is never saved: while another command changes, undoes, redoes or saves the project, the preview is taken back and then shown again on top of the result. \"end\" makes the change with the parameters of that call, as one undo step. To cancel, send \"end\" with amount 0. \"end\" always takes the preview back, also if it then fails (e.g. note_not_found for a note that was removed meanwhile); a cancel does not fail for notes or a clip that are gone. After the project was replaced, further calls of the preview do nothing. A preview is taken back when its connection closes or after 10 minutes without a call; \"end\" then still makes the change.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "clipId": {
+        "description": "Id of the MIDI clip.",
+        "type": "string"
+      },
+      "noteIds": {
+        "description": "Ids of the notes to humanize. Default: all notes of the clip that are heard (not those outside its loop or behind its end).",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "amount": {
+        "description": "Strength of the whole effect, 0..1.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.5
+      },
+      "timing": {
+        "description": "Share of the timing, 0..1; 0 = starts stay.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 1
+      },
+      "velocity": {
+        "description": "Share of the velocity, 0..1; 0 = velocities stay.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 1
+      },
+      "length": {
+        "description": "Share of the length, 0..1; 0 = lengths stay, except where a moved note needs room.",
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 1
+      },
+      "character": {
+        "title": "HumanizeCharacter",
+        "description": "Who plays: \"drums\", \"keys\", \"bass\" or \"general\".",
+        "type": "string",
+        "enum": ["drums", "keys", "bass", "general"],
+        "default": "general"
+      },
+      "seed": {
+        "description": "Number of the variant.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "default": 1
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: preview. \"begin\" and \"update\" let the change be heard without making it; \"end\" makes it (one undo step), or cancels the preview with amount 0. Omit for an ordinary change."
+      }
+    },
+    "required": ["clipId"],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "notes": {
+        "description": "The humanized notes (all selected notes, changed or not) after the change, in notes.list order.",
+        "type": "array",
+        "items": {
+          "$ref": "../types/Note.json"
+        }
+      }
+    },
+    "required": ["notes"],
+    "additionalProperties": false
+  }
+}

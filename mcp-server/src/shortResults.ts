@@ -70,6 +70,7 @@ export function shortResult(command: string, result: unknown): unknown {
 /** Results that list objects which existed before and keep their ids: every track, or the notes and faders asked for. */
 const EXISTING_OBJECTS: Readonly<Record<string, string>> = {
   "mixer.adjust": "levels",
+  "notes.humanize": "notes",
   "notes.quantize": "notes",
   "notes.transpose": "notes",
   "notes.update": "notes",
