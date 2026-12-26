@@ -10,21 +10,62 @@ permissions:
   contents: read
   actions: read
 jobs:
-  hunt:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [fixed, unfixed]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - if: matrix.code == 'unfixed'
+        run: git checkout 19a415e -- cmake/Dependencies.cmake
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: python -m pip install ninja==1.13.0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with: { key: windows-debug, max-size: 800M, save: false }
+      - shell: bash
+        run: echo "CPM_SOURCE_CACHE=$(cygpath -m "$RUNNER_TEMP")/cpm" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - shell: bash
+        env: { CCACHE_NOHASHDIR: "true" }
+        run: |
+          cmake --preset windows-ninja-debug -DVIBE_BUILD_APP=OFF || cmake --preset windows-ninja-debug -DVIBE_BUILD_APP=OFF
+          cmake --build --preset windows-ninja-debug --target vibe-tests
+      - name: The test of T-233, 10 times (must fail without the fix)
+        shell: bash
+        run: |
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if ! timeout 100 build/windows-ninja-debug/bin/vibe-tests.exe "T-233*" > out.txt 2>&1; then bad=$((bad+1)); fi
+            tail -n 4 out.txt
+          done
+          echo "RESULT ${{ matrix.code }}: $bad of 10 failed"
+      - if: matrix.code == 'fixed'
+        uses: actions/upload-artifact@v7
+        with:
+          name: hunt-bin
+          path: build/windows-ninja-debug/bin
+          retention-days: 1
+  repeat:
+    needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { v: 1, n: 3, i: 1 }
-          - { v: 1, n: 3, i: 2 }
-          - { v: 1, n: 3, i: 3 }
-          - { v: 2, n: 2, i: 1 }
-          - { v: 2, n: 2, i: 2 }
-          - { v: 2, n: 2, i: 3 }
-          - { v: 2, n: 4, i: 1 }
-          - { v: 2, n: 4, i: 2 }
-          - { v: 4, n: 2, i: 1 }
-          - { v: 4, n: 2, i: 2 }
+          - { v: 4, n: 2, name: "T-213 AC5 a stop ends*" }
+          - { v: 2, n: 3, name: "T-213 AC5 a stop ends*" }
+          - { v: 6, n: 0, name: "T-213 AC5 a stop ends*" }
+          - { v: 3, n: 2, name: "T-233*" }
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -32,10 +73,7 @@ jobs:
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v8
-        with:
-          name: hunt-bin
-          path: bin
-          run-id: 51897505279
-          github-token: ${{ github.token }}
+        with: { name: hunt-bin, path: bin }
       - shell: bash
-        run: python scripts/ci/hunt_t233.py "$(cygpath -w "$PWD/bin/vibe-tests.exe")" ${{ matrix.v }} ${{ matrix.n }} 45 110
+        env: { VICTIM: "${{ matrix.name }}" }
+        run: python scripts/ci/hunt_t233.py "$(cygpath -w "$PWD/bin/vibe-tests.exe")" ${{ matrix.v }} ${{ matrix.n }} 40 110
