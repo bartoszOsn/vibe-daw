@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,9 @@ using vibe::test::pumpMessageLoop;
 
 namespace
 {
+/** The command whose gesture is a preview (T-156): it is not part of the project until "end". */
+constexpr const char* previewed = "notes.humanize";
+
 /** Something a gesture can change: a command and the params it may be called with (the limits, and values that repeat
     often, so gestures often come back to where they started). */
 struct Control
@@ -455,8 +459,22 @@ private:
         {
             const GestureOwner client = 1 + below (3);
             trace += "\n  client " + std::to_string (client) + " disconnects";
-            if (!f.dispatcher.closeGesturesOf (client).empty())
+            const bool onlyPreviews =
+                std::none_of (slots.begin(), slots.end(), [client] (const auto& entry)
+                              { return entry.first.first == client && entry.second.control->method != previewed; });
+            const auto before = f.state();
+            const auto closed = f.dispatcher.closeGesturesOf (client);
+            // A preview that is taken back (T-156) records nothing, so the changes of the gestures that stay open are
+            // still not in a step. A closed gesture that records something puts them in one.
+            if (std::any_of (closed.begin(), closed.end(),
+                             [] (const std::string& method) { return method != previewed; }))
                 noteState (steps);
+            else
+            {
+                CHECK (f.undoSteps() == steps);
+                if (onlyPreviews)
+                    compare (f.state(), before, "taking a preview back changes the project");
+            }
             std::erase_if (slots, [client] (const auto& entry) { return entry.first.first == client; });
             pumpMessageLoop (1);
         }

@@ -701,6 +701,40 @@ TEST_CASE ("T-156 AC3 an abandoned preview is taken back", "[commands][notes][hu
     CHECK (f.state() == before);
 }
 
+TEST_CASE ("T-156 AC3 a preview that is taken back records nothing of another client's open gesture",
+           "[commands][notes][humanize][gestures]")
+{
+    Fixture f (sixteenths (16), 4.0);
+    pumpMessageLoop();
+    const auto volume = [&f] (double volumeDb, const std::string& phase)
+    {
+        f.dispatcher.context().setCaller (8);
+        f.run ("mixer.setVolume",
+               {{"trackId", f.track}, {"volumeDb", volumeDb}, {"gesture", {{"id", "v"}, {"phase", phase}}}});
+    };
+    const auto undoSteps = [&f]
+    { return f.dispatcher.context().project()->undoManager().getUndoDescriptions().size(); };
+    const auto before = f.state();
+    const auto steps = undoSteps();
+    volume (-10, "begin");
+    const auto dragged = f.state();
+    REQUIRE (dragged != before);
+    f.dispatcher.context().setCaller (7);
+    f.humanize ({{"amount", 1}}, "begin");
+    REQUIRE (f.state() != dragged);
+
+    CHECK (f.dispatcher.closeGesturesOf (7) == std::vector<std::string>{"notes.humanize"});
+    CHECK (f.state() == dragged); // the fader is where it was, and the undo history as before
+
+    volume (-20, "update");
+    volume (-20, "end");
+    CHECK (undoSteps() == steps + 1); // the whole drag is one step
+    f.run ("edit.undo");
+    const auto start = json::parse (before), undone = json::parse (f.state());
+    CHECK (undone.at ("notes") == start.at ("notes"));
+    CHECK (undone.at ("project").at ("tracks") == start.at ("project").at ("tracks"));
+}
+
 TEST_CASE ("T-156 humanize without noteIds leaves the notes outside a loop alone", "[commands][notes][humanize]")
 {
     Fixture f (json::array ({note (60, 0.0, 0.5), note (61, 1.0, 2.5), note (62, 2.0, 1.0), note (63, 3.0, 1.0),
