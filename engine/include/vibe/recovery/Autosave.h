@@ -38,7 +38,8 @@ namespace vibe::recovery
     needs a higher format version than the existing `recovery.json` has (T-138, ADR T-137-6), that file gets the number
     before the copy, so a crash never leaves layers under a 1. When the copy moves (the first copy after restoring a
     `projectFileNewer` entry goes to the entry folder) the previous copy is deleted only after both, so a crash at any
-    point leaves a complete entry; the number then does not fall before the next autosave.
+    point leaves a complete entry; the number then does not fall before the next autosave. The same goes for a copy
+    that a crash before that deletion left in the entry folder of a session whose copy is in the project folder.
 
     An autosave session belongs to one open project (one Project instance): `<id>` is a fresh UUID, and the session
     holds a juce::InterProcessLock named after it while the engine runs, so recovery.list never offers the work of an

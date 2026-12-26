@@ -854,7 +854,12 @@ TEST_CASE ("T-138 AC5 autosave: a crash while the copy moves never leaves layers
     const auto crashAt = GENERATE (WriteStep::versionRaised, WriteStep::copyWritten, WriteStep::entryWritten);
     if (!rises && crashAt == WriteStep::versionRaised)
         return; // no such step when the number falls
-    CAPTURE (rises, toProjectFolder, static_cast<int> (crashAt));
+    // The engine starts again after the crash. Only where recovery.json points at the project copy already: the entry
+    // folder's old copy is what recovery falls back to if that one disappears.
+    const auto restarts = GENERATE (false, true);
+    if (restarts && !(toProjectFolder && crashAt == WriteStep::entryWritten))
+        return;
+    CAPTURE (rises, toProjectFolder, static_cast<int> (crashAt), restarts);
 
     auto dispatcher = std::make_unique<CommandDispatcher> (testEngine.engine());
     dispatcher->enableAutosave (stateDir.path());
@@ -874,8 +879,9 @@ TEST_CASE ("T-138 AC5 autosave: a crash while the copy moves never leaves layers
     if (toProjectFolder)
     {
         // The project gets a folder while its copy stays, without the clean-up that follows a project.save.
-        REQUIRE (folder.createDirectory().wasOk());
-        dispatcher->context().requireProject().setFolder (folder);
+        REQUIRE (std::holds_alternative<std::monostate> (
+            vibe::model::saveProject (dispatcher->context().requireProject(), folder)));
+        dispatcher->context().autosave().projectFileRead (folder);
     }
     else
     {
@@ -915,8 +921,28 @@ TEST_CASE ("T-138 AC5 autosave: a crash while the copy moves never leaves layers
     CHECK (copies().size() == (crashAt == WriteStep::versionRaised ? 1 : 2)); // the old copy is still there
     CHECK (entryNumber() == 2);
 
+    if (restarts)
+    {
+        crashPoint = [] (WriteStep) { return true; }; // the process is gone: no final copy
+        dispatcher.reset();
+        dispatcher = std::make_unique<CommandDispatcher> (testEngine.engine());
+        dispatcher->enableAutosave (stateDir.path());
+        const auto entries = run (*dispatcher, "recovery.list").at ("entries");
+        REQUIRE (entries.size() == 1);
+        REQUIRE_FALSE (entries.at (0).at ("projectFileNewer").get<bool>()); // it stays the folder's project
+        run (*dispatcher, "recovery.restore", {{"id", entries.at (0).at ("id")}});
+        REQUIRE (copies().size() == 2);
+
+        // A second crash at the same point changes nothing.
+        dispatcher->context().autosave().crashPointForTests = [crashAt] (WriteStep step) { return step == crashAt; };
+        now = Clock::now() + 121s;
+        CHECK (dispatcher->runAutosave (now) == AutosaveOutcome::failed);
+        CHECK (copies().size() == 2);
+        CHECK (entryNumber() == 2);
+    }
+
     // Without a crash the old copy goes, and the number falls with the next autosave.
-    crashPoint = nullptr;
+    dispatcher->context().autosave().crashPointForTests = nullptr;
     now += 121s;
     REQUIRE (dispatcher->runAutosave (now) == AutosaveOutcome::written);
     REQUIRE (copies().size() == 1);

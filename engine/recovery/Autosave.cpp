@@ -645,6 +645,10 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
     // copy and recovery.json pointing at it are on disk, so a crash at any point leaves a complete entry.
     const auto previousCopy = session->editFile;
     const bool moved = previousCopy != juce::File{} && previousCopy != editFile;
+    // An engine that stopped before that deletion leaves the old copy in the entry folder, where inspectEntry falls
+    // back to it: after a restart this session knows only the copy in the project folder, but the file is still there.
+    const auto entryFolderCopy = session->entryFolder.getChildFile (recoveryFiles::editFileName);
+    const bool entryFolderCopyIsOld = saved && entryFolderCopy.existsAsFile();
 
     const auto formatVersion = model::formatVersionFor (*xml);
     const auto entryFile = session->entryFolder.getChildFile (recoveryFiles::entryFileName);
@@ -668,10 +672,11 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
         return "simulated crash after writing the copy";
 
     const auto snapshot = project.snapshot();
-    // When the copy moves, the old copy is still there after this write, and it may have layers: the number does not
-    // fall before the next autosave.
+    // An old copy is still there after this write, and it may have layers: the number does not fall before the next
+    // autosave.
+    const bool oldCopyStays = moved || entryFolderCopyIsOld;
     nlohmann::json metadata{{"format", recoveryFiles::formatName},
-                            {"formatVersion", moved ? std::max (formatVersion, existingVersion) : formatVersion},
+                            {"formatVersion", oldCopyStays ? std::max (formatVersion, existingVersion) : formatVersion},
                             {"id", session->id},
                             {"savedAt", juce::Time::getCurrentTime().toISO8601 (true).toStdString()},
                             {"name", snapshot.name.value_or ("Untitled")},
@@ -710,6 +715,8 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
     session->editFile = editFile;
     if (moved)
         deleteCopy (previousCopy, session->entryFolder);
+    if (entryFolderCopyIsOld)
+        deleteCopy (entryFolderCopy, session->entryFolder);
     return std::nullopt;
 }
 
