@@ -1,13 +1,14 @@
 // T-169: the panel of the drum synth. AC1 a click on a pad plays and selects it, and its parameters change the drawn
 // waveform, which is compared with a render of the engine; AC2 a kit changes all pads in one undo step. Also: the pads
 // light up during playback, the decay point, every parameter within reach, narrow windows, the keyboard.
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 import type { EngineClient } from "../src/engine/rpcClient";
 import { type DrumDefinition, DRUMS, parameterIdsOf } from "../src/panels/drumSynth/drums";
-import { expect, openUi, test } from "./fixtures";
+import { controllableConnection, engineUrl, expect, openUi, test } from "./fixtures";
 import { expectOneStep, mark, newestStep, set, watchTraffic } from "./panelHelpers";
 
 const reportDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../docs/reports/T-169");
@@ -466,6 +467,168 @@ test("T-169 finding 1: a typed value is applied in every way the field can disap
   await agent.call("device.remove", { deviceId });
   await expect(field).toHaveCount(0);
   await expect(page.locator(".statusbar-error")).toContainText("Could not set Kick Decay");
+});
+
+test.describe("T-169 finding 3: a typed value and another project", () => {
+  let folder = "";
+  test.beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "vibe-e2e-t169-"));
+  });
+  test.afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+  const statusOf = (page: Page) => page.locator(".statusbar-error");
+  const NOT_SET = "Another project or version was opened, so Drum Synth Kick Decay was not set.";
+
+  /** Two saved songs whose drum synths have the same id, the first one open in the UI. */
+  async function twoSongs(page: Page, agent: EngineClient) {
+    const song = async (name: string, decay: number) => {
+      await agent.call("project.new", {});
+      const { track } = await agent.call("track.create", { kind: "midi", name });
+      const { device } = await agent.call("device.addInstrument", {
+        trackId: track.id,
+        pluginId: "drumSynth",
+      });
+      await set(agent, device.id, { kickDecay: decay });
+      const path = join(folder, `${name}.vibe`);
+      await agent.call("project.save", { path });
+      return { path, trackId: track.id, deviceId: device.id, decay };
+    };
+    const b = await song("Song B", 550);
+    const a = await song("Song A", 800);
+    expect(a.deviceId).toBe(b.deviceId);
+    expect(a.trackId).toBe(b.trackId);
+    await openUi(page);
+    const header = page.getByTestId(`track-header-${a.trackId}`);
+    const device = page.getByTestId(`device-${a.deviceId}`);
+    const decay = async () =>
+      (await agent.call("device.getParameter", { deviceId: a.deviceId, parameterId: "kickDecay" })).parameter
+        .value;
+    /** Nothing was written into the open project, also not a moment later. */
+    const expectUntouched = async (expected: number, what: string) => {
+      await page.waitForTimeout(300);
+      expect(await decay(), what).toBe(expected);
+      expect((await agent.call("edit.getHistory", {})).canUndo, what).toBe(false);
+      expect((await agent.call("project.get", {})).dirty, what).toBe(false);
+    };
+    return { a, b, header, device, decay, expectUntouched };
+  }
+
+  test("T-169 finding 3: is not written into a project that another client opens", async ({
+    page,
+    agent,
+  }) => {
+    const { a, b, header, device, decay, expectUntouched } = await twoSongs(page, agent);
+    const status = statusOf(page);
+    for (const [what, next] of [
+      ["another project", b],
+      ["the same project again", a],
+    ] as const) {
+      await agent.call("project.open", { path: a.path });
+      await header.click();
+      const field = await typeDecay(page, { device }, drumOf("kick"), "1234");
+      await agent.call("project.open", { path: next.path });
+      await expect(field, what).toHaveCount(0);
+      await expect(status, what).toHaveText(NOT_SET);
+      await expectUntouched(next.decay, what);
+
+      // Typing works again.
+      await header.click();
+      await typeDecay(page, { device }, drumOf("kick"), "1000");
+      await page.keyboard.press("Enter");
+      await expect.poll(decay, what).toBe(1000);
+    }
+  });
+
+  test("T-169 finding 3: nor by a field that stays open, for a fader or another version", async ({
+    page,
+    agent,
+  }) => {
+    const { a, b, header, device, expectUntouched } = await twoSongs(page, agent);
+    const status = statusOf(page);
+    const volume = page.getByRole("textbox", { name: "Song A volume value", exact: true });
+    // The track's header stays, because the track of the other project has the same id.
+    await page.getByRole("slider", { name: "Song A volume", exact: true }).locator(".value-number").click();
+    await expect(volume).toBeFocused();
+    await page.keyboard.type("-12");
+    await agent.call("project.open", { path: b.path });
+    const other = page.getByRole("textbox", { name: "Song B volume value", exact: true });
+    await expect(other).toHaveValue("-12");
+    await page.keyboard.press("Enter");
+    await expect(other).toHaveCount(0);
+    await expect(status).toHaveText(/^Another project or version was opened, so .* volume was not set\.$/);
+    await expectUntouched(b.decay, "fader");
+    expect((await agent.call("project.get", {})).tracks[0]?.volumeDb).toBe(0);
+
+    // The panel stays open when an agent toggles A/B.
+    await agent.call("project.open", { path: a.path });
+    await agent.call("version.save", { name: "A" });
+    await set(agent, a.deviceId, { kickDecay: 900 });
+    await agent.call("version.save", { name: "B" });
+    await agent.call("version.setAB", { a: "v1", b: "v2" });
+    await header.click();
+    const field = await typeDecay(page, { device }, drumOf("kick"), "1234");
+    await agent.call("version.toggleAB", {});
+    await expect(page.getByRole("button", { name: /^A\/B: A active/ })).toBeVisible();
+    await field.blur();
+    await expect(field).toHaveCount(0);
+    await expect(status).toHaveText(NOT_SET);
+    await page.waitForTimeout(300);
+    const { parameter } = await agent.call("device.getParameter", {
+      deviceId: a.deviceId,
+      parameterId: "kickDecay",
+    });
+    expect(parameter.value).toBe(a.decay);
+  });
+
+  test("T-169 finding 3: nor when the project was opened while the connection was lost", async ({
+    page,
+    agent,
+  }) => {
+    const link = await controllableConnection(page);
+    const { b, device, header, expectUntouched } = await twoSongs(page, agent);
+    const connection = page.getByRole("status", { name: "Engine connection" });
+    await header.click();
+    const field = await typeDecay(page, { device }, drumOf("kick"), "1234");
+    link.setOffline(true);
+    await expect(connection).not.toHaveText("Connected");
+    await agent.call("project.open", { path: b.path });
+    link.setOffline(false);
+    await expect(connection).toHaveText("Connected", { timeout: 15_000 });
+    await expect(page.getByTestId(`track-header-${b.trackId}`)).toContainText("Song B");
+    await field.press("Enter");
+    await expect(field).toHaveCount(0);
+    await expect(statusOf(page)).toHaveText(NOT_SET);
+    await expectUntouched(b.decay, "reconnected");
+  });
+
+  test("T-169 finding 3: is reported when the news of the other project comes only after it was sent", async ({
+    page,
+    agent,
+  }) => {
+    // Holds back what the engine tells the UI, as if the news were still on its way.
+    let held: (() => void)[] | null = null;
+    await page.routeWebSocket(engineUrl(), (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => {
+        if (held === null) ws.send(message);
+        else held.push(() => ws.send(message));
+      });
+    });
+    const { b, device, header, decay } = await twoSongs(page, agent);
+    await header.click();
+    const field = await typeDecay(page, { device }, drumOf("kick"), "1234");
+    held = [];
+    await agent.call("project.open", { path: b.path });
+    await field.press("Enter");
+    // Only the engine could refuse it: the UI does not know of the other project yet.
+    await expect.poll(decay).toBe(1234);
+    for (const deliver of held) deliver();
+    held = null;
+    await expect(field).toHaveCount(0);
+    await expect(statusOf(page)).toHaveText(
+      "Another project or version was opened at the same moment and may have got the typed value of Drum Synth Kick Decay: check it there.",
+    );
+  });
 });
 
 test("T-169 finding 2: holding Enter on a pad plays it once", async ({ page, agent }) => {
