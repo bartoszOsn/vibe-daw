@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/BackgroundTask.h"
 #include "vibe/model/ClipWarp.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -7,6 +8,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,8 +19,15 @@ namespace vibe::model
 class Project;
 }
 
+namespace vibe
+{
+class OfflineRender;
+}
+
 namespace vibe::analysis
 {
+class RenderCopy;
+
 /**
     What an analysis render ("ears", T-059) renders.
 
@@ -136,6 +145,44 @@ struct AnalysisRenderResult
 [[nodiscard]] AnalysisRenderResult renderForAnalysis (model::Project& project, const AnalysisTarget& target,
                                                       double startBeat, double endBeat,
                                                       const AnalysisRenderOptions& options = {});
+
+/**
+    T-213: renderForAnalysis() in two parts, so that the project can change and play while it renders. The constructor
+    checks the arguments and copies the project's state (RenderCopy; `betweenSteps` as there); run() renders the copy on
+    a thread of its own. Create and destroy on the message thread.
+*/
+class AnalysisRender final
+{
+public:
+    AnalysisRender (model::Project& project, const AnalysisTarget& target, double startBeat, double endBeat,
+                    const AnalysisRenderOptions& options, const std::function<void()>& betweenSteps = {});
+    ~AnalysisRender();
+    AnalysisRender (const AnalysisRender&) = delete;
+    AnalysisRender& operator= (const AnalysisRender&) = delete;
+
+    /** Why it cannot render; run() would return the same. */
+    [[nodiscard]] const std::optional<AnalysisRenderResult>& problem() const noexcept { return refused; }
+
+    /** On the task's thread, once. Throws TaskCancelled. */
+    [[nodiscard]] AnalysisRenderResult run (const TaskControl& control);
+
+private:
+    std::optional<AnalysisRenderResult> prepare (model::Project& project, const AnalysisTarget& target,
+                                                 double startBeat, double endBeat,
+                                                 const std::function<void()>& betweenSteps);
+
+    AnalysisRenderOptions options;
+    bool useMasterPlugins;
+    tracktion::TimeRange range;
+    std::unique_ptr<RenderCopy> copy;
+    std::optional<AnalysisRenderResult> refused;
+};
+
+/** T-213: renders an Edit that nothing else uses (OfflineRender) into memory, as below. On the task's thread. */
+[[nodiscard]] AnalysisRenderResult renderEditForAnalysis (OfflineRender& render, tracktion::Edit& edit,
+                                                          tracktion::TimeRange range,
+                                                          const AnalysisRenderOptions& options, bool useMasterPlugins,
+                                                          const TaskControl& control);
 
 /** Renders the time range of an Edit the caller owns (e.g. a temporary Edit, analysis.audition T-065) offline into
     memory, as renderForAnalysis() does with its copy: stereo 32-bit float, written to a WAV (options.keepWavAt or a

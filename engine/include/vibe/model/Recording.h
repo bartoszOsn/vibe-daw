@@ -104,6 +104,8 @@ struct RecordStartFailure
     std::string message;
 };
 
+using WorkRunner = std::function<void (const std::function<void()>& work)>; // as in AudioFiles.h, which includes this
+
 /** File name (without the `_<n>.wav` Tracktion appends) of a recording in progress in `<audioRoot>/audio/`. */
 inline constexpr const char* recordingFilePrefix = "recording";
 
@@ -175,12 +177,16 @@ public:
     /** True from start() until the take is finished (including the count-in). */
     [[nodiscard]] bool isActive() const;
 
+    /** T-213: true from start() until the take is in the project, so also while a finished take is stored. This is what
+        clients see as a recording in progress: who sees it end finds the clips. */
+    [[nodiscard]] bool isTakePending() const { return isActive() || storingTake; }
+
     /** T-207: true from start() until Tracktion's record() ran, which it does from the message loop. */
     [[nodiscard]] bool isStartPending() const noexcept { return startPending; }
 
     /** Stops the transport and turns the recorded files into clips (see the class comment). Changes the Edit through
         its UndoManager in the caller's transaction. Nothing if not recording. */
-    void finishTake();
+    void finishTake (const WorkRunner& runFileWork = {});
 
     /** transport.get `recording`. */
     [[nodiscard]] schema::RecordingState state() const;
@@ -266,10 +272,10 @@ private:
     void timerCallback() override;
 
     /** Converts the clips Tracktion inserted (see the class comment). */
-    void adoptRecordedClips();
+    void adoptRecordedClips (const WorkRunner& runFileWork = {});
     /** A take a device-list rebuild discarded: drops the clips Tracktion reported (removes any still in the Edit). */
     void discardRecordedClips();
-    void adoptAudioClip (tracktion::WaveAudioClip& clip);
+    void adoptAudioClip (tracktion::WaveAudioClip& clip, const WorkRunner& runFileWork);
     void adoptMidiClip (tracktion::MidiClip& clip);
     /** An empty MIDI clip for each MIDI take Tracktion made no clip of (no message recorded). */
     void addEmptyMidiTakes (const std::vector<tracktion::EditItemID>& tracksWithClips);
@@ -292,6 +298,7 @@ private:
     bool active = false;
     bool startPending = false; ///< start() returned, Tracktion's record() not called yet
     bool finishing = false;
+    bool storingTake = false;    ///< T-213: finishTake() makes clips of a take that has ended
     bool ownTransaction = false; ///< Tracktion ends the take on its own: its transport.record transaction is open
     /** Tracktion stopped the inputs' recordings while its transport still recorded (a device-list rebuild discarded
         the take, see the class comment). */

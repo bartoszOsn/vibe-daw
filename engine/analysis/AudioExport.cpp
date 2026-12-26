@@ -35,13 +35,17 @@ std::unique_ptr<juce::AudioFormatReader> openReader (const juce::File& file)
     return reader;
 }
 
-/** Calls `visit (buffer, firstFrame, frames)` for consecutive blocks of `reader` from `begin` to `end`. */
+/** Calls `visit (buffer, firstFrame, frames)` for consecutive blocks of `reader` from `begin` to `end`. Throws
+    TaskCancelled between two of them if `control` says so. */
 template <typename Visit>
-bool forEachBlock (juce::AudioFormatReader& reader, std::int64_t begin, std::int64_t end, Visit&& visit)
+bool forEachBlock (juce::AudioFormatReader& reader, std::int64_t begin, std::int64_t end, const TaskControl* control,
+                   Visit&& visit)
 {
     juce::AudioBuffer<float> buffer (static_cast<int> (reader.numChannels), blockSize);
     for (auto position = begin; position < end;)
     {
+        if (control != nullptr)
+            control->throwIfCancelled();
         const auto frames = static_cast<int> (std::min<std::int64_t> (blockSize, end - position));
         if (!reader.read (&buffer, 0, frames, position, true, true))
             return false;
@@ -79,7 +83,8 @@ double toDb (double gain)
 /** Passes 1 and 2 shared by every encoder: sets `gain` (normalize) and `length` (frames to write: the whole source,
     or up to the end of the effect tail). Returns an error message on failure. */
 std::optional<std::string> planExport (juce::AudioFormatReader& reader, const juce::File& source, bool normalize,
-                                       std::optional<std::int64_t> tailStartSample, double& gain, std::int64_t& length)
+                                       std::optional<std::int64_t> tailStartSample, const TaskControl* control,
+                                       double& gain, std::int64_t& length)
 {
     const auto channels = static_cast<int> (reader.numChannels);
     const auto sourceLength = reader.lengthInSamples;
@@ -93,7 +98,7 @@ std::optional<std::string> planExport (juce::AudioFormatReader& reader, const ju
     if (normalize)
     {
         float sourcePeak = 0.0f;
-        if (!forEachBlock (reader, 0, sourceLength,
+        if (!forEachBlock (reader, 0, sourceLength, control,
                            [&] (juce::AudioBuffer<float>& buffer, std::int64_t, int frames)
                            {
                                juce::ignoreUnused (zeroNonFinite (buffer, frames));
@@ -113,7 +118,7 @@ std::optional<std::string> planExport (juce::AudioFormatReader& reader, const ju
         const auto tailStart = std::clamp<std::int64_t> (*tailStartSample, 0, sourceLength);
         const auto threshold = juce::Decibels::decibelsToGain (exportTailThresholdDb, -1000.0) / gain;
         std::int64_t end = tailStart;
-        if (!forEachBlock (reader, tailStart, sourceLength,
+        if (!forEachBlock (reader, tailStart, sourceLength, control,
                            [&] (juce::AudioBuffer<float>& buffer, std::int64_t first, int frames)
                            {
                                juce::ignoreUnused (zeroNonFinite (buffer, frames));
@@ -137,7 +142,8 @@ std::optional<std::string> planExport (juce::AudioFormatReader& reader, const ju
 }
 } // namespace
 
-WavEncodeResult encodeWav (const juce::File& source, const juce::File& destination, const WavEncodeOptions& options)
+WavEncodeResult encodeWav (const juce::File& source, const juce::File& destination, const WavEncodeOptions& options,
+                           const TaskControl* control)
 {
     if (options.bitDepth != 16 && options.bitDepth != 24 && options.bitDepth != 32)
         return failure ("Unsupported bit depth: " + std::to_string (options.bitDepth) + " (use 16, 24 or 32)");
@@ -153,7 +159,7 @@ WavEncodeResult encodeWav (const juce::File& source, const juce::File& destinati
 
     double gain = 1.0;
     std::int64_t length = 0;
-    if (auto error = planExport (*reader, source, options.normalize, options.tailStartSample, gain, length))
+    if (auto error = planExport (*reader, source, options.normalize, options.tailStartSample, control, gain, length))
         return failure (std::move (*error));
 
     auto stream = destination.createOutputStream();
@@ -187,7 +193,7 @@ WavEncodeResult encodeWav (const juce::File& source, const juce::File& destinati
     bool writeFailed = false;
 
     const bool read = forEachBlock (
-        *reader, 0, length,
+        *reader, 0, length, control,
         [&] (juce::AudioBuffer<float>& buffer, std::int64_t, int frames)
         {
             if (writeFailed)
@@ -333,7 +339,8 @@ juce::MemoryBlock makeId3v2Tag (const std::string& titleUtf8, const std::string&
     return tag;
 }
 
-WavEncodeResult encodeMp3 (const juce::File& source, const juce::File& destination, const Mp3EncodeOptions& options)
+WavEncodeResult encodeMp3 (const juce::File& source, const juce::File& destination, const Mp3EncodeOptions& options,
+                           const TaskControl* control)
 {
     if (std::find (std::begin (exportMp3Bitrates), std::end (exportMp3Bitrates), options.bitrateKbps) ==
         std::end (exportMp3Bitrates))
@@ -357,7 +364,7 @@ WavEncodeResult encodeMp3 (const juce::File& source, const juce::File& destinati
 
     double gain = 1.0;
     std::int64_t length = 0;
-    if (auto error = planExport (*reader, source, options.normalize, options.tailStartSample, gain, length))
+    if (auto error = planExport (*reader, source, options.normalize, options.tailStartSample, control, gain, length))
         return failure (std::move (*error));
 
     // CBR MPEG-1 Layer III at the render's rate (out rate set explicitly, so LAME never resamples), joint stereo,
@@ -401,7 +408,7 @@ WavEncodeResult encodeMp3 (const juce::File& source, const juce::File& destinati
     bool encodeFailed = false;
     bool writeFailed = false;
     const bool read =
-        forEachBlock (*reader, 0, length,
+        forEachBlock (*reader, 0, length, control,
                       [&] (juce::AudioBuffer<float>& buffer, std::int64_t, int frames)
                       {
                           if (encodeFailed || writeFailed)
