@@ -57,7 +57,6 @@ void registerClipEditCommands (CommandDispatcher& dispatcher)
             auto& edit = context.requireProject().edit();
             auto& clip = requireAnyClip (edit, params.clipId); // MIDI or audio (T-022)
             auto& track = requireTrackOf (clip);
-            requireNotLooped (clip, "clip.split"); // T-120
 
             // Both parts must be longer than the minimum clip length, so they are real clips.
             const auto reported = model::toSchemaClip (clip);

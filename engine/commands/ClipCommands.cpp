@@ -289,8 +289,20 @@ void registerClipCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             auto& clip = requireClip (edit, params.clipId);
-            requireNotLooped (clip, "notes.quantize"); // T-120
-            const auto selection = selectNotes (clip, params.clipId, params.noteIds);
+            auto selection = selectNotes (clip, params.clipId, params.noteIds);
+            const auto loop = model::clipLoop (clip);
+            const auto loopEnd = loop ? loop->start + loop->length : 0.0;
+            const auto startsInLoop = [&] (double start)
+            { return start >= loop->start - model::clipOverlapTolerance && start < loopEnd; };
+            if (loop && !params.noteIds)
+            {
+                // T-120: only the notes that start in the loop, so quantizing never makes a hidden note audible.
+                std::erase_if (selection.notes, [&] (tracktion::MidiNote* note)
+                               { return !startsInLoop (note->getStartBeat().inBeats()); });
+                selection.ids.clear();
+                for (auto* note : selection.notes)
+                    selection.ids.insert (noteIdOf (*note));
+            }
 
             const auto grid = params.grid; // 1e-6..64 (schema)
             const auto strength = params.strength.value_or (1.0);
@@ -299,17 +311,20 @@ void registerClipCommands (CommandDispatcher& dispatcher)
             // The grid is on the song timeline; note positions are relative to the clip start.
             // The grid index is rounded to 1e-9 before std::round so that "halfway rounds to the later line"
             // also holds for grids that are not binary fractions (0.15 / 0.1 = 1.4999999999999998 -> 1.5 -> 2).
-            const auto clipStart = model::toSchemaClip (clip).start;
-            const auto nearestLine = [grid, clipStart] (double relative)
-            { return std::round (model::roundBeats ((clipStart + relative) / grid)) * grid - clipStart; };
+            // A looped clip is quantized on the grid its first repeat is heard on.
+            const auto origin = model::noteGridOrigin (clip);
+            const auto nearestLine = [grid, origin] (double relative)
+            { return std::round (model::roundBeats ((origin + relative) / grid)) * grid - origin; };
 
             auto* undoManager = &edit.getUndoManager();
             for (auto* note : selection.notes)
             {
                 const auto start = note->getStartBeat().inBeats();
                 const auto length = note->getLengthBeats().inBeats();
-                const auto startTarget = std::max (0.0, nearestLine (start)); // never before the clip start
-                const auto newStart = moveTowards (start, startTarget, strength);
+                const bool inLoop = loop && startsInLoop (start);
+                // Never before the clip start, or the loop start.
+                const auto startTarget = std::max (inLoop ? loop->start : 0.0, nearestLine (start));
+                auto newStart = moveTowards (start, startTarget, strength);
 
                 auto newLength = length;
                 if (quantizeEnds)
@@ -325,6 +340,11 @@ void registerClipCommands (CommandDispatcher& dispatcher)
                         newLength = rounded > 0.0 ? rounded : length;
                     }
                 }
+
+                // At the loop end it would not be heard. The next repeat starts there, so the loop start sounds the
+                // same.
+                if (inLoop && newStart >= loopEnd - model::clipOverlapTolerance)
+                    newStart = model::roundBeats (std::max (loop->start, newStart - loop->length));
 
                 if (newStart != start || newLength != length)
                     note->setStartAndLength (tracktion::BeatPosition::fromBeats (newStart),

@@ -13,6 +13,7 @@
 #include "vibe/model/TempoDetections.h"
 #include "vibe/model/Tracks.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -235,12 +236,22 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
         [] (CommandContext& context, const schema::ClipSetOffsetParams& params)
         {
             auto& clip = requireAudioClip (context.requireProject().edit(), params.clipId);
-            requireNotLooped (clip, "clip.setOffset"); // T-120
             const auto reported = model::toSchemaClip (clip);
             if (!(params.offset >= 0.0))
                 throw invalidParam ("params.offset", "must be >= 0");
             if (params.offset == *reported.offset)
                 return schema::ClipSetOffsetResult{reported}; // no change, no undo step
+
+            if (const auto loop = model::clipLoop (clip)) // T-120: the place in the loop where the clip starts
+            {
+                const auto loopEnd = loop->start + loop->length;
+                if (!(params.offset >= reported.loop->start && params.offset < loopEnd - model::clipOverlapTolerance))
+                    throw invalidParam ("params.offset", "must lie in the clip's loop (from " +
+                                                             std::to_string (loop->start) + " to before " +
+                                                             std::to_string (loopEnd) + " beats)");
+                model::setOffset (clip, std::max (0.0, params.offset - loop->start), std::nullopt);
+                return schema::ClipSetOffsetResult{model::toSchemaClip (clip)};
+            }
 
             // The clip keeps its length unless it would then play past the end of the file.
             std::optional<double> newLength;
@@ -400,8 +411,6 @@ void registerAudioClipCommands (CommandDispatcher& dispatcher)
             const auto loop = model::toSchemaLoop (clip);
             if (loopOnly && !loop)
                 throw invalidParam ("params.loopOnly", "the clip is not looped (see clip.setLoop)");
-            if (!loopOnly)
-                requireNotLooped (clip, "clip.getPeaks without loopOnly"); // T-120
             if (!(params.pointsPerBeat > 0.0 && params.pointsPerBeat <= maxPointsPerBeat))
                 throw invalidParam ("params.pointsPerBeat", "must be greater than 0 and at most 1024");
 

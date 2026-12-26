@@ -8,6 +8,7 @@ Edited only by the orchestrator of team A. "Now": at most 15 lines, always curre
 - Nightly CI: macOS does not compile until team B's T-215 is merged; T-226 (team B) has the three failing macOS tests
 
 ## Log
+- 2026-12-26 — T-120 done: looped clips can be split anywhere; a note cut by the split ends there, as in Ableton Live.
 - 2026-12-26 — T-213 done: analyses, renders and exports run beside playback, reads and edits; Stop acts at once while recording.
 - 2026-12-25: T-133 done (clip pitch, source tempo detection with beat times and drift)
 - 2026-12-25 — T-136 done: sidechains in the engine, joined with the instrument layers.

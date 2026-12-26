@@ -37,9 +37,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -300,6 +302,52 @@ private:
     std::atomic<bool> repeated{false}, full{false};
 };
 
+/** Records the output from the first block of playback on, while the song loops. */
+class LoopTap final : public vibe::audio::OutputTap
+{
+public:
+    LoopTap (tracktion::graph::PlayHead& playHeadToFollow, std::int64_t loopStart, std::int64_t loopLength,
+             int capacity)
+        : playHead (playHeadToFollow)
+        , start (loopStart)
+        , length (loopLength)
+        , samples (2, capacity)
+    {
+        samples.clear();
+    }
+
+    void outputBlock (std::int64_t, const float* const* channels, int numChannels, int numSamples) noexcept override
+    {
+        if (!playHead.isPlaying() || isFull())
+            return;
+        const auto done = written.load (std::memory_order_relaxed);
+        // In a block that reaches over the loop end the play head is set to the part after it.
+        const auto expected = done % length, position = playHead.getPosition() - start;
+        if (position != expected && !(position == 0 && expected + numSamples > length))
+            strayed.store (true, std::memory_order_relaxed);
+        const auto todo = std::min (numSamples, samples.getNumSamples() - done);
+        for (int ch = 0; ch < std::min (numChannels, samples.getNumChannels()); ++ch)
+            std::memcpy (samples.getWritePointer (ch, done), channels[ch],
+                         sizeof (float) * static_cast<std::size_t> (todo));
+        written.store (done + todo, std::memory_order_release);
+    }
+
+    [[nodiscard]] bool isFull() const noexcept
+    {
+        return written.load (std::memory_order_acquire) >= samples.getNumSamples();
+    }
+    /** A block was not where it follows from the first one: see SongTap. */
+    [[nodiscard]] bool hasStrayed() const noexcept { return strayed.load(); }
+    [[nodiscard]] const juce::AudioBuffer<float>& buffer() const noexcept { return samples; }
+
+private:
+    tracktion::graph::PlayHead& playHead;
+    const std::int64_t start, length;
+    juce::AudioBuffer<float> samples;
+    std::atomic<int> written{0};
+    std::atomic<bool> strayed{false};
+};
+
 struct Fixture
 {
     ControlledStretch stretch; // used after controlStretching(); outlives the engine's worker threads
@@ -443,8 +491,9 @@ struct Fixture
         REQUIRE_FALSE (project().warpedAudio()->isStretching());
     }
 
-    /** Plays the first `seconds` of the song and returns the output, sample 0 = the start of the song. */
-    juce::AudioBuffer<float> play (double seconds)
+    /** Plays the first `seconds` of the song and returns the output, sample 0 = the start of the song. `duringPlayback`
+        runs once, about half a second after the start. */
+    juce::AudioBuffer<float> play (double seconds, const std::function<void()>& duringPlayback = {})
     {
         auto* device = testEngine.engineHost().nullAudioDevice();
         REQUIRE (device != nullptr);
@@ -455,6 +504,11 @@ struct Fixture
         SongTap tap (*playHead, static_cast<int> (seconds * renderRate));
         device->setOutputTap (&tap);
         run ("transport.play");
+        if (duringPlayback)
+        {
+            pumpMessageLoop (500);
+            duringPlayback();
+        }
         for (int i = 0; i < 1000 && !tap.isFull(); ++i)
             pumpMessageLoop (10);
         device->setOutputTap (nullptr);
@@ -462,6 +516,35 @@ struct Fixture
         run ("transport.stop");
         REQUIRE (tap.isFull());
         startRepeated = tap.wentBack();
+        return tap.buffer();
+    }
+
+    /** Plays the transport loop [startBeat, startBeat + lengthBeats) `passes` times and returns the output; nothing if
+        playback did not start in one go (see SongTap). */
+    std::optional<juce::AudioBuffer<float>> playTransportLoop (double startBeat, double lengthBeats, int passes)
+    {
+        const auto samplesPerBeat = 60.0 / run ("transport.get").at ("tempoBpm").get<double>() * renderRate;
+        run ("transport.setLoop", {{"enabled", true}, {"start", startBeat}, {"length", lengthBeats}});
+        run ("transport.setPosition", {{"position", startBeat}});
+        pumpMessageLoop (300);
+
+        auto* device = testEngine.engineHost().nullAudioDevice();
+        REQUIRE (device != nullptr);
+        auto& transport = project().edit().getTransport();
+        transport.ensureContextAllocated();
+        auto* playHead = transport.getCurrentPlaybackContext()->getNodePlayHead();
+        REQUIRE (playHead != nullptr);
+        const auto pass = std::llround (lengthBeats * samplesPerBeat);
+        LoopTap tap (*playHead, std::llround (startBeat * samplesPerBeat), pass, static_cast<int> (passes * pass));
+        device->setOutputTap (&tap);
+        run ("transport.play");
+        for (int i = 0; i < 1000 && !tap.isFull(); ++i)
+            pumpMessageLoop (10);
+        device->setOutputTap (nullptr);
+        run ("transport.stop");
+        REQUIRE (tap.isFull());
+        if (tap.hasStrayed())
+            return std::nullopt;
         return tap.buffer();
     }
 
@@ -843,6 +926,219 @@ TEST_CASE ("T-219 AC2 the loop peaks of a warped clip show the hits on the grid"
         CHECK (maxima[hit].get<double>() > 0.2);
         CHECK (maxima[hit - 2].get<double>() < 0.05);
     }
+}
+
+TEST_CASE ("T-120 AC1 splitting a looped warped clip leaves the render unchanged", "[clip-warp][clip-loop][split]")
+{
+    const auto tempo = GENERATE (90.0, 133.0);
+    CAPTURE (tempo);
+    Fixture f (tempo);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 1}, {"loopLength", 3}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 20}});
+    const auto whole = f.render (21);
+    REQUIRE (whole.getMagnitude (0, whole.getNumSamples()) > 0.1f);
+    const auto offset = f.clip (id).at ("loop").at ("offset").get<double>();
+
+    for (const auto beat : {9.0 - offset, 10.3, 13.77})
+    {
+        CAPTURE (beat);
+        const auto second = f.undoable ("clip.split", {{"clipId", id}, {"beat", beat}}).at ("second");
+        CHECK (second.at ("warp") == json{{"sourceBpm", sourceTempo}});
+        CHECK (second.at ("loop").at ("length") == 3.0);
+        CHECK (largestDifference (whole, f.render (21)) < 1.0e-4f);
+        f.run ("edit.undo");
+    }
+
+    // Splits and tempo changes together: both parts keep their place in the loop.
+    const auto second = f.run ("clip.split", {{"clipId", id}, {"beat", 10.3}}).at ("second");
+    f.setTempo (101);
+    CHECK (f.clip (second.at ("id")).at ("loop") == second.at ("loop"));
+    f.setTempo (tempo);
+    CHECK (f.clip (second.at ("id")) == second);
+}
+
+TEST_CASE ("T-120 AC2 the peaks of a looped warped clip show the hits of every repeat", "[clip-warp][peaks][clip-loop]")
+{
+    Fixture f (90.0);
+    const auto id = f.audioClip (0, drumLoop (8));
+    f.setWarp (id, sourceTempo);
+    f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}, {"loopStart", 0}, {"loopLength", 2}});
+    f.run ("clip.resize", {{"clipId", id}, {"length", 6}});
+    const auto pass = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 16}, {"loopOnly", true}});
+    const auto all = f.run ("clip.getPeaks", {{"clipId", id}, {"pointsPerBeat", 16}});
+    REQUIRE (all.at ("points") == 96);
+    for (std::size_t i = 0; i < 96; ++i)
+        CHECK (all.at ("channels")[0].at ("max")[i] == pass.at ("channels")[0].at ("max")[i % 32]);
+}
+
+// Here because of the fixture, which plays in real time.
+TEST_CASE ("T-120 a looped MIDI clip plays in real time what it renders offline", "[clip-loop][playback]")
+{
+    // Switching the loop on or off during playback gives the clip another kind of node; the note that sounds must go
+    // on.
+    const std::string change = GENERATE ("none", "loop on", "loop off");
+    CAPTURE (change);
+    constexpr double seconds = 2.0;
+    juce::AudioBuffer<float> played, rendered;
+    bool startRepeated = true; // see "T-132 AC3 a warped clip plays in real time what it renders offline"
+    for (int attempt = 0; attempt < 5 && startRepeated; ++attempt)
+    {
+        Fixture f (240.0, vibe::AudioDeviceMode::nullRealtime);
+        const auto track = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+        f.run ("device.addInstrument", {{"trackId", track}});
+        const auto length = change == "none" ? 1.5 : 12.0;
+        const auto id = f.run ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", length}})
+                            .at ("clip")
+                            .at ("id")
+                            .get<std::string>();
+        const auto noteLength = change == "none" ? 0.7 : 12.0;
+        f.run (
+            "notes.add",
+            {{"clipId", id},
+             {"notes", json::array ({{{"pitch", 60}, {"start", 0.25}, {"length", noteLength}, {"velocity", 100}}})}});
+        if (change != "loop on")
+            f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}});
+        if (change == "none")
+            f.run ("clip.resize", {{"clipId", id}, {"length", 12}});
+        rendered = f.render (8);
+        pumpMessageLoop (300);
+        std::function<void()> switchLoop;
+        if (change != "none")
+            switchLoop = [&] { f.run ("clip.setLoop", {{"clipId", id}, {"enabled", change == "loop on"}}); };
+        played = f.play (seconds, switchLoop);
+        startRepeated = f.startRepeated;
+    }
+    REQUIRE_FALSE (startRepeated);
+    CHECK (rendered.getMagnitude (0, rendered.getNumSamples()) > 0.05f);
+    juce::AudioBuffer<float> expected (2, played.getNumSamples());
+    for (int ch = 0; ch < 2; ++ch)
+        expected.copyFrom (ch, 0, rendered, ch, 0, expected.getNumSamples());
+    CHECK (largestDifference (played, expected) < 1.0e-3f);
+}
+
+TEST_CASE ("T-120 a transport loop that starts on a note of a later repeat plays it once per pass",
+           "[clip-loop][playback]")
+{
+    // The transport loop begins at beat 5.25: the note at 1.25 in the second repeat.
+    const auto tempo = GENERATE (90.0, 125.0, 133.0);
+    CAPTURE (tempo);
+    constexpr double loopStart = 5.25, loopLength = 1.5;
+    constexpr int passes = 3;
+
+    const auto play = [&] (bool writtenOut)
+    {
+        for (int attempt = 0; attempt < 5; ++attempt)
+        {
+            Fixture f (tempo, vibe::AudioDeviceMode::nullRealtime);
+            const auto track = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+            f.run ("device.addInstrument", {{"trackId", track}});
+            const auto id =
+                f.run ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", writtenOut ? 12 : 4}})
+                    .at ("clip")
+                    .at ("id");
+            auto notes = json::array();
+            for (int repeat = 0; repeat < (writtenOut ? 3 : 1); ++repeat)
+                for (const auto start : {0.0, 1.25, 2.0, 2.5})
+                    notes.push_back (
+                        {{"pitch", 60}, {"start", 4 * repeat + start}, {"length", 0.4}, {"velocity", 100}});
+            f.run ("notes.add", {{"clipId", id}, {"notes", notes}});
+            if (!writtenOut)
+            {
+                f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}});
+                f.run ("clip.resize", {{"clipId", id}, {"length", 12}});
+            }
+            if (auto played = f.playTransportLoop (loopStart, loopLength, passes))
+                return *std::move (played);
+        }
+        FAIL ("playback never started in one go");
+        return juce::AudioBuffer<float>();
+    };
+    const auto looped = play (false), written = play (true);
+    CHECK (written.getMagnitude (0, written.getNumSamples()) > 0.05f);
+    CHECK (largestDifference (looped, written) < 1.0e-3f);
+}
+
+// Tracktion's MidiNode loses the note-off here, and the first note sounds on through the next passes.
+TEST_CASE ("T-120 a note that ends in the last sample of the transport loop, after another one starts, does not hang",
+           "[clip-loop][playback]")
+{
+    // Of the last sample: where the second note starts (held back, as it would be cut at once) and the first one ends.
+    const auto noteOff = GENERATE (0.2, 0.5);
+    CAPTURE (noteOff);
+    constexpr double samplesPerBeat = 24000.0, loopEnd = 2.0;          // 120 BPM
+    constexpr double noteOn = 0.8, noteOffNudge = 0.0001 * renderRate; // note-offs are 0.1 ms early
+    std::optional<juce::AudioBuffer<float>> played;
+    for (int attempt = 0; attempt < 5 && !played; ++attempt)
+    {
+        Fixture f (120.0, vibe::AudioDeviceMode::nullRealtime);
+        const auto track = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+        f.run ("device.addInstrument", {{"trackId", track}});
+        const auto id = f.run ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", 4}})
+                            .at ("clip")
+                            .at ("id")
+                            .get<std::string>();
+        const auto firstEnd = loopEnd + (noteOffNudge - noteOff) / samplesPerBeat;
+        f.run (
+            "notes.add",
+            {{"clipId", id},
+             {"notes",
+              json::array (
+                  {{{"pitch", 60}, {"start", 1.5}, {"length", firstEnd - 1.5}, {"velocity", 100}},
+                   {{"pitch", 67}, {"start", loopEnd - noteOn / samplesPerBeat}, {"length", 1}, {"velocity", 100}}})}});
+        f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}});
+        f.run ("clip.resize", {{"clipId", id}, {"length", 8}});
+        played = f.playTransportLoop (0, loopEnd, 3);
+    }
+    REQUIRE (played);
+    for (const int pass : {0, 1, 2})
+    {
+        CAPTURE (pass);
+        const auto beat = [&] (double value) { return static_cast<int> ((loopEnd * pass + value) * samplesPerBeat); };
+        CHECK (played->getMagnitude (beat (1.0), beat (0.4) - beat (0.0)) < 1.0e-4f); // before the first note
+        CHECK (played->getMagnitude (beat (1.6), beat (0.3) - beat (0.0)) > 0.05f);
+    }
+}
+
+TEST_CASE ("T-120 a cut before the play head ends the held note", "[clip-loop][split][playback]")
+{
+    const bool trim = GENERATE (false, true);
+    CAPTURE (trim);
+    juce::AudioBuffer<float> played;
+    bool startRepeated = true; // see "T-132 AC3 a warped clip plays in real time what it renders offline"
+    for (int attempt = 0; attempt < 5 && startRepeated; ++attempt)
+    {
+        // The note sounds from beat 0.25 to 7.5 of an 8-beat loop. At about beat 1 the clip is cut at beat 0.5.
+        Fixture f (120.0, vibe::AudioDeviceMode::nullRealtime);
+        const auto track = f.run ("track.create", {{"kind", "midi"}}).at ("track").at ("id");
+        f.run ("device.addInstrument", {{"trackId", track}});
+        const auto id = f.run ("clip.createMidi", {{"trackId", track}, {"start", 0}, {"length", 8}})
+                            .at ("clip")
+                            .at ("id")
+                            .get<std::string>();
+        f.run ("notes.add",
+               {{"clipId", id},
+                {"notes", json::array ({{{"pitch", 60}, {"start", 0.25}, {"length", 7.25}, {"velocity", 100}}})}});
+        f.run ("clip.setLoop", {{"clipId", id}, {"enabled", true}});
+        f.run ("clip.resize", {{"clipId", id}, {"length", 16}});
+        pumpMessageLoop (300);
+        played = f.play (4.5,
+                         [&]
+                         {
+                             if (trim)
+                                 f.run ("clip.setStart", {{"clipId", id}, {"start", 0.5}});
+                             else
+                                 f.run ("clip.split", {{"clipId", id}, {"beat", 0.5}});
+                         });
+        startRepeated = f.startRepeated;
+    }
+    REQUIRE_FALSE (startRepeated);
+    const auto level = [&] (double from, double to)
+    { return played.getMagnitude (static_cast<int> (from * renderRate), static_cast<int> ((to - from) * renderRate)); };
+    CHECK (level (0.15, 0.4) > 0.05f);
+    CHECK (level (2.5, 4.1) < 1.0e-4f);
+    CHECK (level (4.15, 4.4) > 0.05f); // the next repeat
 }
 
 TEST_CASE ("T-132 version.diff lists a changed warp", "[clip-warp][versions][diff]")
