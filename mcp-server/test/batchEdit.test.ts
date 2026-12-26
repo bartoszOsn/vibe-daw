@@ -71,6 +71,21 @@ describe("T-208 batch_edit names", () => {
       ["delete_send", "remove_send"],
       ["mcp__vibe-daw__move_clip", "move_clip"],
       ["quantise_notes", "quantize_notes"],
+      // T-209, findings 5 and 6 of the second review of T-208
+      ["set_track_volume", "set_volume_mixer"],
+      ["track.setVolume", "set_volume_mixer"],
+      ["set_track_pan", "set_pan_mixer"],
+      ["create_group", "group_track"],
+      ["new_group", "group_track"],
+      ["add_audio_clip", "import_audio_clip"],
+      ["rename_clip", "update_clip"],
+      ["mute_clip", "update_clip"],
+      ["unmute_track", "set_mute_track"],
+      ["solo_track", "set_solo_track"],
+      ["set_tempo", "set_tempo_transport"],
+      ["delete_note", "remove_notes"],
+      ["set_clip_gain", "set_gain_clip"],
+      ["add_effect", "add_effect_device"],
     ] as const) {
       const { requests, result, value } = await batch({ commands: [{ method: "move_clip" }, { method }] });
       expect(requests).toEqual([]);
@@ -83,8 +98,12 @@ describe("T-208 batch_edit names", () => {
       const [, first] = message.split(`params.commands[1].method: unknown tool or command "${method}"; did you mean `);
       expect(first?.split(/ or |\?/)[0], message).toBe(similar);
     }
-    const { value } = await batch({ commands: [{ method: "xyz" }] });
-    expect(JSON.stringify(value)).toContain("write the name of an undoable tool");
+    // Only the verb matches, or a word that half of the tools have: no suggestion is better than a wrong one (T-209).
+    for (const method of ["xyz", "add_marker", "delete_version", "duplicate_region", "track", "clip.freeze"]) {
+      const { value } = await batch({ commands: [{ method }] });
+      expect(JSON.stringify(value), method).toContain("write the name of an undoable tool");
+      expect(JSON.stringify(value), method).not.toContain("did you mean");
+    }
   });
 
   it("T-208 what the engine checks goes to the engine: wrong shapes, gestures and tools that only read", async () => {
@@ -108,6 +127,12 @@ describe("T-208 batch_edit names", () => {
       const { requests } = await batch({ commands: [{ method: "move_clip" }, { method, params }] });
       expect(requests[0]?.params["commands"], method).toEqual([{ method: "clip.move" }, { method: command, params }]);
     }
+  });
+
+  it("T-209 the description says what other calls do during a batch (T-207, T-213)", () => {
+    expect(description).toContain("stop_transport and pause_transport act at once");
+    expect(description).toContain("a take is in the project only after the batch");
+    expect(description).toContain("Your other calls, also reads, wait for its end");
   });
 
   it("T-208 the description lists what is allowed, as the registry has it, and says that gesture is not", () => {
