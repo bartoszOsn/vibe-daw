@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vibe/BackgroundTask.h"
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <cstdint>
@@ -90,18 +92,19 @@ struct Mp3EncodeOptions
     any), then the audio frames, the first of which is the LAME/Info tag frame (written into a buffer with
     lame_get_lametag_frame and patched in at the end; no FILE* crosses the DLL boundary, docs/THIRD_PARTY.md).
     The sample rate must be one MPEG-1 supports (32000, 44100 or 48000 Hz); it is kept (LAME never resamples).
-    Streams in blocks. Any thread except the audio thread.
+    Streams in blocks. Any thread except the audio thread. With `control`: throws TaskCancelled between two blocks when
+    the task is given up, and leaves a partial file.
 */
 [[nodiscard]] WavEncodeResult encodeMp3 (const juce::File& source, const juce::File& destination,
-                                         const Mp3EncodeOptions& options);
+                                         const Mp3EncodeOptions& options, const TaskControl* control = nullptr);
 
 /**
     Reads `source` (any WAV JUCE reads; normally the 32-bit float master render) and writes `destination` as a WAV
     with the requested bit depth, applying the effect-tail trim, normalize and dither of `options`. Integer samples
     are round(x * 2^(bits-1)) (+ dither) clamped to the integer range, so an undithered export differs from the
     float source by at most half an LSB. Non-finite source samples (NaN, +-inf) are replaced with 0 and counted. Streams
-   in blocks; never holds the whole file in memory. Any thread.
+   in blocks; never holds the whole file in memory. Any thread. `control`: as encodeMp3().
 */
 [[nodiscard]] WavEncodeResult encodeWav (const juce::File& source, const juce::File& destination,
-                                         const WavEncodeOptions& options);
+                                         const WavEncodeOptions& options, const TaskControl* control = nullptr);
 } // namespace vibe

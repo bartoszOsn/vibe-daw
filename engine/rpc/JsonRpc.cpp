@@ -36,7 +36,7 @@ bool isValidId (const json& id) noexcept
 }
 
 JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& dispatcher, commands::AccessLevel access,
-                        Turn turn)
+                        Turn turn, const Background* background)
 {
     JsonRpcOutcome outcome;
 
@@ -90,24 +90,39 @@ JsonRpcOutcome process (std::string_view message, commands::CommandDispatcher& d
     const auto method = methodIt->get<std::string>();
     const json params = paramsIt != request.end() ? *paramsIt : json (nullptr);
 
-    const auto result = turn == Turn::own ? dispatcher.dispatch (method, params, access)
-                                          : dispatcher.dispatchDuringCommand (method, params, access);
-    outcome.method = method;
-    outcome.projectChanged = result.ok() && dispatcher.isMutating (method);
-
-    if (isNotification)
-        return outcome;
-
-    if (result.ok())
+    const auto outcomeOf =
+        [method, id, isNotification, mutates = dispatcher.isMutating (method)] (const commands::CommandResult& result)
     {
-        outcome.response = serialize (json{{"jsonrpc", "2.0"}, {"result", result.value()}, {"id", id}});
+        JsonRpcOutcome done;
+        done.method = method;
+        done.projectChanged = result.ok() && mutates;
+        if (isNotification)
+            return done;
+        if (result.ok())
+        {
+            done.response = serialize (json{{"jsonrpc", "2.0"}, {"result", result.value()}, {"id", id}});
+            return done;
+        }
+        const auto& error = result.error();
+        done.response =
+            serialize (errorResponse (id, toJsonRpcErrorCode (error.code), error.message, commandErrorData (error)));
+        return done;
+    };
+
+    if (background != nullptr && dispatcher.runsInBackground (method))
+    {
+        const auto notStarted = dispatcher.dispatchInBackground (
+            method, params, access, background->owner,
+            [outcomeOf, done = background->done] (const commands::CommandResult& result)
+            { done (outcomeOf (result)); });
+        if (notStarted)
+            return outcomeOf (*notStarted);
+        outcome.method = method;
+        outcome.runsOn = true;
         return outcome;
     }
-
-    const auto& error = result.error();
-    outcome.response =
-        serialize (errorResponse (id, toJsonRpcErrorCode (error.code), error.message, commandErrorData (error)));
-    return outcome;
+    return outcomeOf (turn == Turn::own ? dispatcher.dispatch (method, params, access)
+                                        : dispatcher.dispatchDuringCommand (method, params, access));
 }
 } // namespace
 
@@ -157,6 +172,8 @@ int toJsonRpcErrorCode (commands::ErrorCode code) noexcept
         return errorCodes::stillStretching;
     case commands::ErrorCode::projectChanged: // T-132
         return errorCodes::projectChanged;
+    case commands::ErrorCode::stillDetecting: // T-133
+        return errorCodes::stillDetecting;
     }
     return errorCodes::internalError;
 }
@@ -167,11 +184,11 @@ std::string serialize (const nlohmann::json& value)
 }
 
 JsonRpcOutcome handleJsonRpcMessage (std::string_view message, commands::CommandDispatcher& dispatcher,
-                                     commands::AccessLevel access, Turn turn) noexcept
+                                     commands::AccessLevel access, Turn turn, const Background* background) noexcept
 {
     try
     {
-        return process (message, dispatcher, access, turn);
+        return process (message, dispatcher, access, turn, background);
     }
     catch (...)
     {

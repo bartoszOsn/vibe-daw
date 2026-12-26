@@ -94,12 +94,17 @@ storeAudioFile (Project& project, const juce::File& source, const WorkRunner& ru
     without copying when it can (a rename within the store folder). A file recorded in another folder (the project was
     saved for the first time meanwhile, so the store moved) or one the system refuses to rename is copied atomically
     and then deleted (if the deletion fails the leftover is not a store file and is never referenced). If the store
-    already has the same content, the recorded file is just deleted. */
-[[nodiscard]] std::variant<StoredAudioFile, AudioFileFailure> storeRecordedAudioFile (Project& project,
-                                                                                      const juce::File& recorded);
+    already has the same content, the recorded file is just deleted. `runFileWork` as for
+    storeAudioFile() (T-213). */
+[[nodiscard]] std::variant<StoredAudioFile, AudioFileFailure>
+storeRecordedAudioFile (Project& project, const juce::File& recorded, const WorkRunner& runFileWork = {});
 
 /** True if `name` has the form of a store file name (`<64 lowercase hex>.<wav|aiff|flac>`). */
 [[nodiscard]] bool isStoreFileName (const juce::String& name);
+
+/** Changes when the content of `file` does: for a file in the store its name, for others path, size and time. For
+   caches of what was computed from a file. */
+[[nodiscard]] std::string audioFileIdentity (const juce::File& file);
 
 /** Copies every store file of `fromRoot/audio` that `toRoot/audio` does not have yet into `toRoot/audio` (each one
     atomically). Used by saveProject for "save as" and for the first save of a staged project. Copies all store

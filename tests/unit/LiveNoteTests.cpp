@@ -1016,9 +1016,12 @@ TEST_CASE ("T-125 review an offline render started while a live note is held doe
     f.requireSounding();
     CHECK (juce::exactlyEqual (renderedPeakDb (0, 2), silentDb));
 
-    // A key press that no live graph has taken yet (the render detached the Edit from the device) is not taken by the
+    f.requireSounding(); // T-213: the render does not touch playback
+
+    // A key press that no live graph has taken yet (the Edit is not attached to the device) is not taken by the
     // render's graph either.
     auto& edit = f.dispatcher.context().project()->edit();
+    edit.getTransport().freePlaybackContext();
     REQUIRE (edit.getTransport().getCurrentPlaybackContext() == nullptr);
     const auto input = vibe::liveNoteInputs (f.testEngine.engine())
                            ->inputFor (edit, tracktion::EditItemID::fromString (juce::String (f.track)));
@@ -1028,7 +1031,7 @@ TEST_CASE ("T-125 review an offline render started while a live note is held doe
     CHECK (juce::exactlyEqual (renderedPeakDb (0, 2), silentDb));
     input->noteOff (64);
 
-    // The render ended the sound; the client's key up is still fine, and live notes work again.
+    // Detaching ended the sound; the client's key up is still fine, and live notes work again.
     CHECK (f.noteOff (60));
     f.requireSilent();
     f.noteOn (67);

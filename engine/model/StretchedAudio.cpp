@@ -22,16 +22,9 @@ namespace
 /** Identifies the content of the source and the stretch. */
 std::string keyOf (const StretchRequest& request)
 {
-    const auto& file = request.source;
-    // Files of the audio store are named after their content (ADR-037); others are checked like in the peak cache.
-    auto identity = file.getFileName();
-    if (!isStoreFileName (identity))
-        identity = file.getFullPathName() + "|" + juce::String (file.getSize()) + "|" +
-                   juce::String (file.getLastModificationTime().toMilliseconds());
-
-    char ratio[64];
-    std::snprintf (ratio, sizeof (ratio), "|%.12g", request.timeRatio);
-    return identity.toStdString() + ratio;
+    char settings[64];
+    std::snprintf (settings, sizeof (settings), "|%.12g|%.12g", request.timeRatio, request.semitones);
+    return audioFileIdentity (request.source) + settings;
 }
 
 int workerCount()
@@ -103,7 +96,7 @@ public:
             try
             {
                 job->result =
-                    job->stretch (job->source, job->destination, job->timeRatio, job->cancel, job->samplesDone);
+                    job->stretch (job->source, job->destination, job->settings, job->cancel, job->samplesDone);
             }
             catch (const std::exception& error)
             {
@@ -501,14 +494,16 @@ void StretchedAudioCache::start (const std::string& key, const StretchRequest& r
     entry.job = std::make_shared<Job>();
     entry.job->source = request.source;
     entry.job->destination = entry.file;
-    entry.job->timeRatio = request.timeRatio;
+    entry.job->settings = {request.timeRatio, request.semitones};
     entry.job->stretch = hooks.stretch ? hooks.stretch : StretchFunction (audio::stretchAudioFile);
     if (const auto info = probeAudioFile (request.source); std::holds_alternative<AudioFileInfo> (info))
     {
         const auto& source = std::get<AudioFileInfo> (info);
         entry.job->sourceSamples = source.lengthInSamples;
-        entry.job->work = static_cast<double> (source.lengthInSamples) * std::max (1.0, request.timeRatio) *
-                          static_cast<double> (source.numChannels);
+        // To raise the pitch, the audio is made that much longer and then played that much faster.
+        const auto stretched = request.timeRatio * std::exp2 (request.semitones / 12.0);
+        entry.job->work = static_cast<double> (source.lengthInSamples) *
+                          std::max ({1.0, request.timeRatio, stretched}) * static_cast<double> (source.numChannels);
     }
     {
         const std::lock_guard lock (queueLock);

@@ -580,6 +580,18 @@ private:
         return clip.warp ? "on (source tempo " + number (clip.warp->sourceBpm) + " BPM)" : "off";
     }
 
+    /** T-133: "the file's own" or e.g. "+7 semitones -12.5 cents". */
+    static std::string pitchText (const schema::Clip& clip)
+    {
+        if (!clip.pitch)
+            return "the file's own";
+        const auto withSign = [] (double value) { return (value > 0.0 ? "+" : "") + number (value); };
+        auto text = withSign (static_cast<double> (clip.pitch->semitones)) + " semitones";
+        if (!juce::exactlyEqual (clip.pitch->cents, 0.0))
+            text += " " + withSign (clip.pitch->cents) + " cents";
+        return text;
+    }
+
     void singleClipChanges (const schema::Clip& before, const schema::Clip& clip, const Channel& channel)
     {
         const auto label = "Clip " + quoted (clip.name);
@@ -655,6 +667,8 @@ private:
             textChange ("loop", "loop changed from " + a + " to " + b, a, b);
         if (const auto a = warpText (before), b = warpText (clip); a != b)
             textChange ("warp", "warp changed from " + a + " to " + b, a, b);
+        if (const auto a = pitchText (before), b = pitchText (clip); a != b)
+            textChange ("pitch", "pitch changed from " + a + " to " + b, a, b);
 
         if (before.noteCount != clip.noteCount || before.notesHash != clip.notesHash)
         {

@@ -16,8 +16,8 @@ inline void failIfStretching (const std::optional<model::PendingStretch>& pendin
         return;
     const auto seconds = static_cast<long long> (std::ceil (pending->estimatedSeconds));
     throw CommandFailure (ErrorCode::stillStretching,
-                          "Warped clips are still being stretched, for about " + std::to_string (seconds) +
-                              " s more; try again when their warp.state in project.get is \"ready\"",
+                          "Warped or pitched clips are still being stretched, for about " + std::to_string (seconds) +
+                              " s more; try again when their warp.state or pitch.state in project.get is \"ready\"",
                           nlohmann::json{{"clipIds", pending->clipIds}, {"estimatedSeconds", seconds}});
 }
 } // namespace vibe::commands
