@@ -1,12 +1,14 @@
 #include "ClipCommands.h"
 
 #include "ClipCommandSupport.h"
+#include "GestureSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/ClipLoops.h"
 #include "vibe/model/Clips.h"
+#include "vibe/model/Humanize.h"
 #include "vibe/model/Tracks.h"
 
 #include <algorithm>
@@ -90,6 +92,77 @@ double moveTowards (double value, double target, double strength)
 {
     const auto delta = strength * (target - value);
     return delta == 0.0 ? value : model::roundBeats (value + delta);
+}
+
+std::map<std::string, tracktion::MidiNote*> notesById (tracktion::MidiClip& clip)
+{
+    std::map<std::string, tracktion::MidiNote*> result;
+    for (auto* note : clip.getSequence().getNotes())
+        result.emplace (noteIdOf (*note), note);
+    return result;
+}
+
+/** Gives the clip's notes the start, length and velocity of those with their ids in `values`; ids of notes that are
+   gone are skipped. Returns the notes as they were. */
+std::vector<schema::Note> writeNotes (tracktion::MidiClip& clip, const std::vector<schema::Note>& values,
+                                      model::ChangeMode mode)
+{
+    std::vector<schema::Note> before;
+    const auto notes = notesById (clip);
+    auto* undoManager = model::undoManagerFor (clip.edit, mode);
+    for (const auto& value : values)
+    {
+        const auto found = notes.find (value.id);
+        if (found == notes.end())
+            continue;
+        auto& note = *found->second;
+        auto old = value;
+        old.start = note.getStartBeat().inBeats();
+        old.length = note.getLengthBeats().inBeats();
+        old.velocity = note.getVelocity();
+        before.push_back (std::move (old));
+        note.setStartAndLength (tracktion::BeatPosition::fromBeats (value.start),
+                                tracktion::BeatDuration::fromBeats (value.length), undoManager);
+        note.setVelocity (static_cast<int> (value.velocity), undoManager);
+    }
+    return before;
+}
+
+/** The notes notes.humanize changes: `noteIds`, or all that are heard (not those outside a loop or behind the end). */
+std::set<std::string> notesToHumanize (tracktion::MidiClip& clip, const schema::NotesHumanizeParams& params)
+{
+    if (params.noteIds)
+        return {params.noteIds->begin(), params.noteIds->end()};
+    std::set<std::string> ids;
+    const auto place = model::humanizePlace (clip);
+    for (const auto& note : model::noteList (clip))
+        if (model::isHeard (note, place))
+            ids.insert (note.id);
+    return ids;
+}
+
+/** Humanizes the clip as it is now (nothing if it is gone) and returns what takes the change back. */
+Preview::Restore humanize (CommandContext& context, const schema::NotesHumanizeParams& params, model::ChangeMode mode)
+{
+    auto* clip = model::findMidiClip (context.requireProject().edit(), params.clipId);
+    if (clip == nullptr)
+        return {};
+
+    model::HumanizeSettings settings;
+    settings.amount = params.amount.value_or (settings.amount);
+    settings.timing = params.timing.value_or (settings.timing);
+    settings.velocity = params.velocity.value_or (settings.velocity);
+    settings.length = params.length.value_or (settings.length);
+    settings.character = params.character.value_or (settings.character);
+    settings.seed = params.seed.value_or (settings.seed);
+
+    const auto changed = model::humanizedNotes (model::noteList (*clip), notesToHumanize (*clip, params), settings,
+                                                model::humanizePlace (*clip));
+    return [&context, clipId = params.clipId, before = writeNotes (*clip, changed, mode)]
+    {
+        if (auto* shown = model::findMidiClip (context.requireProject().edit(), clipId))
+            writeNotes (*shown, before, model::ChangeMode::live);
+    };
 }
 } // namespace
 
@@ -332,6 +405,60 @@ void registerClipCommands (CommandDispatcher& dispatcher)
             }
 
             return schema::NotesQuantizeResult{notesWithIds (clip, selection.ids)};
+        });
+
+    // T-156
+    dispatcher.registerHandler<sc::NotesSplit> (
+        [] (CommandContext& context, const schema::NotesSplitParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            auto& clip = requireClip (edit, params.clipId);
+            auto selection = selectNotes (clip, params.clipId, params.noteIds);
+            if (!(params.at < model::playedNotesEnd (clip)))
+                throw startBeyond ("params.at", clip, model::playedNotesEnd (clip));
+            for (const auto* note : selection.notes)
+            {
+                const auto start = note->getStartBeat().inBeats();
+                const auto end = start + note->getLengthBeats().inBeats();
+                if (!(params.at - start > model::minClipLengthBeats && end - params.at > model::minClipLengthBeats))
+                    throw CommandFailure (ErrorCode::invalidParams,
+                                          "params.at: must be inside every note, but note \"" + noteIdOf (*note) +
+                                              "\" lasts from beat " + std::to_string (start) + " to " +
+                                              std::to_string (end),
+                                          nlohmann::json{{"path", "params.at"}, {"noteId", noteIdOf (*note)}});
+            }
+
+            schema::NotesSplitResult result;
+            result.newNoteIds = model::splitNotes (clip, selection.notes, params.at);
+            selection.ids.insert (result.newNoteIds.begin(), result.newNoteIds.end());
+            result.notes = notesWithIds (clip, selection.ids);
+            return result;
+        });
+
+    // T-156: with `gesture` a preview (Previews.h).
+    dispatcher.registerHandler<sc::NotesHumanize> (
+        [] (CommandContext& context, const schema::NotesHumanizeParams& params)
+        {
+            auto& edit = context.requireProject().edit();
+            {
+                auto& clip = requireClip (edit, params.clipId);
+                if (params.noteIds)
+                {
+                    const auto notes = notesById (clip);
+                    for (const auto& noteId : *params.noteIds)
+                        if (!notes.contains (noteId))
+                            throw noteNotFound (params.clipId, noteId);
+                }
+            }
+
+            auto variant = nlohmann::json (params);
+            variant.erase ("gesture");
+            gesture_support::applyPreviewed (
+                context, params.gesture, sc::NotesHumanize::name, "clip:" + params.clipId + ":notes", variant.dump(),
+                [&context, params] (model::ChangeMode mode) { return humanize (context, params, mode); });
+
+            auto& clip = requireClip (edit, params.clipId);
+            return schema::NotesHumanizeResult{notesWithIds (clip, notesToHumanize (clip, params))};
         });
 
     dispatcher.registerHandler<sc::NotesTranspose> (

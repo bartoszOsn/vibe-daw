@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vibe/commands/Gestures.h"
+#include "vibe/commands/Previews.h"
 #include "vibe/schema/Commands.h"
 
 #include <functional>
@@ -32,6 +33,20 @@ namespace gesture_support
 void applyChange (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
                   const std::string& target, const std::function<model::GestureUndoRecorder()>& startRecorder,
                   const std::function<void (model::ChangeMode)>& apply, const std::function<bool()>& create = {});
+
+/** invalid_params if `id` cannot be a gesture id. */
+void checkId (const std::string& id);
+
+/**
+    T-156: runs the change of a command whose `gesture` is a preview (Previews.h). `apply` changes the project and
+    returns what takes a live change back; it gets ChangeMode::undoable for a call without a gesture or with phase "end"
+    (which also removes the preview), and ChangeMode::live for the others. A live `apply` is kept and runs again after
+    other commands, so it must capture ids, not objects, and cope with a clip that is gone. `variant`: the parameters as
+    text. Validate the params before calling this.
+*/
+void applyPreviewed (CommandContext& context, const std::optional<schema::Gesture>& gesture, std::string_view method,
+                     const std::string& target, const std::string& variant,
+                     std::function<Preview::Restore (model::ChangeMode)> apply);
 
 /** Records the steps of `gestures` (oldest start first) as one undo step; split gestures (OpenGesture) restart at their
     next call. Returns the gestures that recorded anything (none if recording failed). Several undo steps recorded one

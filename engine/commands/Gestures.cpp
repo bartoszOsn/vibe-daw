@@ -133,8 +133,6 @@ std::vector<OpenGesture*> GestureRegistry::splittable()
 
 namespace gesture_support
 {
-namespace
-{
 void checkId (const std::string& id)
 {
     if (id.empty() || id.size() > maxGestureIdLength)
@@ -143,6 +141,8 @@ void checkId (const std::string& id)
                               nlohmann::json{{"path", "params.gesture.id"}});
 }
 
+namespace
+{
 void checkRoom (const GestureRegistry& registry, GestureOwner owner)
 {
     if (registry.countOf (owner) >= maxOpenGestures)
