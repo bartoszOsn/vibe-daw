@@ -146,6 +146,13 @@ public:
     [[nodiscard]] std::vector<float> renderHit (Drum drum) const { return renderHit (drum, setValues()); }
     static constexpr double renderHitSampleRate = 48000.0;
 
+    /** Of every drum: its strongest hit, 0 = none, else the velocity above 0 up to 1. */
+    using Hits = std::array<float, numDrums>;
+    /** T-169: starts or stops noting the hits of live playback (off by default). Message thread. */
+    void watchHits (bool watch) noexcept;
+    /** T-169: the hits since the last call; none if they are not watched. Message thread. */
+    [[nodiscard]] Hits takeHits() noexcept;
+
     juce::String getPluginType() override { return xmlTypeName; }
 
     bool takesMidiInput() override { return true; }
@@ -187,7 +194,8 @@ private:
 
     void prepare (double newSampleRate) noexcept;
     void readLevels (bool ramp) noexcept;
-    void handleMidi (const juce::MidiMessage& message) noexcept;
+    void handleMidi (const juce::MidiMessage& message, bool live) noexcept;
+    void noteHit (std::size_t drum, float velocity) noexcept;
     void startDrum (std::size_t drum, float velocity) noexcept;
     static void fadeOut (Channel& channel) noexcept;
     void fadeOutAll() noexcept;
@@ -196,6 +204,9 @@ private:
 
     std::atomic<bool> resetRequested{true};
     std::atomic<double> requestedSampleRate{44100.0};
+    std::atomic<bool> hitsWatched{false};
+    std::array<std::atomic<float>, numDrums> strongestHits{};
+    static_assert (std::atomic<float>::is_always_lock_free);
 
     // Audio thread only.
     std::array<Channel, numDrums> channels;

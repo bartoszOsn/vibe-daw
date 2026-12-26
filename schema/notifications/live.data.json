@@ -23,6 +23,11 @@
       "gainReductionDb": {
         "description": "Only for the built-in compressor: the strongest gain reduction since the previous update in dB, 0 or positive, without the makeup gain. 0 while bypassed.",
         "type": "number"
+      },
+      "drumHits": {
+        "description": "Only for the built-in drum synth: the drums hit since the previous update, each once, in the order kick, snare, clap, closedHat, openHat, lowTom, highTom, cymbal. Empty if none.",
+        "type": "array",
+        "items": { "$ref": "../types/LiveDrumHit.json" }
       }
     },
     "required": ["output"],

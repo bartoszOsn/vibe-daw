@@ -87,6 +87,7 @@ void registerLiveWatchCommands (CommandDispatcher& dispatcher)
             result.input = std::move (data->input);
             result.output = std::move (data->output);
             result.gainReductionDb = data->gainReductionDb;
+            result.drumHits = std::move (data->drumHits);
             return result;
         });
 

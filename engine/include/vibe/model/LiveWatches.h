@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/audio/SignalTap.h"
 #include "vibe/schema/Commands.h"
 
@@ -40,12 +41,13 @@ struct LiveTarget
 
 /**
     The devices and tracks that clients watch (live.watch, T-127), and the data they get about them (live.data): input
-    and output spectrum, peak levels, and the compressor's gain reduction. capture() measures the same once, without a
-    watch (live.getData).
+    and output spectrum, peak levels, the compressor's gain reduction, and the hits of a drum synth (T-169). capture()
+    measures the same once, without a watch (live.getData).
 
-    The audio thread only copies samples (audio::SignalTap; the compressor notes one number per block), and only for
-    watched targets. update(), called about 30 times per second while there are watches, does the rest here on the
-   message thread, once per target however many clients watch it, and for at most maxMeasuredPerUpdate of them.
+    The audio thread only copies samples (audio::SignalTap; the compressor notes one number per block, the drum synth
+   one per hit), and only for watched targets. update(), called about 30 times per second while there are watches, does
+   the rest here on the message thread, once per target however many clients watch it, and for at most
+   maxMeasuredPerUpdate of them.
 
     Per client and target there is at most one watch. A watch ends with unwatch(), with its client (releaseOwner()), and
     when its target is gone (removeGone()) or the project is replaced (endAll()).
@@ -122,6 +124,7 @@ private:
         std::size_t frames = 0;
         audio::SignalTap::Peaks peaks;
         float gainReductionDb = 0.0f;
+        audio::BuiltinDrumSynthPlugin::Hits drumHits{};
     };
 
     struct Watch

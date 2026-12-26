@@ -9,6 +9,7 @@
 // (T-070) and the sample folder tools (T-148), whose generated names read badly.
 import { SPECTROGRAM_IMAGE_COMMANDS, SPECTROGRAM_IMAGE_NOTE, spectrogramImageInputSchema } from "./analysisTools.js";
 import { BATCH_COMMAND, BATCH_DESCRIPTION, batchInputSchema } from "./batchEdit.js";
+import { queuedResultSchema } from "./engineQueue.js";
 import {
   COMMANDS_WITHOUT_CLIPS,
   shortResultSchema,
@@ -159,7 +160,7 @@ function toolDescription(info: CommandInfo, spectrogramImage: boolean): string {
     if (TRACK_FILTER_COMMANDS.has(info.name)) parts.push(`${resultSummary(info.resultSchema)} ${TRACK_FILTER_NOTE}`);
     else if (COMMANDS_WITHOUT_CLIPS.has(info.name))
       parts.push(`${resultSummary(shortResultSchema(info.name, info.resultSchema))} ${WITHOUT_CLIPS_NOTE}`);
-    else parts.push(resultSummary(info.resultSchema));
+    else parts.push(resultSummary(queuedResultSchema(info.name, info.resultSchema)));
   }
   if (info.details !== undefined) parts.push("Rare cases: describe_tool.");
   return parts.join("\n\n");
@@ -207,7 +208,9 @@ export function buildTools(
       annotations: { readOnlyHint: !info.mutates },
     };
     if (spectrogramImage) tool.spectrogramImage = true;
-    if (isObjectSchema(info.resultSchema)) tool.outputSchema = shortResultSchema(info.name, info.resultSchema);
+    if (isObjectSchema(info.resultSchema)) {
+      tool.outputSchema = queuedResultSchema(info.name, shortResultSchema(info.name, info.resultSchema));
+    }
     tools.push(tool);
   }
   return tools.sort((a, b) => a.name.localeCompare(b.name));

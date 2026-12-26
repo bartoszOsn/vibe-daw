@@ -1,12 +1,15 @@
 // The text field that replaces a control's number while a value is typed (T-161). Enter applies the text, Escape
-// cancels; leaving the field applies it too, as in the tempo field. A refused text stays in the field with the
+// cancels; leaving the field applies it too, as in the tempo field, also when the field disappears before it loses the
+// focus (T-169): a press on a drum pad shows another drum at once. A text for a project that was replaced meanwhile is
+// not sent, because the ids may repeat in the new one. A refused text stays in the field with the
 // reason below it. The field opens at once on a click; when that click turns out to be the first half of a
 // double-click, the second half lands in the field and restores the default instead.
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ProjectReplacementContext } from "../engine/projectReplacement";
 import { placeNextTo } from "./placeNextTo";
 
-/** Applies a typed text; resolves to null when it was accepted, else to the reason to show. */
+/** Applies a typed text; resolves, once the engine has answered, to null or to the reason why it was refused. */
 export type TextHandler = (text: string) => Promise<string | null>;
 
 /** The reason a text was refused, under the field and outside every scrolling or clipping parent. */
@@ -43,7 +46,7 @@ export function NumberField({
   label: string;
   initial: string;
   onText: TextHandler;
-  /** Reports a refusal when the field was left, so it cannot show the reason itself. */
+  /** Reports a refusal that the field cannot show itself, because it was left or closes. */
   onRefused: (message: string) => void;
   /** The field was opened by a double-click: restore the default (the field closes). */
   onReset: () => void;
@@ -57,6 +60,8 @@ export function NumberField({
   const done = useRef(false);
   const busy = useRef(false);
   const edited = useRef(false);
+  const projectReplacements = useContext(ProjectReplacementContext);
+  const [openedAt] = useState(projectReplacements);
   /** The press that may complete a double-click begun on the number: only the first one in the field. */
   const firstPress = useRef(true);
   const completesDoubleClick = useRef(false);
@@ -77,11 +82,26 @@ export function NumberField({
       close(document.activeElement === field);
       return;
     }
+    const wasReplaced = (): boolean => projectReplacements() !== openedAt;
+    const notSet = `Another project or version was opened, so ${label} was not set.`;
+    if (wasReplaced()) {
+      close(document.activeElement === field);
+      onRefused(notSet);
+      return;
+    }
     busy.current = true;
     const reason = await onText(field.value);
     busy.current = false;
     const focused = document.activeElement === field;
-    if (reason === null) {
+    if (wasReplaced()) {
+      // Sent before the news arrived, but the news came before the answer: the new project got the command.
+      close(focused);
+      onRefused(
+        reason === null
+          ? `Another project or version was opened at the same moment and may have got the typed value of ${label}: check it there.`
+          : notSet,
+      );
+    } else if (reason === null) {
       close(focused);
     } else if (focused) {
       setRefusal({ message: reason, field });
@@ -91,6 +111,18 @@ export function NumberField({
       onRefused(reason);
     }
   };
+
+  // React reports no blur for an element that it removes.
+  const applyLatest = useRef(apply);
+  useLayoutEffect(() => {
+    applyLatest.current = apply;
+  });
+  useLayoutEffect(() => {
+    const field = inputRef.current;
+    return () => {
+      if (field !== null && edited.current) void applyLatest.current(field);
+    };
+  }, []);
 
   return (
     <>

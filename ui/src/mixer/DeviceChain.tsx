@@ -268,6 +268,7 @@ export function DeviceChain({
                   <DevicePanel
                     client={client}
                     device={device}
+                    trackId={channelId}
                     canEdit={canEdit}
                     editors={editors}
                     transport={transport}
