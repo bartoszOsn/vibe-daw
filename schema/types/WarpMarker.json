@@ -14,9 +14,6 @@
       "minimum": 0
     }
   },
-  "required": [
-    "sourceTime",
-    "beat"
-  ],
+  "required": ["sourceTime", "beat"],
   "additionalProperties": false
 }

@@ -30,9 +30,7 @@
         "type": "number",
         "minimum": 0,
         "maximum": 1,
-        "examples": [
-          0.3
-        ]
+        "examples": [0.3]
       }
     },
     "additionalProperties": false
@@ -60,10 +58,7 @@
               "type": "number"
             }
           },
-          "required": [
-            "time",
-            "strength"
-          ],
+          "required": ["time", "strength"],
           "additionalProperties": false
         }
       },
@@ -72,9 +67,7 @@
         "type": "number"
       }
     },
-    "required": [
-      "transients"
-    ],
+    "required": ["transients"],
     "additionalProperties": false
   }
 }

@@ -7,21 +7,15 @@
       "description": "Seconds from the start of the file, e.g. a time from analysis.detectTransients.",
       "type": "number",
       "minimum": 0,
-      "examples": [
-        2.58
-      ]
+      "examples": [2.58]
     },
     "beat": {
       "description": "The beat it is to play at, counted as clip.offset is: song beat = clip.start - clip.offset + beat. Default: where it plays now, which holds the audio there while other markers move.",
       "type": "number",
       "minimum": 0,
-      "examples": [
-        5
-      ]
+      "examples": [5]
     }
   },
-  "required": [
-    "sourceTime"
-  ],
+  "required": ["sourceTime"],
   "additionalProperties": false
 }

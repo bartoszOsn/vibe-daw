@@ -27,9 +27,6 @@
       "type": "string"
     }
   },
-  "required": [
-    "sourceBpm",
-    "state"
-  ],
+  "required": ["sourceBpm", "state"],
   "additionalProperties": false
 }

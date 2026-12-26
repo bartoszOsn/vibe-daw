@@ -19,9 +19,7 @@
         }
       }
     },
-    "required": [
-      "clipId"
-    ],
+    "required": ["clipId"],
     "additionalProperties": false
   },
   "result": {
@@ -32,9 +30,7 @@
         "description": "The clip after the change."
       }
     },
-    "required": [
-      "clip"
-    ],
+    "required": ["clip"],
     "additionalProperties": false
   }
 }
