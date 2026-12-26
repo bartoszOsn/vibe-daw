@@ -3,10 +3,9 @@
 Edited only by the orchestrator of team A. "Now": at most 15 lines, always current. Log: newest first, one line per task.
 
 ## Now
-- In progress: T-193 (review of the last change + verification; goes in first: other branches fail on Windows CI from the lost start block that it fixes), T-194 (verified, waits for T-193), T-201 (approved, waits for T-193), T-202 (approved), T-137 (review)
-- Next: T-138, T-195 (after T-193), T-198 (plus the loop range change while playing, see the T-193 review), T-197, T-196, T-120, T-133, T-136, T-204
-- PR 10 (burst hotfix) merged to `main` by the PM on 2026-12-24
-- Nightly CI did not start on 2026-12-24. Check the next night
+- In progress: T-120 (review of the last fix, then verification), T-212 (fixes after review), T-157 (review)
+- Next: T-228, T-121, T-134, T-138, T-196, T-217, T-222, T-223, T-229
+- Nightly CI: macOS does not compile until team B's T-215 is merged; T-226 (team B) has the three failing macOS tests
 
 ## Log
 - 2026-12-26 — T-213 done: analyses, renders and exports run beside playback, reads and edits; Stop acts at once while recording.

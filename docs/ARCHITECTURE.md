@@ -48,6 +48,11 @@ RPC server on. Tests, the browser-hosted UI and the MCP server all use this mode
 - UI, MCP and tests call commands via RPC (`method` = command name). C++ tests may call handlers directly.
 - Events: the engine publishes state-change notifications (`project.changed` with a diff) so the UI stays in sync with changes made by the agent. After connecting, a client receives `project.changed` broadcasts reliably only once its first request has completed, so clients should call `project.get` right after connecting.
 - Read access (queries) uses the same mechanism (`project.get`, `track.list` …).
+- Commands run one at a time on the message thread, which also serves the window. A command that can take long is
+  divided into steps and calls `CommandContext::letOthersRun()` between them; file work goes through
+  `runInBackground()`. Meanwhile stop, pause, meters and short reads are served
+  (`CommandDispatcher::duringCommand()`), and everything else waits in the queue. A stop that is not served within
+  40 ms is carried out by the audio thread (`audio::PlaybackBrake`), except during a recording. See T-207.
 
 ## 4. Audio
 
@@ -56,11 +61,20 @@ RPC server on. Tests, the browser-hosted UI and the MCP server all use this mode
 - Built-in instruments/effects: Tracktion's internal plugins first (e.g. 4OSC synth, sampler, EQ, compressor, reverb, delay), custom ones only when needed.
 - Export: WAV via JUCE; MP3 via LAME (LGPL).
 
+**Instrument layers.** A MIDI track's instrument can have layers: the layers of a rack, each with its own instrument, or the separate outputs of a VST3 instrument. A layer is a `tracktion::AudioTrack` inside the MIDI track's state, with devices, fader, meter, sends, automation, mute and solo like a track, but without clips. Layers play side by side behind the instrument, latency-compensated, and their sum goes through the track's effects. A rack layer whose own instrument has several outputs can hold these outputs in the same way; there is no further nesting. The signal path is a patch of Tracktion's graph builder (`engine/audio/InstrumentLayers.cpp`, `cmake/patches/tracktion_InstrumentLayers.h`). So far this is only the signal path: no command makes a layer yet.
+
+Planned (T-138): in the schema the layers are the flat list `Track.layers`. A layer's id is accepted as `trackId` by commands that act on a channel (`model::findChannel`), not by commands about clips or the track itself (`model::findTrack`). Code that must reach every channel walks `model::displayChannels`, not `displayTracks`. A project with layers or a rack, also an empty one, is saved with `formatVersion` 2, which older versions refuse; all others stay at 1.
+
+Planned (T-139): a layer can be the source of a sidechain, also while it or its track is muted.
+
+Planned (T-142): commands for separate outputs. Details: `docs/decisions/T-137.md`.
+
 ## 5. "Ears" (analysis)
 
 - Offline render of a track, a set of tracks, or the master for a time range.
 - Outputs: loudness (LUFS integrated/short-term), peak/true-peak, RMS, spectral balance per band, spectrogram PNG, short text description generated from the stats.
 - Plugin audition: render a reference MIDI phrase through an instrument/preset and analyse it.
+- Renders and analyses work on a copy of the project, made when it is the command's turn, on a background thread, one at a time. Commands, playback and recording go on meanwhile. See T-213.
 
 ## 6. Versioning
 
