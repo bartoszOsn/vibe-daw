@@ -5,6 +5,7 @@
 #include "vibe/analysis/RenderCopy.h"
 #include "vibe/audio/Sidechain.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Layers.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Project.h"
 #include "vibe/model/Sampler.h"
@@ -102,9 +103,9 @@ public:
                     add (*sender, true);
         if (!isNew)
             return;
-        for (auto* plugin : track.pluginList)
-            if (auto* source = model::sidechainSourceOf (*plugin))
-                add (*source, true);
+        addSourcesOf (track);
+        for (auto* layer : model::allLayers (track)) // they stay in the track's state
+            addSourcesOf (*layer);
         for (auto* inside : model::trackWithContents (track))
             if (inside != &track)
                 add (*inside, asSource);
@@ -113,6 +114,13 @@ public:
     [[nodiscard]] const NeededTracks& result() const noexcept { return needed; }
 
 private:
+    void addSourcesOf (tracktion::Track& channel)
+    {
+        for (auto* plugin : channel.pluginList)
+            if (auto* source = model::sidechainSourceOf (*plugin))
+                add (*source, true);
+    }
+
     tracktion::Edit& edit;
     NeededTracks needed;
 };

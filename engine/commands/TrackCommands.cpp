@@ -1,8 +1,10 @@
 #include "TrackCommands.h"
 
+#include "ChannelSupport.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/ClipEdits.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Layers.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Sends.h"
 #include "vibe/model/Sidechain.h"
@@ -22,6 +24,7 @@ namespace vibe::commands
 namespace
 {
 namespace sc = vibe::schema::commands;
+using channel_support::requireTrack;
 
 juce::String toJuceString (const std::string& text)
 {
@@ -31,15 +34,6 @@ juce::String toJuceString (const std::string& text)
 CommandFailure invalidParam (const std::string& path, const std::string& reason)
 {
     return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
-}
-
-tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
-{
-    if (auto* track = model::findTrack (edit, trackId))
-        return *track;
-
-    throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                          nlohmann::json{{"trackId", trackId}});
 }
 
 /** invalid_params for trackId "master": the master is not an arrangement track (T-049). */
@@ -87,7 +81,7 @@ std::vector<tracktion::Track*> requireGroupMembers (tracktion::Edit& edit, const
         const auto path = "params.trackIds[" + std::to_string (i) + "]";
         if (model::isMasterId (trackIds[i]))
             throw invalidParam (path, "the master cannot be in a group");
-        auto& track = requireTrack (edit, trackIds[i]);
+        auto& track = requireTrack (edit, trackIds[i], path);
         if (model::trackKind (track) == schema::TrackKind::return_)
             throw invalidParam (path,
                                 "track \"" + trackIds[i] + "\" is a return track; return tracks cannot be grouped");
@@ -110,7 +104,7 @@ tracktion::FolderTrack* requireMoveTarget (tracktion::Edit& edit, tracktion::Tra
         return nullptr;
     if (model::isMasterId (*parentId))
         throw invalidParam (path, "the master is not a group (give null for no group)");
-    auto* group = dynamic_cast<tracktion::FolderTrack*> (&requireTrack (edit, *parentId));
+    auto* group = dynamic_cast<tracktion::FolderTrack*> (&requireTrack (edit, *parentId, path));
     if (group == nullptr)
         throw invalidParam (path, "track \"" + *parentId + "\" is not a group");
     // Returns receive from tracks of any group: one inside a group that sends to it would be a feedback loop.
@@ -138,9 +132,10 @@ std::vector<tracktion::Track*> requireTracksToCopy (tracktion::Edit& edit, const
     std::vector<tracktion::Track*> tracks;
     for (std::size_t i = 0; i < trackIds.size(); ++i)
     {
+        const auto path = "params.trackIds[" + std::to_string (i) + "]";
         if (model::isMasterId (trackIds[i]))
-            throw invalidParam ("params.trackIds[" + std::to_string (i) + "]", "the master cannot be copied");
-        tracks.push_back (&requireTrack (edit, trackIds[i]));
+            throw invalidParam (path, "the master cannot be copied");
+        tracks.push_back (&requireTrack (edit, trackIds[i], path));
     }
     return model::outermostTracks (edit, tracks);
 }
@@ -151,7 +146,7 @@ tracktion::AudioTrack& requireInputTrack (tracktion::Edit& edit, const std::stri
 {
     if (model::isMasterId (trackId))
         throw invalidParam (path, "the master has no " + what);
-    auto& found = requireTrack (edit, trackId);
+    auto& found = requireTrack (edit, trackId, path);
     auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
     if (track == nullptr)
         throw invalidParam (path, "a group has no " + what);
@@ -293,13 +288,22 @@ void registerTrackCommands (CommandDispatcher& dispatcher)
         {
             auto& edit = context.requireProject().edit();
             const auto sources = requireTracksToCopy (edit, params.trackIds);
-            const auto count = static_cast<int> (model::withGroupContents (edit, sources).size());
+            const auto copied = model::withGroupContents (edit, sources);
+            const auto count = static_cast<int> (copied.size());
             if (const auto limit = model::maxArrangementTracks (edit);
                 model::displayTracks (edit).size() + count > limit)
                 throw CommandFailure (ErrorCode::limitExceeded,
                                       "The project has no room for " + std::to_string (count) +
                                           " more tracks (at most " + std::to_string (limit) + ")",
                                       nlohmann::json{{"what", "tracks"}, {"limit", limit}});
+            int layers = 0; // T-138
+            for (const auto* track : copied)
+                layers += static_cast<int> (model::allLayers (*track).size());
+            if (layers > 0 && model::layerCount (edit) + layers > model::maxLayersPerProject)
+                throw CommandFailure (ErrorCode::limitExceeded,
+                                      "The project has no room for " + std::to_string (layers) +
+                                          " more layers (at most " + std::to_string (model::maxLayersPerProject) + ")",
+                                      nlohmann::json{{"what", "layers"}, {"limit", model::maxLayersPerProject}});
 
             const auto copies = model::duplicateTracks (edit, sources);
             schema::TrackDuplicateResult result;

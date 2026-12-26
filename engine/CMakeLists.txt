@@ -85,6 +85,8 @@ target_sources(vibe_engine_lib PRIVATE audio/LiveNoteInput.cpp model/LiveNotes.c
 target_sources(vibe_engine_lib PRIVATE audio/Sidechain.cpp model/Sidechain.cpp)
 # T-137: layers of an instrument (racks, plugin outputs): signal path.
 target_sources(vibe_engine_lib PRIVATE audio/InstrumentLayers.cpp)
+# T-138: racks (rack.create, layer.*), and the lookup of tracks and layers for all commands.
+target_sources(vibe_engine_lib PRIVATE model/Layers.cpp commands/LayerCommands.cpp commands/ChannelSupport.cpp)
 # T-127: live device and track data for the graphical panels (live.watch, live.data).
 target_sources(vibe_engine_lib PRIVATE audio/SignalTap.cpp analysis/LiveSpectrum.cpp model/LiveWatches.cpp
                                        commands/LiveWatchCommands.cpp)

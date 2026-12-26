@@ -18,7 +18,8 @@ namespace vibe::versioning
 
     - `versions/<id>/project.tracktionedit`: the Edit state XML at the time of the version (as project.save
       writes it).
-    - `versions/<id>/version.json`: metadata (format, formatVersion, id, name, note, timestamp, parent, auto).
+    - `versions/<id>/version.json`: metadata (format, formatVersion from model::formatVersionFor(), id, name,
+      note, timestamp, parent, auto).
     - `versions/head.json`: `{"current": id, "projectFileIsCurrent": bool, "projectFileSha256": hex}`: which
       version the project file is based on and whether it holds exactly that version's state. The claim
       `projectFileIsCurrent` is trusted on open only if `projectFileSha256` matches the SHA-256 of the project
@@ -46,7 +47,6 @@ inline constexpr const char* headFileName = "head.json";
 /** Largest version number: ids have at most 9 digits. */
 inline constexpr std::uint32_t maxVersionNumber = 999'999'999;
 inline constexpr const char* formatName = "vibe-version";
-inline constexpr int formatVersion = 1;
 /** Longest version name / note accepted by saveVersion (characters). */
 inline constexpr int maxNameLength = 128;
 inline constexpr int maxNoteLength = 4000;

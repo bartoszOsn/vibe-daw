@@ -47,7 +47,7 @@ struct Fixture
 {
     vibe::test::TestEngine testEngine;
     CommandDispatcher dispatcher{testEngine.engine()};
-    std::string midi, audio, returnTrack, clip, synth, gain, gainParameter, sampler, sound;
+    std::string midi, audio, returnTrack, clip, synth, gain, gainParameter, sampler, sound, layer;
     /** Controls that share values are in the same group. */
     std::vector<std::vector<Control>> groups;
     int baseSteps = 0;
@@ -94,6 +94,9 @@ struct Fixture
         const auto samplerTrack = create ("track.create", {{"kind", "midi"}}, "track");
         sampler = create ("device.addInstrument", {{"trackId", samplerTrack}, {"pluginId", "sampler"}}, "device");
         sound = create ("sampler.addSound", {{"deviceId", sampler}, {"sound", {{"filePath", wavPath}}}}, "sound");
+        const auto rackTrack = create ("track.create", {{"kind", "midi"}}, "track");
+        call ("rack.create", {{"trackId", rackTrack}});
+        layer = create ("layer.add", {{"trackId", rackTrack}, {"name", "Layer"}}, "layer");
         pumpMessageLoop();
         baseSteps = undoSteps();
         addControls();
@@ -165,6 +168,11 @@ struct Fixture
                {{"gainDb", 48}, {"pan", -1}},
                {{"pan", 0}},
                {{"startSeconds", 1}}}}},
+            // T-138: a layer of a rack.
+            {{"layer.update", {{"layerId", layer}}, {{{"name", "Layer"}}, {{"name", "Kick"}}, {{"name", "Snare"}}}},
+             {"mixer.setVolume", {{"trackId", layer}}, values ("volumeDb", volumes)},
+             {"mixer.setPan", {{"trackId", layer}}, values ("pan", pans)},
+             adjust ({layer, midi})},
         };
     }
 

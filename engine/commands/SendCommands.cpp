@@ -1,5 +1,6 @@
 #include "SendCommands.h"
 
+#include "ChannelSupport.h"
 #include "GestureSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
@@ -15,19 +16,11 @@ namespace vibe::commands
 namespace
 {
 namespace sc = vibe::schema::commands;
+using channel_support::requireTrack;
 
 CommandFailure invalidParam (const std::string& path, const std::string& reason)
 {
     return CommandFailure (ErrorCode::invalidParams, path + ": " + reason, nlohmann::json{{"path", path}});
-}
-
-tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
-{
-    if (auto* track = model::findTrack (edit, trackId))
-        return *track;
-
-    throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                          nlohmann::json{{"trackId", trackId}});
 }
 
 std::string kindName (schema::TrackKind kind)
@@ -55,7 +48,7 @@ tracktion::AudioTrack& requireReturnTrack (tracktion::Edit& edit, const std::str
     if (model::isMasterId (returnTrackId))
         throw invalidParam ("params.returnTrackId",
                             "the master is not a return track (every track plays into the master already)");
-    auto& found = requireTrack (edit, returnTrackId);
+    auto& found = requireTrack (edit, returnTrackId, "params.returnTrackId");
     auto* track = dynamic_cast<tracktion::AudioTrack*> (&found);
     if (track == nullptr || model::returnBusNumber (*track) < 0)
         throw invalidParam ("params.returnTrackId",

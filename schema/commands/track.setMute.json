@@ -8,7 +8,7 @@
     "type": "object",
     "properties": {
       "trackId": {
-        "description": "Id of the track (from project.get or track.list).",
+        "description": "Id of the track (from project.get or track.list) or of a layer (Track.layers).",
         "type": "string"
       },
       "muted": {
@@ -24,10 +24,13 @@
     "properties": {
       "track": {
         "$ref": "../types/Track.json",
-        "description": "The track after the change."
+        "description": "The track after the change; absent for a layer."
+      },
+      "layer": {
+        "$ref": "../types/Layer.json",
+        "description": "The layer after the change; present only for the id of a layer."
       }
     },
-    "required": ["track"],
     "additionalProperties": false
   }
 }

@@ -1,7 +1,7 @@
 #include "vibe/model/ProjectFile.h"
 
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/model/AudioClipEdits.h"
-
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
@@ -37,12 +37,22 @@ bool writeAtomically (const juce::File& file, WriteFn&& write)
     return temp.overwriteTargetFileWithTemporary();
 }
 
-std::string manifestText()
+std::string manifestText (int formatVersion)
 {
-    const nlohmann::json manifest{{"format", projectFiles::formatName},
-                                  {"formatVersion", projectFiles::formatVersion},
-                                  {"appVersion", vibe::version::string}};
+    const nlohmann::json manifest{
+        {"format", projectFiles::formatName}, {"formatVersion", formatVersion}, {"appVersion", vibe::version::string}};
     return manifest.dump (2) + "\n";
+}
+
+/** The format version in vibe.json; 0 if there is none that can be read. */
+std::int64_t manifestVersion (const juce::File& manifestFile)
+{
+    const auto manifest =
+        nlohmann::json::parse (manifestFile.loadFileAsString().toStdString(), nullptr, /*allow_exceptions*/ false);
+    if (!manifest.is_object())
+        return 0;
+    const auto version = manifest.find ("formatVersion");
+    return version != manifest.end() && version->is_number_integer() ? version->get<std::int64_t>() : 0;
 }
 
 /** Checks vibe.json; returns a failure message, or an empty string if the manifest is usable. */
@@ -64,9 +74,9 @@ std::string checkManifest (const juce::File& manifestFile)
     if (version == manifest.end() || !version->is_number_integer() || version->get<std::int64_t>() < 1)
         return "Corrupt project manifest (formatVersion must be a positive integer)";
 
-    if (version->get<std::int64_t>() > projectFiles::formatVersion)
+    if (version->get<std::int64_t>() > projectFiles::newestFormatVersion)
         return "Project was saved by a newer version of Vibe DAW (format version " + version->dump() +
-               ", this build supports up to " + std::to_string (projectFiles::formatVersion) + ")";
+               ", this build supports up to " + std::to_string (projectFiles::newestFormatVersion) + ")";
 
     return {};
 }
@@ -231,6 +241,23 @@ std::variant<juce::File, ProjectFileFailure> projectFolderFromPath (std::string_
     return folder;
 }
 
+int formatVersionFor (const juce::XmlElement& editXml)
+{
+    const auto isTrack = [] (const juce::XmlElement& element)
+    { return element.hasTagName (tracktion::IDs::TRACK) || element.hasTagName (tracktion::IDs::FOLDERTRACK); };
+    for (const auto* child : editXml.getChildIterator())
+    {
+        if (child->hasTagName (tracktion::IDs::PLUGIN) &&
+            child->getStringAttribute (tracktion::IDs::type) == audio::InstrumentRackPlugin::xmlTypeName)
+            return 2; // the rack may be empty
+        if (child->hasTagName (tracktion::IDs::TRACK) && editXml.hasTagName (tracktion::IDs::TRACK))
+            return 2; // a layer; the tracks of a group are in a FOLDERTRACK
+        if (isTrack (*child) && formatVersionFor (*child) == 2)
+            return 2;
+    }
+    return 1;
+}
+
 /** The Edit as XML, with the current plugin and track state flushed into it, leaving no undo actions.
 
     Edit::flushState() writes state that the Edit does not keep in its tree all the time (plugin chunks, plugin
@@ -269,7 +296,9 @@ std::unique_ptr<juce::XmlElement> flushedEditXml (Project& project)
     return xml;
 }
 
-std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, const juce::File& folder)
+std::variant<std::monostate, ProjectFileFailure>
+saveProject (Project& project, const juce::File& folder,
+             const std::function<bool (const juce::File&)>& crashAfterWriting)
 {
     JUCE_ASSERT_MESSAGE_THREAD;
 
@@ -302,18 +331,40 @@ std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, 
 
     const auto xml = flushedEditXml (project);
 
-    // Manifest first: if the save is interrupted before the Edit file is written, the folder is still
-    // recognisably ours (see checkExistingFolderForSave) and the next save to it succeeds.
-    const auto manifest = manifestText();
-    if (!writeAtomically (manifestFile,
-                          [&manifest] (const juce::File& f) {
-                              return f.replaceWithText (juce::String::fromUTF8 (manifest.c_str()), false, false, "\n");
-                          }))
-        return failure (ProjectFileError::ioError, "Cannot write the project manifest", manifestFile);
-
     const auto editFile = folder.getChildFile (projectFiles::editFileName);
-    if (xml == nullptr || !writeAtomically (editFile, [&xml] (const juce::File& f) { return xml->writeTo (f); }))
+    if (xml == nullptr)
         return failure (ProjectFileError::ioError, "Cannot write the Edit file", editFile);
+
+    const auto simulatedCrash = [&crashAfterWriting] (const juce::File& written)
+    { return crashAfterWriting && crashAfterWriting (written); };
+    const auto version = formatVersionFor (*xml);
+    const auto writeManifest = [&manifestFile, manifest = manifestText (version)]
+    {
+        return writeAtomically (
+            manifestFile, [&manifest] (const juce::File& f)
+            { return f.replaceWithText (juce::String::fromUTF8 (manifest.c_str()), false, false, "\n"); });
+    };
+
+    // Manifest first: if the save is interrupted before the Edit file is written, the folder is still
+    // recognisably ours (see checkExistingFolderForSave) and the next save to it succeeds. But a version that falls is
+    // written last: until then the old Edit file has layers, which must not be under a 1 (ADR T-137-6).
+    const bool versionFalls = manifestVersion (manifestFile) > version;
+    if (!versionFalls)
+    {
+        if (!writeManifest())
+            return failure (ProjectFileError::ioError, "Cannot write the project manifest", manifestFile);
+        if (simulatedCrash (manifestFile))
+            return failure (ProjectFileError::ioError, "Simulated crash", manifestFile);
+    }
+
+    if (!writeAtomically (editFile, [&xml] (const juce::File& f) { return xml->writeTo (f); }))
+        return failure (ProjectFileError::ioError, "Cannot write the Edit file", editFile);
+    if (simulatedCrash (editFile))
+        return failure (ProjectFileError::ioError, "Simulated crash", editFile);
+
+    // The project is saved whether or not this works: a 2 without layers does no harm, and the next save corrects it.
+    if (versionFalls && !writeManifest())
+        juce::Logger::writeToLog ("Vibe DAW: cannot write " + manifestFile.getFullPathName());
 
     project.setFolder (folder); // relative audio paths now resolve in this folder
     return std::monostate{};

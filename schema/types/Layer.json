@@ -1,0 +1,78 @@
+{
+  "title": "Layer",
+  "description": "One layer of a track's instrument: a channel of its own in front of the track's effects and fader. All layers of a rack get the notes of the track. Pass its id as trackId to mixer.setVolume, mixer.setPan, mixer.adjust, track.setMute, track.setSolo and device.addInstrument; other commands on tracks refuse it.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "Stable identifier, unique among tracks and layers.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "LayerKind.json",
+      "description": "\"layer\" or \"output\"."
+    },
+    "outputIndex": {
+      "description": "Only for an output: which output of the instrument it is (0 = main).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "outputOf": {
+      "description": "Only for an output of an instrument in a rack layer: id of that layer. Without it, the output belongs to the track's instrument.",
+      "type": "string"
+    },
+    "devices": {
+      "description": "The device chain, as Track.devices: a layer's instrument first.",
+      "type": "array",
+      "items": {
+        "$ref": "Device.json"
+      }
+    },
+    "volumeDb": {
+      "description": "As Track.volumeDb.",
+      "type": "number"
+    },
+    "pan": {
+      "description": "As Track.pan.",
+      "type": "number"
+    },
+    "muted": {
+      "description": "True if the layer is muted (track.setMute).",
+      "type": "boolean"
+    },
+    "soloed": {
+      "description": "True if the layer is soloed (track.setSolo): it silences the other layers of the rack (for an output: the other outputs of the same instrument), not other tracks. A muted layer stays silent.",
+      "type": "boolean"
+    },
+    "sends": {
+      "description": "As Track.sends.",
+      "type": "array",
+      "items": {
+        "$ref": "Send.json"
+      }
+    },
+    "automation": {
+      "description": "As Track.automation.",
+      "type": "array",
+      "items": {
+        "$ref": "AutomationSummary.json"
+      }
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "devices",
+    "volumeDb",
+    "pan",
+    "muted",
+    "soloed",
+    "sends",
+    "automation"
+  ],
+  "additionalProperties": false
+}

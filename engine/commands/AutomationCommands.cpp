@@ -1,5 +1,6 @@
 #include "AutomationCommands.h"
 
+#include "ChannelSupport.h"
 #include "GestureSupport.h"
 
 #include "vibe/commands/CommandDispatcher.h"
@@ -29,10 +30,7 @@ tracktion::Track* requireChannel (tracktion::Edit& edit, const std::string& trac
 {
     if (model::isMasterId (trackId))
         return nullptr;
-    if (auto* track = model::findTrack (edit, trackId))
-        return track;
-    throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                          nlohmann::json{{"trackId", trackId}});
+    return &channel_support::requireTrack (edit, trackId);
 }
 
 model::AutomationTargetRef requireTarget (tracktion::Edit& edit, const std::string& trackId,

@@ -1,10 +1,13 @@
 #include "MixerCommands.h"
 
+#include "ChannelSupport.h"
 #include "GestureSupport.h"
 
 #include "vibe/EngineHost.h"
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/commands/CommandDispatcher.h"
+#include "vibe/model/Layers.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Meters.h"
 #include "vibe/model/Mixer.h"
@@ -20,24 +23,27 @@ namespace vibe::commands
 namespace
 {
 namespace sc = vibe::schema::commands;
+using channel_support::requireChannel;
 
-tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
+/** Sets `track`, or for a layer (T-138) `layer`, of a result. */
+template <typename Result>
+void reportChannel (Result& result, tracktion::Track& channel)
 {
-    if (auto* track = model::findTrack (edit, trackId))
-        return *track;
-
-    throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                          nlohmann::json{{"trackId", trackId}});
+    if (audio::isInstrumentLayer (channel))
+        result.layer = model::toSchemaLayer (channel);
+    else
+        result.track = model::toSchemaTrack (channel);
 }
 
-/** A track (not the master) for track.setMute / track.setSolo; the master has neither (invalid_params). */
-tracktion::Track& requireNonMasterTrack (tracktion::Edit& edit, const std::string& trackId, const std::string& what)
+/** A track or layer (not the master) for track.setMute / track.setSolo; the master has neither (invalid_params). */
+tracktion::Track& requireNonMasterChannel (tracktion::Edit& edit, const std::string& trackId, const std::string& what)
 {
     if (model::isMasterId (trackId))
         throw CommandFailure (ErrorCode::invalidParams, "params.trackId: the master has no " + what,
                               nlohmann::json{{"path", "params.trackId"}});
-    return requireTrack (edit, trackId);
+    return requireChannel (edit, trackId);
 }
+
 /** T-101: adds the fader of a track that has none (projects from before T-047); true if it did. */
 bool createFader (tracktion::Track& track)
 {
@@ -47,7 +53,7 @@ bool createFader (tracktion::Track& track)
     return true;
 }
 
-/** T-124: a track, group or return track, or the master (`track` is nullptr), whose fader mixer.adjust moves. */
+/** T-124: a track, group, return track or layer, or the master (`track` is nullptr), whose fader mixer.adjust moves. */
 struct Channel
 {
     std::string id;
@@ -120,10 +126,10 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
     {
         if (model::isMasterId (id))
             channels.push_back ({id, nullptr});
-        else if (auto* track = model::findTrack (edit, id))
+        else if (auto* track = model::findChannel (edit, id))
             channels.push_back ({id, track});
         else if (begun == nullptr) // a track that was deleted during the gesture is left out
-            requireTrack (edit, id);
+            (void)requireChannel (edit, id);
     }
 
     const auto volumeKey = [] (const Channel& channel) { return channel.id + ":volume"; };
@@ -225,7 +231,8 @@ schema::MixerAdjustResult adjustMixer (CommandContext& context, const schema::Mi
 void registerMixerCommands (CommandDispatcher& dispatcher)
 {
     // The schema bounds the values (volumeDb -100..6, pan -1..1); setting the current value records nothing.
-    // trackId "master" changes the master (T-049); the result then has `master` instead of `track`.
+    // trackId "master" changes the master (T-049); the result then has `master` instead of `track`,
+    // and for a layer `layer` (T-138).
     // T-101: an optional `gesture` applies the value live (gesture_support::applyChange).
     dispatcher.registerHandler<sc::MixerSetVolume> (
         [] (CommandContext& context, const schema::MixerSetVolumeParams& params)
@@ -242,7 +249,7 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
                 result.master = model::toSchemaMaster (edit);
                 return result;
             }
-            auto& track = requireTrack (edit, params.trackId);
+            auto& track = requireChannel (edit, params.trackId);
             gesture_support::applyChange (
                 context, params.gesture, sc::MixerSetVolume::name, "track:" + params.trackId + ":volume",
                 [&] {
@@ -251,7 +258,7 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
                 },
                 [&] (model::ChangeMode mode) { model::setTrackVolumeDb (track, volumeDb, mode); },
                 [&] { return createFader (track); });
-            result.track = model::toSchemaTrack (track);
+            reportChannel (result, track);
             return result;
         });
 
@@ -281,13 +288,13 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
                 result.master = model::toSchemaMaster (edit);
                 return result;
             }
-            auto& track = requireTrack (edit, params.trackId);
+            auto& track = requireChannel (edit, params.trackId);
             gesture_support::applyChange (
                 context, params.gesture, sc::MixerSetPan::name, "track:" + params.trackId + ":pan", [&]
                 { return model::storedValuesUndoRecorder (edit, {model::faderPanValue (model::ensureFader (track))}); },
                 [&] (model::ChangeMode mode) { model::setTrackPan (track, pan, mode); },
                 [&] { return createFader (track); });
-            result.track = model::toSchemaTrack (track);
+            reportChannel (result, track);
             return result;
         });
 
@@ -296,17 +303,21 @@ void registerMixerCommands (CommandDispatcher& dispatcher)
     dispatcher.registerHandler<sc::TrackSetMute> (
         [] (CommandContext& context, const schema::TrackSetMuteParams& params)
         {
-            auto& track = requireNonMasterTrack (context.requireProject().edit(), params.trackId, "mute");
+            auto& track = requireNonMasterChannel (context.requireProject().edit(), params.trackId, "mute");
             model::setTrackMuted (track, params.muted);
-            return schema::TrackSetMuteResult{model::toSchemaTrack (track)};
+            schema::TrackSetMuteResult result;
+            reportChannel (result, track);
+            return result;
         });
 
     dispatcher.registerHandler<sc::TrackSetSolo> (
         [] (CommandContext& context, const schema::TrackSetSoloParams& params)
         {
-            auto& track = requireNonMasterTrack (context.requireProject().edit(), params.trackId, "solo");
+            auto& track = requireNonMasterChannel (context.requireProject().edit(), params.trackId, "solo");
             model::setTrackSoloed (track, params.soloed);
-            return schema::TrackSetSoloResult{model::toSchemaTrack (track)};
+            schema::TrackSetSoloResult result;
+            reportChannel (result, track);
+            return result;
         });
 
     // T-050: level meters (read-only; only loads the meters' atomics).

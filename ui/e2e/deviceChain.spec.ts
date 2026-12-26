@@ -205,3 +205,30 @@ test("T-053 folding a device is view state: it shrinks, stays folded and changes
   await expect(deviceItem(chain, "Delay")).toHaveAttribute("data-bypassed", "true");
   await page.screenshot({ path: resolve(reportDir, "device-chain.png") });
 });
+
+test("T-138 a track with a rack is shown, and the UI follows changes to its layers", async ({
+  page,
+  agent,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const { trackId, chain } = await leadWithChain(page, agent);
+
+  const { layerId } = await agent.call("rack.create", { trackId });
+  await expect(chain.getByRole("listitem")).toHaveText([/Instrument Rack/, /Reverb/, /Delay/]);
+  if (layerId === undefined) throw new Error("the instrument did not become a layer");
+  await agent.call("layer.add", { trackId, name: "Second" });
+  await agent.call("mixer.setVolume", { trackId: layerId, volumeDb: -6 });
+  await agent.call("track.setMute", { trackId: layerId, muted: true });
+  // Layers are not tracks: there is still one header, and it is not muted.
+  await expect(page.getByTestId(/^track-header-/)).toHaveCount(1);
+  await expect(
+    page.getByTestId(`track-header-${trackId}`).getByRole("button", { name: /mute/i }),
+  ).toHaveAttribute("aria-pressed", "false");
+
+  await deviceItem(chain, "Instrument Rack").locator(".device-title").click();
+  await page.keyboard.press("Delete");
+  await expect(chain.getByRole("listitem")).toHaveText([/Reverb/, /Delay/]);
+  expect((await agent.call("project.get", {})).tracks[0]?.layers).toBeUndefined();
+  expect(errors).toEqual([]);
+});

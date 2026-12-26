@@ -5,6 +5,7 @@
 #include "vibe/model/Automation.h"
 #include "vibe/model/Clips.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Layers.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sends.h"
 #include "vibe/model/Sidechain.h"
@@ -80,17 +81,43 @@ juce::Array<tracktion::AudioTrack*> arrangementTracks (tracktion::Edit& edit)
     return tracks;
 }
 
-tracktion::Track* findTrack (tracktion::Edit& edit, std::string_view trackId)
+juce::Array<tracktion::Track*> displayChannels (tracktion::Edit& edit)
 {
-    const auto wanted = juce::String::fromUTF8 (trackId.data(), static_cast<int> (trackId.size()));
+    juce::Array<tracktion::Track*> channels;
+    edit.visitAllTracksRecursive (
+        [&channels] (tracktion::Track& track)
+        {
+            if (track.isAudioTrack() || track.isFolderTrack()) // a layer is an audio track
+                channels.add (&track);
+            return true;
+        });
+    return channels;
+}
+
+namespace
+{
+tracktion::Track* findById (const juce::Array<tracktion::Track*>& tracks, std::string_view id)
+{
+    const auto wanted = juce::String::fromUTF8 (id.data(), static_cast<int> (id.size()));
     if (wanted.isEmpty())
         return nullptr;
 
-    for (auto* track : displayTracks (edit))
+    for (auto* track : tracks)
         if (track->itemID.toString() == wanted)
             return track;
 
     return nullptr;
+}
+} // namespace
+
+tracktion::Track* findTrack (tracktion::Edit& edit, std::string_view trackId)
+{
+    return findById (displayTracks (edit), trackId);
+}
+
+tracktion::Track* findChannel (tracktion::Edit& edit, std::string_view channelId)
+{
+    return findById (displayChannels (edit), channelId);
 }
 
 tracktion::AudioTrack* findAudioTrack (tracktion::Edit& edit, std::string_view trackId)
@@ -134,6 +161,8 @@ schema::Track toSchemaTrack (const tracktion::Track& track)
     if (audioTrack != nullptr)
         result.clips = clipList (*audioTrack);
     result.devices = deviceList (mutableTrack);
+    if (auto layers = layerList (mutableTrack); !layers.empty())
+        result.layers = std::move (layers);
     result.volumeDb = reportedMixerValue (trackVolumeDb (mutableTrack));
     result.pan = reportedMixerValue (trackPan (mutableTrack));
     result.muted = isTrackMuted (track);
@@ -187,9 +216,10 @@ std::optional<std::string> trackNameProblem (const juce::String& name, schema::T
 int maxArrangementTracks (tracktion::Edit& edit)
 {
     // Tracktion's limit counts every track of the Edit, including the global ones (master, tempo, marker,
-    // chord, arranger) that displayTracks() leaves out.
+    // chord, arranger) that displayTracks() leaves out. Layers are neither (T-138): Tracktion checks its limit only
+    // where it makes a track itself, which Vibe never lets it do.
     const auto limit = edit.engine.getEngineBehaviour().getEditLimits().maxNumTracks;
-    const auto globalTracks = tracktion::getAllTracks (edit).size() - displayTracks (edit).size();
+    const auto globalTracks = tracktion::getAllTracks (edit).size() - displayChannels (edit).size();
     return std::max (0, limit - globalTracks);
 }
 
@@ -334,8 +364,10 @@ void moveTrack (tracktion::Edit& edit, tracktion::Track& track, tracktion::Folde
 void deleteTrack (tracktion::Edit& edit, tracktion::Track& track)
 {
     const tracktion::Track::Ptr keepAlive = &track;
-    for (auto* deleted : trackWithContents (track))
+    for (auto* deleted : displayChannels (edit))
     {
+        if (deleted != &track && !deleted->isAChildOf (track))
+            continue;
         prepareToRemovePlugins (*deleted);
         removeSidechainsFrom (edit, *deleted); // T-136
         // T-048: a deleted return track takes the sends to it along (in the same undo step).

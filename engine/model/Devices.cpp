@@ -3,6 +3,7 @@
 #include "vibe/audio/BuiltinDrumSynth.h"
 #include "vibe/audio/BuiltinEffects.h"
 #include "vibe/audio/BuiltinSynth.h"
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/Sidechain.h"
 #include "vibe/audio/TrackFader.h"
 #include "vibe/model/Master.h"
@@ -100,6 +101,7 @@ const std::vector<BuiltinDeviceType>& builtinDeviceTypes()
          "Vibe DAW",
          {},
          drumSynthPresets()},
+        {rackPluginId, audio::InstrumentRackPlugin::xmlTypeName, true, "Instrument Rack", "Vibe DAW", {}, {}, false},
         // T-046 built-in effects.
         {"eq", audio::BuiltinEqPlugin::xmlTypeName, false, "EQ", "Vibe DAW", eqParameterIds},
         {"compressor", audio::BuiltinCompressorPlugin::xmlTypeName, false, "Compressor", "Vibe DAW"},
@@ -228,7 +230,7 @@ std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_vie
         return std::nullopt;
     };
 
-    for (auto* track : displayTracks (edit))
+    for (auto* track : displayChannels (edit))
         if (auto found = search (track->pluginList, track, track->itemID.toString().toStdString()))
             return found;
     return search (edit.getMasterPluginList(), nullptr, std::string (masterId));
@@ -387,6 +389,11 @@ void storePluginStateOutsideUndo (tracktion::Plugin& plugin)
 
 void removeDevice (tracktion::Plugin& plugin)
 {
+    // T-138: the layers of a rack and the separate outputs of a plugin go with it.
+    if (auto* track = plugin.getOwnerTrack(); track != nullptr && findInstrument (*track) == &plugin)
+        for (auto* layer : audio::instrumentLayers (*track))
+            deleteTrack (plugin.edit, *layer);
+
     // A hosted plugin's state is written into its tree only on flushes, so the tree may still hold the state from
     // insertion. Store the current state first, outside the undo history: undoing the removal then brings the
     // plugin back as it was when it was removed. (Inside this command's undo step the write would be undone

@@ -1,5 +1,8 @@
 #include "LiveNoteCommands.h"
 
+#include "ChannelSupport.h"
+
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/Devices.h"
 #include "vibe/model/LiveNotes.h"
@@ -31,8 +34,7 @@ tracktion::AudioTrack& requireInstrumentTrack (tracktion::Edit& edit, const std:
         throw noInstrument ("the master has no instrument to play (use a MIDI track)");
     auto* found = model::findTrack (edit, trackId);
     if (found == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}});
+        throw channel_support::noSuchTrack (edit, trackId);
     auto* track = dynamic_cast<tracktion::AudioTrack*> (found);
     if (track == nullptr)
         throw noInstrument ("track \"" + trackId + "\" is a group; a group has no instrument (use one of its tracks)");
@@ -67,8 +69,13 @@ void registerLiveNoteCommands (CommandDispatcher& dispatcher)
     dispatcher.registerHandler<sc::TrackNoteOff> (
         [] (CommandContext& context, const schema::TrackNoteOffParams& params)
         {
-            return schema::TrackNoteOffResult{context.requireProject().liveNotes().stop (
-                params.trackId, static_cast<int> (params.pitch), context.caller())};
+            auto& project = context.requireProject();
+            // Not requireInstrumentTrack: the track may have been deleted while the note sounded.
+            if (const auto* channel = model::findChannel (project.edit(), params.trackId);
+                channel != nullptr && audio::isInstrumentLayer (*channel))
+                throw channel_support::noSuchTrack (project.edit(), params.trackId);
+            return schema::TrackNoteOffResult{
+                project.liveNotes().stop (params.trackId, static_cast<int> (params.pitch), context.caller())};
         });
 
     dispatcher.registerHandler<sc::TrackPlayNote> (

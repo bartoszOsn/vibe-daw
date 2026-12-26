@@ -11,9 +11,9 @@ namespace vibe::model
     as the source's id on the device (Tracktion's sidechainSourceID), so it is saved, undone and versioned with it. The
     signal path is in vibe/audio/Sidechain.h.
 
-    A channel is anything with a device chain: a track, return track or group (tracktion::Track*), or the master
-    (nullptr). T-139 adds the layers of an instrument (T-137): they have to be found by findSidechainSource(), placed by
-    channelAround() (Sidechain.cpp) and listed by the walks in Sidechain.cpp; the rest follows. Message thread only.
+    A channel is anything with a device chain: a track, return track, group or layer (T-138, Layers.h;
+    tracktion::Track*), or the master (nullptr). Devices in layers can listen; a layer as the source comes with T-139
+    (findSidechainSource()). Message thread only.
 */
 
 /** The channel with this id if it can be a source: a track, return track or group; nullptr otherwise. */

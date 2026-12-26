@@ -4,6 +4,7 @@
 #   VibeTestGain   effect: `gainDb` parameter (-60..+12 dB), state save/restore
 #   VibeTestTypes  effect (passes audio through): choice, on/off, Hz and unclear parameters (T-126)
 #   VibeTestSidechain  effect with a sidechain input bus: output = input + 0.5 * sidechain (T-136)
+#   VibeTestSidechainSynth  instrument with a sidechain input bus: output = sine per note + 0.5 * sidechain (T-138)
 #   VibeTestOutputs  instrument with five named outputs, one mono and one off by default; the note picks the output (T-137)
 #   VibeTestCrash  crashes on instantiation; only for plugin scan robustness tests (load it in a child process)
 #
@@ -11,7 +12,8 @@
 #   <build>/test-plugins/<Config>/VST3/VibeTestSynth.vst3 and VibeTestGain.vst3  (VIBE_TEST_PLUGINS_DIR)
 #   <build>/test-plugins-crash/<Config>/VST3/VibeTestCrash.vst3                    (VIBE_TEST_CRASH_PLUGINS_DIR)
 #   <build>/test-plugins-types/<Config>/VST3/VibeTestTypes.vst3                    (VIBE_TEST_TYPES_PLUGINS_DIR)
-#   <build>/test-plugins-sidechain/<Config>/VST3/VibeTestSidechain.vst3            (VIBE_TEST_SIDECHAIN_PLUGINS_DIR)
+#   <build>/test-plugins-sidechain/<Config>/VST3/VibeTestSidechain.vst3 and VibeTestSidechainSynth.vst3
+#                                                                                 (VIBE_TEST_SIDECHAIN_PLUGINS_DIR)
 #   <build>/test-plugins-outputs/<Config>/VST3/VibeTestOutputs.vst3                (VIBE_TEST_OUTPUTS_PLUGINS_DIR)
 # VibeTestTypes, VibeTestSidechain and VibeTestOutputs have their own folders because tests check the exact contents of the
 # regular one.
@@ -70,6 +72,8 @@ vibe_add_test_plugin(VibeTestSynth VTsy "${PROJECT_BINARY_DIR}/test-plugins" IS_
 vibe_add_test_plugin(VibeTestGain VTgn "${PROJECT_BINARY_DIR}/test-plugins" VST3_CATEGORIES Fx)
 vibe_add_test_plugin(VibeTestTypes VTty "${PROJECT_BINARY_DIR}/test-plugins-types" VST3_CATEGORIES Fx)
 vibe_add_test_plugin(VibeTestSidechain VTsc "${PROJECT_BINARY_DIR}/test-plugins-sidechain" VST3_CATEGORIES Fx)
+vibe_add_test_plugin(VibeTestSidechainSynth VTss "${PROJECT_BINARY_DIR}/test-plugins-sidechain" IS_SYNTH TRUE
+                     NEEDS_MIDI_INPUT TRUE VST3_CATEGORIES Instrument Synth)
 vibe_add_test_plugin(VibeTestOutputs VTou "${PROJECT_BINARY_DIR}/test-plugins-outputs" IS_SYNTH TRUE NEEDS_MIDI_INPUT TRUE
                      VST3_CATEGORIES Instrument Drum)
 vibe_add_test_plugin(VibeTestCrash VTcr "${PROJECT_BINARY_DIR}/test-plugins-crash" VST3_CATEGORIES Fx
@@ -77,7 +81,7 @@ vibe_add_test_plugin(VibeTestCrash VTcr "${PROJECT_BINARY_DIR}/test-plugins-cras
 
 # All bundles are built whenever the C++ tests are built.
 add_custom_target(vibe-test-plugins DEPENDS VibeTestSynth_VST3 VibeTestGain_VST3 VibeTestTypes_VST3 VibeTestSidechain_VST3
-                                          VibeTestOutputs_VST3 VibeTestCrash_VST3)
+                                          VibeTestSidechainSynth_VST3 VibeTestOutputs_VST3 VibeTestCrash_VST3)
 
 # Gives <target> the bundle locations as string compile definitions.
 function(vibe_add_test_plugin_paths target)

@@ -29,6 +29,11 @@
       "type": "array",
       "items": { "$ref": "Device.json" }
     },
+    "layers": {
+      "description": "Only for an instrument with layers: the layers of the track's rack (rack.create; the rack is then the first device), in order. A separate output of a layer's instrument follows its layer.",
+      "type": "array",
+      "items": { "$ref": "Layer.json" }
+    },
     "volumeDb": {
       "description": "Track fader level in dB, -100 to +6, applied after the track's devices. -100 means -inf (fader fully down, silence); 0 dB leaves the level unchanged. Reported rounded to 0.0001 dB. Change it with mixer.setVolume.",
       "type": "number"

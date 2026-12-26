@@ -111,8 +111,8 @@ struct UndoCase
 {
     std::string method;
     /** String values "$track<N>" are replaced by the id of the N-th track, "$clip<N>" by the id of the N-th clip
-        (all tracks top to bottom, each track's clips in order) and "$note<N>" by the id of the N-th note of the
-        first clip (notes.list order), resolved when the command runs (setup commands too). */
+        (all tracks top to bottom, each track's clips in order), "$layer<N>" likewise (T-138) and "$note<N>" by the id
+       of the N-th note of the first clip (notes.list order), resolved when the command runs (setup commands too). */
     json params;
     /** Commands run before the snapshot (not undone), e.g. to create a track a command edits. */
     std::vector<std::pair<std::string, json>> setup;
@@ -169,6 +169,15 @@ std::vector<std::pair<std::string, json>> audioClipSetup()
     return {{"track.create", {{"kind", "audio"}}},
             {"track.create", {{"kind", "audio"}}},
             {"clip.importAudio", {{"trackId", "$track0"}, {"filePath", importFixturePath()}, {"start", 0}}}};
+}
+
+/** T-138: a MIDI track with a rack of two layers. */
+std::vector<std::pair<std::string, json>> rackSetup()
+{
+    return {{"track.create", {{"kind", "midi"}}},
+            {"rack.create", {{"trackId", "$track0"}}},
+            {"layer.add", {{"trackId", "$track0"}, {"name", "First"}}},
+            {"layer.add", {{"trackId", "$track0"}, {"name", "Second"}}}};
 }
 
 std::vector<UndoCase> undoCases()
@@ -547,6 +556,15 @@ std::vector<UndoCase> undoCases()
          {{"track.create", {{"kind", "audio"}}},
           {"automation.setPoints",
            {{"trackId", "$track0"}, {"target", "volume"}, {"points", {{{"beat", 1}, {"value", -6}}}}}}}},
+        // T-138: a rack with two layers (see also RackTests.cpp).
+        {"rack.create",
+         {{"trackId", "$track0"}},
+         {{"track.create", {{"kind", "midi"}}}, {"device.addInstrument", {{"trackId", "$track0"}}}}},
+        {"layer.add", {{"trackId", "$track0"}, {"index", 0}}, rackSetup()},
+        {"layer.remove", {{"layerId", "$layer0"}}, rackSetup()},
+        {"layer.move", {{"layerId", "$layer0"}, {"index", 1}}, rackSetup()},
+        {"layer.duplicate", {{"layerId", "$layer0"}}, rackSetup()},
+        {"layer.update", {{"layerId", "$layer1"}, {"name", "Renamed"}}, rackSetup()},
         // T-028: several commands as one undo step.
         {"edit.batch",
          json{{"commands",
@@ -564,8 +582,11 @@ json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
     const auto tracks = call (dispatcher, "project.get").at ("tracks");
     json clips = json::array();
     json devices = json::array();
+    json layers = json::array();
     for (const auto& track : tracks)
     {
+        for (const auto& layer : track.value ("layers", json::array()))
+            layers.push_back (layer);
         for (const auto& clip : track.at ("clips"))
             clips.push_back (clip);
         for (const auto& device : track.at ("devices"))
@@ -588,6 +609,8 @@ json resolveTrackRefs (CommandDispatcher& dispatcher, json params)
             value = tracks.at (std::stoul (text.substr (6))).at ("id");
         else if (text.rfind ("$clip", 0) == 0)
             value = clips.at (std::stoul (text.substr (5))).at ("id");
+        else if (text.rfind ("$layer", 0) == 0)
+            value = layers.at (std::stoul (text.substr (6))).at ("id");
         else if (text.rfind ("$device", 0) == 0)
             value = devices.at (std::stoul (text.substr (7))).at ("id");
         else if (text.rfind ("$plugin:", 0) == 0)

@@ -116,13 +116,13 @@ export function useMixer({
         run(
           "Could not mute the track",
           () => latest.current.client.call("track.setMute", { trackId, muted }),
-          ({ track }) => track.muted,
+          ({ track }) => track?.muted ?? null,
         ),
       setSolo: (trackId, soloed) =>
         run(
           "Could not solo the track",
           () => latest.current.client.call("track.setSolo", { trackId, soloed }),
-          ({ track }) => track.soloed,
+          ({ track }) => track?.soloed ?? null,
         ),
       setSendLevel: (trackId, returnTrackId, levelDb, exists, gesture) =>
         run(

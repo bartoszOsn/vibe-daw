@@ -3,6 +3,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 #include <tracktion_graph/tracktion_graph.h>
 
+#include <atomic>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -10,11 +11,12 @@
 namespace vibe::audio
 {
 /**
-    Layers of a track's instrument (T-137, docs/decisions/T-137.md): the signal path only, no command creates them yet.
+    Layers of a track's instrument (T-137, docs/decisions/T-137.md): the signal path. The model is in
+    vibe/model/Layers.h (T-138).
 
     A layer is a tracktion::AudioTrack whose state is a child of the state of the MIDI track it belongs to. It has what
     every channel has (devices, fader, sends, mute, automation), but no clips and no output of its own. It is not a
-    track for the commands: model::displayTracks() leaves it out. Two kinds:
+    track for the commands: model::displayTracks() leaves it out, model::displayChannels() has it. Two kinds:
     - a layer of a rack: gets the notes that arrive at the track's rack (InstrumentRackPlugin) and holds its own
       instrument;
     - a plugin output (outputBusProperty()): gets the audio of one output bus of the track's instrument. A rack layer
@@ -88,4 +90,29 @@ makeLayerMidiBypassNode (const std::shared_ptr<tracktion::graph::Node>& deviceNo
 
 /** Whether mute and solo within its track let `layer` play. */
 [[nodiscard]] bool instrumentLayerPlays (const tracktion::AudioTrack& layer);
+
+/** instrumentLayerPlays(), kept up to date for the audio thread, which cannot walk the layers itself. Made, changed and
+    destroyed on the message thread. */
+class LayerPlayState final : private juce::ValueTree::Listener
+{
+public:
+    explicit LayerPlayState (tracktion::AudioTrack& layerToWatch);
+    ~LayerPlayState() override;
+
+    LayerPlayState (const LayerPlayState&) = delete;
+    LayerPlayState& operator= (const LayerPlayState&) = delete;
+
+    /** Any thread. */
+    [[nodiscard]] bool plays() const noexcept { return current.load (std::memory_order_relaxed); }
+
+private:
+    void update();
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier& property) override;
+    void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override;
+    void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override;
+
+    const tracktion::AudioTrack::Ptr layer;
+    juce::ValueTree parentState;
+    std::atomic<bool> current{true};
+};
 } // namespace vibe

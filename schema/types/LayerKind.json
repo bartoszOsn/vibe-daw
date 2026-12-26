@@ -1,0 +1,9 @@
+{
+  "title": "LayerKind",
+  "description": "\"layer\": a layer of a rack, with an instrument of its own. \"output\": a separate output of a VST3 instrument.",
+  "type": "string",
+  "enum": [
+    "layer",
+    "output"
+  ]
+}

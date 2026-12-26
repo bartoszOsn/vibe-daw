@@ -21,7 +21,8 @@ namespace vibe::model
 
     Mute and solo are Tracktion's track properties (IDs::mute / IDs::solo), which Tracktion sets without undo;
     setTrackMuted() / setTrackSoloed() write them through the Edit's UndoManager instead. Tracktion's renderer
-    and live playback honour both.
+    and live playback honour both. The solo of a layer (T-138, Layers.h) is a property of ours, because it is local to
+    its rack.
 
     Mutating functions record their changes in the Edit's UndoManager and do not validate their arguments
     (command handlers do); setting the current value records nothing. Message thread only.

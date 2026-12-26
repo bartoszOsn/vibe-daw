@@ -170,8 +170,47 @@ bool instrumentLayerPlays (const tracktion::AudioTrack& layer)
         return false;
     if (static_cast<bool> (layer.state[audio::layerSoloProperty()]))
         return true;
-    const auto siblings = audio::instrumentLayers (*layer.getParentTrack());
+    const auto* parent = layer.getParentTrack();
+    if (parent == nullptr)
+        return true; // just deleted
+    const auto siblings = audio::instrumentLayers (*parent);
     return std::none_of (siblings.begin(), siblings.end(), [] (const tracktion::AudioTrack* sibling)
                          { return static_cast<bool> (sibling->state[audio::layerSoloProperty()]); });
+}
+
+LayerPlayState::LayerPlayState (tracktion::AudioTrack& layerToWatch)
+    : layer (&layerToWatch)
+    , parentState (layerToWatch.state.getParent())
+{
+    parentState.addListener (this);
+    update();
+}
+
+LayerPlayState::~LayerPlayState()
+{
+    parentState.removeListener (this);
+}
+
+void LayerPlayState::update()
+{
+    current.store (instrumentLayerPlays (*layer), std::memory_order_relaxed);
+}
+
+void LayerPlayState::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier& property)
+{
+    if (property == tracktion::IDs::mute || property == audio::layerSoloProperty())
+        update();
+}
+
+void LayerPlayState::valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&)
+{
+    if (parent == parentState)
+        update();
+}
+
+void LayerPlayState::valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int)
+{
+    if (parent == parentState)
+        update();
 }
 } // namespace vibe

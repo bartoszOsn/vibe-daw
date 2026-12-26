@@ -17,6 +17,7 @@ export function asObject(value: unknown): JsonObject | undefined {
 export const COMMANDS_WITHOUT_CLIPS: ReadonlySet<string> = new Set([
   "mixer.setPan",
   "mixer.setVolume",
+  "rack.create",
   "send.add",
   "send.remove",
   "send.setLevel",

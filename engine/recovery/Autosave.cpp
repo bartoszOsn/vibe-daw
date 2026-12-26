@@ -274,7 +274,7 @@ std::string takesJson (const std::vector<PartialTake>& takes)
                          {"startBeat", take.startBeat},
                          {"file", take.file.getFullPathName().toStdString()}});
     const nlohmann::json json{{"format", recoveryFiles::takesFormatName},
-                              {"formatVersion", recoveryFiles::formatVersion},
+                              {"formatVersion", recoveryFiles::takesFormatVersion},
                               {"takes", std::move (list)}};
     return json.dump (2) + "\n";
 }
@@ -646,6 +646,21 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
     const auto previousCopy = session->editFile;
     const bool moved = previousCopy != juce::File{} && previousCopy != editFile;
 
+    // Only the number: the rest of the file, with the hash that says what the copy is based on, belongs to the old
+    // copy.
+    const auto formatVersion = model::formatVersionFor (*xml);
+    const auto entryFile = session->entryFolder.getChildFile (recoveryFiles::entryFileName);
+    if (formatVersion > 1)
+        if (auto existing = readJsonObject (entryFile);
+            existing && intField (*existing, "formatVersion", 1, 1, formatVersion) < formatVersion)
+        {
+            (*existing)["formatVersion"] = formatVersion;
+            if (!writeTextAtomically (entryFile, existing->dump (2) + "\n"))
+                return "cannot write " + entryFile.getFullPathName().toStdString();
+            if (crashPointForTests && crashPointForTests (WriteStep::versionRaised))
+                return "simulated crash after raising the format version";
+        }
+
     if (!writeXmlAtomically (editFile, *xml))
         return "cannot write " + editFile.getFullPathName().toStdString();
     if (crashPointForTests && crashPointForTests (WriteStep::copyWritten))
@@ -653,7 +668,7 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
 
     const auto snapshot = project.snapshot();
     nlohmann::json metadata{{"format", recoveryFiles::formatName},
-                            {"formatVersion", recoveryFiles::formatVersion},
+                            {"formatVersion", formatVersion},
                             {"id", session->id},
                             {"savedAt", juce::Time::getCurrentTime().toISO8601 (true).toStdString()},
                             {"name", snapshot.name.value_or ("Untitled")},
@@ -667,7 +682,6 @@ std::optional<std::string> AutosaveManager::write (model::Project& project, std:
             metadata["projectFileSha256"] = *projectFileBase.sha256;
     }
 
-    const auto entryFile = session->entryFolder.getChildFile (recoveryFiles::entryFileName);
     if (!writeTextAtomically (entryFile, metadata.dump (2) + "\n"))
     {
         if (moved)
@@ -706,8 +720,8 @@ AutosaveManager::Inspected AutosaveManager::inspectEntry (const juce::File& entr
     if (stringField (*json, "format") != recoveryFiles::formatName || stringField (*json, "id") != id)
         return {}; // not ours to delete
     const auto version = json->find ("formatVersion");
-    if (version == json->end() || !version->is_number_integer() ||
-        version->get<std::int64_t>() != recoveryFiles::formatVersion)
+    if (version == json->end() || !version->is_number_integer() || version->get<std::int64_t>() < 1 ||
+        version->get<std::int64_t>() > model::projectFiles::newestFormatVersion)
         return {}; // e.g. a newer build's entry
 
     RecoveryEntry entry;

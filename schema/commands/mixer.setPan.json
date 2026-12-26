@@ -8,7 +8,7 @@
     "type": "object",
     "properties": {
       "trackId": {
-        "description": "Id of the track (from project.get or track.list), or \"master\" for the master channel.",
+        "description": "Id of the track (from project.get or track.list) or of a layer (Track.layers), or \"master\" for the master channel.",
         "type": "string"
       },
       "pan": {
@@ -31,7 +31,11 @@
     "properties": {
       "track": {
         "$ref": "../types/Track.json",
-        "description": "The track after the change; absent for trackId \"master\"."
+        "description": "The track after the change; absent for \"master\" and a layer."
+      },
+      "layer": {
+        "$ref": "../types/Layer.json",
+        "description": "The layer after the change; present only for the id of a layer."
       },
       "master": {
         "$ref": "../types/Master.json",

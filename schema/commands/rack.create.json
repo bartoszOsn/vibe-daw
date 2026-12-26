@@ -1,0 +1,47 @@
+{
+  "name": "rack.create",
+  "description": "Turn a MIDI track's instrument into a rack of layers that play side by side, each with its own instrument, volume, pan, mute and solo. The track's instrument becomes the first layer and sounds as before (same device id, settings and automation); without an instrument the rack is empty. The track's effects stay on the track and process the sum of the layers. Add more with layer.add. Fails with invalid_params if the track already has a rack or is no MIDI track. Undoable (one step).",
+  "details": "The rack is a device with pluginId \"rack\". device.remove of it, and device.addInstrument on its track, remove all layers too; there is no command that turns a rack back into a plain instrument (edit.undo does). Automation of the instrument moves into the layer with it (Layer.automation).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the MIDI track.",
+        "type": "string"
+      },
+      "name": {
+        "description": "Name of the first layer, 1 to 64 characters, not blank. Default: the instrument's name. Only for a track with an instrument.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "trackId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "track": {
+        "$ref": "../types/Track.json",
+        "description": "The track with its rack."
+      },
+      "deviceId": {
+        "description": "Id of the rack (the first of the track's devices).",
+        "type": "string"
+      },
+      "layerId": {
+        "description": "Id of the first layer; absent if the rack is empty.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "track",
+      "deviceId"
+    ],
+    "additionalProperties": false
+  }
+}

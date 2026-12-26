@@ -1,5 +1,7 @@
 #include "LiveWatchCommands.h"
 
+#include "ChannelSupport.h"
+
 #include "vibe/analysis/LiveSpectrum.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/LiveWatches.h"
@@ -24,13 +26,12 @@ LiveTarget targetOf (const std::optional<std::string>& deviceId, const std::opti
     return deviceId ? LiveTarget{LiveTarget::Kind::device, *deviceId} : LiveTarget{LiveTarget::Kind::track, *trackId};
 }
 
-[[noreturn]] void failNotFound (const LiveTarget& target)
+[[noreturn]] void failNotFound (tracktion::Edit& edit, const LiveTarget& target)
 {
     if (target.kind == LiveTarget::Kind::device)
         throw CommandFailure (ErrorCode::deviceNotFound, "No device with id \"" + target.id + "\"",
                               nlohmann::json{{"deviceId", target.id}});
-    throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + target.id + "\"",
-                          nlohmann::json{{"trackId", target.id}});
+    throw channel_support::noSuchTrack (edit, target.id);
 }
 } // namespace
 
@@ -42,7 +43,7 @@ void registerLiveWatchCommands (CommandDispatcher& dispatcher)
             auto& watches = context.requireProject().liveWatches();
             const auto target = targetOf (params.deviceId, params.trackId);
             if (!watches.exists (target))
-                failNotFound (target);
+                failNotFound (context.requireProject().edit(), target);
             if (!watches.watch (target, context.caller()))
                 throw CommandFailure (ErrorCode::limitExceeded,
                                       "This connection already has " +
@@ -60,7 +61,7 @@ void registerLiveWatchCommands (CommandDispatcher& dispatcher)
             auto& project = context.requireProject();
             const auto target = targetOf (params.deviceId, params.trackId);
             if (!project.liveWatches().exists (target))
-                failNotFound (target);
+                failNotFound (context.requireProject().edit(), target);
             if (context.engine().getDeviceManager().deviceManager.getCurrentAudioDevice() == nullptr)
                 throw CommandFailure (ErrorCode::notSupported, "No audio device is open, so nothing sounds live",
                                       nlohmann::json{{"reason", "no_audio_device"}});
@@ -68,7 +69,7 @@ void registerLiveWatchCommands (CommandDispatcher& dispatcher)
             auto data = project.liveWatches().capture (
                 target, [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (5); });
             if (!data)
-                failNotFound (target);
+                failNotFound (context.requireProject().edit(), target);
 
             const bool full = params.fullSpectrum.value_or (false);
             if (!full)

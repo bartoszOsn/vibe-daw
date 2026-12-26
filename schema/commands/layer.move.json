@@ -1,0 +1,48 @@
+{
+  "name": "layer.move",
+  "description": "Change the position of a layer in its rack. Only the order in the list changes, not the sound. Undoable (one step).",
+  "details": "A separate output (kind \"output\") is moved among the outputs of the same instrument, and layerIds lists these.",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "layerId": {
+        "description": "Id of the layer (Track.layers).",
+        "type": "string"
+      },
+      "index": {
+        "description": "Position after the move, 0 = first.",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "layerId",
+      "index"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "The track with the rack.",
+        "type": "string"
+      },
+      "layerIds": {
+        "description": "The layers of the rack in their new order.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "trackId",
+      "layerIds"
+    ],
+    "additionalProperties": false
+  }
+}

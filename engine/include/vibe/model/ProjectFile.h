@@ -2,6 +2,7 @@
 
 #include "vibe/model/Project.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,9 +34,15 @@ inline constexpr const char* audioFolderName = "audio";
 /** Project versions (ARCHITECTURE §6, T-079). */
 inline constexpr const char* versionsFolderName = "versions";
 inline constexpr const char* formatName = "vibe-project";
-/** Manifest format version written by this build; opening a newer version fails with invalidProject. */
-inline constexpr int formatVersion = 1;
+/** Newest format version this build writes and reads (formatVersionFor()); opening a newer one fails with
+    invalidProject. */
+inline constexpr int newestFormatVersion = 2;
 } // namespace projectFiles
+
+/** ADR T-137-6: the format version of a file with this Edit state: 2 if a track has a rack or layers (T-138), else 1.
+    Older versions would open layers as loose tracks and lose the rack, so they must refuse a 2. The number that every
+    file with or about an Edit state carries: vibe.json, version.json, recovery.json. */
+[[nodiscard]] int formatVersionFor (const juce::XmlElement& editXml);
 
 /** Why a project folder could not be saved or opened. */
 enum class ProjectFileError
@@ -85,8 +92,12 @@ enum class PathRules
     The manifest is written before the Edit file, so an interrupted first save stays recognisable as ours.
     When `folder` is not the project's current audio root (save as, or the first save of a never-saved project),
     the imported audio files are copied into `folder/audio/` first (copyAudioStore, AudioFiles.h).
-    Does not touch the undo history. */
-[[nodiscard]] std::variant<std::monostate, ProjectFileFailure> saveProject (Project& project, const juce::File& folder);
+    A crash never leaves layers under a format version 1: only a version that falls is written after the Edit file.
+    Does not touch the undo history. `crashAfterWriting` is for tests: called with each file that was written; true
+   stops the save there, as if the process died. */
+[[nodiscard]] std::variant<std::monostate, ProjectFileFailure>
+saveProject (Project& project, const juce::File& folder,
+             const std::function<bool (const juce::File&)>& crashAfterWriting = {});
 
 /** Loads the project saved in `folder`. The new project has an empty undo history and folder() == folder.
     The loaded state is validated against the schema (schema::Project ranges, e.g. tempo 20..999 and time

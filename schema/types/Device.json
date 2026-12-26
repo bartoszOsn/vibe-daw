@@ -12,7 +12,7 @@
       "description": "Where the device comes from (\"builtin\" or \"vst3\")."
     },
     "pluginId": {
-      "description": "The plugin catalogue id (plugins.list) of the device, e.g. \"synth\" for the built-in synth or \"vst3:1a2b3c4d\" for a VST3 plugin. Pass it to device.addInstrument or device.addEffect to add the same device elsewhere.",
+      "description": "The plugin catalogue id (plugins.list) of the device, e.g. \"synth\" for the built-in synth or \"vst3:1a2b3c4d\" for a VST3 plugin. Pass it to device.addInstrument or device.addEffect to add the same device elsewhere. \"rack\" is the rack of a track with layers (Track.layers), made by rack.create only.",
       "type": "string"
     },
     "name": {

@@ -55,9 +55,10 @@ makeSidechainOutputNode (tracktion::Plugin& plugin, std::unique_ptr<tracktion::g
 /**
     Says, block by block on the audio thread, whether `track` has to play for a sidechain although mute or solo silences
     it. Empty if never. That is the case while a group around it is a source (or a rendered group) and silent, unless
-   the track itself or a group between them is muted: a muted track is not part of its group's sum. (While the group is
-   heard, its sum is what is heard, also with a solo inside it.) `contents`: asks for the track's clips and devices,
-   which also play if the track itself is a source (or a rendered track).
+    the track itself or a group between them is muted: a muted track is not part of its group's sum. The same goes for
+    a layer in its track, which a neighbour's solo silences too. (While the group is heard, its sum is what is
+    heard, also with a solo inside it.) `contents`: asks for the track's clips and devices, which also play if the track
+    itself is a source (or a rendered track).
 */
 [[nodiscard]] std::function<bool()> playsForSidechain (tracktion::Track& track, bool contents);
 

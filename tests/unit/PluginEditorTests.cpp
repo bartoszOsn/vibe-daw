@@ -355,6 +355,45 @@ TEST_CASE ("T-044 editor windows close with their device, track and project", "[
     }
 }
 
+TEST_CASE ("T-138 the editor window of a layer's instrument closes with its layer, rack and track",
+           "[plugin-editor][rack]")
+{
+    Fixture f (true);
+    auto& d = f.dispatcher;
+    const auto track = call (d, "track.create", {{"kind", "midi"}}).at ("track").at ("id").get<std::string>();
+    const auto device =
+        call (d, "device.addInstrument", {{"trackId", track}, {"pluginId", catalogueId (d, "VibeTestSynth")}})
+            .at ("device")
+            .at ("id")
+            .get<std::string>();
+    const auto rack = call (d, "rack.create", {{"trackId", track}});
+    pumpMessageLoop();
+    openEditor (d, device);
+    REQUIRE (f.isOpen (device));
+
+    SECTION ("layer.remove")
+    {
+        call (d, "layer.remove", {{"layerId", rack.at ("layerId")}});
+    }
+    SECTION ("device.remove of the rack")
+    {
+        call (d, "device.remove", {{"deviceId", rack.at ("deviceId")}});
+    }
+    SECTION ("another instrument on the track")
+    {
+        call (d, "device.addInstrument", {{"trackId", track}, {"pluginId", "synth"}});
+    }
+    SECTION ("track.delete")
+    {
+        call (d, "track.delete", {{"trackId", track}});
+    }
+    pumpMessageLoop();
+    CHECK (f.log->destroyed == f.log->created);
+    call (d, "edit.undo");
+    CHECK (f.plugin (device) != nullptr);
+    CHECK_FALSE (f.isOpen (device));
+}
+
 TEST_CASE ("T-044 a parameter gesture in the editor is one undoable device.setParameter step", "[plugin-editor]")
 {
     Fixture f (true);

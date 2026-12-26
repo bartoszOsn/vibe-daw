@@ -1,0 +1,51 @@
+{
+  "name": "layer.add",
+  "description": "Add a layer with an instrument to the rack of a track (rack.create). Every layer gets all notes of the track. At most 128 layers per track and 1024 per project (limit_exceeded). Set its level with mixer.setVolume and mixer.setPan, and track.setMute or track.setSolo, with the layer's id as trackId; replace its instrument with device.addInstrument. Fails with invalid_params if the track has no rack. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "Id of the track with the rack.",
+        "type": "string"
+      },
+      "pluginId": {
+        "description": "Instrument from plugins.list, as in device.addInstrument. Default: \"synth\".",
+        "type": "string"
+      },
+      "name": {
+        "description": "1 to 64 characters, not blank. Default: the instrument's name.",
+        "type": "string"
+      },
+      "index": {
+        "description": "Position among the layers, 0 = first. Default: behind the last one. The order does not change the sound.",
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "trackId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "The track.",
+        "type": "string"
+      },
+      "layer": {
+        "$ref": "../types/Layer.json",
+        "description": "The new layer."
+      }
+    },
+    "required": [
+      "trackId",
+      "layer"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "layer.remove",
+  "description": "Remove a layer and everything in it from a rack; the rack stays, also without layers. Devices that use it as their sidechain source lose it. Fails with track_not_found for an unknown layerId. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "layerId": {
+        "description": "Id of the layer (Track.layers).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "layerId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "The track with the rack.",
+        "type": "string"
+      },
+      "layerId": {
+        "description": "The removed layer.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "trackId",
+      "layerId"
+    ],
+    "additionalProperties": false
+  }
+}

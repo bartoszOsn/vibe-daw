@@ -1,6 +1,6 @@
 {
   "name": "device.remove",
-  "description": "Remove a device (instrument or effect) from its track's device chain; the devices after it move up by one. Removing a MIDI track's instrument silences the track until another instrument is added. Fails with device_not_found for an unknown deviceId. Undoable (one edit.undo puts the device back with the same id, position and settings).",
+  "description": "Remove a device (instrument or effect) from its track's device chain; the devices after it move up by one. Removing a MIDI track's instrument silences the track until another instrument is added; removing a rack removes its layers too. Fails with device_not_found for an unknown deviceId. Undoable (one edit.undo puts the device back with the same id, position and settings).",
   "undoable": true,
   "mutates": true,
   "mcp": true,
@@ -23,7 +23,7 @@
         "type": "string"
       },
       "trackId": {
-        "description": "Id of the track the device was on (\"master\" for a master device).",
+        "description": "Id of the track the device was on (\"master\" for a master device, the layer's id for a device in a layer).",
         "type": "string"
       }
     },

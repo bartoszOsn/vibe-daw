@@ -26,6 +26,7 @@ namespace vibe::model
     | "builtin" | "synth"           | vibe::audio::BuiltinSynthPlugin ("vibeSynth")           |
     | "builtin" | "sampler"         | vibe::audio::BuiltinSamplerPlugin ("vibeSampler", T-045) |
     | "builtin" | "drumSynth"       | vibe::audio::BuiltinDrumSynthPlugin ("vibeDrumSynth", T-144) |
+    | "builtin" | "rack"            | vibe::audio::InstrumentRackPlugin ("vibeRack", T-138), see Layers.h |
     | "builtin" | "eq", "compressor", "reverb", "delay", "chorus", "filter" | built-in effects (BuiltinEffects.h, T-046) |
     | "vst3"    | "vst3:<8 hex>"    | tracktion::ExternalPlugin hosting a VST3 plugin          |
     Later tasks add more built-in devices to the table.
@@ -52,10 +53,14 @@ struct BuiltinParameterId
     schema::ParameterType type = schema::ParameterType::continuous; ///< T-126
 };
 
+/** `pluginId` of a rack (T-138, Layers.h). It is an instrument, but not in the catalogue: only rack.create makes one.
+ */
+inline constexpr std::string_view rackPluginId = "rack";
+
 /** Catalogue id of the built-in drum synth (T-144). */
 inline constexpr std::string_view drumSynthPluginId = "drumSynth";
 
-/** A built-in device clients can add, by pluginId. */
+/** A built-in device, by pluginId. */
 struct BuiltinDeviceType
 {
     std::string_view pluginId;   ///< e.g. "synth"
@@ -67,9 +72,10 @@ struct BuiltinDeviceType
         Empty: every automatable parameter, by its own paramID. */
     std::span<const BuiltinParameterId> parameterIds{};
     std::span<const BuiltinPreset> presets{}; ///< factory presets (T-128, DevicePresets.h)
+    bool inCatalogue = true;                  ///< clients can add it (plugins.list)
 };
 
-/** All built-in devices clients can add. */
+/** All built-in devices. */
 [[nodiscard]] const std::vector<BuiltinDeviceType>& builtinDeviceTypes();
 
 /** The built-in device type of a plugin (by its Tracktion type), or nullptr. */
@@ -110,10 +116,10 @@ struct DeviceLocation
     tracktion::Plugin* plugin = nullptr;
     int index = 0;
     tracktion::PluginList* chain = nullptr; ///< the track's plugin list or the master plugin list
-    std::string trackId;                    ///< the track's id, or "master" (masterId) for a master device
+    std::string trackId;                    ///< the track's or layer's id, or "master" (masterId) for a master device
 };
 
-/** The device with this id on one of the Edit's tracks (groups included) or on the master, or nullopt. */
+/** The device with this id on one of the Edit's tracks (groups included), in a layer or on the master, or nullopt. */
 [[nodiscard]] std::optional<DeviceLocation> findDevice (tracktion::Edit& edit, std::string_view deviceId);
 
 /** Creates (but does not insert) a built-in device. Throws std::runtime_error if Tracktion cannot create it. */
@@ -156,7 +162,7 @@ void insertDevice (tracktion::PluginList& plugins, const tracktion::Plugin::Ptr&
 void insertDevice (tracktion::Track& track, const tracktion::Plugin::Ptr& plugin, int deviceIndex);
 
 /** Removes the device from its track. Its current state is stored first (storePluginStateOutsideUndo), so undoing
-    the removal restores it as it was when it was removed. */
+    the removal restores it as it was when it was removed. With an instrument go its layers and separate outputs. */
 void removeDevice (tracktion::Plugin& plugin);
 
 /** Moves the device within its chain so that it ends up at `deviceIndex` (0..device count - 1). */

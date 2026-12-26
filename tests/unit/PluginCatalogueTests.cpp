@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <regex>
 #include <string>
 #include <vector>
@@ -30,7 +31,9 @@ namespace
 /** Built-in devices plugins.list reports before the scanned plugins (the synth, T-046 effects, ...). */
 std::size_t builtins()
 {
-    return vibe::model::builtinDeviceTypes().size();
+    const auto& types = vibe::model::builtinDeviceTypes();
+    return static_cast<std::size_t> (
+        std::count_if (types.begin(), types.end(), [] (const auto& type) { return type.inCatalogue; })); // T-138
 }
 } // namespace
 

@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "trackId": {
-      "description": "Track id, or \"master\".",
+      "description": "Id of the track or layer, or \"master\".",
       "type": "string"
     },
     "volumeDb": {

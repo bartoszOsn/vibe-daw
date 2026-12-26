@@ -60,10 +60,10 @@ bool writeXmlAtomically (const juce::File& file, const juce::XmlElement& xml)
     return temp.overwriteTargetFileWithTemporary();
 }
 
-nlohmann::json metadataJson (const VersionInfo& info)
+nlohmann::json metadataJson (const VersionInfo& info, int formatVersion)
 {
     nlohmann::json json{{"format", versionFiles::formatName},
-                        {"formatVersion", versionFiles::formatVersion},
+                        {"formatVersion", formatVersion},
                         {"appVersion", vibe::version::string},
                         {"id", info.id},
                         {"name", info.name},
@@ -107,7 +107,7 @@ std::optional<VersionInfo> readVersion (const juce::File& projectFolder, const s
 
     const auto format = json->find ("formatVersion");
     if (format == json->end() || !format->is_number_integer() || format->get<std::int64_t>() < 1 ||
-        format->get<std::int64_t>() > versionFiles::formatVersion)
+        format->get<std::int64_t>() > model::projectFiles::newestFormatVersion)
         return std::nullopt;
 
     VersionInfo info;
@@ -261,7 +261,7 @@ std::variant<VersionInfo, VersionFailure> saveVersion (model::Project& project, 
 
     // Written last: only a folder with its metadata counts as a version (listVersions).
     const auto metadataFile = folder.getChildFile (versionFiles::metadataFileName);
-    if (!writeTextAtomically (metadataFile, metadataJson (info).dump (2) + "\n"))
+    if (!writeTextAtomically (metadataFile, metadataJson (info, model::formatVersionFor (*xml)).dump (2) + "\n"))
     {
         folder.deleteRecursively();
         return failure (VersionError::ioError, "Cannot write the version metadata", metadataFile);

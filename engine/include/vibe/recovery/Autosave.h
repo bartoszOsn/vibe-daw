@@ -34,7 +34,9 @@ namespace vibe::recovery
     (%LOCALAPPDATA%/VibeDAW, defaultRecoveryParent): copies of never-saved projects carry their audio and must not be
     synced with a roaming profile. The user's project file (`project.tracktionedit`, the manifest, `versions/` and
     `versions/head.json`) is never written by autosave. Each file is written atomically (temporary file, flushed to
-    disk, then rename); `recovery.json` is written after the copy, so an entry without it does not count; when the copy
+    disk, then rename); `recovery.json` is written after the copy, so an entry without it does not count. If the copy
+    needs a higher format version than the existing `recovery.json` has (T-138, ADR T-137-6), that file gets the number
+    before the copy, so a crash never leaves layers under a 1. When the copy
    moves (the first copy after restoring a `projectFileNewer` entry goes to the entry folder) the previous copy is
    deleted only after both, so a crash at any point leaves a complete entry.
 
@@ -136,7 +138,8 @@ inline constexpr const char* editFileExtension = ".tracktionedit";
 /** Engine settings file inside the engine's state folder. */
 inline constexpr const char* settingsFileName = "vibe-settings.json";
 inline constexpr const char* formatName = "vibe-recovery";
-inline constexpr int formatVersion = 1;
+/** Of takes.json. recovery.json has the version of its copy (model::formatVersionFor). */
+inline constexpr int takesFormatVersion = 1;
 } // namespace recoveryFiles
 
 inline constexpr int defaultIntervalSeconds = 120;
@@ -298,8 +301,9 @@ public:
     /** Steps of writing a copy after which a crash is simulated (tests). */
     enum class WriteStep
     {
-        copyWritten,  ///< the new copy is on disk, recovery.json is not updated yet
-        entryWritten, ///< recovery.json points at the new copy, a previous copy elsewhere is not deleted yet
+        versionRaised, ///< recovery.json got the higher format version of the copy that comes next (not always a step)
+        copyWritten,   ///< the new copy is on disk, recovery.json is not updated yet
+        entryWritten,  ///< recovery.json points at the new copy, a previous copy elsewhere is not deleted yet
     };
     /** Tests only: called at each WriteStep of a copy write; returning true stops the write there, as if the process
         died at that point (nothing after it happens, also on later writes while it keeps returning true). */

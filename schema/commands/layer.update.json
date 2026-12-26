@@ -1,0 +1,46 @@
+{
+  "name": "layer.update",
+  "description": "Rename a layer. Leaving out name changes nothing. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "layerId": {
+        "description": "Id of the layer (Track.layers).",
+        "type": "string"
+      },
+      "name": {
+        "description": "New name, 1 to 64 characters, not blank.",
+        "type": "string"
+      },
+      "gesture": {
+        "$ref": "../types/Gesture.json",
+        "description": "Optional: this call is one step of a drag (see Gesture); the whole gesture is one undo step."
+      }
+    },
+    "required": [
+      "layerId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "The track with the rack.",
+        "type": "string"
+      },
+      "layer": {
+        "$ref": "../types/Layer.json",
+        "description": "The layer after the change."
+      }
+    },
+    "required": [
+      "trackId",
+      "layer"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -118,6 +118,8 @@ std::vector<schema::PluginInfo> listPlugins (tracktion::Engine& engine)
     std::vector<schema::PluginInfo> builtins;
     for (const auto& type : model::builtinDeviceTypes())
     {
+        if (!type.inCatalogue)
+            continue;
         schema::PluginInfo info;
         info.id = std::string (type.pluginId);
         info.name = std::string (type.name);

@@ -1,5 +1,6 @@
 #include "ClipCommandSupport.h"
 
+#include "ChannelSupport.h"
 #include "vibe/model/AudioClipEdits.h"
 #include "vibe/model/AudioFiles.h"
 #include "vibe/model/Tracks.h"
@@ -43,8 +44,7 @@ tracktion::AudioTrack& requireMidiTrack (tracktion::Edit& edit, const std::strin
 {
     const auto* found = model::findTrack (edit, trackId);
     if (found == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}});
+        throw channel_support::noSuchTrack (edit, trackId, path);
 
     if (model::trackKind (*found) != schema::TrackKind::midi)
         throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*found) +
@@ -84,8 +84,7 @@ tracktion::AudioTrack& requireAudioTrack (tracktion::Edit& edit, const std::stri
 {
     const auto* found = model::findTrack (edit, trackId);
     if (found == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}});
+        throw channel_support::noSuchTrack (edit, trackId, path);
 
     if (model::trackKind (*found) != schema::TrackKind::audio)
         throw invalidParam (path, "track \"" + trackId + "\" is " + kindPhrase (*found) +

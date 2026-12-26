@@ -216,7 +216,7 @@ std::vector<LiveWatches::Ended> LiveWatches::removeGone()
                                   for (const auto* device : devicePlugins (plugins))
                                       devices.insert (device->itemID);
                               };
-                              for (auto* track : displayTracks (edit))
+                              for (auto* track : displayChannels (edit))
                                   add (track->pluginList);
                               add (edit.getMasterPluginList());
                               return devices;

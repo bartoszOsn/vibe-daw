@@ -8,7 +8,7 @@
     "type": "object",
     "properties": {
       "trackIds": {
-        "description": "Track ids of any kind and/or \"master\". Exactly these faders move: list a group or the tracks in it, not both.",
+        "description": "Ids of tracks of any kind, layers (Track.layers) and/or \"master\". Exactly these faders move: list a group or the tracks in it, not both.",
         "type": "array",
         "items": {
           "type": "string"

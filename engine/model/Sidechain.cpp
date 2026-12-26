@@ -1,5 +1,6 @@
 #include "vibe/model/Sidechain.h"
 
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/model/Mixer.h"
 #include "vibe/model/Sends.h"
 #include "vibe/model/Tracks.h"
@@ -12,16 +13,16 @@ namespace vibe::model
 {
 namespace
 {
-/** Where a track's output goes: the group it is in, or the master (nullptr). */
+/** Where a channel's output goes: the track or layer it is a layer of, the group it is in, or the master (nullptr). */
 tracktion::Track* channelAround (const tracktion::Track& track)
 {
-    return parentGroup (track);
+    return audio::isInstrumentLayer (track) ? track.getParentTrack() : parentGroup (track);
 }
 
 /** Calls `visit` with every plugin of the Edit and its channel. */
 void visitPlugins (tracktion::Edit& edit, const std::function<void (tracktion::Plugin&, tracktion::Track*)>& visit)
 {
-    for (auto* track : displayTracks (edit))
+    for (auto* track : displayChannels (edit))
         for (auto* plugin : track->pluginList)
             visit (*plugin, track);
     for (auto* plugin : edit.getMasterPluginList())

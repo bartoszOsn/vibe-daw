@@ -192,11 +192,25 @@ std::function<bool()> playsForSidechain (tracktion::Track& track, bool contents)
         return [] { return true; };
 
     // The track and everything around it, from the inside out, and which of these are sources (or rendered).
-    std::vector<tracktion::Track::Ptr> path{&track};
+    struct Channel
+    {
+        tracktion::Track::Ptr track;
+        std::shared_ptr<const LayerPlayState> layer; ///< set for a layer of an instrument
+
+        /** Whether it is part of the sum of what is around it. */
+        [[nodiscard]] bool playsInParent() const { return layer != nullptr ? layer->plays() : !track->isMuted (false); }
+    };
+    const auto channelOf = [] (tracktion::Track& t) -> Channel
+    {
+        if (audio::isInstrumentLayer (t))
+            return {&t, std::make_shared<const LayerPlayState> (dynamic_cast<tracktion::AudioTrack&> (t))};
+        return {&t, nullptr};
+    };
+    std::vector<Channel> path{channelOf (track)};
     std::vector<std::size_t> sources; // indexes into path
     for (auto* around = track.getParentTrack(); around != nullptr; around = around->getParentTrack())
     {
-        path.emplace_back (around);
+        path.push_back (channelOf (*around));
         if (isTapped (*around))
             sources.push_back (path.size() - 1);
     }
@@ -209,9 +223,9 @@ std::function<bool()> playsForSidechain (tracktion::Track& track, bool contents)
         for (const auto source : sources)
         {
             for (; checked < source; ++checked)
-                if (path[checked]->isMuted (false))
+                if (!path[checked].playsInParent())
                     return false;
-            if (!path[source]->shouldBePlayed())
+            if (!path[source].track->shouldBePlayed())
                 return true;
         }
         return false;

@@ -1,12 +1,15 @@
 #include "DeviceCommands.h"
 
+#include "ChannelSupport.h"
 #include "DeviceCommandSupport.h"
 #include "GestureSupport.h"
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/Sidechain.h"
 #include "vibe/commands/CommandDispatcher.h"
 #include "vibe/model/DeviceParameters.h"
 #include "vibe/model/DevicePresets.h"
 #include "vibe/model/Devices.h"
+#include "vibe/model/Layers.h"
 #include "vibe/model/Master.h"
 #include "vibe/model/Sidechain.h"
 #include "vibe/model/Tracks.h"
@@ -23,18 +26,10 @@ namespace vibe::commands
 namespace
 {
 namespace sc = vibe::schema::commands;
+using channel_support::requireTrack;
 using device_support::createDevice;
 using device_support::invalidParam;
 using device_support::requireCataloguePlugin;
-
-tracktion::Track& requireTrack (tracktion::Edit& edit, const std::string& trackId)
-{
-    auto* track = model::findTrack (edit, trackId);
-    if (track == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + trackId + "\"",
-                              nlohmann::json{{"trackId", trackId}});
-    return *track;
-}
 
 model::DeviceLocation requireDevice (tracktion::Edit& edit, const std::string& deviceId)
 {
@@ -83,8 +78,15 @@ void registerAddInstrument (CommandDispatcher& dispatcher)
                 throw invalidParam ("params.trackId",
                                     "the master takes effects only (use device.addEffect); instruments can only be "
                                     "on MIDI tracks");
-            auto& track = requireTrack (edit, params.trackId);
-            if (model::trackKind (track) != schema::TrackKind::midi)
+            auto& track = channel_support::requireChannel (edit, params.trackId); // T-138: or a layer
+            if (audio::isInstrumentLayer (track))
+            {
+                if (model::isPluginOutput (track))
+                    throw invalidParam ("params.trackId", "\"" + params.trackId +
+                                                              "\" is a separate output of a VST3 instrument, which has "
+                                                              "no instrument of its own");
+            }
+            else if (model::trackKind (track) != schema::TrackKind::midi)
                 throw invalidParam ("params.trackId",
                                     "track \"" + params.trackId + "\" is " +
                                         (model::isGroup (track)                                   ? "a group"
@@ -210,8 +212,7 @@ tracktion::Track& requireSidechainSource (tracktion::Edit& edit, const model::De
                             "feedback loop");
     auto* source = model::findSidechainSource (edit, sourceId);
     if (source == nullptr)
-        throw CommandFailure (ErrorCode::trackNotFound, "No track with id \"" + sourceId + "\"",
-                              nlohmann::json{{"trackId", sourceId}});
+        throw channel_support::noSuchTrack (edit, sourceId, path);
     if (source == device.track)
         throw invalidParam (path,
                             "the device is on this track itself; choose another track, or null to make the device "

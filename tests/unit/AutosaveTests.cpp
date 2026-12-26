@@ -933,7 +933,7 @@ TEST_CASE ("T-086 dead entries that can never be offered are cleaned up", "[auto
         const auto newer = recoveryRoot (stateDir).getChildFile (juce::String (std::string (32, 'b')));
         REQUIRE (newer.createDirectory());
         REQUIRE (newer.getChildFile ("recovery.json")
-                     .replaceWithText (R"({"format": "vibe-recovery", "formatVersion": 2, "id": ")" +
+                     .replaceWithText (R"({"format": "vibe-recovery", "formatVersion": 3, "id": ")" +
                                        juce::String (std::string (32, 'b')) + "\"}"));
         Session session (testEngine.engine(), stateDir);
         CHECK (call (*session, "recovery.list").at ("entries").empty());
@@ -1120,7 +1120,7 @@ std::string leaveEntryWithTakes (tracktion::Engine& engine, const vibe::test::Te
                          {"startBeat", 2.0},
                          {"file", file}});
     const json takesJson{{"format", vibe::recovery::recoveryFiles::takesFormatName},
-                         {"formatVersion", vibe::recovery::recoveryFiles::formatVersion},
+                         {"formatVersion", vibe::recovery::recoveryFiles::takesFormatVersion},
                          {"takes", list}};
     REQUIRE (entries[0].getChildFile (vibe::recovery::recoveryFiles::takesFileName).replaceWithText (takesJson.dump()));
     return track;

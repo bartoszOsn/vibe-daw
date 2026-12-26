@@ -20,7 +20,8 @@ namespace vibe::model
     tracktion::Track.
 
     The layers of an instrument (T-137, vibe/audio/InstrumentLayers.h) are tracktion::AudioTracks inside a track; they
-    are not tracks here and in none of these lists.
+    are not tracks here and in none of these lists. Code that must reach every channel walks displayChannels() instead,
+    which has them behind their track (T-138, Layers.h).
 
     MIDI, audio and return tracks are all AudioTracks in Tracktion. Their kind is our metadata: the property
     trackKindProperty() ("vibeKind" = "midi" | "audio" | "return") on the track's ValueTree, so it is saved with the
@@ -52,6 +53,13 @@ inline constexpr int maxTrackNameLength = 64;
 /** The track or group with this id (EditItemID as string), or nullptr. */
 [[nodiscard]] tracktion::Track* findTrack (tracktion::Edit& edit, std::string_view trackId);
 
+/** displayTracks() with the layers and plugin outputs of each track directly behind it (behind a layer its outputs). */
+[[nodiscard]] juce::Array<tracktion::Track*> displayChannels (tracktion::Edit& edit);
+
+/** The track, group, layer or plugin output with this id, or nullptr. For commands that act on a channel; all others
+   use findTrack(), which refuses a layer. */
+[[nodiscard]] tracktion::Track* findChannel (tracktion::Edit& edit, std::string_view channelId);
+
 /** The track with this id, or nullptr also if it is a group. */
 [[nodiscard]] tracktion::AudioTrack* findAudioTrack (tracktion::Edit& edit, std::string_view trackId);
 
@@ -74,7 +82,7 @@ inline constexpr int maxTrackNameLength = 64;
 [[nodiscard]] std::optional<std::string> trackNameProblem (const juce::String& name, schema::TrackKind kind);
 
 /** How many tracks (groups included) the Edit can hold (Tracktion's EditLimits::maxNumTracks minus the global
-    tracks such as master and tempo). */
+    tracks such as master and tempo). Layers do not count (Layers.h has their limits). */
 [[nodiscard]] int maxArrangementTracks (tracktion::Edit& edit);
 
 /** "MIDI <n>" / "Audio <n>" / "Return <n>" / "Group <n>" with the smallest n >= 1 not used as a name by any track. */
@@ -102,7 +110,8 @@ tracktion::AudioTrack::Ptr insertTrack (tracktion::Edit& edit, schema::TrackKind
     at `index`. No-op if already there. `group` must not be `track` or in it. */
 void moveTrack (tracktion::Edit& edit, tracktion::Track& track, tracktion::FolderTrack* group, int index);
 
-/** Deletes `track`, a group with everything in it (T-123), and the sends to a deleted return track. */
+/** Deletes `track` (or a layer, T-138), a group with everything in it (T-123), layers, and the sends to a deleted
+   return track and sidechains from everything deleted. */
 void deleteTrack (tracktion::Edit& edit, tracktion::Track& track);
 
 /** Puts `tracks` (at least one; no returns; all in the same group or all in none) into a new group, in display order,

@@ -2,8 +2,8 @@
 // AC2: two instruments play the same MIDI clip through separate device chains into the track's devices, sample-aligned.
 // AC1: evidence for every point the ADR compares, for layers as tracks inside the track (the decision) and for
 // Tracktion's RackType (the alternative, last section).
-// No command makes layers yet (T-138), so the tests build them in the model. The test-only plugins below stand for what
-// T-140 adds. The benchmark is hidden ("vibe-tests [t137-benchmark]").
+// The tests build layers in the model, as T-137 came before the commands (T-138, RackTests.cpp). The test-only plugins
+// below stand for what T-140 adds. The benchmark is hidden ("vibe-tests [t137-benchmark]").
 
 #include "support/TestEngine.h"
 #include "vibe/analysis/AnalysisRender.h"
@@ -762,7 +762,7 @@ TEST_CASE ("T-137 AC1 undo, save and open of layers; they are not tracks for the
 
     const auto listed = f.run ("project.get");
     CHECK (listed.at ("tracks").size() == 1);
-    CHECK (listed.dump().find ("\"High\"") == std::string::npos);
+    CHECK (listed.at ("tracks").at (0).at ("layers").size() == 2); // T-138: they are listed in their track
 
     f.change ([&] { f.edit().deleteTrack (&f.high()); });
     CHECK (toneAt (f.mix(), a5) < silent);

@@ -1,0 +1,38 @@
+{
+  "name": "layer.duplicate",
+  "description": "Copy a layer with its devices and their settings, automation, sends and mixer settings, directly behind the original. The copy has new ids and the same name. A device with a sidechain listens to the same source; if that is inside the copied layer, to its copy. Fails with limit_exceeded above 128 layers per track or 1024 per project. Undoable (one step).",
+  "undoable": true,
+  "mutates": true,
+  "mcp": true,
+  "params": {
+    "type": "object",
+    "properties": {
+      "layerId": {
+        "description": "Id of the layer (Track.layers).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "layerId"
+    ],
+    "additionalProperties": false
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "trackId": {
+        "description": "The track with the rack.",
+        "type": "string"
+      },
+      "layer": {
+        "$ref": "../types/Layer.json",
+        "description": "The copy."
+      }
+    },
+    "required": [
+      "trackId",
+      "layer"
+    ],
+    "additionalProperties": false
+  }
+}

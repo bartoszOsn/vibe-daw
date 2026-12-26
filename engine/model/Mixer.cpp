@@ -1,5 +1,6 @@
 #include "vibe/model/Mixer.h"
 
+#include "vibe/audio/InstrumentLayers.h"
 #include "vibe/audio/TrackFader.h"
 
 #include <cmath>
@@ -86,6 +87,8 @@ bool isTrackMuted (const tracktion::Track& track)
 
 bool isTrackSoloed (const tracktion::Track& track)
 {
+    if (audio::isInstrumentLayer (track))
+        return track.state.getProperty (audio::layerSoloProperty(), false);
     return track.isSolo (false);
 }
 
@@ -99,6 +102,7 @@ void setTrackMuted (tracktion::Track& track, bool muted)
 void setTrackSoloed (tracktion::Track& track, bool soloed)
 {
     if (isTrackSoloed (track) != soloed)
-        track.state.setProperty (tracktion::IDs::solo, soloed, &track.edit.getUndoManager());
+        track.state.setProperty (audio::isInstrumentLayer (track) ? audio::layerSoloProperty() : tracktion::IDs::solo,
+                                 soloed, &track.edit.getUndoManager());
 }
 } // namespace vibe::model
